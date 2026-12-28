@@ -23,6 +23,7 @@ import { mapPalettes } from '../../src/render/style';
 import { latticeUnit } from '../../src/geo/seed';
 import { looks, vec, type Element } from '../../src/render3d/style-looks';
 import type { Pick } from './assemble';
+import { cutBoxes, cutGround, type Cut } from './cells';
 import { textureBytes } from './budget';
 import type { Detail } from './detail-layer';
 import { setIds } from './ids';
@@ -80,6 +81,9 @@ export interface Layer {
   heights?: Float32Array;
   stats?: TileStats;
   detail?: Detail;
+  /** Of a coarse tile: its meshes' lists of triangles by cell, and the cells it leaves out now. */
+  cuts?: { mesh: Mesh; cut: Cut }[];
+  mask?: number;
 }
 
 /** What a worker sends of a tile's own view. */
@@ -112,7 +116,7 @@ function geometryOf(packed: Packed) {
 }
 
 /** Once a buffer is on the GPU its copy in memory is let go. */
-function releaseAfterUpload(geometry: BufferGeometry) {
+function releaseAfterUpload(geometry: BufferGeometry, keepIndex = false) {
   const release = function (this: BufferAttribute) {
     (this as unknown as { array: unknown }).array = new Float32Array(0);
   };
@@ -123,7 +127,7 @@ function releaseAfterUpload(geometry: BufferGeometry) {
       release.call(this);
     });
   }
-  geometry.index?.onUpload(release);
+  if (!keepIndex) geometry.index?.onUpload(release);
 }
 
 export class TileLayers {
@@ -140,8 +144,9 @@ export class TileLayers {
     this.crowns[1]!.translate(0, 0.8, 0);
   }
 
-  /** A tile's first view, placed in the scene. */
-  make(message: TileResult, at: Placement): Layer {
+  /** A tile's first view, placed in the scene. `coarse`: it can leave out some of its cells
+   * (`cut`); its side, and how deep the skirts there go, metres. */
+  make(message: TileResult, at: Placement, coarse?: { sideM: number; depthM: number }): Layer {
     const group = new Group();
     const layer: Layer = {
       group,
@@ -150,16 +155,20 @@ export class TileLayers {
       stats: message.stats,
     };
     this.place(layer, at);
+    if (coarse) layer.cuts = [];
     if (message.ground) {
+      const cut = coarse && cutGround(message.ground, coarse.depthM);
+      const ground = cut ?? message.ground;
       const geometry = new BufferGeometry();
-      geometry.setAttribute('position', new BufferAttribute(message.ground.positions, 3));
-      geometry.setAttribute('uv', new BufferAttribute(message.ground.uvs, 2));
-      geometry.setIndex(new BufferAttribute(message.ground.indices, 1));
-      geometry.setAttribute('normal', new BufferAttribute(message.ground.normals, 3));
+      geometry.setAttribute('position', new BufferAttribute(ground.positions, 3));
+      geometry.setAttribute('uv', new BufferAttribute(ground.uvs, 2));
+      geometry.setIndex(new BufferAttribute(ground.indices, 1));
+      geometry.setAttribute('normal', new BufferAttribute(ground.normals, 3));
       layer.heights = new Float32Array(GROUND_N * GROUND_N);
       for (let i = 0; i < layer.heights.length; i++)
         layer.heights[i] = message.ground.positions[i * 3 + 1]!;
       layer.ground = new Mesh(geometry, groundMaterial());
+      if (cut) layer.cuts!.push({ mesh: layer.ground, cut: cut.cut });
       // Always drawn, so that its texture reaches the GPU and the picture in memory is let go.
       layer.ground.frustumCulled = false;
       layer.ground.receiveShadow = true;
@@ -176,14 +185,32 @@ export class TileLayers {
       const mesh = new Mesh(geometry, this.walls);
       mesh.frustumCulled = false;
       (geometry.attributes.position as BufferAttribute).onUpload(() => (mesh.frustumCulled = true));
-      releaseAfterUpload(geometry);
+      if (coarse) {
+        const { position } = message.buildings.attributes;
+        const whole = message.buildings.index as Uint16Array | Uint32Array;
+        const cut = cutBoxes(position!.array as Float32Array, whole, coarse);
+        geometry.setIndex(new BufferAttribute(cut.indices as Uint32Array, 1));
+        layer.cuts!.push({ mesh, cut });
+      }
+      releaseAfterUpload(geometry, Boolean(coarse));
       mesh.castShadow = mesh.receiveShadow = true;
       this.parts.set(mesh, 'building');
       if (message.buildings.ids) setIds(mesh, message.buildings.ids);
       layer.buildings = mesh;
       group.add(layer.buildings);
     }
+    if (coarse) this.cut(layer, 0, true);
     return layer;
+  }
+
+  /** Draws a coarse tile without the cells of `mask` (select.ts `Drawn`). */
+  cut(layer: Layer, mask: number, first = false) {
+    if (!layer.cuts || (!first && layer.mask === mask)) return;
+    layer.mask = mask;
+    for (const { mesh, cut } of layer.cuts) {
+      mesh.geometry.setDrawRange(0, cut.write(mask));
+      mesh.geometry.index!.needsUpdate = true;
+    }
   }
 
   /** Puts a tile where the scene's anchor has it now (scene-frame.ts `place`). */

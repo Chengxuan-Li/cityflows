@@ -107,10 +107,11 @@ export function groundMesh(frame: TileFrame, groundAt: (x: number, y: number) =>
     }
   };
   const line = (from: number, step: number) => Array.from({ length: n }, (_, k) => from + k * step);
-  skirt(line(0, 1), false);
-  skirt(line((n - 1) * n, 1), true);
-  skirt(line(0, n), true);
-  skirt(line(n - 1, n), false);
+  // They face out of the tile: a gap shows from the side of the lower neighbour.
+  skirt(line(0, 1), true);
+  skirt(line((n - 1) * n, 1), false);
+  skirt(line(0, n), false);
+  skirt(line(n - 1, n), true);
   return { positions, normals, uvs, indices: new Uint16Array(indices), low, high };
 }
 

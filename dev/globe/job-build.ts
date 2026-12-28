@@ -19,6 +19,7 @@ import {
   terrainGrid,
 } from './ground';
 import { RefList, tableOf, type IdTable } from './ids';
+import { inTime } from './in-time';
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
 import { sheetKey, sheetsAt, type Sheets } from './sheets';
 import {
@@ -77,6 +78,9 @@ export interface TileStats {
   segments?: number;
   trees?: number;
 }
+
+/** The browser's store is waited for no longer than this, milliseconds. */
+const STORE_MS = 3000;
 
 interface Stored {
   buildings: Packed;
@@ -157,7 +161,7 @@ export async function build(job: BuildJob) {
   const frame = tileFrame(tile);
   const key = cacheKey(release, tile, detail, job.texturePx, sheetKey(sheets, tile));
   if (job.useCache) {
-    const hit = await cacheGet<Stored>(key);
+    const hit = await inTime(cacheGet<Stored>(key), STORE_MS, undefined);
     if (hit) {
       const bitmap = await createImageBitmap(hit.texture);
       await checkpoint(job.id);
@@ -340,22 +344,24 @@ export async function build(job: BuildJob) {
   stats.treesMs = lap();
   stats.trees = planted.trees.length / 5;
   stats.completeMs = since();
-  const treesKept = job.useCache ? planted.trees.slice() : undefined;
-  post({ type: 'complete', id: job.id, tile, bitmap, trees: planted.trees, stats }, [
-    bitmap,
-    planted.trees.buffer as ArrayBuffer,
-  ]);
-
-  if (job.useCache && whole && kept && groundKept && treesKept) {
+  // Stored before the page hears that the job is done. It gives this worker its next job at once,
+  // and while that runs without a pause nothing here can close the store: every other worker's
+  // reads would wait for it.
+  if (job.useCache && whole && kept && groundKept) {
     const texture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.92 });
     const stored: Stored = {
       buildings: kept,
       ground: groundKept,
       picks: assembled.picks,
-      trees: treesKept,
+      trees: planted.trees,
       texture,
       stats,
     };
-    await cachePut(key, stored, bytes + texture.size + treesKept.byteLength + 60000);
+    const storedBytes = bytes + texture.size + planted.trees.byteLength + 60000;
+    await inTime(cachePut(key, stored, storedBytes), STORE_MS, undefined);
   }
+  post({ type: 'complete', id: job.id, tile, bitmap, trees: planted.trees, stats }, [
+    bitmap,
+    planted.trees.buffer as ArrayBuffer,
+  ]);
 }

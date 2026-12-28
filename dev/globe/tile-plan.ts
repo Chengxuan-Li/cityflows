@@ -5,7 +5,7 @@
 // A slot is a tile at a level. What it is made into can be older than what is asked for it now
 // (a rule changed): it is drawn until the new one is there.
 import { BUDGET_BYTES, Budget, Staging, type Group, type Piece } from './budget';
-import type { TileId } from './overture';
+import { tileKey, type TileId } from './overture';
 import {
   RequestQueue,
   retryAfter,
@@ -14,8 +14,9 @@ import {
   type Source,
   type TileRequest,
 } from './queue';
-import type { Drawn, Level, Wanted } from './select';
+import { drawSet, zoomOf, type Drawn, type Level, type Wanted } from './select';
 import {
+  levelRule,
   nameOf,
   noChoice,
   ringRule,
@@ -34,6 +35,8 @@ export const STUCK_MS = 60_000;
 /** Selections are at least this far apart while the camera moves, and while it rests. */
 const MOVING_MS = 100;
 const RESTING_MS = 250;
+/** Of the least factor a view needed, what is left at the next selection of a moving camera. */
+const FLOOR_KEPT = 0.98;
 /** Tiles asked for at a time. The queue puts coarse tiles before all others, so a whole view given
  * at once would bring its horizon before the street at the camera's feet. */
 const WINDOW = 16;
@@ -90,6 +93,8 @@ export interface PlanHost<M, W> {
   rules(tile: TileId, level: Level): string;
   start(worker: W, id: number, slot: Slot<M>): void;
   cancel(worker: W, id: number): void;
+  /** Whether a tile that is all there would now come out better than it did. */
+  better(slot: Slot<M>): boolean;
   /** Ends a worker that is stuck and gives another in its place. */
   renew(worker: W): W;
   /** Lets go of what a tile was made into. */
@@ -135,6 +140,8 @@ export class TilePlan<M, W> {
   /** What was given to the queue and is still wanted: it stays there although better comes. */
   private offered = new Set<string>();
   drawn: ReadonlyMap<string, DrawnSlot<M>> = new Map();
+  /** Tiles to be drawn whose ground nothing covers. */
+  private bare: string[] = [];
   private selectedAt = -Infinity;
   private tickedAt = 0;
   /** The view changed since the last selection; something else did; a turn may have come. */
@@ -193,6 +200,10 @@ export class TilePlan<M, W> {
   /** What the camera sees. The tiles follow at the next `tick`. */
   see(view: PlanView) {
     if (this.view && sameView(this.view, view)) return;
+    if (!this.view || leaps(this.view, view)) {
+      this.selectedAt = -Infinity;
+      this.budget.loosen(0);
+    }
     this.view = view;
     this.moved = true;
   }
@@ -221,19 +232,38 @@ export class TilePlan<M, W> {
   private rule(): Choice {
     const { near, far, detail } = this.settings;
     // A tile out of the near ring keeps its full view, and no near detail is begun there.
-    return ringRule(this.view!, { near, far, detail }, (tile) =>
-      this.slots.has(nameOf({ tile, level: 'L1' })),
-    );
+    const full = (tile: TileId) => this.slots.has(nameOf({ tile, level: 'L1' }));
+    if (this.settings.select === 'rings') return ringRule(this.view!, { near, far, detail }, full);
+    return levelRule(this.view!, {
+      previous: this.choice.previous,
+      factor: this.budget.factor,
+      near,
+      detail,
+      full,
+      bytesOf: (name, level) => this.budget.bytesOf(name, level),
+      limit: (this.settings.budget ?? BUDGET_BYTES).L1,
+      nearLimit: (names) => this.budget.nearLimit(names),
+    });
   }
 
   private select(now: number) {
     if (!this.view) return;
     this.selectedAt = now;
+    if (this.moved) this.budget.loosen(FLOOR_KEPT);
     this.moved = this.again = false;
-    this.choice = this.rule();
+    // Near detail that is drawn and no longer wanted may go: its tile is drawn without it.
+    const drawn = [...this.drawn.keys()].filter((name) => !name.startsWith('N '));
+    let factor: number, keys: { key: string; level: Level }[];
+    // Too much was wanted: again at once with a larger factor. It comes down at rest (`tick`).
+    for (let n = 0; ; n++) {
+      factor = this.budget.factor;
+      this.choice = this.rule();
+      keys = this.choice.asks.map((ask) => ({ key: nameOf(ask), level: ask.level }));
+      for (const name of this.budget.want(keys, drawn)) this.drop(name);
+      if (this.budget.factor <= factor || n === 4) break;
+    }
+    this.again = this.budget.factor !== factor;
     const { asks } = this.choice;
-    const keys = asks.map((ask) => ({ key: nameOf(ask), level: ask.level }));
-    for (const name of this.budget.want(keys, this.drawn.keys())) this.drop(name);
     for (const ask of asks) this.hold(ask, now);
     const asked = new Set(keys.map(({ key }) => key));
     for (const slot of [...this.slots.values()]) {
@@ -243,8 +273,17 @@ export class TilePlan<M, W> {
       else if (!slot.arrived && slot.made) slot.state = 'first';
     }
     if (this.settings.select === 'rings') this.fallBehind();
+    this.improve();
     this.drawing = true;
     this.offer();
+  }
+
+  /** Once all else is done, a tile that would come out better is made again, one at a time. */
+  private improve() {
+    const slots = this.choice.asks.map((ask) => this.slots.get(nameOf(ask)));
+    if (slots.some((slot) => slot && slot.state !== 'complete' && slot.state !== 'failed')) return;
+    const slot = slots.find((slot) => slot?.state === 'complete' && this.host.better(slot));
+    if (slot) Object.assign(slot, { arrived: false, state: 'first', sources: undefined });
   }
 
   /** The first rule lets go by distance: one ring past the last, and the near detail of all but the
@@ -505,19 +544,57 @@ export class TilePlan<M, W> {
   private show() {
     this.drawing = false;
     const drawn = new Map<string, DrawnSlot<M>>();
-    for (const item of this.drawSet()) {
+    const items = this.settings.select === 'rings' ? this.allHeld() : this.byLevel();
+    for (const item of items) {
       const slot = this.madeFor(item);
       if (slot) drawn.set(slot.name, { slot, mask: item.mask ?? 0 });
     }
+    // Near detail stays while its tile is drawn in full, wanted or not, until its bytes are needed.
+    for (const slot of this.slots.values())
+      if (slot.level === 'N' && slot.made && drawn.has(nameOf({ tile: slot.tile, level: 'L1' })))
+        drawn.set(slot.name, { slot: slot as DrawnSlot<M>['slot'], mask: 0 });
+    // What is no longer drawn may go: the next selection sees to it.
+    if (drawn.size !== this.drawn.size || [...drawn.keys()].some((name) => !this.drawn.has(name)))
+      this.again = true;
     this.drawn = drawn;
+    this.bare = this.uncovered(items);
     this.host.draw(drawn);
   }
 
-  private drawSet(): Drawn[] {
-    // All that is held, each tile once; near detail over the tile it belongs to.
+  private byLevel(): Drawn[] {
+    const leaves = this.choice.leaves.filter(({ level }) => level !== 'N');
+    // Out of view, and past the budget: the tile over it is drawn, so that this one can go.
+    const wanted = this.wanted();
+    const past = new Set(leaves.map(nameOf).filter((name) => !wanted.has(name)));
+    return drawSet(
+      leaves,
+      (tile, level) =>
+        !past.has(nameOf({ tile, level })) && this.madeFor({ tile, level }) !== undefined,
+    );
+  }
+
+  /** Tiles to be drawn with nothing drawn on their ground: neither they, nor one over them, nor
+   * some in them. */
+  private uncovered(drawn: readonly Drawn[]) {
+    const is = new Set(drawn.map(({ tile }) => tileKey(tile)));
+    const holds = new Set(drawn.flatMap(({ tile }) => above(tile).map(tileKey)));
+    return this.choice.asks
+      .filter(
+        ({ leaf, turn, tile }) =>
+          leaf &&
+          turn === turns.view &&
+          ![tile, ...above(tile)].some((over) => is.has(tileKey(over))) &&
+          !holds.has(tileKey(tile)),
+      )
+      .map(nameOf);
+  }
+
+  /** All that is held, each tile once. */
+  private allHeld(): Drawn[] {
     const held = [...this.slots.values()].filter(
       (slot) =>
         slot.made !== undefined &&
+        slot.level !== 'N' &&
         !(slot.level === 'L1-plain' && this.madeFor({ ...slot, level: 'L1' })?.level === 'L1'),
     );
     return held.map(({ tile, level }) => ({ tile, level }));
@@ -525,18 +602,14 @@ export class TilePlan<M, W> {
 
   /** Wanted tiles with nothing drawn for them; tiles still on their way; near detail likewise. */
   pending() {
-    let first = 0,
-      complete = 0,
+    const first = this.bare.filter((name) => this.slots.get(name)?.state !== 'failed').length;
+    let complete = 0,
       near = 0;
     for (const ask of this.choice.asks) {
       const slot = this.slots.get(nameOf(ask));
       const coming = slot?.state !== 'complete' && slot?.state !== 'failed';
       if (ask.level === 'N') near += Number(coming);
       else complete += Number(coming);
-    }
-    for (const leaf of this.choice.leaves) {
-      if (leaf.level === 'N' || this.madeFor(leaf)) continue;
-      if (this.slots.get(nameOf(leaf))?.state !== 'failed') first++;
     }
     // A selection is due: what it will want is not known yet.
     if (this.moved || this.again) complete = Math.max(1, complete);
@@ -548,13 +621,35 @@ export class TilePlan<M, W> {
     return new Set(this.choice.asks.map(nameOf));
   }
 
+  /** The tiles that are to be drawn, by name. */
+  leaves() {
+    return new Set(this.choice.leaves.map(nameOf));
+  }
+
   stats() {
     return this.queue.stats();
   }
 }
 
+/** The tiles over a tile, the nearest first. */
+const above = ({ z, x, y }: TileId): TileId[] =>
+  Array.from({ length: Math.max(0, (z - zoomOf('L5')) / 2) }, (_, i) => ({
+    z: z - 2 * (i + 1),
+    x: x >> (2 * (i + 1)),
+    y: y >> (2 * (i + 1)),
+  }));
+
 /** Names the work: a tile at a level, by certain rules. */
 const keyOf = (slot: { name: string; rules: string }) => `${slot.name}|${slot.rules}`;
+
+/** Whether the camera went further than in a frame of a drag or a flight: what it sees now is not
+ * what was selected with a margin round it. */
+const leaps = (a: PlanView, b: PlanView) => {
+  const units = Math.hypot(a.target.ux - b.target.ux, a.target.uy - b.target.uy);
+  const across = Math.hypot(a.camera.ux - a.target.ux, a.camera.uy - a.target.uy);
+  const ratio = b.camera.heightM / Math.max(1, a.camera.heightM);
+  return ratio > 1.15 || ratio < 0.85 || units > across / 2;
+};
 
 const sameView = (a: PlanView, b: PlanView) =>
   a.camera.ux === b.camera.ux &&
@@ -565,4 +660,5 @@ const sameView = (a: PlanView, b: PlanView) =>
   a.aspect === b.aspect &&
   a.heightPx === b.heightPx &&
   a.farM === b.farM &&
+  a.clearM === b.clearM &&
   a.fovDeg === b.fovDeg;

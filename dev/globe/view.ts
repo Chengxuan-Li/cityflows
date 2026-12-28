@@ -2,10 +2,14 @@
 // (src/render3d/style-pass.ts) or plain, map controls that keep their target on the ground, and a
 // before-and-after split.
 import {
+  BackSide,
   Color,
+  CylinderGeometry,
   DirectionalLight,
   Fog,
   HemisphereLight,
+  Mesh,
+  MeshBasicMaterial,
   NoToneMapping,
   PCFShadowMap,
   PerspectiveCamera,
@@ -31,6 +35,14 @@ const PLAIN_SKY = 0xcfe1ee;
 /** The plain look's haze in a street view: where it begins and where it hides all, metres. */
 const PLAIN_HAZE = [3500, 16000] as const;
 
+/** The far ground under the horizon: where it stands, of the way to the far plane, and how far it
+ * goes below the ground at the target, metres. A hole in the tiles nearer than about half that way
+ * still shows. */
+const FAR_GROUND = 0.96;
+const FAR_GROUND_BELOW_M = 300;
+/** At this many times the visibility nothing shows through the haze. */
+const CLEAR = 3;
+
 export class View implements Side {
   readonly scene = new Scene();
   readonly camera = new PerspectiveCamera(FOV_DEG, 1, 4, 90000);
@@ -47,6 +59,12 @@ export class View implements Side {
   private readonly sun = new DirectionalLight();
   private readonly sky = new HemisphereLight();
   private readonly haze = new Fog(PLAIN_SKY, ...PLAIN_HAZE);
+  /** The tiles end at the far plane, short of the horizon: a ring of haze up to the camera's height
+   * closes the strip between them. */
+  readonly farGround = new Mesh(
+    new CylinderGeometry(1, 1, 1, 96, 1, true),
+    new MeshBasicMaterial({ color: PLAIN_SKY, side: BackSide }),
+  );
   private readonly light = sceneLight(visual, 12 * 3600);
   private readonly styles: StylePass;
 
@@ -69,7 +87,8 @@ export class View implements Side {
     this.sun.shadow.mapSize.set(4096, 4096);
     this.sun.shadow.bias = -0.00008;
     this.scene.add(this.sun, this.sun.target, this.sky);
-    this.scene.add(tiles.root, tiles.beforeRoot);
+    this.farGround.frustumCulled = false;
+    this.scene.add(tiles.root, tiles.beforeRoot, this.farGround);
     // The pass as the app sets it for a first visit (scene.ts `setVisual`).
     this.styles = new StylePass(this.renderer, this.camera);
     this.styles.occlusion = visual.ambientOcclusion;
@@ -153,6 +172,10 @@ export class View implements Side {
       camera.far = far;
       camera.updateProjectionMatrix();
     }
+    const { x, y, z } = camera.position;
+    const bottom = this.controls.target.y - FAR_GROUND_BELOW_M;
+    this.farGround.position.set(x, (y + bottom) / 2, z);
+    this.farGround.scale.set(far * FAR_GROUND, Math.max(1, y - bottom), far * FAR_GROUND);
     haze.near = PLAIN_HAZE[0] * air;
     haze.far = PLAIN_HAZE[1] * air;
     styles.fog = {
@@ -244,6 +267,7 @@ export class View implements Side {
       { target } = controls;
     const [ux, uy] = tiles.toUnit(target.x, target.z);
     const [cx, cy] = tiles.toUnit(x, z);
+    const { far, air } = sightOf(camera.position.distanceTo(target));
     tiles.see({
       camera: { ux: cx, uy: cy, heightM: y - target.y },
       target: { ux, uy, heightM: 0 },
@@ -251,7 +275,8 @@ export class View implements Side {
       aspect: camera.aspect,
       // Not the pixels drawn: more of those (`scale`) must not ask for more tiles.
       heightPx: canvas.clientHeight || 900,
-      farM: sightOf(camera.position.distanceTo(target)).far,
+      farM: far,
+      clearM: CLEAR * fairWeather.visibilityM * visual.fogDistance * air,
     });
   }
 

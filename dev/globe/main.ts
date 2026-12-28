@@ -33,7 +33,7 @@ const number = (name: string, fallback: number) =>
 const settings = {
   release: params.get('release') ?? '2026-12-16.0',
   // `rings`: the first rule, a fixed square of tiles round the target.
-  select: 'rings' as const,
+  select: params.get('select') === 'rings' ? ('rings' as const) : ('levels' as const),
   near: number('near', 1),
   far: number('far', 2),
   useCache: params.get('cache') !== '0',

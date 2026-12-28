@@ -6,14 +6,15 @@ import type { Element } from '../../src/render3d/style-looks';
 import { textureBytes } from './budget';
 import { cacheHas, cacheKey } from './cache';
 import { cancelMessage } from './cancel';
-import type { CoarseLevel } from './coarse';
+import { coarseLevels, type CoarseLevel } from './coarse';
 import type { Density, DetailLayer } from './detail';
 import { DetailLayers } from './detail-layer';
 import { Fetcher } from './fetcher';
 import type { BuildJob } from './job-build';
-import type { CoarseJob } from './job-coarse';
+import type { CoarseJob, CoarseStats } from './job-coarse';
 import type { DetailJob, DetailTimes } from './job-detail';
 import { idsOf, rangeOf, type IdTable } from './ids';
+import { inTime } from './in-time';
 import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
 import type { PackedLayer } from './pack';
 import type { Source } from './queue';
@@ -61,12 +62,43 @@ const texturePx = (level: Level) => (level === 'L1' ? 2048 : level === 'L1-plain
 /** The levels whose tiles have ground, the finest first. */
 const grounds: readonly Level[] = ['L1', 'L1-plain', 'L2', 'L3', 'L4', 'L5'];
 
+/** The browser's store is asked whether it has a tile for no longer than this, milliseconds. */
+const STORE_MS = 1000;
+/** A coarse tile is made again for the boxes of this many more of its children. */
+const MORE_CHILDREN = 4;
+
+/** The zoom-14 tiles in a coarser one. */
+const childrenOf = ({ z, x, y }: TileId): TileId[] => {
+  const n = 2 ** (14 - z);
+  return Array.from({ length: n * n }, (_, i) => ({
+    z: 14,
+    x: x * n + (i % n),
+    y: y * n + Math.floor(i / n),
+  }));
+};
+
+/** What a coarse tile reads (worker-data.ts `loadCoarseBase`, `loadFootprints`, `loadLines`). */
+const coarseSourcesOf = (tile: TileId, level: CoarseLevel): Source[] => {
+  const { footprints, thinning } = coarseLevels[level];
+  return [
+    { theme: 'base', tile },
+    ...(footprints ? [{ theme: 'buildings', tile }] : []),
+    ...thinning.map(({ zoom }) => ({
+      theme: 'transportation',
+      tile: { z: zoom, x: tile.x >> (tile.z - zoom), y: tile.y >> (tile.z - zoom) },
+    })),
+  ];
+};
+
 /** What a zoom-14 tile's own view and its near detail read. */
 const sourcesOf = (tile: TileId): Source[] => [
   { theme: 'buildings', tile },
   { theme: 'base', tile: { z: 13, x: tile.x >> 1, y: tile.y >> 1 } },
   { theme: 'transportation', tile },
 ];
+
+/** The skirts between a coarse tile and the finer ones in it go at least this deep, metres. */
+const LEAST_SKIRT_M = 40;
 
 const newWorker = () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 
@@ -85,6 +117,8 @@ export class Tiles {
   private readonly frames = new WeakMap<TileSlot, TileFrame>();
   /** The first view a job sent, for what it sends after it. */
   private readonly arriving = new WeakMap<TileSlot, Layer>();
+  /** How many of its children's buildings a coarse tile was made with. */
+  private readonly children = new WeakMap<TileSlot, number>();
   /** Page clock, by slot name: when its near detail was asked of a worker. */
   private readonly detailAsked = new Map<string, number>();
   /** What a near detail that failed measured before it stopped. */
@@ -130,6 +164,9 @@ export class Tiles {
         worker.postMessage(this.jobOf(slot, id));
       },
       cancel: (worker, id) => worker.postMessage(cancelMessage(id)),
+      better: (slot) =>
+        slot.level === 'L2' &&
+        this.childrenHere(slot.tile).length >= (this.children.get(slot) ?? 0) + MORE_CHILDREN,
       renew: (worker) => this.renewWorker(worker),
       discard: (slot, layer) => {
         if (slot.level === 'N') return this.details.drop(layer);
@@ -197,12 +234,18 @@ export class Tiles {
       if (!slot.made) continue;
       const on = drawn.has(slot.name);
       if (slot.level === 'N') this.details.turn(slot.made, on);
-      else if (on) this.root.add(slot.made.group);
-      else this.root.remove(slot.made.group);
+      else if (!on) this.root.remove(slot.made.group);
+      else {
+        this.layers.cut(slot.made, drawn.get(slot.name)!.mask);
+        if (slot.made.group.parent !== this.root) this.root.add(slot.made.group);
+      }
     }
     for (const [name, layer] of this.before) {
-      if (drawn.has(name)) this.beforeRoot.add(layer.group);
-      else this.beforeRoot.remove(layer.group);
+      const now = drawn.get(name);
+      if (now) {
+        this.layers.cut(layer, now.mask);
+        this.beforeRoot.add(layer.group);
+      } else this.beforeRoot.remove(layer.group);
     }
     this.onChange();
   }
@@ -236,18 +279,24 @@ export class Tiles {
 
   /** What a tile is made of; nothing if the browser has it stored. */
   private sourcesFor({ tile, level }: TileSlot): Source[] | Promise<Source[]> {
+    if (zoomOf(level) < 14) return coarseSourcesOf(tile, level as CoarseLevel);
     const sources = sourcesOf(tile);
     const { release, useCache } = this.settings;
     if (level === 'N' || !useCache) return sources;
     const rules = sheetKey(sheetsAt(this.sheets, level), tile);
     const detail = level === 'L1' ? 'near' : 'far';
-    return cacheHas(cacheKey(release, tile, detail, texturePx(level), rules)).then((has) =>
-      has ? [] : sources,
-    );
+    const key = cacheKey(release, tile, detail, texturePx(level), rules);
+    return inTime(cacheHas(key), STORE_MS, false).then((has) => (has ? [] : sources));
   }
 
-  private jobOf({ tile, level }: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
+  /** The zoom-14 tiles in one whose buildings are at hand. */
+  private childrenHere(tile: TileId) {
+    return childrenOf(tile).filter((child) => this.fetcher.has('buildings', child));
+  }
+
+  private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
     const { sheets, settings } = this;
+    const { tile, level } = slot;
     if (level === 'N')
       return {
         type: 'detail',
@@ -259,8 +308,11 @@ export class Tiles {
         landCover: settings.landCover,
         crowns: settings.crowns,
       };
-    if (zoomOf(level) < 14)
-      return { type: 'coarse', id, tile, level: level as CoarseLevel, sheets };
+    if (zoomOf(level) < 14) {
+      const children = level === 'L2' ? this.childrenHere(tile) : [];
+      this.children.set(slot, children.length);
+      return { type: 'coarse', id, tile, level: level as CoarseLevel, sheets, children };
+    }
     return {
       type: 'build',
       id,
@@ -297,6 +349,7 @@ export class Tiles {
     else if (message.type === 'detail') this.takeDetail(slot, message);
     else if (message.type === 'first') this.takeFirst(slot, message);
     else if (message.type === 'complete') this.takeRest(slot, message);
+    else if (message.type === 'coarse') this.takeCoarse(slot, message);
   }
 
   /** A worker reads a tile of an archive: a copy, since other workers may read it too. */
@@ -326,6 +379,27 @@ export class Tiles {
       discard: () => this.dispose(layer),
     });
     this.arriving.set(slot, layer);
+  }
+
+  /** A coarse tile, all at once. */
+  private takeCoarse(slot: TileSlot, message: TileResult) {
+    const frame = this.frameOf(slot),
+      errorM = (message.stats as CoarseStats).errorM;
+    const layer = this.layers.make(message, this.scene.place(frame), {
+      sideM: frame.sideM,
+      depthM: Math.max(LEAST_SKIRT_M, errorM),
+    });
+    this.plan.stage(slot, {
+      geometry: message.stats!.bytes,
+      textures: textureBytes(texturePx(slot.level)),
+      join: () => {
+        this.layers.place(layer, this.scene.place(frame));
+        this.replace(slot, this.plan.ready(slot, layer), layer);
+        this.plan.complete(slot);
+      },
+      discard: () => this.dispose(layer),
+    });
+    this.plan.weigh(slot, this.layers.bytesOf(message.stats, texturePx(slot.level)));
   }
 
   /** The rest of it: the roads painted on the ground, and the plain trees. */
@@ -595,7 +669,8 @@ export class Tiles {
   report() {
     const { ux, uy } = this.target;
     const centre = { z: 14, x: Math.floor(wrapUnit(ux) / EXTENT), y: Math.floor(uy / EXTENT) };
-    const wanted = this.plan.wanted();
+    const wanted = this.plan.wanted(),
+      leaves = this.plan.leaves();
     const tiles = [...this.plan.slots.values()].flatMap((slot) => {
       const { tile, level, made } = slot;
       if (level === 'N') return [];
@@ -610,6 +685,8 @@ export class Tiles {
           level: done ? ('N' as const) : level,
           drawn: this.plan.drawn.has(slot.name),
           wanted: wanted.has(slot.name),
+          /** It is to be drawn, and not only to stand in for finer tiles. */
+          leaf: leaves.has(slot.name),
           detail: level === 'L1' ? ('near' as const) : ('far' as const),
           state: slot.state,
           distance: ringsApart(tile, over),
@@ -642,7 +719,7 @@ export class Tiles {
       tiles,
       /** Milliseconds from entering (or from the rule change) to the tile under the camera, to
        * every near tile, and to everything. */
-      firstViewCentreMs: done('firstAt', (t) => t.distance === 0),
+      firstViewCentreMs: done('firstAt', (t) => t.leaf && t.distance === 0),
       firstViewNearMs: done('firstAt', (t) => t.detail === 'near'),
       completeNearMs: done('completeAt', (t) => t.detail === 'near'),
       completeAllMs: done('completeAt', () => true),
@@ -651,7 +728,28 @@ export class Tiles {
       detailPending: this.plan.pending().near,
       detailWanted: [...wanted].filter((name) => name.startsWith('N ')).length,
       lastChange: this.lastChange,
+      /** What each level holds, and how much coarser than its rule the load makes the view. */
+      levels: this.levels(),
+      factor: this.plan.budget.factor,
     };
+  }
+
+  /** Tiles and bytes by level. */
+  private levels() {
+    const levels = new Map(
+      (['N', ...grounds] as const).map((level) => [
+        level,
+        { level, wanted: 0, ready: 0, drawn: 0, bytes: 0 },
+      ]),
+    );
+    for (const name of this.plan.wanted()) levels.get(name.split(' ')[0] as Level)!.wanted++;
+    for (const { name, level, made } of this.plan.slots.values()) {
+      const row = levels.get(level)!;
+      if (made) row.ready++;
+      if (this.plan.drawn.has(name)) row.drawn++;
+      row.bytes += this.plan.budget.held(name);
+    }
+    return [...levels.values()];
   }
 
   cache(op: 'clear' | 'stats') {

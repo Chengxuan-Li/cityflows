@@ -149,8 +149,28 @@ describe('the factor', () => {
     expect(new Set(last).size).toBe(1);
     expect(budget.report().L1.wanted).toBeLessThanOrEqual(BUDGET_BYTES.L1);
     expect(budget.report().L1.wanted).toBeGreaterThan(BUDGET_BYTES.L1 / 2);
-    // The load goes: back to 1.
+    // The view changes and the load goes: back to 1.
+    budget.loosen(0);
     expect(steer(4, budget).factors.at(-1)).toBe(1);
+  });
+
+  it('does not go back to what proved too little, until the view changes', () => {
+    const budget = new Budget();
+    // Tiles go in one step from far too many to few: nothing between them fits the slack.
+    const view = () => tiles('L1', ...count(budget.factor < 3 ? 10 : 3));
+    for (const t of tiles('L1', ...count(10))) budget.hold(t.key, 'L1', 50 * MB);
+    const run = () =>
+      count(100).map(() => {
+        budget.want(view());
+        return budget.factor;
+      });
+    const first = run();
+    expect(new Set(first.slice(-60)).size).toBe(1);
+    expect(first.at(-1)).toBeGreaterThanOrEqual(3);
+    budget.loosen(0);
+    budget.want(view());
+    expect(budget.factor).toBeLessThan(first.at(-1)!);
+    expect(new Set(run().slice(-60)).size).toBe(1);
   });
 
   it('is not moved by near detail, whose count is limited instead', () => {

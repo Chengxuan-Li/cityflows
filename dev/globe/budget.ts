@@ -48,7 +48,7 @@ interface Held {
 
 /** What is held, by key, the least recently wanted first. */
 export class Budget {
-  private readonly held = new Map<string, Held>();
+  private readonly tiles = new Map<string, Held>();
   /** What each tile came to, kept when it is let go: a tile dropped for its size must not be taken
    * for a lighter one, wanted again and built again. */
   private readonly sizes = new Map<string, number>();
@@ -56,6 +56,9 @@ export class Budget {
   /** The keys that must stay: those wanted, and those drawn until the wanted ones are ready. */
   private kept = new Set<string>();
   private load = 1;
+  /** Less than this was too little for the view as it is: without it the factor would come down at
+   * rest, find the view too heavy and go up again, for ever. */
+  private floor = 1;
 
   constructor(private readonly limits = BUDGET_BYTES) {}
 
@@ -74,10 +77,10 @@ export class Budget {
     for (const { key } of tiles) this.kept.add(key);
     // The most important is the most recently wanted.
     for (const key of [...this.kept].reverse()) {
-      const held = this.held.get(key);
+      const held = this.tiles.get(key);
       if (!held) continue;
-      this.held.delete(key);
-      this.held.set(key, held);
+      this.tiles.delete(key);
+      this.tiles.set(key, held);
     }
     this.steer();
     return this.evict();
@@ -85,26 +88,34 @@ export class Budget {
 
   /** A tile came to hold `bytes` in all, or its bytes changed. Returns the keys to let go of. */
   hold(key: string, level: Level, bytes: number): string[] {
-    this.held.delete(key);
-    this.held.set(key, { level, bytes });
+    this.tiles.delete(key);
+    this.tiles.set(key, { level, bytes });
+    // What the view comes to is known better now.
+    if (this.sizes.get(key) !== bytes) this.floor = 1;
     this.sizes.delete(key);
     this.sizes.set(key, bytes);
     if (this.sizes.size > REMEMBERED) this.sizes.delete(this.sizes.keys().next().value!);
     return this.evict();
   }
 
+  /** The view changed, a little (`share` of the floor stays) or altogether (0): the factor may be
+   * lower than the last view needed. */
+  loosen(share: number) {
+    this.floor = Math.max(1, this.floor * share);
+  }
+
   /** A tile was let go for another reason than the budget. */
   release(key: string) {
-    this.held.delete(key);
+    this.tiles.delete(key);
   }
 
   /** Nothing is held or wanted any more: a new place. */
   clear() {
-    this.held.clear();
+    this.tiles.clear();
     this.sizes.clear();
     this.wanted = [];
     this.kept.clear();
-    this.load = 1;
+    this.load = this.floor = 1;
   }
 
   /** How many of the tiles that would get the near detail fit its budget, counted from the first
@@ -123,15 +134,25 @@ export class Budget {
     return Math.max(1, n);
   }
 
+  /** Bytes a tile holds now. */
+  held(key: string) {
+    return this.tiles.get(key)?.bytes ?? 0;
+  }
+
+  /** What a tile holds or held, else what one of its level is expected to. */
+  bytesOf(key: string, level: Level) {
+    return this.sizes.get(key) ?? this.expected(level);
+  }
+
   /** Bytes by group: held, held by wanted tiles, and wanted (as last seen, or expected). */
   report() {
     const group = () => ({ held: 0, wantedHeld: 0, wanted: 0 });
     const sums = { N: group(), L1: group(), coarse: group() };
-    for (const { level, bytes } of this.held.values()) sums[groupOf(level)].held += bytes;
+    for (const { level, bytes } of this.tiles.values()) sums[groupOf(level)].held += bytes;
     const expected = new Map<Level, number>();
     for (const { key, level } of this.wanted) {
       const sum = sums[groupOf(level)];
-      const held = this.held.get(key)?.bytes;
+      const held = this.tiles.get(key)?.bytes;
       if (held !== undefined) sum.wantedHeld += held;
       if (!expected.has(level)) expected.set(level, this.expected(level));
       sum.wanted += this.sizes.get(key) ?? expected.get(level)!;
@@ -143,7 +164,7 @@ export class Budget {
   private expected(level: Level) {
     let sum = EXPECTED_BYTES[level],
       n = 1;
-    for (const held of this.held.values())
+    for (const held of this.tiles.values())
       if (held.level === level) {
         sum += held.bytes;
         n++;
@@ -159,19 +180,19 @@ export class Budget {
       sums.L1.wanted / this.limits.L1,
       sums.coarse.wanted / this.limits.coarse,
     );
-    if (share > 1) this.load *= Math.sqrt(share);
-    else if (share < SLACK) this.load *= Math.max(FACTOR_FALL, Math.sqrt(share));
-    this.load = Math.min(FACTOR_MOST, Math.max(1, this.load));
+    if (share > 1) this.floor = this.load = Math.min(FACTOR_MOST, this.load * Math.sqrt(share));
+    else if (share < SLACK)
+      this.load = Math.max(this.floor, this.load * Math.max(FACTOR_FALL, Math.sqrt(share)));
   }
 
   private evict() {
     const over = this.report();
     const gone: string[] = [];
-    for (const [key, { level, bytes }] of this.held) {
+    for (const [key, { level, bytes }] of this.tiles) {
       const group = groupOf(level);
       if (over[group].held <= this.limits[group] || this.kept.has(key)) continue;
       over[group].held -= bytes;
-      this.held.delete(key);
+      this.tiles.delete(key);
       gone.push(key);
     }
     return gone;

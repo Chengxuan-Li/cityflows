@@ -1,7 +1,7 @@
 // Prototype (not for main): the tiles as decisions (dev/globe/tile-plan.ts), driven with workers
 // that are only names: what is asked for, drawn and let go of as the camera moves.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { lonLatToUnit, tileKey, type TileId } from '../../dev/globe/overture';
+import { WORLD, lonLatToUnit, tileKey, type TileId } from '../../dev/globe/overture';
 import type { Source } from '../../dev/globe/queue';
 import type { Level } from '../../dev/globe/select';
 import {
@@ -43,6 +43,7 @@ function world(settings: Partial<PlanSettings> = {}) {
     started: [] as string[],
   };
   const rules = { version: 'a' };
+  const better = new Set<string>();
   const host: PlanHost<string, FakeWorker> = {
     workers,
     fetch: ({ theme, tile }, signal) =>
@@ -62,6 +63,7 @@ function world(settings: Partial<PlanSettings> = {}) {
       log.started.push(slot.name);
     },
     cancel: (worker, id) => worker.cancelled.push(id),
+    better: (slot) => better.has(slot.name) && better.delete(slot.name),
     renew: (worker) => ({ n: worker.n + 10, jobs: [], cancelled: [] }),
     discard: (_, made) => log.discarded.push(made),
     draw: (drawn) => (log.drawn = drawn),
@@ -113,7 +115,7 @@ function world(settings: Partial<PlanSettings> = {}) {
     }
     throw new Error(`not settled: ${JSON.stringify({ ...plan.pending(), ...plan.stats() })}`);
   };
-  return { plan, workers, log, rules, step, settle, answer };
+  return { plan, workers, log, rules, better, step, settle, answer };
 }
 
 const FREIBURG = [7.8522, 47.9959] as const;
@@ -133,6 +135,7 @@ function viewOf([lon, lat]: readonly [number, number], distance: number, pitch =
     aspect: 1.4,
     heightPx: 900,
     farM: Math.max(90_000, distance * 10),
+    clearM: 24_000 * Math.max(1, distance / 1600),
   };
 }
 const at = (dx: number, dy = 0): TileId => ({ z: 14, x: 8549 + dx, y: 5695 + dy });
@@ -261,5 +264,117 @@ describe('a change of the rules', () => {
     expect(plan.setRules().changed).toHaveLength(25);
     await settle(undefined, () => expect(log.drawn.size).toBe(25));
     expect([...log.drawn.values()].every(({ slot }) => slot.madeWith === 'b')).toBe(true);
+  });
+});
+
+const M_PER_UNIT = (2 * Math.PI * 6378137) / 2 ** 26;
+/** Points of the ground (units) all over the picture. */
+function groundIn({ camera, target, fovDeg, aspect, farM }: PlanView) {
+  const mPerUnit = M_PER_UNIT * Math.cos((FREIBURG[1] * Math.PI) / 180);
+  const south = (camera.uy - target.uy) * mPerUnit;
+  const pitch = Math.atan2(camera.heightM, south);
+  const v = Math.tan((fovDeg * Math.PI) / 360);
+  const points: { ux: number; uy: number }[] = [];
+  for (let i = -10; i <= 10; i++)
+    for (let j = -10; j <= 10; j++) {
+      const right = (i / 10) * v * aspect,
+        up = (j / 10) * v;
+      // Looking north and down.
+      const north = Math.cos(pitch) + up * Math.sin(pitch),
+        rise = -Math.sin(pitch) + up * Math.cos(pitch);
+      const t = -camera.heightM / rise;
+      if (rise >= 0 || t * Math.hypot(1, right, up) > farM * 0.98) continue;
+      points.push({
+        ux: camera.ux + (right * t) / mPerUnit,
+        uy: camera.uy - (north * t) / mPerUnit,
+      });
+    }
+  return points;
+}
+/** How many drawn tiles cover a point, each without the cells it leaves out. */
+function coversAt(
+  drawn: ReadonlyMap<string, DrawnSlot<string>>,
+  { ux, uy }: { ux: number; uy: number },
+) {
+  let n = 0;
+  for (const { slot, mask } of drawn.values()) {
+    if (slot.level === 'N') continue;
+    const side = WORLD / 2 ** slot.tile.z;
+    const x = ux / side - slot.tile.x,
+      y = uy / side - slot.tile.y;
+    if (x < 0 || y < 0 || x >= 1 || y >= 1) continue;
+    if (!((mask >> (4 * Math.floor(y * 4) + Math.floor(x * 4))) & 1)) n++;
+  }
+  return n;
+}
+
+describe('the levels', () => {
+  const zoom = [900, 1500, 3000, 6000, 12_000, 25_000, 50_000, 100_000, 150_000];
+
+  it('cover the ground once at every moment of a zoom out and back', async () => {
+    const { plan, log, step, settle } = world({ select: 'levels' });
+    plan.see(viewOf(FREIBURG, zoom[0]!));
+    await settle();
+    const levels = new Set<Level>();
+    for (const distance of [...zoom, ...[...zoom].reverse()]) {
+      const view = viewOf(FREIBURG, distance);
+      plan.see(view);
+      const points = groundIn(view);
+      expect(points.length).toBeGreaterThan(300);
+      const check = () => {
+        for (const { slot } of log.drawn.values()) levels.add(slot.level);
+        const counts = points.map((point) => coversAt(log.drawn, point));
+        expect([distance, Math.min(...counts), Math.max(...counts)]).toEqual([distance, 1, 1]);
+      };
+      // The camera moved this frame: the next one draws what is there for it.
+      await step();
+      for (let i = 0; i < 12; i++) {
+        await step();
+        check();
+      }
+      await settle(undefined, check);
+      expect(plan.pending()).toEqual({ first: 0, complete: 0, near: 0 });
+    }
+    expect([...levels].sort()).toEqual(['L1', 'L1-plain', 'L2', 'L3', 'L4', 'L5', 'N']);
+    // Back in the street, drawn as at first.
+    expect(log.drawn.has('N 14/8549/5695')).toBe(true);
+  });
+
+  it('stay within the budget, near detail included, along a flight', async () => {
+    const { plan, settle } = world({ select: 'levels' });
+    for (let i = 0; i <= 12; i++) {
+      plan.see(viewOf([7.8522 - i * 0.03, 47.9959 - i * 0.03], 900));
+      await settle();
+      const { N, L1, coarse } = plan.budget.report();
+      expect(N.held).toBeLessThanOrEqual(300e6);
+      expect(L1.wanted).toBeLessThanOrEqual(300e6);
+      expect(L1.held).toBeLessThanOrEqual(400e6);
+      expect(coarse.held).toBeLessThanOrEqual(120e6);
+    }
+    expect(plan.slots.size).toBeLessThan(200);
+  });
+
+  it('ask for what covers the view first and for the near detail before what is out of view', async () => {
+    const { plan, log, settle } = world({ select: 'levels' });
+    plan.see(viewOf(FREIBURG, 900));
+    await settle();
+    const over = nameOf({ tile: { z: 12, x: 2137, y: 1423 }, level: 'L2' });
+    expect(log.started.indexOf(over)).toBeLessThan(3);
+    const near = log.started.indexOf('N 14/8549/5695');
+    const last = log.started.indexOf(nameOf({ tile: { z: 6, x: 33, y: 22 }, level: 'L5' }));
+    expect(near).toBeGreaterThan(0);
+    expect(last).toBeGreaterThan(near);
+  });
+
+  it('make a tile again, once and when all else is done, that would come out better', async () => {
+    const { plan, log, better, settle } = world({ select: 'levels' });
+    plan.see(viewOf(FREIBURG, 900));
+    await settle();
+    const name = [...plan.slots.keys()].find((key) => key.startsWith('L2 '))!;
+    better.add(name);
+    plan.reconsider();
+    await settle(undefined, () => expect(plan.slots.get(name)?.made).toBeDefined());
+    expect(log.started.filter((started) => started === name)).toHaveLength(2);
+    expect(log.started.at(-1)).toBe(name);
   });
 });
