@@ -5,6 +5,7 @@ import { Mesh, MeshBasicMaterial, SphereGeometry } from 'three';
 import { unitToLonLat } from './overture';
 import { worldSheet, type Region, type Sheets } from './sheets';
 import { detailLayers, type DetailLayer } from './detail';
+import { settled } from './settled';
 import { Tiles } from './tiles';
 import { View } from './view';
 import { Globe } from './globe';
@@ -326,17 +327,7 @@ const api = {
     return unitToLonLat(ux, uy);
   },
   idle: () => tiles.pending().complete === 0,
-  /** Every tile drawn and every near detail in (or failed), and the camera and the side that shows
-   * are where they are to stay. */
-  settled: () =>
-    !flight.on &&
-    !handover.moving &&
-    tiles.pending().complete === 0 &&
-    tiles.report().detailPending === 0 &&
-    tiles.running() === 0 &&
-    view.programs.report().waiting === 0 &&
-    tiles.report().trees.due === 0 &&
-    view.chosenLook === view.style,
+  settled: () => settled({ flight, handover, tiles, view }),
   settings,
 };
 (window as unknown as { globe: typeof api }).globe = api;

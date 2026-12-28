@@ -1,11 +1,16 @@
 // Prototype (not for main): the shader programs of the page by look. What is to join the scene waits
 // for those of the look that is drawn (warm.ts); another look is drawn once its own are ready.
 import type { Material, Object3D } from 'three';
+import { inTime } from './in-time';
 import { WAIT_MS, type Joined, type Sample, type Warm } from './warm';
 
 /** A part of the near detail waits this long for its programs before stand-ins draw it, milliseconds:
  * longer than a tile, whose own view is drawn meanwhile and shows more than the stand-ins would. */
 export const NEAR_WAIT_MS = 10_000;
+
+/** What joins the scene waits this long at most for the page's own start (`LookPrograms`),
+ * milliseconds. */
+export const START_WAIT_MS = 10_000;
 
 /** What the tiles need to know of the programs. */
 export interface Programs {
@@ -30,14 +35,23 @@ export class LookPrograms<Look extends string> implements Programs {
   /** The last wait for an object: one that was forgotten, or asked for again, is not in it. */
   private readonly waits = new Map<Object3D, symbol>();
   private changes = 0;
+  private readonly started: Promise<void>;
 
   /** `look`: the one that is drawn. `started`: until it resolves the page does not draw as `look`
-   * says, and nothing joins. */
+   * says, and nothing joins; if it fails or takes too long, which is logged, things join without it. */
   constructor(
     private readonly look: () => Look,
     private readonly make: (look: Look) => Warm,
-    private readonly started: Promise<unknown> = Promise.resolve(),
-  ) {}
+    started: Promise<unknown> = Promise.resolve(),
+  ) {
+    const ended = started.then(
+      () => {},
+      (error: unknown) => console.error('globe: the look did not start', error),
+    );
+    this.started = inTime(() => ended.then(() => true), START_WAIT_MS, false).then((soon) => {
+      if (!soon) console.error(`globe: the look had not started after ${START_WAIT_MS} ms`);
+    });
+  }
 
   private of(look: Look) {
     let warm = this.made.get(look);

@@ -119,7 +119,8 @@ export class View implements Side {
     setSky(this.light, fairWeather);
     // Until its own few programs are ready the style pass draws nothing.
     const started = this.styles.select('model', this.scene, { roots: tiles.parts });
-    void started.then(() => (this.dirty = true));
+    const draw = () => (this.dirty = true);
+    void started.then(draw, draw);
     this.programs = new LookPrograms(
       () => this.style,
       (look) => this.warmOf(look),

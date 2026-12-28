@@ -118,9 +118,16 @@ export class NearTrees {
       changed();
     };
     if (!this.programs) return swap();
-    void this.programs.whenReady(next.group, NEAR_WAIT_MS).then((joined) => {
-      if (joined !== 'dropped') swap();
-    });
+    void this.programs.whenReady(next.group, NEAR_WAIT_MS).then(
+      (joined) => {
+        if (joined !== 'dropped') swap();
+      },
+      (error: unknown) => {
+        console.error('shader programs of the near trees', error);
+        // The frame that draws them compiles what is missing.
+        swap();
+      },
+    );
   }
 
   /** Their materials and the model crowns' shapes are the caller's to let go of, after this. */

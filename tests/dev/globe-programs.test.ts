@@ -1,19 +1,30 @@
 // Prototype (not for main): tiles that wait for their shader programs on the page (dev/globe/
 // tiles.ts, programs.ts). What is not ready is not in the scene, and what it is to replace still is.
 // The workers and the compiler are fake ones.
-import { BoxGeometry, InstancedMesh, Mesh, MeshLambertMaterial, type Object3D } from 'three';
+import {
+  BoxGeometry,
+  DoubleSide,
+  InstancedMesh,
+  Mesh,
+  MeshLambertMaterial,
+  Scene,
+  type Object3D,
+} from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { detailLayers, type DetailLayer } from '../../dev/globe/detail';
 import { groundMesh } from '../../dev/globe/ground';
 import type { DetailJob, PartMessage } from '../../dev/globe/job-detail';
 import { lightGround } from '../../dev/globe/layout';
-import { lonLatToUnit, tileFrame, type TileId } from '../../dev/globe/overture';
+import { WORLD, lonLatToUnit, tileFrame, type TileId } from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
-import { LookPrograms, NEAR_WAIT_MS } from '../../dev/globe/programs';
+import { treeRows } from '../../dev/globe/panel';
+import { LookPrograms, NEAR_WAIT_MS, START_WAIT_MS } from '../../dev/globe/programs';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { TREE_MARGIN_M, treeBands } from '../../dev/globe/levels';
+import { settled, type Moving } from '../../dev/globe/settled';
 import { TileLayers } from '../../dev/globe/tile-layer';
 import { Tiles, type Settings } from '../../dev/globe/tiles';
+import { View } from '../../dev/globe/view';
 import { WAIT_MS, Warm, tileSamples, type Sample } from '../../dev/globe/warm';
 import { firstVisual } from '../../src/render/lighting';
 import type { Tree } from '../../src/render/vegetation';
@@ -154,7 +165,7 @@ const frames = async (tiles: Tiles, n = 20) => {
   }
 };
 
-function open(compiler: Compiler, more: Partial<Settings> = {}) {
+function open(compiler: Compiler, more: Partial<Settings> = {}, started?: Promise<unknown>) {
   const tiles = new Tiles(
     { world: structuredClone(worldSheet) },
     {
@@ -178,6 +189,7 @@ function open(compiler: Compiler, more: Partial<Settings> = {}) {
         },
         () => state.redraws++,
       ),
+    started,
   );
   tiles.programs = programs;
   const samples = tileSamples((parts) => new TileLayers(parts));
@@ -320,6 +332,70 @@ describe('a tile whose programs are not ready', () => {
       expect(material.polygonOffset).toBe(true);
     await compiler.release();
     expect(ground!.material).toBe(own);
+  });
+});
+
+describe('a tile over one of a coarser level', () => {
+  it('leaves that in the scene until it joins, at every frame', async () => {
+    const { tiles, programs } = open(new Compiler(), { select: 'levels', detail: 0 });
+    tiles.enter(...FREIBURG);
+    tiles.see(seen(...FREIBURG, 0, 0, 30_000));
+    await frames(tiles, 60);
+    /** The levels of what is drawn at the target, whose cell it does not leave out. */
+    const [x, y] = lonLatToUnit(...FREIBURG);
+    const there = () =>
+      [...tiles['plan'].drawn.values()].flatMap(({ slot, mask }) => {
+        const { tile, made, level } = slot;
+        const span = WORLD / 2 ** tile.z;
+        const at = [x / span - tile.x, y / span - tile.y].map((share) => Math.floor(share * 4));
+        if (at.some((cell) => cell < 0 || cell > 3)) return [];
+        // The scene has it as the plan says.
+        expect(made.group.parent).toBe(tiles.root);
+        return mask & (1 << (at[1]! * 4 + at[0]!)) ? [] : [level];
+      });
+    const [coarse, ...none] = there();
+    expect(none).toEqual([]);
+    expect(['L2', 'L3']).toContain(coarse);
+    // Come down: the finer tiles are made at once, and wait for their programs.
+    const waiting: (() => void)[] = [];
+    const ready = programs.whenReady.bind(programs);
+    programs.whenReady = async (object, waitMs) => {
+      await new Promise<void>((done) => waiting.push(done));
+      return ready(object, waitMs);
+    };
+    tiles.see(seen(...FREIBURG, 0, 0, 500));
+    for (let i = 0; i < 40; i++) {
+      await frames(tiles, 1);
+      expect(there()).toEqual([coarse]);
+    }
+    expect(waiting.length).toBeGreaterThan(0);
+    const seenThere = new Set<string>();
+    for (let i = 0; i < 60; i++) {
+      for (const done of waiting.splice(0)) done();
+      await frames(tiles, 1);
+      // Never none, and never two of them.
+      const levels = there();
+      expect(levels).toHaveLength(1);
+      seenThere.add(levels[0]!);
+    }
+    expect(there()).toEqual(['L1']);
+    expect([...seenThere].at(-1)).toBe('L1');
+  });
+});
+
+describe('the start of the page', () => {
+  it.each([
+    ['never comes', () => new Promise(() => {}), START_WAIT_MS],
+    ['fails', () => Promise.reject(new Error('no pass')), 0],
+  ])('that %s holds the tiles back no longer than its bound', async (_, started, boundMs) => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { tiles } = open(new Compiler(), { detail: 0 }, started());
+    await enter(tiles);
+    if (boundMs) expect(tiles.root.children).toHaveLength(0);
+    await frames(tiles, boundMs / 100);
+    expect(tiles.root.children).toHaveLength(1);
+    expect(said).toHaveBeenCalledTimes(1);
+    said.mockRestore();
   });
 });
 
@@ -605,6 +681,44 @@ describe('the trees of the near detail', () => {
     expect(tiles.report().trees).toMatchObject({ due: 0, 'model-crown': 25, 'low-crown': 0 });
   });
 
+  it('change also when the wait for the programs fails', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { tiles, programs } = open(new Compiler());
+    await enter(tiles);
+    sendPart('trees', planted(stand(500)), 'tree');
+    await frames(tiles, 4);
+    programs.whenReady = () => Promise.reject(new Error('no program'));
+    tiles.see(seen(...FREIBURG, 400));
+    await frames(tiles, 4);
+    expect(steps(tiles)).toEqual({ 'model-crown': 25 });
+    expect(tiles.report().trees.due).toBe(0);
+    expect(said).toHaveBeenCalledTimes(1);
+    said.mockRestore();
+  });
+
+  it('are counted by tile, and none is missing', async () => {
+    const { tiles } = open(new Compiler());
+    await enter(tiles);
+    const far = treeBands.clump.from + 400;
+    const vines = stand(far + 60).map((one) => ({ ...one, heightM: 1.5, crownM: 1 }));
+    sendPart(
+      'trees',
+      planted([100, 500, far].flatMap((east) => stand(east)).concat(vines)),
+      'tree',
+    );
+    await frames(tiles, 4);
+    const { trees, tiles: held } = tiles.report();
+    expect(held.map(({ detailTrees }) => detailTrees)).toEqual([trees]);
+    expect(trees.clump).toBeGreaterThan(0);
+    expect(trees['model-crown']).toBe(25);
+    expect(trees['model-crown'] + trees['low-crown'] + trees.gathered).toBe(100);
+    // In the panel too.
+    const { clump, gathered } = trees;
+    expect(treeRows(held)).toContain(
+      `Near trees of ${here}</td><td>25 model crowns, ${trees['low-crown']} low crowns, ${clump} clumps of ${gathered} trees`,
+    );
+  });
+
   it('go when their part is replaced, and when the tile goes', async () => {
     const { tiles } = open(new Compiler());
     await enter(tiles);
@@ -635,5 +749,128 @@ describe('the trees of the near detail', () => {
     sendPart('greenery', group, 'tree');
     await frames(tiles, 4);
     expect(near(tiles)).toEqual(['low-round', 'shrub-round']);
+  });
+});
+
+describe('the view', () => {
+  /** A view without a canvas, over the tiles and programs of a test. */
+  const viewOf = ({ tiles, programs, state }: ReturnType<typeof open>) => {
+    const view = Object.create(View.prototype) as View;
+    const setLook = vi.fn((look: 'model' | 'plain') => {
+      state.look = look;
+      view.style = look;
+    });
+    Object.assign(view, { tiles, programs, scene: new Scene(), farGround: new Mesh(), setLook });
+    view.style = state.look;
+    return { view, setLook };
+  };
+
+  it('compiles the kinds of the tiles and of the near detail before one comes', async () => {
+    const compiler = new Compiler();
+    const page = open(compiler);
+    const { view } = viewOf(page);
+    void view.warmUp();
+    await vi.advanceTimersByTimeAsync(5000);
+    const asked = compiler.asked.length;
+    expect(asked).toBeGreaterThan(40);
+    await enter(page.tiles);
+    const walls = nearWalls();
+    walls.material.side = DoubleSide;
+    sendPart('buildings', walls, 'building');
+    await frames(page.tiles, 4);
+    expect(near(page.tiles)).toEqual(['near walls']);
+    expect(page.programs.report()).toMatchObject({ notAhead: [], waiting: 0 });
+  });
+
+  it('changes its look once the programs of the other are ready', async () => {
+    const compiler = new Compiler();
+    const page = open(compiler);
+    const { view, setLook } = viewOf(page);
+    void view.warmUp();
+    await enter(page.tiles);
+    compiler.holds = (name) => name.startsWith('plain');
+    const change = view.changeLook('plain');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([view.style, view.chosenLook]).toEqual(['model', 'plain']);
+    expect(setLook).not.toHaveBeenCalled();
+    await compiler.release();
+    await vi.advanceTimersByTimeAsync(5000);
+    await change;
+    expect([view.style, view.chosenLook]).toEqual(['plain', 'plain']);
+    expect(setLook.mock.calls).toEqual([['plain']]);
+    // Nothing is left to compile for what is in the scene.
+    const { length } = compiler.asked;
+    await frames(page.tiles, 4);
+    expect(compiler.asked).toHaveLength(length);
+  });
+
+  it('keeps its look when the first is chosen again meanwhile', async () => {
+    const compiler = new Compiler();
+    const page = open(compiler);
+    const { view, setLook } = viewOf(page);
+    void view.warmUp();
+    await enter(page.tiles);
+    compiler.holds = (name) => name.startsWith('plain');
+    void view.changeLook('plain');
+    await vi.advanceTimersByTimeAsync(1000);
+    await view.changeLook('model');
+    await compiler.release();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([view.style, view.chosenLook]).toEqual(['model', 'model']);
+    expect(setLook).not.toHaveBeenCalled();
+  });
+});
+
+describe('the page at rest', () => {
+  const page = (change: (page: Moving) => object = () => ({})) => {
+    const rest = {
+      flight: { on: false },
+      handover: { moving: false },
+      tiles: {
+        pending: () => ({ first: 0, complete: 0 }),
+        running: () => 0,
+        report: () => ({ detailPending: 0, trees: { due: 0 } }),
+      },
+      view: { chosenLook: 'model', style: 'model', programs: { report: () => ({ waiting: 0 }) } },
+    } as unknown as Moving;
+    return { ...rest, ...change(rest) } as Moving;
+  };
+
+  it('is settled', () => expect(settled(page())).toBe(true));
+
+  it.each<[string, (page: Moving) => object]>([
+    ['a flight', () => ({ flight: { on: true } })],
+    ['the hand-over', () => ({ handover: { moving: true } })],
+    [
+      'a tile',
+      ({ tiles }) => ({ tiles: { ...tiles, pending: () => ({ first: 0, complete: 1 }) } }),
+    ],
+    ['a job', ({ tiles }) => ({ tiles: { ...tiles, running: () => 1 } })],
+    [
+      'a near detail',
+      ({ tiles }) => ({
+        tiles: { ...tiles, report: () => ({ detailPending: 1, trees: { due: 0 } }) },
+      }),
+    ],
+    [
+      'trees that are to change',
+      ({ tiles }) => ({
+        tiles: { ...tiles, report: () => ({ detailPending: 0, trees: { due: 1 } }) },
+      }),
+    ],
+    [
+      'a tile that waits for its programs',
+      ({ view }) => ({ view: { ...view, programs: { report: () => ({ waiting: 1 }) } } }),
+    ],
+    ['a look that is to come', ({ view }) => ({ view: { ...view, chosenLook: 'plain' } })],
+  ])('is not while it waits for %s', (_, change) => expect(settled(page(change))).toBe(false));
+
+  it('is settled by a flight that ended, which is an object still', () => {
+    // `!flight` in place of `!flight.on` was never true.
+    const flight = { on: true };
+    const moving = page(() => ({ flight }));
+    expect(settled(moving)).toBe(false);
+    flight.on = false;
+    expect(settled(moving)).toBe(true);
   });
 });
