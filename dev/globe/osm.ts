@@ -229,6 +229,67 @@ const coverTags: Record<string, Tags> = {
   moss: { natural: 'heath' },
 };
 
+/** A place on a line and on the whole segment the line is a piece of. */
+interface Anchor {
+  s: number;
+  at: number;
+}
+
+/** How far a connector may lie off its segment, in units. A tile leaves out the points of a line that
+ * bend it by less than about a unit, a connector's among them; one that is not on the piece lies
+ * much further off. */
+const ANCHOR_U = 2;
+
+/** The connectors that lie on a line, in its order, both numbers rising or falling together. */
+function anchorsOn(
+  points: readonly Unit[],
+  along: readonly number[],
+  listed: readonly { p: Unit; at: number }[],
+): Anchor[] {
+  const found = listed.flatMap(({ p, at }) => {
+    const places: { s: number; d: number }[] = [];
+    for (let i = 1; i < points.length; i++) {
+      const [ax, ay] = points[i - 1]!,
+        dx = points[i]![0] - ax,
+        dy = points[i]![1] - ay,
+        length = along[i]! - along[i - 1]!;
+      const t = Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / length ** 2));
+      const d = Math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy);
+      if (d <= ANCHOR_U) places.push({ s: along[i - 1]! + t * length, d });
+    }
+    places.sort((m, n) => m.d - n.d || m.s - n.s);
+    const [nearest] = places;
+    // Where the line comes by twice, the connector does not say where on it.
+    return nearest && places.every(({ s }) => Math.abs(s - nearest.s) < 5 * ANCHOR_U)
+      ? [{ s: nearest.s, at }]
+      : [];
+  });
+  found.sort((m, n) => m.s - n.s || m.at - n.at);
+  const way = Math.sign((found.at(-1)?.at ?? 0) - (found[0]?.at ?? 0));
+  const kept: Anchor[] = [];
+  for (const anchor of found) {
+    const last = kept.at(-1);
+    if (!last || (anchor.s - last.s > 1e-6 && (anchor.at - last.at) * way > 1e-9))
+      kept.push(anchor);
+  }
+  return kept;
+}
+
+/** From one number of the anchors to the other, straight between two of them; past the ends at the
+ * scale of them all. */
+function between(anchors: readonly Anchor[], from: keyof Anchor, to: keyof Anchor, value: number) {
+  const rising = anchors.at(-1)![from] > anchors[0]![from];
+  const order = rising ? anchors : [...anchors].reverse();
+  const first = order[0]!,
+    last = order.at(-1)!;
+  const line = (a: Anchor, b: Anchor, start = a) =>
+    start[to] + ((value - start[from]) * (b[to] - a[to])) / (b[from] - a[from]);
+  if (value <= first[from]) return line(first, last);
+  if (value >= last[from]) return line(first, last, last);
+  const i = order.findIndex((anchor) => anchor[from] > value);
+  return line(order[i - 1]!, order[i]!);
+}
+
 export interface OsmOptions {
   /** The ground whose features are taken, in units: west, north, east, south. Without it the tile and a
    * margin. */
@@ -310,17 +371,23 @@ export function tileOsm(
       node: madeId(source?.type === 'n' ? `n${source.id}` : `connector:${connector.id}`),
     });
   }
+  const connectorPlaces = new Map(
+    facts.connectors.flatMap(({ id, geometry }) =>
+      geometry[0]?.[0] ? [[id, geometry[0][0]]] : [],
+    ),
+  );
   /** Street and rail nodes by place, for the tagged points that belong on them. */
   const streetNodes = new Map<string, number>();
   for (const segment of facts.segments) {
     if (segment.type !== 2 || !reaches(segment.geometry)) continue;
     if (segment.props.subtype !== 'road' && segment.props.subtype !== 'rail') continue;
-    const own = new Map(
-      json<{ connector_id?: string; at?: number }[]>(segment.props.connectors, []).map((c) => [
-        c.connector_id ?? '',
-        c.at ?? 0,
-      ]),
-    );
+    const connectors = json<{ connector_id?: string; at?: number }[]>(segment.props.connectors, []);
+    const own = new Set(connectors.map((c) => c.connector_id ?? ''));
+    // One a segment passes twice does not say where.
+    const listed = connectors.flatMap(({ connector_id: id = '', at = 0 }) => {
+      const p = connectorPlaces.get(id);
+      return p && connectors.filter((c) => c.connector_id === id).length === 1 ? [{ p, at }] : [];
+    });
     const source = osmSource(segment.props);
     const sources = json<unknown[]>(segment.props.sources, []);
     const breaks = [
@@ -337,22 +404,15 @@ export function tileOsm(
           along[i - 1]! +
             Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1]),
         );
-      // Where the piece lies on the whole segment, from two connectors on it.
-      const anchors = points.flatMap((p, i) => {
-        const connector = connectorAt.get(keyOf(p));
-        const at = connector && own.get(connector.gers);
-        return at === undefined ? [] : [{ s: along[i]!, at }];
-      });
-      const a = anchors[0],
-        b = anchors.at(-1);
-      const placed = a && b && Math.abs(b.at - a.at) > 1e-9 && b.s !== a.s;
-      const atOf = (s: number) =>
-        placed ? a.at + ((s - a.s) * (b.at - a.at)) / (b.s - a.s) : undefined;
+      // Where the piece lies on the whole segment, from the connectors on it.
+      const anchors = breaks.length ? anchorsOn(points, along, listed) : [];
+      const placed = anchors.length > 1;
+      const atOf = (s: number) => (placed ? between(anchors, 's', 'at', s) : undefined);
       // Cut where a flag or a level starts or ends.
       const cuts: number[] = [];
       if (placed)
         for (const at of breaks) {
-          const s = a.s + ((at - a.at) * (b.s - a.s)) / (b.at - a.at);
+          const s = between(anchors, 'at', 's', at);
           if (s <= 1 || s >= along.at(-1)! - 1) continue;
           let nearest = 0;
           for (let i = 1; i < points.length; i++)
