@@ -88,29 +88,19 @@ const timed = <T>(data: ArrayBuffer, work: () => T): T => {
 /** A small cache of decoded tiles: neighbours are asked for again by the next tile. */
 function remembered<T>(limit: number) {
   const map = new Map<string, Promise<T>>();
-  const ready = new WeakMap<Promise<T>, T & object>();
-  const recall = (key: string, make: () => Promise<T>) => {
+  return (key: string, make: () => Promise<T>) => {
     let value = map.get(key);
     if (value) {
       map.delete(key);
     } else {
       const made = make();
-      made.then(
-        (result) => ready.set(made, result as T & object),
-        () => map.delete(key),
-      );
+      made.catch(() => map.delete(key));
       value = made;
       if (map.size >= limit) map.delete(map.keys().next().value!);
     }
     map.set(key, value);
     return value;
   };
-  /** What is here now; asks for nothing, and does not count as a use. */
-  const held = (key: string): T | undefined => {
-    const value = map.get(key);
-    return value && ready.get(value);
-  };
-  return Object.assign(recall, { held });
 }
 
 const buildingTiles = remembered<TileBuildings>(48);

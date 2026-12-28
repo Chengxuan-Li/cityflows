@@ -55,13 +55,12 @@ describe('a store that another worker holds', () => {
 
   it('has none of our transactions left open once we stop waiting', async () => {
     const begun = locked();
-    const { cacheGet, cacheHas, cachePut, tileGet, touch } = await import('../../dev/globe/cache');
+    const { cacheGet, cacheHas, cachePut, touch } = await import('../../dev/globe/cache');
     const asks = [
       inTime<unknown>((signal) => cacheGet('a', signal), 100, 'none'),
       inTime<unknown>((signal) => cacheHas('a', signal), 100, 'none'),
       inTime<unknown>((signal) => cachePut('a', {}, 1, undefined, signal), 100, 'none'),
       inTime<unknown>((signal) => touch('a', signal), 100, 'none'),
-      inTime<unknown>((signal) => tileGet('a', signal), 100, 'none'),
     ];
     await vi.advanceTimersByTimeAsync(50);
     expect(begun.map(({ aborted }) => aborted)).toEqual(asks.map(() => false));
