@@ -68,9 +68,8 @@ const kinds: Record<string, new () => Material> = {
 };
 
 /** The text of the app's walls, and the key three.js knows them by. The tile's first view draws its
- * walls with that material itself (tile-layer.ts), which reads the rows of palette.ts too: with those
- * and under the same key the near detail's walls take the same program, the slowest of all to
- * compile. */
+ * walls with that material too, changed to read a tile's rows and surfaces (palette.ts
+ * `paintedWalls`): that is another program, and each of the two is among the slowest to compile. */
 let walls: { vertex: string; fragment: string; key: string } | undefined;
 function wallsText() {
   if (walls) return walls;

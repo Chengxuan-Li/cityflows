@@ -6,7 +6,6 @@ import {
   Color,
   ConeGeometry,
   DataTexture,
-  DataUtils,
   DoubleSide,
   Float16BufferAttribute,
   Group,
@@ -30,21 +29,13 @@ import { latticeUnit } from '../../src/geo/seed';
 import { looks, vec, type Element } from '../../src/render3d/style-looks';
 import type { Pick } from './assemble';
 import { cutBoxes, cutGround, type Cut } from './cells';
-import { textureBytes } from './budget';
-import {
-  HOUSE_SIDES,
-  PICTURE_PX,
-  SHARE_PX,
-  SQUARES,
-  missingAt,
-  refined,
-  type BuiltGround,
-} from './coarse';
+import { groupOf, textureBytes } from './budget';
+import { HOUSE_SIDES, SHARE_PX, SQUARES, missingAt, refined, type BuiltGround } from './coarse';
 import type { Detail } from './detail-layer';
 import { setIds } from './ids';
 import type { Placement } from './scene-frame';
 import type { Packed, TileStats } from './job-build';
-import { shortNormals } from './pack';
+import type { Ground } from './layout';
 import {
   paintedWalls,
   repaintSteps,
@@ -54,6 +45,7 @@ import {
   type Painting,
 } from './palette';
 import type { PlacedPatch } from './patches';
+import type { Level } from './select';
 import type { Sheets } from './sheets';
 
 /** Points of a layer's `heights` along a tile's side. */
@@ -185,7 +177,7 @@ export interface Layer {
   /** The colours of `buildings`, and the texture that holds them. */
   painting?: Painting;
   rows?: { value: DataTexture };
-  /** Of buildings with windows: what each of their walls and roofs has (palette.ts `lighten`). */
+  /** Of buildings with windows: what each of their walls and roofs has (layout.ts `lighten`). */
   surfaces?: DataTexture;
   /** Of a coarse tile: its built-up ground as its own facts have it, what is known of its squares
    * from finer tiles (`refine`), and what its shader reads. */
@@ -207,12 +199,7 @@ export interface Layer {
 /** What a worker sends of a tile's own view. */
 export interface TileResult {
   buildings?: Packed;
-  ground?: {
-    positions: Float32Array;
-    normals: Float32Array;
-    uvs: Float32Array;
-    indices: Uint16Array;
-  };
+  ground?: Ground;
   bitmap?: ImageBitmap;
   /** Of a coarse tile. */
   built?: BuiltGround;
@@ -279,12 +266,9 @@ export class TileLayers {
       const ground = cut ?? message.ground;
       const geometry = new BufferGeometry();
       geometry.setAttribute('position', new BufferAttribute(ground.positions, 3));
-      // The corners stay as they are: they meet those of the tiles beside it. The places in the
-      // picture are 64ths, which half a float holds to the bit; rounded, they shift its colours.
-      const uvs = Uint16Array.from(ground.uvs, DataUtils.toHalfFloat);
-      geometry.setAttribute('uv', new Float16BufferAttribute(uvs, 2));
+      geometry.setAttribute('uv', new Float16BufferAttribute(ground.uvs, 2));
       geometry.setIndex(new BufferAttribute(ground.indices, 1));
-      geometry.setAttribute('normal', new BufferAttribute(shortNormals(ground.normals), 4, true));
+      geometry.setAttribute('normal', new BufferAttribute(ground.normals, 4, true));
       layer.heights = new Float32Array(GROUND_N * GROUND_N);
       for (let i = 0; i < layer.heights.length; i++)
         layer.heights[i] = message.ground.positions[i * 3 + 1]!;
@@ -402,13 +386,12 @@ export class TileLayers {
   }
 
   /** What a tile's own view holds on the GPU: its buildings and ground, its picture with the smaller
-   * copies, and its trees (a matrix and a colour each). `stats` count the buildings. A coarse tile
-   * is told by its picture. */
-  bytesOf(stats: TileStats | undefined, texturePx: number, trees?: Float32Array) {
+   * copies, and its trees (a matrix and a colour each). `stats` count the buildings. */
+  bytesOf(stats: TileStats | undefined, level: Level, texturePx: number, trees?: Float32Array) {
     const planted = trees ? (trees.length / 5) * 76 : 0;
     return (
       (stats?.bytes ?? 0) +
-      groundBytes(texturePx === PICTURE_PX) +
+      groundBytes(groupOf(level) === 'coarse') +
       textureBytes(texturePx) +
       planted
     );

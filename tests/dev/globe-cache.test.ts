@@ -32,6 +32,7 @@ import {
   type KeyParts,
 } from '../../dev/globe/cache';
 import { groundMesh } from '../../dev/globe/ground';
+import { lightGround } from '../../dev/globe/layout';
 import { NO_REF } from '../../dev/globe/ids';
 import { build, type BuildJob, type Packed } from '../../dev/globe/job-build';
 import { EXTENT, tileFrame } from '../../dev/globe/overture';
@@ -181,7 +182,7 @@ function ownView() {
   };
   return {
     buildings,
-    ground: groundMesh(frame, (x, y) => 280 + x / 90 + 6 * Math.sin(y / 70)),
+    ground: lightGround(groundMesh(frame, (x, y) => 280 + x / 90 + 6 * Math.sin(y / 70))),
     trees: Float32Array.from({ length: 500 }, (_, i) => Math.sin(i) * 100),
     picks: [{ ref: 'w1', height: 7.25, why: { height: 'stated' }, levels: null }],
     stats: { firstMs: 12.5, segments: undefined, high: -Infinity, low: -0 },

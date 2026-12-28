@@ -8,15 +8,14 @@ import { terrainGrid } from '../../dev/globe/ground';
 import { rangeOf } from '../../dev/globe/ids';
 import { buildingMesh, type Packed } from '../../dev/globe/job-build';
 import { EXTENT, tileFrame, type Props, type RawFeature } from '../../dev/globe/overture';
+import { ROWS_ACROSS, rowArray } from '../../dev/globe/layout';
 import type { PlacedPatch } from '../../dev/globe/patches';
 import {
   PLINTH_ROW,
-  ROWS_ACROSS,
   paintedWalls,
   paintingBytes,
   repaint,
   repaintSteps,
-  rowArray,
   rowTexture,
   rowsOf,
   type Painting,

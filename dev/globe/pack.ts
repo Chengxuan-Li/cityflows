@@ -1,7 +1,7 @@
 // Prototype (not for main): three.js objects built in a worker, as plain data the main thread
 // can draw (unpack.ts). Buffers travel once each, by transfer. A material's shader hook cannot
 // travel: it is run here on three's own shader text, and the text it leaves is sent instead.
-// `shortNormals` and `indexed` make a tile's own view smaller (palette.ts `lighten`).
+// `shortNormals` and `indexed` make a tile's own view smaller (layout.ts).
 import {
   Material,
   ShaderLib,
@@ -16,9 +16,9 @@ import {
   type Texture,
 } from 'three';
 import type { SourceRange } from '../../src/render3d/context';
-import { repeats } from './cache';
 import { RefList, tableOf, type IdTable } from './ids';
 import type { Packed } from './job-build';
+import { repeats } from './repeats';
 
 type Shorts = Int16Array<ArrayBuffer>;
 /** Tries a normal at so many lengths. */
@@ -30,35 +30,47 @@ const LENGTHS = 128;
  * normal, from an origin that may be far away. */
 function shortNormal(x: number, y: number, z: number, out: Shorts, at: number) {
   const slopes = Math.abs(y) > 1e-3 && Math.abs(y) < 0.9999;
-  let least = Infinity;
-  for (let i = 0; i < (slopes ? LENGTHS : 1); i++) {
+  let least = Infinity,
+    best = 32767;
+  // A town has some 40,000 slopes, hardly two of them the same to the bit: plain arithmetic.
+  for (let i = 0; slopes && i < LENGTHS; i++) {
     const by = 32767 - 61 * i;
-    const [a, b, c] = [Math.round(x * by), Math.round(y * by), Math.round(z * by)];
-    const length = Math.hypot(a, b, c) || 1;
-    const off = (a / length - x) ** 2 + (b / length - y) ** 2 + (c / length - z) ** 2;
+    const a = Math.round(x * by),
+      b = Math.round(y * by),
+      c = Math.round(z * by);
+    const length = Math.sqrt(a * a + b * b + c * c);
+    const p = a / length - x,
+      q = b / length - y,
+      r = c / length - z;
+    const off = p * p + q * q + r * r;
     if (off >= least) continue;
     least = off;
-    out[at] = a;
-    out[at + 1] = b;
-    out[at + 2] = c;
+    best = by;
   }
+  out[at] = Math.round(x * best);
+  out[at + 1] = Math.round(y * best);
+  out[at + 2] = Math.round(z * best);
 }
 
-/** Normals in 16 bits a number, four to a vertex: the fourth is `fourth` of the vertex, -1 to 1. */
+/** Normals in 16 bits a number, four to a vertex: the fourth is `fourth` of the vertex, -1 to 1. A
+ * direction that comes again is worked out once. */
 export function shortNormals(normals: Float32Array, fourth?: (vertex: number) => number) {
   const count = normals.length / 3,
     out = new Int16Array(count * 4);
+  const { codes, distinct } = repeats(
+    new Int32Array(normals.buffer, normals.byteOffset, normals.length),
+    3,
+  );
+  const known = new Float32Array(distinct.buffer, distinct.byteOffset, distinct.length),
+    short = new Int16Array((known.length / 3) * 4);
+  for (let i = 0; i < known.length / 3; i++)
+    shortNormal(known[i * 3]!, known[i * 3 + 1]!, known[i * 3 + 2]!, short, i * 4);
+  let seen = 0;
   for (let i = 0; i < count; i++) {
-    const at = i * 3;
-    // The corners of a face follow each other.
-    if (
-      i &&
-      normals[at] === normals[at - 3] &&
-      normals[at + 1] === normals[at - 2] &&
-      normals[at + 2] === normals[at - 1]
-    )
-      out.copyWithin(i * 4, i * 4 - 4, i * 4 - 1);
-    else shortNormal(normals[at]!, normals[at + 1]!, normals[at + 2]!, out, i * 4);
+    const from = (codes[i] ? seen - codes[i]! : seen++) * 4;
+    out[i * 4] = short[from]!;
+    out[i * 4 + 1] = short[from + 1]!;
+    out[i * 4 + 2] = short[from + 2]!;
     if (fourth) out[i * 4 + 3] = Math.round(fourth(i) * 32767);
   }
   return out;

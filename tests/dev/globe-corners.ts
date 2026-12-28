@@ -2,7 +2,7 @@
 // triangles (dev/globe/palette.ts `paintedWalls`), for the tests, in the terms of the app's own
 // attributes (src/render3d/context.ts).
 import type { Packed } from '../../dev/globe/job-build';
-import { BEND_MOST, HEIGHT_STEPS, UPRIGHT } from '../../dev/globe/palette';
+import { BEND_MOST, HEIGHT_STEPS, UPRIGHT } from '../../dev/globe/layout';
 
 export interface Corner {
   position: number[];

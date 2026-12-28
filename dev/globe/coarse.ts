@@ -10,14 +10,13 @@ import { buildingPieces, tagTopM } from '../../src/render3d/roofs';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { GROUND_CELLS, groundMesh, type BaseLayers, type HeightAt } from './ground';
 import type { Packed } from './job-build';
+import { plainNormals, plainWalls } from './layout';
 import { assembleBuildings, neighboursNeeded, type TileBuildings } from './assemble';
 import { stepsAt } from './levels';
 import {
   NO_ROW,
   paintedBuildings,
   paintingOf,
-  plainNormals,
-  plainWalls,
   rowsAfter,
   type PaintedBuilding,
   type Town,

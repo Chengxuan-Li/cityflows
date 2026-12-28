@@ -1,7 +1,7 @@
-// Prototype (not for main): how few bytes a tile takes (dev/globe/palette.ts `lighten`, coarse.ts
+// Prototype (not for main): how few bytes a tile takes (dev/globe/layout.ts, coarse.ts
 // `boxMesh`, tile-layer.ts): what is drawn is what the app built, within a stated step.
 import { Mesh, Raycaster, ShaderLib, Vector3, type MeshLambertMaterial } from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { assembleBuildings } from '../../dev/globe/assemble';
 import { textureBytes } from '../../dev/globe/budget';
 import { packTile, unpackTile } from '../../dev/globe/cache';
@@ -9,8 +9,9 @@ import { PICTURE_PX, boxMesh, coarseGround, coarseHeights } from '../../dev/glob
 import { groundMesh, terrainGrid } from '../../dev/globe/ground';
 import { rangesOf, refOfHit, tableProblem } from '../../dev/globe/ids';
 import { buildingMesh, type Packed } from '../../dev/globe/job-build';
+import { lightGround } from '../../dev/globe/layout';
 import { tileFrame } from '../../dev/globe/overture';
-import { indexed } from '../../dev/globe/pack';
+import { indexed, shortNormals } from '../../dev/globe/pack';
 import { worldSheet } from '../../dev/globe/sheets';
 import { TileLayers, type TileResult } from '../../dev/globe/tile-layer';
 import { buildContext } from '../../src/render3d/context';
@@ -216,6 +217,71 @@ describe('the underside of a plain block', () => {
     const { packed } = buildingMesh(frame, assembled, terrain, 'far', '');
     expect(cornersOf(packed).some(({ normal }) => normal[1]! < -0.9)).toBe(true);
   });
+
+  it('stays where a part begins higher up, and goes where it stands on the ground', () => {
+    const house = town(tile).own.buildings[0]!;
+    const looksDown = (min_height?: number) => {
+      const part = {
+        ...house,
+        id: 'gers-part',
+        props: { building_id: house.id, height: 9, ...(min_height && { min_height }) },
+      };
+      const whole = { ...house, props: { ...house.props, has_parts: true } };
+      const assembled = assembleBuildings(frame, { buildings: [whole], parts: [part] }, [], {
+        world: worldSheet,
+      });
+      expect(assembled.features.map(({ parts }) => parts?.length)).toEqual([1]);
+      const { packed } = buildingMesh(frame, assembled, terrain, 'far', '');
+      return cornersOf(packed).filter(({ normal }) => normal[1]! < -0.9).length;
+    };
+    expect(looksDown(4)).toBe(6);
+    expect(looksDown()).toBe(0);
+  });
+
+  it('is behind walls that go into the ground all round, on a steep slope too', () => {
+    const { own } = town(tile);
+    const steep = createTerrain(
+      terrainGrid(frame, (u) => 300 + (u - frame.cx) * frame.mPerUnit * 0.6),
+      [],
+    );
+    const assembled = assembleBuildings(frame, { buildings: [own.buildings[0]!], parts: [] }, [], {
+      world: worldSheet,
+    });
+    const { packed } = buildingMesh(frame, assembled, steep, 'far', '');
+    const corners = cornersOf(packed);
+    expect(corners.filter(({ normal }) => normal[1]! < -0.9)).toEqual([]);
+    // Its floor hangs over the ground on the low side, so there is a plinth to close it.
+    const [ring] = assembled.features[0]!.rings;
+    const grounds = ring!.map(({ x, y }) => steep.groundAt(x, y));
+    const low = Math.min(...grounds);
+    const [, x1] = [Math.min(...ring!.map(({ x }) => x)), Math.max(...ring!.map(({ x }) => x))];
+    expect(steep.groundAt(x1, ring![0]!.y) - low).toBeGreaterThan(2);
+    for (const { x, y } of ring!) {
+      const here = corners.filter(({ position: [a, , b] }) => Math.hypot(a! - x, b! - y) < 0.01);
+      expect(Math.min(...here.map(({ position }) => position[1]!))).toBeLessThan(
+        steep.groundAt(x, y),
+      );
+    }
+  });
+});
+
+describe('normals in 16 bits', () => {
+  it('are worked out once for each direction, wherever it comes again', () => {
+    // Two slopes and a wall in turn, as the roofs of a street come.
+    const some = [0.6, 0.64, 0.48, -0.36, 0.8, 0.48, 1, 0, 0];
+    const many = Float32Array.from({ length: 9 * 500 }, (_, i) => some[i % 9]!);
+    const round = vi.spyOn(Math, 'round');
+    const calls = (normals: Float32Array) => {
+      round.mockClear();
+      const short = shortNormals(normals);
+      return { short, n: round.mock.calls.length };
+    };
+    const [once, often] = [calls(new Float32Array(some)), calls(many)];
+    round.mockRestore();
+    expect(often.n).toBe(once.n);
+    for (let i = 0; i < 500; i++)
+      expect(often.short.subarray(i * 12, i * 12 + 12)).toEqual(once.short);
+  });
 });
 
 describe('an index', () => {
@@ -274,7 +340,7 @@ describe('the ground of a tile', () => {
         : coarseGround(coarse, coarseHeights(coarse.tile, heightAt));
     const layers = new TileLayers(new Map());
     const cut = of === 'L2' ? { sideM: coarse.sideM, depthM: 40 } : undefined;
-    const layer = layers.make({ ground } as TileResult, at, cut);
+    const layer = layers.make({ ground: lightGround(ground) } as TileResult, at, cut);
     return { ground, layers, geometry: layer.ground!.geometry };
   };
 
@@ -297,6 +363,46 @@ describe('the ground of a tile', () => {
       expect(bytes).toEqual([12, 8, 4]);
     });
 
+  it('keeps its light within a step on every slope, with one try a normal', () => {
+    const slopes = [0, 0.8, 8, 30, 60, 80].flatMap((degrees) =>
+      [0, 37, 200].map((way) => [Math.tan((degrees * Math.PI) / 180), (way * Math.PI) / 180]),
+    );
+    const round = vi.spyOn(Math, 'round');
+    for (const [rise, way] of slopes) {
+      // Uneven, so that no two corners have the same normal.
+      const along = (x: number, y: number) =>
+        rise! * (x * Math.cos(way!) + y * Math.sin(way!)) + 2 * Math.sin(x / 90 + y / 70);
+      const ground = groundMesh(frame, along);
+      round.mockClear();
+      const { normals } = lightGround(ground);
+      expect(round.mock.calls.length).toBeLessThanOrEqual(ground.normals.length);
+      let turned = 0;
+      for (let i = 0; i < ground.normals.length / 3; i++)
+        turned = Math.max(
+          turned,
+          degrees(
+            [...normals.subarray(i * 4, i * 4 + 3)].map((v) => v / 32767),
+            [...ground.normals.subarray(i * 3, i * 3 + 3)],
+          ),
+        );
+      expect(turned).toBeLessThan(0.003);
+    }
+    round.mockRestore();
+  });
+
+  it('comes from the worker as it is drawn: the page works nothing out', () => {
+    const ground = lightGround(groundMesh(frame, (x, y) => 40 * Math.sin(x / 90 + y / 70)));
+    const round = vi.spyOn(Math, 'round');
+    for (const cut of [undefined, { sideM: frame.sideM, depthM: 40 }]) {
+      const { attributes } = new TileLayers(new Map()).make({ ground }, at, cut).ground!.geometry;
+      const count = ground.positions.length / 3;
+      expect((attributes.normal!.array as Int16Array).slice(0, count * 4)).toEqual(ground.normals);
+      expect((attributes.uv!.array as Uint16Array).slice(0, count * 2)).toEqual(ground.uvs);
+    }
+    expect(round).not.toHaveBeenCalled();
+    round.mockRestore();
+  });
+
   it('weighs in the budget what its buffers hold, once', () => {
     for (const [level, px] of [
       ['L1', 2048],
@@ -307,7 +413,7 @@ describe('the ground of a tile', () => {
         (sum, { array }) => sum + array.byteLength,
         0,
       );
-      expect(layers.bytesOf(undefined, px)).toBe(real + textureBytes(px));
+      expect(layers.bytesOf(undefined, level, px)).toBe(real + textureBytes(px));
     }
   });
 });

@@ -19,8 +19,9 @@ import {
   type BuiltGround,
   type CoarseLevel,
 } from './coarse';
-import { land, paintGround, paintRoads, type groundMesh } from './ground';
+import { land, paintGround, paintRoads } from './ground';
 import type { Packed, TileStats } from './job-build';
+import { lightGround, type Ground } from './layout';
 import { stepsAt } from './levels';
 import { paintingBytes } from './palette';
 import { WORLD, tileFrame, type TileId } from './overture';
@@ -70,7 +71,7 @@ export interface CoarseResult {
   level: CoarseLevel;
   /** The boxes; absent where there are none. */
   buildings?: Packed;
-  ground: ReturnType<typeof groundMesh>;
+  ground: Ground;
   bitmap: ImageBitmap;
   /** Its built-up ground, by its own facts alone; absent where it has none. */
   built?: BuiltGround;
@@ -113,7 +114,7 @@ export async function coarse(job: CoarseJob) {
     return took;
   };
   const heights = coarseHeights(tile, heightAt);
-  const ground = coarseGround(frame, heights);
+  const ground = lightGround(coarseGround(frame, heights));
   const terrainMs = lap();
 
   const sheets = sheetsAt(job.sheets, level),

@@ -874,8 +874,8 @@ export function tileSamples(
     {
       ground: {
         positions: new Float32Array(9),
-        normals: new Float32Array(9),
-        uvs: new Float32Array(6),
+        normals: new Int16Array(12),
+        uvs: new Uint16Array(6),
         indices: new Uint16Array(3),
       },
       buildings: { attributes: { position: three(3), normal: three(3), color: three(3) } },

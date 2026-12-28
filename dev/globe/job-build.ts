@@ -22,14 +22,8 @@ import {
 } from './ground';
 import { RefList, tableOf, type IdTable } from './ids';
 import { inTime } from './in-time';
-import {
-  lighten,
-  paintedBuildings,
-  paintingBytes,
-  paintingOf,
-  takeColours,
-  type Painting,
-} from './palette';
+import { lightGround, lighten } from './layout';
+import { paintedBuildings, paintingBytes, paintingOf, takeColours, type Painting } from './palette';
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
 import { paintKey, shapeKey, sheetsAt, type Sheets } from './sheets';
 import {
@@ -62,7 +56,7 @@ export interface Packed {
   ids?: IdTable;
   /** What the rows of its vertices stand for: the colours of its walls and roofs. */
   painting?: Painting;
-  /** What the numbers of the attribute `surface` stand for (palette.ts `lighten`). */
+  /** What the numbers of the attribute `surface` stand for (layout.ts `lighten`). */
   surfaces?: Float32Array<ArrayBuffer>;
 }
 
@@ -98,9 +92,11 @@ export interface TileStats {
 /** The browser's store is waited for no longer than this, milliseconds. */
 const STORE_MS = 3000;
 
+type LightGround = ReturnType<typeof lightGround<ReturnType<typeof groundMesh>>>;
+
 interface Stored {
   buildings: Packed;
-  ground: ReturnType<typeof groundMesh>;
+  ground: LightGround;
   picks: Pick[];
   trees: Float32Array;
   texture: Blob;
@@ -307,7 +303,7 @@ export async function build(job: BuildJob) {
   await checkpoint(job.id);
   const grid = terrainGrid(frame, heightAt);
   const terrain = createTerrain(grid, []);
-  const mesh = groundMesh(frame, terrain.groundAt);
+  const mesh = lightGround(groundMesh(frame, terrain.groundAt));
   const terrainMs = lap();
   await checkpoint(job.id);
   const { packed: buildings } = buildingMesh(
