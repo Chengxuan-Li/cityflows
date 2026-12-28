@@ -80,7 +80,7 @@ export class Crossing {
   }
 
   /** The next crossing counts from here, wherever the camera is: the hand-over to a side is
-   * complete, or a flight leaves from it (`Handover.takeOff`). */
+   * complete, or a flight that shows on it will not rise again (`Handover.follow`). */
   arm(mode: Mode) {
     this.mode = mode;
     this.armed = true;
@@ -134,12 +134,14 @@ export class Handover {
 
   constructor(private readonly options: HandoverOptions) {}
 
-  /** A flight leaves from the side that shows, and `highestM` is its camera's largest distance. It
-   * may start on a globe that a button opened near the ground, and never rise to where that arms the
-   * crossing: it is armed here then. One that rises past the 3D view's height is not, since the 3D
-   * view would come at once, only to give way again on the way up. */
-  takeOff(highestM: number) {
-    if (highestM <= GLOBE_ABOVE_M) this.crossing.arm(this.options.mode());
+  /** The side that shows is on a flight, `share` of its time gone: called before each `update`. The
+   * flight may have left from a globe that a button opened near the ground, and no frame may have
+   * been drawn where its height arms the crossing: it never rises so far, or the page was hidden
+   * then. The crossing is armed here once nothing higher is to come; before that, the 3D view would
+   * come only to give way again on the way up. */
+  follow(path: { highestM: number; pastTop(share: number): boolean }, share: number) {
+    if (path.highestM <= GLOBE_ABOVE_M || path.pastTop(share))
+      this.crossing.arm(this.options.mode());
   }
 
   /** One side is giving way to the other. */

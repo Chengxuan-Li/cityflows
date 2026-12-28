@@ -357,7 +357,12 @@ describe('a flight over the globe', () => {
   };
   /** The page's frames (main.ts `view.onFrame`) from a globe that a button opened, with a 3D view
    * that is ready at once and goes no farther out than 300 km, and a globe that takes its full 2 s. */
-  const fly = (from: number, to: { lon: number; lat: number }) => {
+  const fly = (
+    from: number,
+    to: { lon: number; lat: number },
+    /** While the page is hidden it draws no frames. */
+    hidden: readonly [from: number, to: number] = [0, 0],
+  ) => {
     const side = (ready: boolean, most: number) => {
       const made = {
         element: { style: { display: '', opacity: '', pointerEvents: '' } },
@@ -380,14 +385,17 @@ describe('a flight over the globe', () => {
     });
     handover.update(0);
     const path = flightPath(globe.at(), { ...to, distance: 900, pitch: 38, bearing: 20 });
-    handover.takeOff(path.highestM);
     /** How far what shows is from where the path is, as a ratio of distances. */
     let off = 1;
-    for (let now = 16; now < path.ms + WAIT_MS + FADE_MS + 100; now += 16) {
-      const pose = path.at((now - 16) / path.ms);
+    const end = Math.max(path.ms, hidden[1]) + WAIT_MS + FADE_MS + 100;
+    for (let now = 16; now < end; now += 16) {
+      if (now > hidden[0] && now < hidden[1]) continue;
+      const share = (now - 16) / path.ms;
+      const pose = path.at(share);
       const shows = shown.at(-1) === 'view' ? view : globe;
       shows.goTo(pose);
       off = Math.max(off, pose.distance / shows.at().distance);
+      handover.follow(path, share);
       handover.update(now);
     }
     return { shown, off, moving: handover.moving };
@@ -405,6 +413,20 @@ describe('a flight over the globe', () => {
         });
   });
 
+  it('ends in the 3D view when the page was hidden on the way', () => {
+    for (const [name, to] of Object.entries(places))
+      for (const from of [900, 62_000, 100_000])
+        for (const hidden of [
+          [500, 12_000],
+          [500, 5000],
+          [30, 60_000],
+        ] as const)
+          expect({ name, from, hidden, ...fly(from, to, hidden) }).toMatchObject({
+            shown: ['globe', 'view'],
+            moving: false,
+          });
+  });
+
   it('knows its highest point', () => {
     const at = { pitch: 38, bearing: 0 };
     for (const to of Object.values(places))
@@ -418,10 +440,11 @@ describe('a flight over the globe', () => {
           { ...freiburg, ...at, distance: from },
           { ...to, ...at, distance: end },
         );
-        const most = Math.max(
-          ...Array.from({ length: 2001 }, (_, i) => path.at(i / 2000).distance),
-        );
+        const heights = Array.from({ length: 2001 }, (_, i) => path.at(i / 2000).distance);
+        const most = Math.max(...heights);
         expect(path.highestM / most).toBeCloseTo(1, 4);
+        const past = heights.findIndex((_, i) => path.pastTop(i / 2000));
+        expect(Math.abs(past - heights.indexOf(most))).toBeLessThanOrEqual(1);
       }
   });
 
@@ -443,10 +466,11 @@ describe('a flight over the globe', () => {
     handover.update(0);
     expect(handover.moving).toBe(false);
     // One that will rise past the globe's height is armed there, on its way.
-    handover.takeOff(GLOBE_ABOVE_M + 1);
+    const path = { highestM: GLOBE_ABOVE_M + 1, pastTop: (share: number) => share >= 0.5 };
+    handover.follow(path, 0.4);
     handover.update(8);
     expect(handover.moving).toBe(false);
-    handover.takeOff(GLOBE_ABOVE_M);
+    handover.follow({ ...path, highestM: GLOBE_ABOVE_M }, 0.4);
     handover.update(16);
     expect(handover.moving).toBe(true);
     handover.update(16 + FADE_MS);

@@ -158,7 +158,6 @@ function flyTo(lon: number, lat: number, name?: string) {
   const side = state.mode === 'view' ? view : globe;
   const to: GeoPose = { lon, lat, ...opening() };
   flight = { path: flightPath(side.at(), to) };
-  handover.takeOff(flight.path.highestM);
   render();
 }
 function endFlight() {
@@ -176,6 +175,7 @@ view.onFrame = (now) => {
     flight.from ??= now;
     share = (now - flight.from) / flight.path.ms;
     (side === 'view' ? view : globe).goTo(flight.path.at(share));
+    handover.follow(flight.path, share);
   }
   if (handsOver) {
     handover.update(now);
