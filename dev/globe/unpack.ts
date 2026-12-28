@@ -21,11 +21,13 @@ import {
   MeshLambertMaterial,
   MeshPhongMaterial,
   MeshStandardMaterial,
+  ShaderLib,
   ShaderMaterial,
   Texture,
   type Material,
   type Object3D,
 } from 'three';
+import { buildingMaterial } from '../../src/render3d/context';
 import { grassUniforms } from '../../src/render3d/grass';
 import { paintUniforms } from '../../src/render3d/markings';
 import { waterUniforms } from '../../src/render3d/water-shader';
@@ -64,6 +66,24 @@ const kinds: Record<string, new () => Material> = {
   LineDashedMaterial,
   ShaderMaterial,
 };
+
+/** The text of the app's walls, and the key three.js knows them by. The tile's first view draws its
+ * walls with that material itself (tile-layer.ts): under the same key the near detail's walls take
+ * the same program, the slowest of all to compile. */
+let walls: { vertex: string; fragment: string; key: string } | undefined;
+function wallsText() {
+  if (walls) return walls;
+  const material = buildingMaterial();
+  const { vertexShader, fragmentShader } = ShaderLib.lambert;
+  const shader = { uniforms: {}, vertexShader, fragmentShader };
+  material.onBeforeCompile(shader as never, undefined as never);
+  walls = {
+    vertex: shader.vertexShader,
+    fragment: shader.fragmentShader,
+    key: material.customProgramCacheKey(),
+  };
+  return walls;
+}
 
 export interface Unpacked {
   /** One group a layer. */
@@ -154,7 +174,9 @@ export function unpack(packed: PackedLayer): Unpacked {
         shader.fragmentShader = fragment;
         Object.assign(shader.uniforms, extra);
       };
-      material.customProgramCacheKey = () => `globe-${key}`;
+      const app = wallsText();
+      const own = app.vertex === vertex && app.fragment === fragment ? app.key : `globe-${key}`;
+      material.customProgramCacheKey = () => own;
     }
     return material;
   });
