@@ -3,13 +3,15 @@
 // of each layer and what failed; a picture too, where a folder is given.
 //   node bench/globe-detail.mjs <out.json> <reps> <query> [pictures-dir] ["name|lon|lat[|dist|pitch|bearing]" ...]
 // Without places it runs the list below. `query` is added to the page's address, for example
-// "near=0&far=0&detail=1" (one tile) or "detail=4" (a view). Needs the dev server on port 5173.
+// "near=0&far=0&detail=1" (one tile) or "detail=4" (a view). Uses the server at GLOBE_URL
+// (bench/globe-with-server.mjs sets it), else the dev server on port 5173.
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 const [out, repsText = '1', query = 'near=0&far=0&detail=1', pictures = '', ...given] =
   process.argv.slice(2);
 const reps = Number(repsText);
+const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
 if (pictures) mkdirSync(pictures, { recursive: true });
 
 const world = [
@@ -69,7 +71,7 @@ for (const place of places)
       if (response.status() >= 400 && !/pmtiles|mapterhorn/.test(response.url()))
         errors.push(`${response.status()} ${response.url().slice(0, 200)}`);
     });
-    const url = `http://localhost:5173/dev/globe.html?lat=${place.lat}&lon=${place.lon}&dist=${place.dist}&pitch=${place.pitch}&bearing=${place.bearing}&${query}`;
+    const url = `${base}/dev/globe.html?lat=${place.lat}&lon=${place.lon}&dist=${place.dist}&pitch=${place.pitch}&bearing=${place.bearing}&${query}`;
     const row = { name: place.name, rep, url };
     const started = Date.now();
     try {
