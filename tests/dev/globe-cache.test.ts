@@ -1,6 +1,7 @@
 // Prototype (not for main): what the cache of generated tiles must do. A stored tile comes back as
 // it was, its key changes with whatever the tile depends on and with nothing else, the store lets
 // go of the tile unused for longest, and a damaged entry is a miss.
+import { webcrypto } from 'node:crypto';
 import {
   BufferAttribute,
   BufferGeometry,
@@ -14,6 +15,7 @@ import {
 } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  HEIGHTS,
   LIMIT_BYTES,
   cacheClear,
   cacheGet,
@@ -38,6 +40,8 @@ import { createRandom } from '../../src/geo/random';
 
 /** IndexedDB as far as the cache uses it, in memory. Work is done at once and answered later. */
 class MemoryDb {
+  /** As on a full disk: every transaction that writes is aborted. */
+  refuses = false;
   stores = new Map<string, { rows: Map<string, unknown>; keyPath?: string }>();
 
   open() {
@@ -47,7 +51,8 @@ class MemoryDb {
         this.stores.set(name, { rows: new Map(), ...options });
         return { createIndex: () => undefined };
       },
-      transaction: () => this.transaction(),
+      transaction: (_: string | string[], mode?: string) =>
+        this.transaction(this.refuses && mode === 'readwrite'),
     };
     const request = { result: db } as unknown as IDBOpenDBRequest;
     queueMicrotask(() => {
@@ -57,12 +62,13 @@ class MemoryDb {
     return request;
   }
 
-  private transaction() {
-    const tx = { objectStore: (name: string) => store(name) } as unknown as IDBTransaction;
-    setTimeout(() => tx.oncomplete?.({} as Event), 0);
+  private transaction(aborts: boolean) {
+    const error = aborts ? new DOMException('the disk is full', 'QuotaExceededError') : null;
+    const tx = { objectStore: (name: string) => store(name), error } as unknown as IDBTransaction;
+    setTimeout(() => tx[aborts ? 'onabort' : 'oncomplete']?.({} as Event), 0);
     const answer = (result: unknown) => {
-      const request = { result } as IDBRequest;
-      queueMicrotask(() => request.onsuccess?.({} as Event));
+      const request = { result, error } as IDBRequest;
+      queueMicrotask(() => request[aborts ? 'onerror' : 'onsuccess']?.({} as Event));
       return request;
     };
     const store = (name: string) => {
@@ -82,11 +88,12 @@ class MemoryDb {
             ),
         }),
         put: (value: unknown, key?: string) => {
-          rows.set(key ?? (value as Record<string, string>)[keyPath!]!, structuredClone(value));
+          if (!aborts)
+            rows.set(key ?? (value as Record<string, string>)[keyPath!]!, structuredClone(value));
           return answer(undefined);
         },
-        delete: (key: string) => answer(rows.delete(key)),
-        clear: () => answer(rows.clear()),
+        delete: (key: string) => answer(aborts || rows.delete(key)),
+        clear: () => answer(aborts || rows.clear()),
       };
     };
     return tx;
@@ -176,9 +183,15 @@ function nearDetail() {
   const arrays = soup(2, 300);
   for (const [name, array] of Object.entries(arrays))
     geometry.setAttribute(name, new BufferAttribute(array, 3));
-  // Another object on the same stretch of the same buffer.
+  // Another object on the same stretch of the same buffer, by an index of the wider type.
   const second = new BufferGeometry();
   second.setAttribute('position', geometry.getAttribute('position'));
+  second.setIndex(
+    new BufferAttribute(
+      Uint32Array.from({ length: 900 }, (_, i) => 1799 - i),
+      1,
+    ),
+  );
   const picture = new DataTexture(
     Uint8Array.from({ length: 64 }, (_, i) => i * 3),
     4,
@@ -190,7 +203,11 @@ function nearDetail() {
     fragmentShader: 'void main() {}',
   });
   const street = new Mesh(geometry, new MeshLambertMaterial({ map: picture }));
-  street.userData.sources = [{ ref: 'w9', start: 0, count: 1800 }];
+  street.userData.sources = [
+    { ref: 'w9', start: 0, count: 1200 },
+    { start: 1200, count: 90 },
+    { ref: 'w7', start: 1290, count: 510 },
+  ];
   const trees = new InstancedMesh(new PlaneGeometry(0.3337, 1.777), new MeshLambertMaterial(), 50);
   for (let i = 0; i < 50; i++)
     trees.setMatrixAt(
@@ -235,6 +252,46 @@ describe('a stored tile', () => {
     const buffers = transferOf(before) as ArrayBuffer[];
     const raw = buffers.reduce((sum, buffer) => sum + buffer.byteLength, 0);
     expect(bytes.byteLength).toBeLessThan(raw / 3);
+  });
+
+  it('stays within 1 mm half way between two steps, and in a coarse tile', async () => {
+    for (const z of [14, 12, 10, 8, 6]) {
+      const at = { z, x: tile.x >> (14 - z), y: tile.y >> (14 - z) };
+      const { sideM } = tileFrame(at);
+      const step = sideM / 2 ** Math.ceil(Math.log2(sideM * 1024));
+      const array = new Float32Array(3000);
+      for (let i = 0; i < 1000; i++) {
+        const along = Math.round(((i / 999 - 0.5) * sideM) / step) + 0.5;
+        array.set([along * step, (i * 1357 + 0.5) / 1024, -along * step], i * 3);
+      }
+      const mesh = { attributes: { position: { array, itemSize: 3, normalized: false } } };
+      const back = await unpackTile<typeof mesh>(await packTile(at, mesh));
+      expect(furthest(array, back.attributes.position.array)).toBeLessThan(6e-4);
+    }
+  });
+
+  it('keeps the bits of positions that are no numbers, or too far off for the grid', async () => {
+    for (const odd of [NaN, Infinity, -Infinity, 1e30]) {
+      const array = new Float32Array([1.23456, 2, 3, 4, odd, 6]);
+      const mesh = { attributes: { position: { array, itemSize: 3, normalized: false } } };
+      const back = await unpackTile<typeof mesh>(await packTile(tile, mesh));
+      expect(back.attributes.position.array).toEqual(array);
+    }
+  });
+
+  it('keeps an array whose length its name does not lead one to expect', async () => {
+    const value = {
+      trees: Float32Array.from({ length: 7 }, (_, i) => i / 3),
+      attributes: {
+        position: { array: new Float32Array([0.12345, 1, 2, 3]), itemSize: 3, normalized: false },
+      },
+    };
+    expect(await unpackTile(await packTile(tile, value))).toStrictEqual(value);
+  });
+
+  it('refuses what it cannot give back', async () => {
+    for (const odd of [new Map([[1, 2]]), new Set([1]), new ArrayBuffer(8), new Date(0), () => 1])
+      await expect(packTile(tile, { stats: { odd } })).rejects.toThrow('cannot store a');
   });
 
   it('keeps the corners on the source lattice, the tile edge among them, to the bit', async () => {
@@ -304,6 +361,16 @@ describe('a stored tile', () => {
     expect(compare(mesh.position!.array)).toBeLessThan(6e-4);
     expect(compare(mesh.normal!.array)).toBeLessThan(2e-4);
     expect(compare(mesh.color!.array)).toBe(0);
+    const whole = (from: PackedLayer, { buffer, type, offset, length }: BufferRef) =>
+      type === 'Uint16Array'
+        ? new Uint16Array(from.buffers[buffer]!, offset, length)
+        : new Uint32Array(from.buffers[buffer]!, offset, length);
+    const numbered = [
+      ...value.layer.geometries.flatMap(({ index }) => (index ? [index.array] : [])),
+      ...value.layer.objects.flatMap(({ ids }) => (ids ? [ids.ranges] : [])),
+    ];
+    expect(numbered.map(({ type }) => type)).toEqual(['Uint32Array', 'Uint16Array', 'Uint32Array']);
+    for (const ref of numbered) expect(whole(layer, ref)).toEqual(whole(value.layer, ref));
     // The matrices make the small shape larger, and would an error in it.
     expect(compare(crown.position!.array)).toBe(0);
     expect(compare(trees!.instanceMatrix!)).toBe(0);
@@ -352,6 +419,7 @@ describe('the key', () => {
       { generators: { buildings: '3' } },
       { generators: { buildings: '3', ground: '1', trees: '1' } },
       { generators: { buildings: '1', ground: '3' } },
+      { generators: { buildings: '3', ground: '1', heights: HEIGHTS } },
       { patches: 'f00d' },
     ];
     const keys = await Promise.all([{}, ...others].map((o) => contentKey({ ...parts, ...o })));
@@ -370,6 +438,14 @@ describe('the key', () => {
       id: 7,
     };
     expect(await contentKey(same)).toBe(key);
+  });
+  it('is none where the page may not hash, so that the tile is made without the cache', async () => {
+    vi.stubGlobal('crypto', {});
+    try {
+      expect(await contentKey(parts)).toBeUndefined();
+    } finally {
+      vi.stubGlobal('crypto', webcrypto);
+    }
   });
 });
 
@@ -425,6 +501,19 @@ describe('the store', () => {
       await tilePut('a', tile, value);
       expect(await tileGet('a')).toEqual(value);
     }
+  });
+
+  it('gives nothing for a damaged entry that cannot be deleted either', async () => {
+    await cachePut('a', new Uint8Array([1, 2, 3]), 3);
+    memory.refuses = true;
+    try {
+      expect(await tileGet('a')).toBeUndefined();
+      expect(await cacheHas('a')).toBe(true);
+    } finally {
+      memory.refuses = false;
+    }
+    expect(await tileGet('a')).toBeUndefined();
+    expect(await cacheHas('a')).toBe(false);
   });
 
   it('keeps what the first interface stores, under the same limit and count', async () => {

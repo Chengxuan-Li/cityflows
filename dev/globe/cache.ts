@@ -139,6 +139,10 @@ export async function cacheClear() {
   }
 }
 
+/** The version of the ground heights, bumped by hand when their source changes: they come from an
+ * address that names no release (tiles.mapterhorn.com). */
+export const HEIGHTS = '1';
+
 /** What a tile depends on. */
 export interface KeyParts {
   /** The release of the facts, such as `2026-12-16.0`. */
@@ -147,20 +151,24 @@ export interface KeyParts {
   level: Level;
   /** The rules in force on the tile (`sheetKey` of `sheetsAt` the level). */
   sheets: string;
-  /** The version of each generator used, by name; and any option that changes what they make. */
+  /** The version of each generator used, by name, and with them whatever else changes what they
+   * make: `heights` (`HEIGHTS`) at every level, and the job's own options, such as `texturePx`. */
   generators: Record<string, string>;
   /** The patches that touch the tile, hashed; empty where there are none. */
   patches: string;
 }
 
-/** The key of a tile: a SHA-256 of its parts, as hex. */
-export async function contentKey(parts: KeyParts) {
+/** The key of a tile: a SHA-256 of its parts, as hex. Undefined where the page may not hash (plain
+ * http, but for localhost): the tile is then made without the cache. */
+export async function contentKey(parts: KeyParts): Promise<string | undefined> {
+  const subtle = crypto.subtle as SubtleCrypto | undefined;
+  if (!subtle) return undefined;
   const { release, tile, level, sheets, generators, patches } = parts;
   const versions = Object.keys(generators)
     .sort()
     .map((name) => [name, generators[name]]);
   const text = JSON.stringify([release, tileKey(tile), level, sheets, versions, patches]);
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
@@ -177,8 +185,9 @@ export async function tileGet<T extends object>(key: string): Promise<T | undefi
   try {
     return await unpackTile<T>(bytes);
   } catch (error) {
-    console.warn('globe cache: a damaged entry was dropped', error);
-    await cacheDrop(key);
+    console.warn('globe cache: a damaged entry', error);
+    // A store that refuses (a full disk) keeps the entry; the tile is generated all the same.
+    await cacheDrop(key).catch(() => undefined);
     return undefined;
   }
 }
@@ -302,7 +311,7 @@ class Encoder {
     return width;
   }
 
-  private array(array: ArrayBufferView, { stride, grids }: Rows): StoredArray {
+  private array(array: ArrayBufferView, rowsOf: Rows): StoredArray {
     const type = array.constructor.name;
     typeOf(type);
     if (!isNumbers(array)) {
@@ -311,17 +320,18 @@ class Encoder {
       return { type, length: (array as Uint8Array).length, at };
     }
     const { length } = array;
+    const divides = length % rowsOf.stride === 0;
+    const stride = divides ? rowsOf.stride : 1;
     const float = array instanceof Float32Array;
-    const bits = float
-      ? new Int32Array(array.buffer as ArrayBuffer, array.byteOffset, length).slice()
-      : new Int32Array(array);
-    if (float && grids)
-      for (let c = 0; c < stride; c++) {
-        const [step, shift] = grids[c]!;
-        for (let i = c; i < length; i += stride) bits[i] = Math.round((array[i]! + shift) / step);
-      }
+    const steps = float && divides && rowsOf.grids ? onGrids(array, rowsOf.grids) : undefined;
+    const grids = steps && rowsOf.grids;
+    const bits =
+      steps ??
+      (float
+        ? new Int32Array(array.buffer as ArrayBuffer, array.byteOffset, length)
+        : new Int32Array(array));
     const at = this.size;
-    const stored: StoredArray = { type, length, at, stride, ...(float && grids && { grids }) };
+    const stored: StoredArray = { type, length, at, stride, ...(grids && { grids }) };
     const widths: number[] = [];
     let rows = bits;
     // An index seldom repeats: its numbers are stored as they come.
@@ -426,6 +436,8 @@ class Encoder {
     if (value === undefined) return { $: 'undefined' } satisfies Mark;
     if (typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0)))
       return { $: 'number', text: Object.is(value, -0) ? '-0' : String(value) } satisfies Mark;
+    if (typeof value === 'function' || typeof value === 'symbol')
+      throw new Error(`cannot store a ${typeof value}`);
     if (!value || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map((item) => this.value(item));
     if (ArrayBuffer.isView(value))
@@ -438,6 +450,9 @@ class Encoder {
       (typeof ImageBitmap !== 'undefined' && value instanceof ImageBitmap)
     )
       return this.picture(value);
+    // A map, a bare buffer and the like would come back as an empty object.
+    if (Object.getPrototypeOf(value) !== Object.prototype)
+      throw new Error(`cannot store a ${value.constructor.name}`);
     const { attributes, layer, offset } = value as {
       attributes?: Record<string, { array: ArrayBufferView; itemSize: number }>;
       layer?: PackedLayer;
@@ -483,6 +498,19 @@ const gridFor = (grids: ReturnType<typeof gridsOf>, name: string, itemSize: numb
       : name === 'normal' || name === 'smoothNormal'
         ? grids.normal
         : undefined;
+
+/** Rows as whole steps of a grid a column; none where a number is not finite or too far off to be
+ * told in steps. */
+function onGrids(array: Float32Array, grids: Grid[]) {
+  const steps = new Int32Array(array.length);
+  for (let i = 0; i < array.length; i++) {
+    const [step, shift] = grids[i % grids.length]!;
+    const at = Math.round((array[i]! + shift) / step);
+    if (!(Math.abs(at) < 2 ** 31)) return undefined;
+    steps[i] = at;
+  }
+  return steps;
+}
 
 /** The distinct rows in the order they come, and for each row 0 if it is the next of them, else how
  * many distinct rows ago it came. */
@@ -575,9 +603,11 @@ const through = (blob: Blob, change: CompressionStream | DecompressionStream) =>
 /** What was made of a tile, as compact bytes. `value` is plain data with typed arrays, `Blob`s,
  * `ImageBitmap`s and packed layers in it, any part of which may be absent. Known by their names:
  * - `attributes`: a mesh in the tile's frame (`Packed`). Its `position` is kept within 0.5 mm and
- *   its `normal` and `smoothNormal` within 1/8192; everything else to the bit.
+ *   its `normal` and `smoothNormal` within 1/8192; everything else to the bit, as is an array with
+ *   a number that is not finite.
  * - `layer`: a `PackedLayer`, in a frame that starts at the `offset` beside it. The same holds for
  *   its meshes; instances, their shapes and their matrices, are kept to the bit.
+ * Anything else (a `Map`, a bare `ArrayBuffer`, a function) is refused with an error.
  * Its arrays are read before the first wait; the value itself is left as it was. */
 export async function packTile(tile: TileId, value: object) {
   const encoder = new Encoder(tile);
