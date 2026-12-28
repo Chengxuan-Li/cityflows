@@ -98,22 +98,32 @@ export async function cacheHas(key: string, signal?: AbortSignal) {
   }
 }
 
+/** What went wrong with the store, in words that are the same each time. */
+export const causeOf = (error: unknown) => {
+  const { name, message } = (error ?? {}) as Partial<Error>;
+  return name || message ? [name, message].filter(Boolean).join(': ') : 'the store gave no reason';
+};
+
+/** Stores a value. It never throws: gives why the value is not stored, and nothing if it is. A full
+ * or forbidden store costs no tile, which is made again the next time. */
 export async function cachePut(
   key: string,
   value: unknown,
   bytes: number,
   limit = LIMIT_BYTES,
   signal?: AbortSignal,
-) {
+): Promise<string | undefined> {
   try {
     const db = await open();
     const tx = begin(db, ['tiles', 'index'], 'readwrite', signal);
     tx.objectStore('tiles').put(value, key);
     tx.objectStore('index').put({ key, stored: Date.now(), bytes } satisfies Row);
     await done(tx);
-    await evict(db, limit, signal);
-  } catch {
-    // A full or forbidden store: the tile is generated again next time.
+    // It is stored, whatever becomes of the oldest.
+    await evict(db, limit, signal).catch(() => undefined);
+    return undefined;
+  } catch (error) {
+    return causeOf(error);
   }
 }
 
@@ -199,7 +209,7 @@ export async function tilePut(
   signal?: AbortSignal,
 ) {
   const bytes = await packTile(tile, value);
-  await cachePut(key, bytes, bytes.byteLength, limit, signal);
+  return cachePut(key, bytes, bytes.byteLength, limit, signal);
 }
 
 /** A stored tile, or undefined, and marks it as used. An entry that cannot be read is dropped, so it
@@ -222,7 +232,7 @@ export async function tileGet<T extends object>(
   }
 }
 
-async function cacheDrop(key: string, signal?: AbortSignal) {
+export async function cacheDrop(key: string, signal?: AbortSignal) {
   const tx = begin(await open(), ['tiles', 'index'], 'readwrite', signal);
   tx.objectStore('tiles').delete(key);
   tx.objectStore('index').delete(key);

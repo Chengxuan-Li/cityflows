@@ -5,11 +5,12 @@ import { REVISION } from 'three';
 import {
   GENERATOR,
   HEIGHTS,
+  cacheDrop,
   cacheGet,
   cachePut,
+  causeOf,
   contentKey,
   packTile,
-  tileGet,
   touch,
   unpackTile,
 } from './cache';
@@ -27,8 +28,8 @@ export const versions = {
   facts: '2',
   /** How buffers are laid out, and all that is not named here. */
   layout: GENERATOR,
-  /** A tile's own view (job-build.ts). */
-  view: '1',
+  /** A tile's own view (job-build.ts), and that its buildings are kept beside it (facts.ts). */
+  view: '2',
   /** Coarse tiles but for their boxes, which are never stored (job-coarse.ts). */
   coarse: '1',
   /** The near detail (detail.ts, and job-detail.ts with what it reads). */
@@ -107,46 +108,130 @@ export async function nearKeys(
   return keys.every((key) => key !== undefined) ? keys : undefined;
 }
 
+// --- Reading and storing ---
+
+/** What became of what was asked of the store, and of what was given to it. */
+export interface StoreCounts {
+  /** Values stored, read back, and asked for in vain. */
+  stored: number;
+  read: number;
+  missed: number;
+  /** Not stored, or not read although it may be there: the store refused or took too long. */
+  refused: number;
+}
+export interface StoreNews extends StoreCounts {
+  /** What went wrong, each cause once. */
+  causes: string[];
+}
+/** A worker's news for the page. */
+export interface StoreMessage {
+  type: 'store';
+  id: number;
+  news: StoreNews;
+}
+export const noNews = (): StoreNews => ({ stored: 0, read: 0, missed: 0, refused: 0, causes: [] });
+let news = noNews();
+
+/** Adds news to news. */
+export function addNews(to: StoreNews, more: StoreNews) {
+  for (const name of ['stored', 'read', 'missed', 'refused'] as const) to[name] += more[name];
+  for (const cause of more.causes) if (!to.causes.includes(cause)) to.causes.push(cause);
+}
+/** What happened in this thread since this was last called; undefined if nothing did. A worker sends it
+ * to the page, which says each cause once (tiles.ts). */
+export function takeNews(): StoreNews | undefined {
+  const { stored, read, missed, refused, causes } = news;
+  if (!stored && !read && !missed && !refused && !causes.length) return undefined;
+  const taken = news;
+  news = noNews();
+  return taken;
+}
+function wentWrong(cause: string) {
+  if (!news.causes.includes(cause)) news.causes.push(cause);
+}
+function refused(cause: string) {
+  news.refused++;
+  wentWrong(cause);
+}
+
 /** The browser's store is waited for no longer than this, milliseconds. */
 const STORE_MS = 3000;
+const LATE = `took longer than ${STORE_MS / 1000} s`;
 
-/** A stored tile. It is not marked as used, since that waits for the other workers' writing: the job
- * calls `used` once the tile is posted. */
-export async function storedTile<T extends object>(key: string): Promise<T | undefined> {
-  const bytes = await inTime(
-    (signal) => cacheGet<Uint8Array<ArrayBuffer>>(key, signal),
+/** A stored value as `prepare` makes it ready, or undefined. One that cannot be read or used is dropped, so
+ * that it is made again: `prepare` does all that may fail for what the value is, and posts nothing. The
+ * value is not marked as used, since that waits for the other workers' writing: `used` does it. */
+export async function storedBytes<R>(
+  key: string,
+  prepare: (bytes: Uint8Array<ArrayBuffer>) => R | Promise<R>,
+): Promise<R | undefined> {
+  const bytes = await inTime<Uint8Array<ArrayBuffer> | string | undefined>(
+    (signal) => cacheGet(key, signal),
     STORE_MS,
-    undefined,
+    LATE,
   );
-  if (!bytes) return undefined;
+  if (typeof bytes === 'string') {
+    refused(`reading ${LATE}`);
+    return undefined;
+  }
+  if (!bytes) {
+    news.missed++;
+    return undefined;
+  }
   try {
-    return await unpackTile<T>(bytes);
-  } catch {
-    // It says so, and drops the entry.
-    return inTime((signal) => tileGet<T>(key, signal), STORE_MS, undefined);
+    const ready = await prepare(bytes);
+    news.read++;
+    return ready;
+  } catch (error) {
+    news.missed++;
+    wentWrong(`a stored entry could not be used (${causeOf(error)})`);
+    // A store that refuses keeps the entry; the tile is made all the same.
+    await inTime((signal) => cacheDrop(key, signal), STORE_MS, undefined);
+    return undefined;
   }
 }
 
-/** Marks a stored tile as used now. */
-export const used = (key: string) => inTime((signal) => touch(key, signal), STORE_MS, undefined);
+/** `storedBytes` of a tile (`storeTile`). */
+export const storedTile = <T extends object, R>(
+  key: string,
+  prepare: (tile: T) => R | Promise<R>,
+) => storedBytes(key, async (bytes) => prepare(await unpackTile<T>(bytes)));
 
-let last: Promise<void> = Promise.resolve();
-/** The end of the storing that is under way. A worker waits for it before its next job: while that
+/** Throws if a stored value lacks something: older code made it, and no version was raised. */
+export function mustHave<T extends object>(value: T, ...names: (keyof T & string)[]) {
+  for (const name of names)
+    if (value[name] === undefined || value[name] === null) throw new Error(`it has no ${name}`);
+}
+
+let last: Promise<unknown> = Promise.resolve();
+/** The end of the writing that is under way. A worker waits for it before its next job: while that
  * runs without a pause nothing can close the store, and every other worker's reads would wait. */
 export const storing = () => last;
+
+/** Marks a stored tile as used now. */
+export const used = (key: string) =>
+  (last = inTime((signal) => touch(key, signal), STORE_MS, undefined));
+
+/** Stores bytes; gives whether they are stored. It never fails. */
+export async function storeBytes(key: string, bytes: Uint8Array<ArrayBuffer>) {
+  const why = await inTime(
+    (signal) => cachePut(key, bytes, bytes.byteLength, undefined, signal),
+    STORE_MS,
+    `storing ${LATE}`,
+  );
+  if (why === undefined) news.stored++;
+  else refused(why);
+  return why === undefined;
+}
 
 /** Stores what was made of a tile (`packTile` says of what kind it may be). To be called once the
  * tile is posted, with buffers that did not go with it. It never fails. */
 export function storeTile(key: string, tile: TileId, value: () => object | Promise<object>) {
-  last = (async () => {
+  return (last = (async () => {
     try {
-      const bytes = await packTile(tile, await value());
-      const put = (signal: AbortSignal) =>
-        cachePut(key, bytes, bytes.byteLength, undefined, signal);
-      await inTime(put, STORE_MS, undefined);
+      await storeBytes(key, await packTile(tile, await value()));
     } catch (error) {
-      console.warn('globe cache: a tile was not stored', error);
+      refused(`a tile could not be packed (${causeOf(error)})`);
     }
-  })();
-  return last;
+  })());
 }

@@ -7,7 +7,7 @@ import { detailParts, type DetailLayer, type DetailPart, type DetailStats } from
 import { tileFrame, type TileId } from './overture';
 import type { TilePatches } from './patches';
 import { sheetsAt, type Sheets } from './sheets';
-import { nearKeys, storeTile, storedTile, used } from './stored';
+import { mustHave, nearKeys, storeTile, storedTile, used } from './stored';
 import {
   baseFor,
   decodedMs,
@@ -85,15 +85,25 @@ const keptOf = ({ layer, ...rest }: Omit<DetailPart, 'transfer'>): KeptPart => {
 /** Posts a near detail that is stored, all its parts at once. False if not all of it is. */
 async function postStored(job: DetailJob, keys: readonly string[], start: number) {
   const { id, tile } = job;
-  const units = await Promise.all(keys.map((key) => storedTile<Stored>(key)));
+  const units = await Promise.all(
+    keys.map((key) =>
+      storedTile(key, ({ parts, stats }: Stored) => {
+        mustHave(stats, 'ok', 'errors');
+        const messages = parts.map(({ layer, rest }) => {
+          mustHave(layer, 'buffers', 'geometries', 'textures');
+          mustHave(rest, 'name', 'place', 'block');
+          const message: PartMessage = { type: 'part', id, tile, atMs: 0, ...rest, layer };
+          return { message, transfer: transferOf(message) };
+        });
+        return { stats, messages };
+      }),
+    ),
+  );
   if (!units.every((unit) => unit !== undefined)) return false;
   await checkpoint(id);
   const atMs = performance.now() - start;
   for (const unit of job.quarters ?? [0])
-    for (const { layer, rest } of units[unit]!.parts) {
-      const message: PartMessage = { type: 'part', id, tile, atMs, ...rest, layer };
-      post(message, transferOf(message));
-    }
+    for (const { message, transfer } of units[unit]!.messages) post({ ...message, atMs }, transfer);
   for (const key of keys) await used(key);
   const none = { stages: {}, totalMs: 0, decodeMs: 0, assembleMs: 0 };
   const stats: DetailTimes = { ...units[0]!.stats, ...none, cache: 'hit', fetchMs: atMs };

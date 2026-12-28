@@ -4,6 +4,10 @@
 export class MemoryDb {
   /** As on a full disk: every transaction that writes is aborted. */
   refuses = false;
+  /** As while another worker holds the store: nothing is answered. */
+  hangs = false;
+  /** Called with each transaction that writes. */
+  onWrite?: () => void;
   /** The transactions that write: all there were, and those not over yet. */
   writes = 0;
   writing = 0;
@@ -33,14 +37,17 @@ export class MemoryDb {
     if (writes) {
       this.writes++;
       this.writing++;
+      this.onWrite?.();
     }
+    const { hangs } = this;
     setTimeout(() => {
+      if (hangs) return;
       if (writes) this.writing--;
       tx[aborts ? 'onabort' : 'oncomplete']?.({} as Event);
     }, 0);
     const answer = (result: unknown) => {
       const request = { result, error } as IDBRequest;
-      queueMicrotask(() => request[aborts ? 'onerror' : 'onsuccess']?.({} as Event));
+      if (!hangs) queueMicrotask(() => request[aborts ? 'onerror' : 'onsuccess']?.({} as Event));
       return request;
     };
     const store = (name: string) => {

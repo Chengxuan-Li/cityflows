@@ -9,6 +9,7 @@ import { cancelMessage } from './cancel';
 import { coarseLevels, type CoarseLevel } from './coarse';
 import type { DetailLayer } from './detail';
 import { DetailLayers, type NearPart } from './detail-layer';
+import { FactStore } from './facts';
 import { Fetcher } from './fetcher';
 import type { BuildJob } from './job-build';
 import type { CoarseJob, CoarseStats } from './job-coarse';
@@ -41,7 +42,15 @@ import {
   type Ruling,
   type Sheets,
 } from './sheets';
-import { nearKeys, viewKey } from './stored';
+import {
+  addNews,
+  nearKeys,
+  noNews,
+  takeNews,
+  viewKey,
+  type StoreMessage,
+  type StoreNews,
+} from './stored';
 import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
 import { TilePlan, type DrawnSlot, type PlanSettings, type Slot } from './tile-plan';
 import { nameOf, ringsApart, type PlanView } from './tile-rule';
@@ -70,6 +79,7 @@ type TileSlot = Slot<Layer>;
 /** What a worker sends: one of its jobs' results, or a request of its own. */
 type Message =
   | NeedMessage
+  | StoreMessage
   | { type: 'cancelled' | 'cache'; id: number }
   | { type: 'error'; id: number; message: string; late: boolean }
   | (TileResult & {
@@ -134,8 +144,6 @@ const PAINT_MS = 4;
 
 /** The browser's store is asked whether it has a tile for no longer than this, milliseconds. */
 const STORE_MS = 1000;
-/** A coarse tile is made again for this many more of its children: its boxes are theirs. */
-const MORE_CHILDREN = 4;
 
 /** The zoom-14 tiles in a coarser one. */
 const childrenOf = ({ z, x, y }: TileId): TileId[] => {
@@ -145,6 +153,20 @@ const childrenOf = ({ z, x, y }: TileId): TileId[] => {
     x: x * n + (i % n),
     y: y * n + Math.floor(i / n),
   }));
+};
+
+const countOf = ({ children = [], beside = [] }: Pick<CoarseJob, 'children' | 'beside'>) =>
+  children.length + beside.length;
+
+/** The zoom-14 tiles just outside a coarser one, corners included. */
+const roundOf = ({ z, x, y }: TileId): TileId[] => {
+  const n = 2 ** (14 - z);
+  return Array.from({ length: (n + 2) ** 2 }, (_, i) => ({
+    dx: (i % (n + 2)) - 1,
+    dy: Math.floor(i / (n + 2)) - 1,
+  }))
+    .filter(({ dx, dy }) => dx < 0 || dy < 0 || dx === n || dy === n)
+    .map(({ dx, dy }) => ({ z: 14, x: x * n + dx, y: y * n + dy }));
 };
 
 /** What a coarse tile reads (worker-data.ts `loadCoarseBase`, `loadFootprints`, `loadLines`). */
@@ -189,7 +211,7 @@ export class Tiles {
   private readonly arriving = new WeakMap<TileSlot, Layer>();
   /** The parts a near detail's job has sent. */
   private readonly nearing = new WeakMap<TileSlot, Arrival>();
-  /** How many zoom-14 tiles' buildings a coarse tile was made with. */
+  /** How many zoom-14 tiles' buildings a coarse tile was made with (`childrenHere`). */
   private readonly children = new WeakMap<TileSlot, number>();
   /** The known zoom-14 tiles, by key: those that have joined, held or not, and what each says of the
    * ground under it (`TileStats.builtOnUrban`). A number stays when its tile goes, so that the ground
@@ -209,6 +231,10 @@ export class Tiles {
   readonly shown = this.details.shown;
   onDensity: () => void = () => {};
   readonly fetcher: Fetcher;
+  /** The buildings that the browser keeps from one visit to the next; none without its store. */
+  private readonly facts?: FactStore;
+  /** What the jobs and the kept buildings had of the browser's store. */
+  private readonly store = { tiles: noNews(), facts: noNews() };
   private readonly scene = new SceneFrame();
   private target = { ux: 0, uy: 0 };
   /** False until a place is chosen: nothing is asked for before. */
@@ -249,7 +275,12 @@ export class Tiles {
     readonly settings: Settings,
     private readonly makeWorker: () => Worker = newWorker,
   ) {
-    this.fetcher = new Fetcher(settings.release);
+    if (settings.useCache)
+      this.facts = new FactStore(settings.release, () => {
+        const news = takeNews();
+        if (news) this.heardOfStore('facts', news);
+      });
+    this.fetcher = new Fetcher(settings.release, undefined, this.facts);
     this.workers = Array.from({ length: settings.workers }, () => this.openWorker());
     this.plan = new TilePlan<Layer, Worker>(settings, {
       workers: this.workers,
@@ -264,7 +295,7 @@ export class Tiles {
       cancel: (worker, id) => worker.postMessage(cancelMessage(id)),
       better: (slot) =>
         slot.level === 'L2' &&
-        this.childrenHere(slot.tile).length >= (this.children.get(slot) ?? 0) + MORE_CHILDREN,
+        countOf(this.childrenHere(slot.tile)) > (this.children.get(slot) ?? 0),
       renew: (worker) => this.renewWorker(worker),
       discard: (slot, layer) => {
         if (slot.level === 'N') return this.details.drop(layer);
@@ -401,7 +432,8 @@ export class Tiles {
     const sources =
       zoomOf(level) < 14 ? coarseSourcesOf(tile, level as CoarseLevel) : sourcesOf(tile);
     if (!this.settings.useCache) return sources;
-    return this.isStored(tile, level).then((has) => (has ? [] : sources));
+    const looked = level === 'L2' && this.facts?.look([...childrenOf(tile), ...roundOf(tile)]);
+    return Promise.all([this.isStored(tile, level), looked]).then(([has]) => (has ? [] : sources));
   }
 
   /** Whether the browser has a tile, all of it: asked by the keys that its job reads. */
@@ -424,9 +456,14 @@ export class Tiles {
     return { layers, cells, landCover, crowns, ...quarters };
   }
 
-  /** The zoom-14 tiles in one whose buildings are at hand. */
-  private childrenHere(tile: TileId) {
-    return childrenOf(tile).filter((child) => this.fetcher.has('buildings', child));
+  /** The zoom-14 tiles in a coarse one whose buildings are at hand, and those beside it that their
+   * buildings may reach into. */
+  private childrenHere(tile: TileId): Pick<CoarseJob, 'children' | 'beside'> {
+    const here = (at: TileId) => this.fetcher.has('buildings', at) || !!this.facts?.has(at);
+    const children = childrenOf(tile).filter(here);
+    const touched = ({ x, y }: TileId) =>
+      children.some((child) => Math.abs(child.x - x) <= 1 && Math.abs(child.y - y) <= 1);
+    return { children, beside: roundOf(tile).filter((at) => touched(at) && here(at)) };
   }
 
   /** Tells the coarse ground over a zoom-14 tile, or the coarse tile itself, how much is built on in
@@ -457,8 +494,8 @@ export class Tiles {
         ...this.nearOptions(tile),
       };
     if (zoomOf(level) < 14) {
-      const children = level === 'L2' ? this.childrenHere(tile) : [];
-      this.children.set(slot, children.length);
+      const children = level === 'L2' ? this.childrenHere(tile) : {};
+      this.children.set(slot, countOf(children));
       const { release, useCache } = settings;
       return {
         type: 'coarse',
@@ -469,7 +506,7 @@ export class Tiles {
         patches,
         release,
         useCache,
-        children,
+        ...children,
       };
     }
     return {
@@ -488,6 +525,7 @@ export class Tiles {
   private received(worker: Worker, message: Message) {
     this.plan.heard(worker);
     if (message.type === 'need') return this.answer(worker, message);
+    if (message.type === 'store') return this.heardOfStore('tiles', message.news);
     if (message.type === 'cache') {
       const { stats } = message as unknown as { stats: CacheStats };
       this.cacheAsks.get(message.id)?.done(stats);
@@ -503,7 +541,17 @@ export class Tiles {
     if (!more) this.plan.pump();
   }
 
-  private take(slot: TileSlot, message: Exclude<Message, NeedMessage>) {
+  /** Adds what the browser's store did, and says once of each cause what went wrong. */
+  private heardOfStore(of: 'tiles' | 'facts', news: StoreNews) {
+    const { tiles, facts } = this.store;
+    for (const cause of news.causes)
+      if (![...tiles.causes, ...facts.causes].includes(cause))
+        console.warn(`globe store: ${cause}. Tiles are drawn all the same, and made again.`);
+    addNews(this.store[of], news);
+    this.onChange();
+  }
+
+  private take(slot: TileSlot, message: Exclude<Message, NeedMessage | StoreMessage>) {
     if (message.type === 'error') this.plan.fail(slot, message.message, message.late);
     else if (message.type === 'part') this.takePart(slot, message);
     else if (message.type === 'detail') this.takeDetail(slot, message);
@@ -1106,6 +1154,8 @@ export class Tiles {
       /** What each level holds, and how much coarser than its rule the load makes the view. */
       levels: this.levels(),
       factor: this.plan.budget.factor,
+      /** What was stored, read, missed and refused by the browser's store since the page was opened. */
+      store: structuredClone(this.store),
       /** What became of the patches. */
       patches: this.patchOverview(),
     };
@@ -1130,6 +1180,7 @@ export class Tiles {
   }
 
   cache(op: 'clear' | 'stats') {
+    if (op === 'clear') this.facts?.forget();
     return new Promise<CacheStats>((done) => {
       const id = this.nextCacheAsk++;
       const worker = this.workers[0]!;

@@ -21,7 +21,6 @@ const worker = vi.hoisted(() => ({
   read: [] as string[],
   posted: [] as { type: string }[],
   failing: '' as string,
-  held: false,
   /** Set: a building reaches into the tile beside it, which cannot be read. */
   lacks: false,
 }));
@@ -62,8 +61,6 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
     loadFootprints: read('buildings', () => ({ features: made().own.buildings, skipped: 0 })),
     loadLines: read('transportation', () => ({ segments: [], seen: [new Set(), new Set()] })),
     loadCoarseHeights: (tile: TileId) => read('heights', () => made().heightAt)(0, tile),
-    heldBuildings: ({ x, y }: TileId) =>
-      worker.held && x === home.x && y === home.y ? made().own : undefined,
     baseFor: (base: object) => base,
     loadHeights: (tile: TileId) => read('heights', () => undefined)(0, tile),
     heightAt: made().heightAt,
@@ -79,7 +76,7 @@ const { coarse } = await import('../../dev/globe/job-coarse');
 const { detail } = await import('../../dev/globe/job-detail');
 const { detailLayers } = await import('../../dev/globe/detail');
 const { unpack } = await import('../../dev/globe/unpack');
-const { versions } = await import('../../dev/globe/stored');
+const { takeNews, versions } = await import('../../dev/globe/stored');
 const cache = await import('../../dev/globe/cache');
 
 /** A canvas that notes what is painted: its picture is those notes. */
@@ -111,9 +108,9 @@ beforeEach(async () => {
     picture: from instanceof Blob ? await from.text() : JSON.stringify(from.log),
   }));
   worker.failing = '';
-  worker.held = false;
   worker.lacks = false;
   await cache.cacheClear();
+  takeNews();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -222,7 +219,47 @@ describe.each<[string, (more?: { sheets?: Sheets; release?: string }) => BuildJo
       expect((await visit(job())).cache).toBe('miss');
       versions[name] = was;
     }
+    // The version of its own code, and not that of the others.
+    const own = job().type === 'coarse' ? 'coarse' : 'view';
+    for (const name of ['view', 'coarse', 'detail'] as const) {
+      const was = versions[name];
+      versions[name] = 'next';
+      expect((await visit(job())).cache).toBe(name === own ? 'miss' : 'hit');
+      versions[name] = was;
+    }
     expect((await visit(job())).cache).toBe('hit');
+  });
+
+  it('is made anew where what is stored of it cannot be used, and stored again', async () => {
+    const { messages } = await visit(job());
+    takeNews();
+    const [key] = [...memory.stores.get('index')!.rows.keys()];
+    const again = async () => {
+      const made = await visit(job());
+      expect(made).toMatchObject({ cache: 'miss' });
+      expect(made.messages).toEqual(messages);
+      const news = takeNews()!;
+      expect(news).toMatchObject({ stored: 1, read: 0, missed: 1, refused: 0 });
+      expect((await visit(job())).cache).toBe('hit');
+      takeNews();
+      return news.causes;
+    };
+    // Of an older shape, under a version that was not raised.
+    await cache.tilePut(key!, here, { stats: {} });
+    expect(await again()).toEqual([expect.stringMatching(/could not be used.*it has no/)]);
+    // A picture that cannot be decoded.
+    const decode = globalThis.createImageBitmap;
+    vi.stubGlobal('createImageBitmap', (from: Notes | Blob) =>
+      from instanceof Blob ? Promise.reject(new Error('no picture')) : decode(from as never),
+    );
+    const undecoded = await visit(job());
+    vi.stubGlobal('createImageBitmap', decode);
+    expect(undecoded.cache).toBe('miss');
+    expect(undecoded.messages).toEqual(messages);
+    // And bytes that are none of the store's.
+    await cache.cachePut(key!, new Uint8Array(40), 40);
+    takeNews();
+    expect(await again()).toHaveLength(1);
   });
 
   it('is read back after an edit of colours alone', async () => {
@@ -233,21 +270,36 @@ describe.each<[string, (more?: { sheets?: Sheets; release?: string }) => BuildJo
   it('is there although it cannot be stored, or the store cannot be read', async () => {
     const { messages } = await visit(job());
     await cache.cacheClear();
-    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    takeNews();
     vi.spyOn(Notes.prototype, 'convertToBlob').mockRejectedValue(new Error('no picture'));
     expect((await visit(job())).messages).toEqual(messages);
-    expect(warned).toHaveBeenCalledOnce();
+    expect(takeNews()).toMatchObject({
+      ...{ stored: 0, refused: 1 },
+      causes: ['a tile could not be packed (Error: no picture)'],
+    });
     vi.restoreAllMocks();
     memory.refuses = true;
     expect((await visit(job())).messages).toEqual(messages);
     memory.refuses = false;
-    expect((await cache.cacheStats()).tiles).toBe(0);
-    vi.stubGlobal('indexedDB', {
-      open: () => {
-        throw new Error('forbidden');
-      },
+    expect(takeNews()).toMatchObject({
+      ...{ stored: 0, refused: 1 },
+      causes: ['QuotaExceededError: the disk is full'],
     });
-    expect((await visit(job())).messages).toEqual(messages);
+    expect((await cache.cacheStats()).tiles).toBe(0);
+    // A store that does not answer.
+    memory.hangs = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const slow = visit(job());
+    const late = setInterval(() => vi.advanceTimersByTime(100), 1);
+    const made = await slow;
+    clearInterval(late);
+    vi.useRealTimers();
+    expect(made.messages).toEqual(messages);
+    memory.hangs = false;
+    expect(takeNews()).toMatchObject({
+      ...{ stored: 0, refused: 2 },
+      causes: ['reading took longer than 3 s', 'storing took longer than 3 s'],
+    });
   });
 
   it('is made without the store where the page may not hash', async () => {
@@ -258,6 +310,19 @@ describe.each<[string, (more?: { sheets?: Sheets; release?: string }) => BuildJo
 });
 
 describe('a tile’s own view', () => {
+  it('is all posted before it is stored', async () => {
+    worker.posted = [];
+    const sent: string[][] = [];
+    memory.onWrite = () => sent.push(worker.posted.map(({ type }) => type));
+    await build(own());
+    memory.onWrite = undefined;
+    expect(sent[0]).toEqual(['first', 'complete']);
+  });
+  it('is another one with a picture of another size', async () => {
+    await visit(own());
+    expect((await visit(own({ texturePx: 1024 }))).cache).toBe('miss');
+    expect((await visit(own())).cache).toBe('hit');
+  });
   it('is not stored without its roads', async () => {
     worker.failing = 'transportation';
     await visit(own());
@@ -309,20 +374,20 @@ describe('a tile with patches', () => {
   });
 
   it('is one tile of the store at a coarse level, whose boxes alone are patched', async () => {
-    worker.held = true;
+    const children = [here];
     const top = ({ messages }: Visit) => {
       const { array } = (messages[0]!.buildings as Packed).attributes.position!;
       return Math.max(...(array as Float32Array).filter((_, i) => i % 3 === 1));
     };
-    const plain = await visit(far());
-    const tall = await visit(far({ patches: patched({ height: 200 }, over) }));
+    const plain = await visit(far({ children }));
+    const tall = await visit(far({ children, patches: patched({ height: 200 }, over) }));
     expect(tall.cache).toBe('hit');
     expect(top(tall)).toBeGreaterThan(top(plain) + 100);
     // Read from the store or made, a patch that paints gives the same.
     const patches = patched({ roofColour: '#112233' }, over);
-    const stored = await visit(far({ patches }));
+    const stored = await visit(far({ children, patches }));
     await cache.cacheClear();
-    const made = await visit(far({ patches }));
+    const made = await visit(far({ children, patches }));
     expect([stored.cache, made.cache]).toEqual(['hit', 'miss']);
     expect(stored.messages).toEqual(made.messages);
     expect(stored.messages).not.toEqual(plain.messages);
@@ -336,25 +401,24 @@ describe('a coarse tile', () => {
   it('has the boxes of the tiles at hand, stored or not', async () => {
     const bare = await visit(far());
     expect(boxesOf(bare)).toBeUndefined();
-    worker.held = true;
-    const second = await visit(far());
+    const children = [here];
+    const second = await visit(far({ children }));
     expect(second.cache).toBe('hit');
     expect(boxesOf(second)).toBeGreaterThan(0);
     // And what was made with boxes is stored without them.
     await cache.cacheClear();
-    const made = await visit(far());
+    const made = await visit(far({ children }));
     expect(made).toMatchObject({ cache: 'miss' });
     expect(made.messages).toEqual(second.messages);
-    worker.held = false;
     expect(boxesOf(await visit(far()))).toBeUndefined();
   });
 
   it('comes from the store in the colours of now, its towns too', async () => {
-    worker.held = true;
-    await visit(far());
-    const stored = await visit(far({ sheets: blue }));
+    const children = [here];
+    await visit(far({ children }));
+    const stored = await visit(far({ children, sheets: blue }));
     await cache.cacheClear();
-    const made = await visit(far({ sheets: blue }));
+    const made = await visit(far({ children, sheets: blue }));
     expect([stored.cache, made.cache]).toEqual(['hit', 'miss']);
     expect(stored.messages).toEqual(made.messages);
   });
@@ -445,13 +509,24 @@ describe('the near detail', () => {
       { patches: patched({ roofColour: '#112233' }, here) },
     ];
     for (const other of others) expect((await run(near(other))).stats.cache).toBe('miss');
+    const was = versions.detail;
     versions.detail = 'next';
     expect((await run(near())).stats.cache).toBe('miss');
-    versions.detail = '1';
+    versions.detail = was;
     // A rule that the coarse ground alone reads is none of its own, nor is the order of the layers.
     const ground: Sheets = { world: { ...worldSheet, 'urban.built-missing': 0.01 } };
     const layers = [...detailLayers].reverse();
     expect((await run(near({ sheets: ground, layers }))).stats.cache).toBe('hit');
+  });
+
+  it('is built anew where what is stored of it cannot be used', async () => {
+    const { parts } = await run(near());
+    const [key] = [...memory.stores.get('index')!.rows.keys()];
+    await cache.tilePut(key!, here, { parts: [{ layer: {}, rest: {} }], stats: { ok: true } });
+    const again = await run(near());
+    expect(again.stats).toMatchObject({ ok: true, cache: 'miss' });
+    expect(plain(again.parts)).toEqual(plain(parts));
+    expect((await run(near())).stats.cache).toBe('hit');
   });
 
   it('is not stored if a tile beside it could not be read', async () => {
@@ -464,9 +539,14 @@ describe('the near detail', () => {
   it('is there although it cannot be stored', async () => {
     const { parts } = await run(near());
     await cache.cacheClear();
+    takeNews();
     memory.refuses = true;
     const again = await run(near());
     memory.refuses = false;
+    expect(takeNews()).toMatchObject({
+      ...{ stored: 0, refused: 1 },
+      causes: ['QuotaExceededError: the disk is full'],
+    });
     expect(again.stats).toMatchObject({ ok: true, cache: 'miss' });
     expect(plain(again.parts)).toEqual(plain(parts));
   });

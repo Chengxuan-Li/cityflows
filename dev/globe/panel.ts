@@ -6,6 +6,7 @@ import { esc } from './esc';
 import type { Picked } from './explain';
 import type { Globe } from './globe';
 import type { PatchFile } from './patches';
+import type { StoreCounts } from './stored';
 import { places, regions } from './places';
 import { roofChoices, worldSheet, type Region, type Sheet, type Sheets } from './sheets';
 import type { Settings, Tiles } from './tiles';
@@ -160,6 +161,7 @@ export const tilesSection = (app: PanelApp): Section => ({
       <tr><td>Trees</td><td>${sum('trees').toLocaleString()}</td></tr>
       <tr><td>Triangles, buffers</td><td>${(sum('triangles') / 1e6).toFixed(2)} M, ${mb(sum('bytes'))}</td></tr>
       <tr><td>Cache</td><td>${cacheText || '…'} <button data-do="clear">Clear</button></td></tr>
+      ${storeRows(report.store)}
     </table>`;
   },
   on(event) {
@@ -167,6 +169,16 @@ export const tilesSection = (app: PanelApp): Section => ({
       void app.tiles.cache('clear').then(app.refreshCache);
   },
 });
+
+/** What the browser's store did since the page was opened, and what went wrong with it. */
+function storeRows({ tiles, facts }: Report['store']) {
+  const row = (label: string, { read, stored, missed, refused }: StoreCounts) =>
+    `<tr><td>${label}</td><td>${read} read, ${stored} stored, ${missed} not there${refused ? `, <b>${refused} refused</b>` : ''}</td></tr>`;
+  const causes = [...new Set([...tiles.causes, ...facts.causes])];
+  return `${row('Tiles in the cache', tiles)}
+      ${row('Building facts in it', facts)}
+      ${causes.map((cause) => `<tr><td>Cache trouble</td><td>${esc(cause)}</td></tr>`).join('')}`;
+}
 
 const levelNames: Record<string, string> = {
   N: 'Near detail',

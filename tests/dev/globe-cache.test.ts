@@ -37,7 +37,7 @@ import { build, type BuildJob, type Packed } from '../../dev/globe/job-build';
 import { EXTENT, tileFrame } from '../../dev/globe/overture';
 import { Packer, type BufferRef, type PackedLayer } from '../../dev/globe/pack';
 import { worldSheet } from '../../dev/globe/sheets';
-import { viewKey } from '../../dev/globe/stored';
+import { storing, viewKey } from '../../dev/globe/stored';
 import { unpack } from '../../dev/globe/unpack';
 import { createRandom } from '../../src/geo/random';
 import { MemoryDb } from './globe-memory-db';
@@ -441,7 +441,7 @@ describe('the store', () => {
     expect(memory.writes).toBe(writes);
   });
 
-  it('has a tile that the build job read marked as used before the job is over', async () => {
+  it('has a tile that the build job read marked as used once it is posted, and before the next job', async () => {
     const sheets = { world: worldSheet };
     const job: BuildJob = {
       type: 'build',
@@ -458,6 +458,7 @@ describe('the store', () => {
       buildings: { attributes: {} },
       ground: { positions: new Float32Array(3), normals: new Int16Array(4) },
       picks: [],
+      patches: { hash: '', applied: [], unmatched: [] },
       trees: new Float32Array(4),
       texture: new Blob(['a picture']),
       stats: { buildings: 0 },
@@ -471,6 +472,13 @@ describe('the store', () => {
       postMessage: ({ type, stats }: { type: string; stats: { cache: string } }) =>
         posted.push({ type, cache: stats.cache, usedAt: usedAt(), writing: memory.writing }),
     });
+    // As worker.ts does with a job that comes with the last message of this one.
+    const next = vi
+      .waitFor(() => expect(posted).toHaveLength(2), { interval: 0 })
+      .then(async () => {
+        await storing();
+        return { usedAt: usedAt(), writing: memory.writing };
+      });
     try {
       await build(job);
     } finally {
@@ -479,8 +487,9 @@ describe('the store', () => {
     }
     expect(posted).toEqual([
       { type: 'first', cache: 'hit', usedAt: 1000, writing: 0 },
-      { type: 'complete', cache: 'hit', usedAt: 2000, writing: 0 },
+      { type: 'complete', cache: 'hit', usedAt: 1000, writing: 0 },
     ]);
+    expect(await next).toEqual({ usedAt: 2000, writing: 0 });
   });
 
   it('drops a damaged entry, which is then made again', async () => {

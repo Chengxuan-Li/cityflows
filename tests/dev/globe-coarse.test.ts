@@ -69,7 +69,8 @@ vi.mock('../../dev/globe/worker-data', () => ({
   loadFootprints: () => Promise.resolve({ features: worker.footprints, skipped: 0 }),
   loadLines: () => Promise.resolve({ segments: [], seen: [new Set(), new Set()] }),
   loadCoarseHeights: () => Promise.resolve(worker.heightAt),
-  heldBuildings: (tile: { x: number; y: number }) => worker.held(tile),
+  loadBuildings: (_: number, tile: { x: number; y: number }) =>
+    Promise.resolve(worker.held(tile) ?? { buildings: [], parts: [] }),
   post: (message: unknown) => worker.posted.push(message),
 }));
 
@@ -940,11 +941,12 @@ describe('the job', () => {
     worker.footprints = [polygon([square(x0 + 3000, y0 + 3000, 200, 90)])];
     worker.heightAt = hills;
     const run = async (buildings?: RawFeature[]) => {
-      const home = { x: tile.x * 4, y: tile.y * 4 };
+      const home = { z: 14, x: tile.x * 4, y: tile.y * 4 };
       worker.held = (t) =>
         buildings && t.x === home.x && t.y === home.y ? { buildings, parts: [] } : undefined;
       worker.posted = [];
-      await coarse({ type: 'coarse', id: 1, tile, level: 'L2', ...basis });
+      const children = buildings ? [home] : [];
+      await coarse({ type: 'coarse', id: 1, tile, level: 'L2', ...basis, children });
       return worker.posted[0] as CoarseResult;
     };
     const without = await run(),
@@ -961,6 +963,35 @@ describe('the job', () => {
     expect(withTile.bitmap).toEqual(without.bitmap);
     expect(without.built!.shares.some((share) => share > 0)).toBe(true);
     expect(withTile.built).toEqual(without.built);
+  });
+
+  it('has the boxes of the tiles it is told of, whatever the worker holds', async () => {
+    stubCanvas();
+    worker.base = emptyBase;
+    worker.footprints = [];
+    worker.heightAt = () => 0;
+    const [z, y] = [14, tile.y * 4];
+    const [home, out] = [
+      { z, x: tile.x * 4, y },
+      { z, x: tile.x * 4 - 1, y },
+    ];
+    // One building in the child, and one that reaches out of the coarse tile, most of it inside.
+    const inside = polygon([square(x0 + 2000, y0 + 2000, 200)], { height: 30, id: 'b' }, 'b');
+    const piece = {
+      ...polygon([square(x0 - 20, y0 + 1000, 200)], { height: 30, id: 'c' }, 'c'),
+      crosses: true,
+    };
+    worker.held = ({ x }) =>
+      x === home.x ? { buildings: [inside, piece], parts: [] } : { buildings: [piece], parts: [] };
+    const boxes = async (children: TileId[], beside: TileId[]) => {
+      worker.posted = [];
+      await coarse({ type: 'coarse', id: 1, tile, level: 'L2', ...basis, children, beside });
+      return (worker.posted[0] as CoarseResult).stats.buildings;
+    };
+    expect(await boxes([], [out])).toBe(0);
+    // Only a piece of the other is known.
+    expect(await boxes([home], [])).toBe(1);
+    expect(await boxes([home], [out])).toBe(2);
   });
 
   it('gives towns a look where a level has no footprints', async () => {

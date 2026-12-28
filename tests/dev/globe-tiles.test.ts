@@ -38,7 +38,7 @@ import {
 import { paintingOf, repaint } from '../../dev/globe/palette';
 import { patchSet, type PatchFile } from '../../dev/globe/patches';
 import { paintKey, sheetsAt, worldSheet, type Sheets } from '../../dev/globe/sheets';
-import { nearKeys, viewKey } from '../../dev/globe/stored';
+import { nearKeys, viewKey, type Basis } from '../../dev/globe/stored';
 import { KNOWN_MOST, keepNearest, Tiles, type Settings } from '../../dev/globe/tiles';
 import { buildWires } from '../../src/render3d/power-wires';
 import { MemoryDb } from './globe-memory-db';
@@ -238,12 +238,27 @@ async function settle(tiles: Tiles) {
   }
   expect(tiles.pending()).toEqual({ first: 0, complete: 0 });
 }
+/** Puts archives of small tiles under a reader, in place of the network's. */
+function serve(fetcher: Fetcher, note: (theme: string, tile: Tile) => void) {
+  const { archives } = fetcher as unknown as { archives: Map<string, unknown> };
+  for (const theme of ['buildings', 'base', 'transportation'])
+    archives.set(theme, {
+      file: { take: () => new ArrayBuffer(8) },
+      tiles: {
+        getZxy: (z: number, x: number, y: number) => {
+          note(theme, { z, x, y });
+          return Promise.resolve({ data: new ArrayBuffer(8) });
+        },
+      },
+    });
+}
 async function tilesAt(
   lon: number,
   lat: number,
   more: Partial<Settings> = {},
   southM = 0,
   asked: string[] = [],
+  kept = false,
 ) {
   const tiles = new Tiles(
     { world: structuredClone(worldSheet) },
@@ -263,10 +278,13 @@ async function tilesAt(
     },
     () => new FakeWorker() as unknown as Worker,
   );
-  tiles.fetcher.fetch = ({ theme, tile: { z, x, y } }) => {
-    asked.push(`${theme} ${z}/${x}/${y}`);
-    return Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
-  };
+  const note = (theme: string, { z, x, y }: Tile) => asked.push(`${theme} ${z}/${x}/${y}`);
+  if (kept) serve(tiles.fetcher, note);
+  else
+    tiles.fetcher.fetch = ({ theme, tile }) => {
+      note(theme, tile);
+      return Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+    };
   tiles.enter(lon, lat);
   tiles.see(seen(lon, lat, 500, southM));
   await settle(tiles);
@@ -277,6 +295,14 @@ function clickMiddle(tiles: Tiles, lon: number, lat: number) {
   const frame = tileFrame(tileOfUnit(...lonLatToUnit(lon, lat)));
   const { x, z } = tiles.toScene(frame.cx, frame.cy);
   return tiles.pick({ x, y: GROUND_M + 300, z }, { x: 0, y: -1, z: 0 });
+}
+
+/** The browser's store: the module opens it once. */
+const memory = new MemoryDb();
+function emptyStore() {
+  vi.stubGlobal('indexedDB', memory);
+  for (const { rows } of memory.stores.values()) rows.clear();
+  memory.writes = 0;
 }
 
 beforeEach(() => {
@@ -341,8 +367,7 @@ describe('a tile that the browser has stored', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('is asked of a worker at once, and of the network not at all', async () => {
-    const memory = new MemoryDb();
-    vi.stubGlobal('indexedDB', memory);
+    emptyStore();
     const settings = { select: 'levels', detail: 1, useCache: true } as const;
     const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
     const asked: string[] = [];
@@ -379,6 +404,104 @@ describe('a tile that the browser has stored', () => {
     const names = (tiles: Tiles) =>
       tiles.report().tiles.map(({ tile, level }) => `${level} ${tile}`);
     expect(names(second)).toEqual(names(first));
+  });
+});
+
+describe('the zoom-14 tiles that the boxes of a coarse tile are made of', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  interface Job extends Basis {
+    type: string;
+    tile: Tile;
+    level: 'L2';
+    detail: string;
+    texturePx?: number;
+    children?: Tile[];
+    beside?: Tile[];
+  }
+  /** Opens the page at a place: its jobs, what it fetched, and what each `L2` tile was made of last. */
+  const visit = async (more: Partial<Settings> = {}, southM = 1500) => {
+    const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
+    const asked: string[] = [];
+    const settings = { select: 'levels', useCache: true, ...more } as const;
+    const tiles = await tilesAt(...FREIBURG, settings, southM, asked, true);
+    // Once all is there, what would come out better is made again, one tile after the other.
+    for (let i = 0; i < 20; i++) {
+      await vi.advanceTimersByTimeAsync(300);
+      tiles.tick(performance.now());
+    }
+    await settle(tiles);
+    const jobs = send.mock.calls.map(([job]) => job as unknown as Job);
+    send.mockRestore();
+    const made = new Map<string, unknown>();
+    for (const { type, level, tile, children, beside } of jobs)
+      if (type === 'coarse' && level === 'L2') made.set(tileKey(tile), { children, beside });
+    return { tiles, jobs, asked, made };
+  };
+
+  it('are those of the first visit on a second, and nothing is fetched', async () => {
+    emptyStore();
+    const first = await visit();
+    const all = [...first.made.values()] as { children: Tile[]; beside: Tile[] }[];
+    expect(all.some(({ children }) => children.length > 0)).toBe(true);
+    expect(all.some(({ beside }) => beside.length > 0)).toBe(true);
+    // Every one that was fetched, whenever it came.
+    const fetched = new Set(first.asked.filter((name) => name.startsWith('buildings 14/')));
+    const used = new Set(
+      all.flatMap(({ children }) => children.map((tile) => `buildings ${tileKey(tile)}`)),
+    );
+    expect(used).toEqual(fetched);
+    // The jobs' tiles are stored.
+    for (const job of first.jobs) {
+      const { type, detail, tile, texturePx = 256 } = job;
+      const level = type === 'coarse' ? job.level : detail === 'near' ? 'L1' : 'L1-plain';
+      const key = (await viewKey(level, tile, job, texturePx))!;
+      memory.stores.get('index')!.rows.set(key, { key });
+    }
+    const second = await visit();
+    expect(second.asked).toEqual([]);
+    expect(second.made).toEqual(first.made);
+    // At once: no tile is made a second time for them.
+    const names = second.jobs.map(({ type, tile }) => `${type} ${tileKey(tile)}`);
+    expect(new Set(names).size).toBe(names.length);
+    expect(first.tiles.report().store.facts).toMatchObject({ stored: fetched.size, refused: 0 });
+  });
+
+  it('are those at hand alone where nothing is stored', async () => {
+    emptyStore();
+    // Straight down: few enough tiles for the reader to hold them all.
+    const { asked, made } = await visit({ useCache: false }, 0);
+    expect(asked.length).toBeGreaterThan(0);
+    expect([...made.values()].some((of) => (of as { children: Tile[] }).children.length)).toBe(
+      true,
+    );
+    expect(memory.writes).toBe(0);
+  });
+});
+
+describe('what goes wrong with the browser’s store', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is said once for each cause, and counted', async () => {
+    emptyStore();
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const tiles = await tilesAt(...FREIBURG, { useCache: true });
+    const hear = (causes: string[]) =>
+      (tiles as unknown as { received(worker: unknown, message: unknown): void }).received(
+        undefined,
+        { type: 'store', id: 1, news: { stored: 0, read: 1, missed: 2, refused: 1, causes } },
+      );
+    const { store } = tiles.report();
+    for (const cause of ['the disk is full', 'the disk is full', 'too slow', 'the disk is full'])
+      hear([cause]);
+    expect(warned.mock.calls.map(([text]) => String(text))).toEqual([
+      expect.stringContaining('the disk is full'),
+      expect.stringContaining('too slow'),
+    ]);
+    expect(tiles.report().store.tiles).toEqual({
+      stored: store.tiles.stored,
+      ...{ read: 4, missed: 8, refused: 4, causes: ['the disk is full', 'too slow'] },
+    });
+    warned.mockRestore();
   });
 });
 

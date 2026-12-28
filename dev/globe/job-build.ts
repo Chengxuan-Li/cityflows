@@ -27,7 +27,7 @@ import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId }
 import type { TileReport } from './patch-report';
 import type { TilePatches } from './patches';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
-import { storeTile, storedTile, used, viewKey } from './stored';
+import { mustHave, storeTile, storedTile, used, viewKey } from './stored';
 import {
   baseFor,
   decodedMs,
@@ -233,9 +233,13 @@ export async function build(job: BuildJob) {
   const frame = tileFrame(tile);
   const key = job.useCache ? await viewKey(level, tile, job, job.texturePx) : undefined;
   if (key) {
-    const hit = await storedTile<Stored>(key);
-    if (hit) {
+    const ready = await storedTile(key, async (hit: Stored) => {
+      mustHave(hit, 'buildings', 'ground', 'picks', 'patches', 'trees', 'stats');
       const bitmap = await createImageBitmap(hit.texture);
+      return { hit, bitmap, transfer: transferOf([bitmap, hit.buildings, hit.ground]) };
+    });
+    if (ready) {
+      const { hit, bitmap, transfer } = ready;
       await checkpoint(job.id);
       const stats: TileStats = {
         ...hit.stats,
@@ -255,13 +259,12 @@ export async function build(job: BuildJob) {
           patches: hit.patches,
           stats,
         },
-        transferOf([bitmap, hit.buildings, hit.ground]),
+        transfer,
       );
-      // Before the worker's next job, as the storing of a new tile is.
-      await used(key);
       post({ type: 'complete', id: job.id, tile, trees: hit.trees, stats }, [
         hit.trees.buffer as ArrayBuffer,
       ]);
+      await used(key);
       return;
     }
   }
@@ -433,18 +436,26 @@ export async function build(job: BuildJob) {
   stats.treesMs = lap();
   stats.trees = planted.trees.length / 5;
   stats.completeMs = since();
-  // Stored before the page hears that the job is done, and gives this worker its next.
-  if (key && whole && kept && groundKept) {
-    const [buildings, ground] = [kept, groundKept];
+  const { trees } = planted;
+  const store = key && whole && kept && groundKept;
+  const treesKept = store ? trees.slice() : trees;
+  post({ type: 'complete', id: job.id, tile, bitmap, trees, stats }, [
+    bitmap,
+    trees.buffer as ArrayBuffer,
+  ]);
+  // Last: nothing on the page waits for it. This worker's next job does (worker.ts).
+  if (store)
     await storeTile(key, tile, async (): Promise<Stored> => {
       const texture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.92 });
-      const { picks } = assembled,
-        { trees } = planted;
-      return { buildings, ground, picks, patches: patched, trees, texture, stats };
+      const { picks } = assembled;
+      return {
+        buildings: kept,
+        ground: groundKept,
+        picks,
+        patches: patched,
+        trees: treesKept,
+        texture,
+        stats,
+      };
     });
-  }
-  post({ type: 'complete', id: job.id, tile, bitmap, trees: planted.trees, stats }, [
-    bitmap,
-    planted.trees.buffer as ArrayBuffer,
-  ]);
 }

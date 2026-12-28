@@ -1,7 +1,7 @@
 // Prototype (not for main): the job that makes a coarse tile (levels L2 to L5): a ground mesh, a
 // painted picture for it and, at L2, boxes for the larger buildings. One message, in the shape of
 // a tile's own view (tile-layer.ts, `TileResult`).
-import type { Pick as Picked } from './assemble';
+import { neighboursNeeded, type Pick as Picked, type TileBuildings } from './assemble';
 import { transferOf } from './cache';
 import { checkpoint } from './cancel';
 import {
@@ -26,15 +26,14 @@ import type { Packed, TileStats } from './job-build';
 import { lightGround, type Ground } from './layout';
 import { stepsAt } from './levels';
 import { paintingBytes, repaint } from './palette';
-import { WORLD, tileFrame, type TileFrame, type TileId } from './overture';
+import { WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
 import { zoomOf } from './select';
 import type { TilePatches } from './patches';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
-import { storeTile, storedTile, used, viewKey } from './stored';
+import { mustHave, storeTile, storedTile, used, viewKey } from './stored';
 import {
   decodedBytes,
   decodedMs,
-  heldBuildings,
   loadBuildings,
   loadCoarseBase,
   loadCoarseHeights,
@@ -54,9 +53,11 @@ export interface CoarseJob {
   patches?: TilePatches;
   release: string;
   useCache: boolean;
-  /** The zoom-14 tiles in it whose buildings the page has at hand: read before the boxes are made,
-   * so that they do not depend on which worker makes the tile. Only an `L2` tile has any. */
+  /** The zoom-14 tiles in it whose buildings the page has at hand, here or in the browser's store, and
+   * those round it: the boxes are made of these and of nothing else, so that they do not depend on
+   * which worker makes the tile. Only an `L2` tile has any. */
   children?: readonly TileId[];
+  beside?: readonly TileId[];
 }
 
 export interface CoarseStats extends TileStats {
@@ -68,7 +69,7 @@ export interface CoarseStats extends TileStats {
   /** Base features and footprints drawn, and left out as too small or without a class. */
   kept: number;
   skipped: number;
-  /** The zoom-14 tiles whose buildings the worker held: boxes stand in these alone. */
+  /** The zoom-14 tiles whose buildings were at hand: boxes stand in these alone. */
   children: TileId[];
 }
 
@@ -179,6 +180,34 @@ async function make(job: CoarseJob, frame: TileFrame, sheets: Sheets) {
   return { own, canvas };
 }
 
+/** The buildings of a coarse tile's children, and of the tiles round it that they reach into. One that
+ * cannot be read is left out: a box more or less. */
+async function loadChildren({ id, children = [], beside = [] }: CoarseJob) {
+  const facts = new Map<string, TileBuildings>();
+  const round = new Map(beside.map((tile) => [tileKey(tile), tile]));
+  let next = [...children];
+  while (next.length) {
+    const came = await Promise.all(
+      next.map(async (tile) => ({
+        tile,
+        own: await loadBuildings(id, tile).catch(() => undefined),
+      })),
+    );
+    next = [];
+    for (const { tile, own } of came) {
+      if (!own) continue;
+      facts.set(tileKey(tile), own);
+      for (const [dx, dy] of neighboursNeeded(tile, own)) {
+        const key = tileKey({ z: tile.z, x: tile.x + dx, y: tile.y + dy });
+        const reached = round.get(key);
+        round.delete(key);
+        if (reached) next.push(reached);
+      }
+    }
+  }
+  return facts;
+}
+
 /** Makes a coarse tile and posts it, as one `coarse` message. The boxes are made each time, from the
  * zoom-14 tiles at hand; the rest is read from the browser's store if it is there. */
 export async function coarse(job: CoarseJob) {
@@ -191,32 +220,39 @@ export async function coarse(job: CoarseJob) {
     patches = job.patches?.patches ?? [],
     paint = paintKey(sheets, tile, patches);
   const key = job.useCache ? await viewKey(level, tile, job, PICTURE_PX) : undefined;
-  const hit = key ? await storedTile<Stored>(key) : undefined;
-  const made = hit ? undefined : await make(job, frame, sheets);
-  const { heights, ground, built, stats: ownStats } = hit ?? made!.own;
-  const kept = key && made ? structuredClone(made.own) : undefined;
-  if (built && built.town.painting.key !== paint) {
-    // Stored under other colours, or to be painted by patches, as the page paints a tile it holds.
-    // It would paint one that joins too, but looks at the boxes for how that is painted.
+  /** Its built-up ground may be stored under other colours, or is to be painted by patches: so the
+   * page paints a tile it holds. It would paint one that joins too, but looks at the boxes for how
+   * that is painted. */
+  const painted = ({ built }: Own) => {
+    if (!built || built.town.painting.key === paint) return;
     repaint(built.town.painting, [], sheets, paint, patches);
     built.missing = missingAt(tile, sheets);
-  }
+  };
+  const hit =
+    key &&
+    (await storedTile(key, async (own: Stored) => {
+      mustHave(own, 'heights', 'ground', 'stats');
+      transferOf(own.ground);
+      painted(own);
+      return { own, bitmap: await createImageBitmap(own.picture) };
+    }));
+  const made = hit ? undefined : await make(job, frame, sheets);
+  const kept = key && made ? structuredClone(made.own) : undefined;
+  if (made) painted(made.own);
+  const { heights, ground, built, stats: ownStats } = hit ? hit.own : made!.own;
 
-  // A box more or less: one that cannot be read is left out.
-  await Promise.all(
-    (job.children ?? []).map((child) => loadBuildings(job.id, child).catch(() => undefined)),
-  );
+  const facts = await loadChildren(job);
   await checkpoint(job.id);
   const lap = stopwatch();
   // The boxes alone read finer tiles: the ground is the tile's own.
   const { children, boxes, painting } = stepsAt('building', level).includes('box')
-    ? heldBoxes(frame, heldBuildings, sheets, paint, patches)
+    ? heldBoxes(frame, (child) => facts.get(tileKey(child)), sheets, paint, patches)
     : { children: [], boxes: [] };
   const buildings: Packed | undefined = boxes.length
     ? { ...boxMesh(boxes, surfaceOf(frame, heights)), painting }
     : undefined;
   const buildMs = lap();
-  const bitmap = await createImageBitmap(hit ? hit.picture : made!.canvas);
+  const bitmap = hit ? hit.bitmap : await createImageBitmap(made!.canvas);
 
   const own = [
     ...(buildings ? Object.values(buildings.attributes).map((a) => a.array.buffer) : []),
