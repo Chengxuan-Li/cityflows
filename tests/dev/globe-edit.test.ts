@@ -7,7 +7,7 @@ import './globe-town';
 import type { DetailLayer } from '../../dev/globe/detail';
 import { idsOf } from '../../dev/globe/ids';
 import type { BuildJob } from '../../dev/globe/job-build';
-import type { DetailJob } from '../../dev/globe/job-detail';
+import type { DetailJob, DetailMessage } from '../../dev/globe/job-detail';
 import type { RebuildJob } from '../../dev/globe/job-rebuild';
 import { EXTENT, tileKey, unitToLonLat, type TileId, type Unit } from '../../dev/globe/overture';
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
@@ -25,6 +25,10 @@ const page = vi.hoisted(() => ({
   hangs: '',
   /** Set: the type of the job that does not get the tile in the west. */
   lacks: '',
+  /** Set: the flats have a floor more on the map than they had. */
+  grown: false,
+  /** Set: the next near detail says that a layer of it failed. */
+  spoils: false,
   /** The type of the job at work. */
   at: '',
   /** Set: a building stands across the west edge. With `west` the tile there has a second outline of
@@ -74,6 +78,8 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
       const isWest = tile.x === home.x - 1 && tile.y === home.y;
       if (isWest && page.at === page.lacks) return Promise.reject(new Error('refused'));
       const own = isHome(tile) ? made().own : { buildings: [], parts: [] };
+      if (page.grown && isHome(tile))
+        own.buildings.find(({ id }) => id === 'gers-w200')!.props.num_floors = 9;
       if (page.across && isHome(tile)) own.buildings.unshift(across(false));
       if (page.across && isWest) own.buildings.push(across(true));
       return Promise.resolve(own);
@@ -110,7 +116,14 @@ class Worker {
     const copy = structuredClone(job);
     sent.push(copy);
     this.line = this.line.then(async () => {
-      page.post = (data) => this.onmessage?.({ data });
+      page.post = (data) => {
+        const { stats } = data as Partial<DetailMessage>;
+        if (page.spoils && (data as DetailMessage).type === 'detail') {
+          page.spoils = false;
+          stats!.errors.push('trees: made to fail');
+        }
+        this.onmessage?.({ data });
+      };
       const { id, type } = copy;
       page.at = type;
       if (page.hangs === type) {
@@ -137,7 +150,10 @@ const pen = new Proxy(
 );
 beforeEach(() => {
   sent = [];
-  Object.assign(page, { fails: '', hangs: '', lacks: '', across: undefined });
+  Object.assign(page, {
+    ...{ fails: '', hangs: '', lacks: '', across: undefined },
+    ...{ grown: false, spoils: false },
+  });
   vi.stubGlobal(
     'OffscreenCanvas',
     class {
@@ -271,6 +287,25 @@ function staysBut(tiles: Page, was: ReturnType<typeof objects>, blocks: number[]
     expect(part === was.parts.get(name), name).toBe(!isBuildings(name, blocks));
 }
 
+/** What the last edit did, without what is 0, the times, and the tiles beside that stay as they are. */
+function did(tiles: Page) {
+  const { startedAt, ms, looked, kept, ...counts } = tiles.lastChange!;
+  expect(looked).toBe(9);
+  expect(kept).toBe(looked - counts.tiles);
+  expect(startedAt).toBeGreaterThan(0);
+  expect(ms).toBeDefined();
+  const some = (of: object): object =>
+    Object.fromEntries(
+      Object.entries(of).flatMap(([name, n]: [string, number | object]) => {
+        const value = typeof n === 'object' ? some(n) : n;
+        return value === 0 || (typeof value === 'object' && !Object.keys(value).length)
+          ? []
+          : [[name, value]];
+      }),
+    );
+  return some(counts);
+}
+
 describe('an edit on the page', () => {
   it('that changes no resolved style starts no job', async () => {
     const tiles = await open();
@@ -279,7 +314,7 @@ describe('an edit on the page', () => {
     tiles.setSheets(withRule('height.outbuilding', 2.2));
     await settle(tiles);
     expect(done()).toEqual([]);
-    expect(tiles.lastChange).toMatchObject({ tiles: 0, buildings: 0 });
+    expect(did(tiles)).toEqual({});
     tiles.setSheets(tiles.sheets, flat({ height: worldSheet['height.default'] }));
     await settle(tiles);
     expect(done()).toEqual([]);
@@ -297,7 +332,8 @@ describe('an edit on the page', () => {
     expect((sent[0] as RebuildJob).changed).toHaveLength(1);
     staysBut(tiles, was, [1]);
     expect(objects(tiles).buildings).toBe(was.buildings);
-    expect(tiles.lastChange).toMatchObject({ tiles: 1, inPlace: 1, layers: 0, buildings: 1 });
+    const own = { tiles: 1, inPlace: 1, buildings: 1 };
+    expect(did(tiles)).toEqual({ ...own, near: 1, nearParts: 1 });
     expect(tiles.lastChange!.ms).toBeGreaterThan(0);
     expect(drawn(tiles)).toEqual(drawn(await open(world, 'quarter', patches)));
     expect(tiles.explain('osm:way/200')).toMatchObject({
@@ -332,7 +368,8 @@ describe('an edit on the page', () => {
     expect(done()).toEqual([`rebuild ${key}`, `detail buildings 0,1 ${key}`]);
     staysBut(tiles, was, [0, 1]);
     expect(objects(tiles).buildings).not.toBe(was.buildings);
-    expect(tiles.lastChange).toMatchObject({ inPlace: 0, layers: 1 });
+    expect(did(tiles)).toMatchObject({ layers: 1, layersFor: { many: 1 }, near: 1, nearParts: 2 });
+    expect(did(tiles)).not.toHaveProperty('whole');
     expect(drawn(tiles)).toEqual(drawn(await open(sheets)));
     // What it was is there for the comparison, hidden where the near detail is drawn over it.
     const [before] = tiles.beforeRoot.children;
@@ -354,6 +391,10 @@ describe('an edit on the page', () => {
     tiles.setSheets(tiles.sheets, patches);
     await settle(tiles);
     expect(done()).toEqual([`detail buildings 0 ${key}`]);
+    expect(did(tiles)).toEqual({
+      ...{ painted: 1, buildings: 1 },
+      ...{ near: 1, nearParts: 1 },
+    });
     staysBut(tiles, was, [0]);
     const now = drawn(await open(world, 'quarter', patches));
     // Its record says what it was built by, before the paint.
@@ -381,6 +422,23 @@ describe('an edit on the page', () => {
     tiles.setSheets({ ...world, region: { name: 'r', polygon, sheet: {} } });
     await settle(tiles);
     expect(done()).toEqual([`build ${key}`, `detail ${key}`]);
+    expect(did(tiles)).toEqual({
+      ...{ tiles: 1, whole: { outline: 1 }, nearWhole: { under: 1 } },
+    });
+  });
+
+  it('that comes before a tile is there has it built whole', async () => {
+    const tiles = await open();
+    tiles.setSheets(withRule('height.default', 15));
+    const { plan } = tiles as unknown as {
+      plan: { drop(name: string): void; reconsider(): void };
+    };
+    plan.drop(`L1 ${key}`);
+    plan.reconsider();
+    tiles.tick(performance.now());
+    tiles.setSheets(withRule('height.default', 16));
+    await settle(tiles);
+    expect(did(tiles)).toMatchObject({ tiles: 1, whole: { unmade: 1 }, nearWhole: { unmade: 1 } });
   });
 
   it('taken back before it is there leaves the tile as it is', async () => {
@@ -495,6 +553,21 @@ describe('an answer that is behind what the page wants', () => {
     tiles.tick(performance.now());
     await settle(tiles);
     expect(done()).toContain(`build ${key}`);
+    expect(did(tiles)).toMatchObject({ whole: { behind: 1 } });
+    await expectAsNew(tiles, world, after);
+  });
+
+  it('in its shape, there and back, and there again, once it has come', async () => {
+    const tiles = await open();
+    const after = flat({ height: 17 });
+    tiles.setSheets(tiles.sheets, after);
+    const slot = slotOf(tiles, 'L1');
+    while (!slot.arrived) await new Promise((resolve) => setTimeout(resolve, 5));
+    tiles.setSheets(tiles.sheets, house({ height: 12 }));
+    tiles.setSheets(tiles.sheets, after);
+    await settle(tiles);
+    expect(did(tiles)).toMatchObject({ tiles: 1, inPlace: 1 });
+    expect(did(tiles)).not.toHaveProperty('whole');
     await expectAsNew(tiles, world, after);
   });
 
@@ -518,6 +591,7 @@ describe('an answer that is behind what the page wants', () => {
     tiles.setSheets(sheets, after);
     await settle(tiles);
     expect(slot.made).not.toBe(old);
+    expect(did(tiles)).toMatchObject({ tiles: 1, whole: { outline: 1 } });
     await expectAsNew(tiles, sheets, after);
   });
 
@@ -571,7 +645,34 @@ describe('an answer that is behind what the page wants', () => {
     Object.assign(slot, { made: undefined, partly: false });
     await settle(tiles);
     expect(done()).toEqual([`detail buildings 1 ${key}`, `detail ${key}`]);
+    expect(did(tiles)).toMatchObject({ nearWhole: { behind: 1 } });
     await expectAsNew(tiles, world, patches);
+  });
+});
+
+describe('a tile whose facts are others now', () => {
+  it('is built whole at its next edit, and says why', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const tiles = await open();
+    page.grown = true;
+    const patches = house({ height: 12 });
+    tiles.setSheets(tiles.sheets, patches);
+    await settle(tiles);
+    expect(done()).toEqual([`rebuild ${key}`, `build ${key}`, `detail ${key}`]);
+    expect(did(tiles)).toMatchObject({ tiles: 1, whole: { read: 1 }, nearWhole: { under: 1 } });
+    expect(did(tiles)).not.toHaveProperty('inPlace');
+    expect(drawn(tiles)).toEqual(drawn(await open(world, 'quarter', patches)));
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('has its near detail built whole where that alone read them', async () => {
+    const tiles = await open();
+    page.grown = true;
+    tiles.setSheets(tiles.sheets, house({ wallColour: '#2255cc' }));
+    await settle(tiles);
+    expect(done()).toEqual([`detail buildings 0 ${key}`, `detail ${key}`]);
+    expect(did(tiles)).toMatchObject({ nearWhole: { read: 1 } });
   });
 });
 
@@ -586,6 +687,7 @@ describe('a tile that was built without the one beside it', () => {
     await settle(tiles);
     const own = done().filter((job) => job.endsWith(key));
     expect(own).toEqual([`rebuild ${key}`, `build ${key}`, `detail ${key}`]);
+    expect(did(tiles)).toMatchObject({ whole: { count: 1 }, nearWhole: { read: 1 } });
     const { picks, painting } = slotOf(tiles, 'L1').made!;
     expect(picks).toHaveLength(had + (across === 'west' ? 1 : -1));
     expect(painting!.buildings.map(({ ref }) => ref)).toEqual(picks.map(({ ref }) => ref));
@@ -595,6 +697,37 @@ describe('a tile that was built without the one beside it', () => {
     tiles.setSheets(sheets, flat({ height: 17 }));
     await settle(tiles);
     expect(done()).toEqual([`rebuild ${key}`, `detail buildings 1 ${key}`]);
+  });
+});
+
+describe('a part that fails', () => {
+  it.each(['rebuild', 'detail'])('has the tile built whole, and is told: %s', async (type) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const tiles = await open();
+    page.fails = type;
+    const patches = flat({ height: 17 });
+    tiles.setSheets(tiles.sheets, patches);
+    await settle(tiles);
+    const near = type === 'detail';
+    expect(did(tiles)).toMatchObject({ [near ? 'nearWhole' : 'whole']: { failed: 1 } });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toMatch(
+      new RegExp(`^${near ? 'N' : 'L1'} ${key}: .*failed.*made to fail`, 's'),
+    );
+    expect(drawn(tiles)).toEqual(drawn(await open(world, 'quarter', patches)));
+    warn.mockRestore();
+  });
+
+  it('in one of its layers has the near detail built whole too', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const tiles = await open();
+    page.spoils = true;
+    tiles.setSheets(tiles.sheets, house({ wallColour: '#2255cc' }));
+    await settle(tiles);
+    expect(done()).toEqual([`detail buildings 0 ${key}`, `detail ${key}`]);
+    expect(did(tiles)).toMatchObject({ nearWhole: { failed: 1 } });
+    expect(warn.mock.calls.join()).toMatch(/^N .*trees: made to fail$/);
+    warn.mockRestore();
   });
 });
 
@@ -610,6 +743,7 @@ describe('a part that hangs its worker', () => {
     }
   }
   it.each(['rebuild', 'detail'])('has the tile built whole: %s', async (type) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const tiles = await open();
     page.hangs = type;
     const patches = flat({ height: 17 });
@@ -621,11 +755,16 @@ describe('a part that hangs its worker', () => {
         ? [`rebuild ${key}`, `build ${key}`, `detail ${key}`]
         : [`rebuild ${key}`, `detail buildings 1 ${key}`, `detail ${key}`],
     );
+    const which = type === 'detail' ? 'nearWhole' : 'whole';
+    expect(did(tiles)).toMatchObject({ [which]: { stuck: 1 } });
+    expect(warn.mock.calls.join()).toMatch(/^(N|L1) 14\S+: .*stuck.*no answer for 60 s$/);
+    warn.mockRestore();
     expect(drawn(tiles)).toEqual(drawn(await open(world, 'quarter', patches)));
   });
 
   it('is given up if the whole hangs it too', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const tiles = await open();
     page.fails = 'rebuild';
     page.hangs = 'build';
@@ -634,7 +773,9 @@ describe('a part that hangs its worker', () => {
     await settle(tiles);
     expect(done()).toEqual([`rebuild ${key}`, `build ${key}`]);
     expect(slotOf(tiles, 'L1').state).toBe('failed');
+    expect(did(tiles)).toMatchObject({ whole: { failed: 1 } });
     error.mockRestore();
+    warn.mockRestore();
   });
 });
 

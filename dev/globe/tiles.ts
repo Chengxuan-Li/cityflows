@@ -14,7 +14,7 @@ import { Fetcher } from './fetcher';
 import type { BuildJob } from './job-build';
 import type { CoarseJob, CoarseStats } from './job-coarse';
 import type { DetailJob, DetailMessage, DetailTimes, PartMessage } from './job-detail';
-import type { RebuildJob, RebuiltMessage } from './job-rebuild';
+import type { RebuildJob, RebuiltMessage, UnlikeMessage } from './job-rebuild';
 import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
 import type { Eye } from './clumps';
@@ -37,6 +37,7 @@ import { nearEdit, type NearEdit } from './near-rebuild';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
 import { changeOf, readAlike } from './rebuild';
+import type { Unfit } from './replace';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
 import {
@@ -97,7 +98,49 @@ type Message =
     })
   | PartMessage
   | DetailMessage
-  | RebuiltMessage;
+  | RebuiltMessage
+  | UnlikeMessage;
+
+/** Why an edit has all of a tile built, or all of its near detail. Found before any job is sent: `coarse`
+ * does not tell its buildings, on another `outline` of a region the ground is another, `unmade` was not
+ * there yet or not all of it, and the near detail goes with the view `under` it that is built whole.
+ * Found after a job for a part was sent: the facts are not those it was built of (`read`), or not as many
+ * buildings (`count`); the job `failed` or got `stuck`; or the view it was for is gone (`behind`). */
+const whys = [
+  ...(['coarse', 'outline', 'unmade', 'under'] as const),
+  ...(['read', 'count', 'failed', 'stuck', 'behind'] as const),
+];
+type Why = (typeof whys)[number];
+const noWhys = () => Object.fromEntries(whys.map((why) => [why, 0])) as Record<Why, number>;
+
+/** What a change of the rules and patches did. The tiles are those of the view, and the counts go on
+ * until the near detail is there too, which is after `ms`. An edit that comes before the last is done
+ * begins anew, and has what is still to come of that. */
+export interface Change {
+  /** Buildings whose drawing changed. */
+  buildings: number;
+  /** Tiles that were asked whether the change reaches them: those `tiles` that are built again, in part
+   * or whole, and those `kept`. */
+  looked: number;
+  tiles: number;
+  kept: number;
+  /** Tiles that keep their shape, or have it already, and are painted anew. */
+  painted: number;
+  /** Tiles of which some buildings were made and put in place; and those of which the layer of buildings
+   * was made, and why (`Unfit`). */
+  inPlace: number;
+  layers: number;
+  layersFor: Record<Unfit, number>;
+  /** Near details of which some parts were made, and those parts. */
+  near: number;
+  nearParts: number;
+  /** Tiles, and near details, of which all was asked to be built. */
+  whole: Record<Why, number>;
+  nearWhole: Record<Why, number>;
+  startedAt: number;
+  /** Till all tiles of the change were drawn; without their near detail. */
+  ms?: number;
+}
 
 /** What of a tile an edit rebuilds (`settle`), by the rules of the key `rules`, and nothing else of it:
  * buildings of its own view, or layers of its near detail. */
@@ -119,6 +162,8 @@ interface Arrival {
   layer?: Layer;
   lost: boolean;
   drawn: boolean;
+  /** Parts that have joined. */
+  parts: number;
 }
 
 const texturePx = (level: Level) => (level === 'L1' ? 2048 : level === 'L1-plain' ? 1024 : 256);
@@ -282,19 +327,8 @@ export class Tiles {
   epoch = performance.now();
   /** Fires whenever a tile arrives or changes. */
   onChange: () => void = () => {};
-  /** After a rule change: buildings whose drawing changed, tiles rebuilt, tiles left alone, and those
-   * of the last that were only painted anew. Of the tiles rebuilt, those so far of which only some
-   * buildings were made and put in place, and those of which only the layer of buildings was made. */
-  lastChange?: {
-    buildings: number;
-    tiles: number;
-    inPlace: number;
-    layers: number;
-    kept: number;
-    painted: number;
-    startedAt: number;
-    ms?: number;
-  };
+  /** The last change of the rules or patches. */
+  lastChange?: Change;
   /** The tiles of that change whose new view is still to come, by slot name. */
   private changing = new Set<string>();
   /** The tiles that are to be built anew in part. */
@@ -344,12 +378,12 @@ export class Tiles {
         worker.postMessage(this.jobOf(slot, id));
         const isPart = this.editOf(slot, id) !== undefined;
         if (isPart) this.partJobs.add(id);
+        // It was to be a part, of a view that has gone since: the near detail's with its tile's own.
+        else if (this.edits.get(slot)?.rules === slot.rules)
+          this.givesUp(slot, slot.level === 'N' ? 'under' : 'behind');
         return isPart;
       },
-      whole: (slot) => {
-        this.edits.delete(slot);
-        console.warn(`${slot.name}: a part of it got stuck, all of it is built`);
-      },
+      whole: (slot, reason) => this.givesUp(slot, 'stuck', reason),
       cancel: (worker, id) => {
         this.partJobs.delete(id);
         worker.postMessage(cancelMessage(id));
@@ -589,6 +623,7 @@ export class Tiles {
         changed,
         table,
         read: layer.uses?.read,
+        count: layer.picks.length,
       };
     }
     if (level === 'N')
@@ -664,15 +699,18 @@ export class Tiles {
   private take(slot: TileSlot, message: Exclude<Message, NeedMessage | StoreMessage>) {
     const isPart = this.partJobs.has(message.id);
     if (message.type !== 'part') this.partJobs.delete(message.id);
-    if (isPart && !this.editOf(slot, message.id)) {
+    if (message.type === 'error') {
+      // What was to be a part of it is built whole: that may go well, or fails as it ever did.
+      if (isPart) this.buildWhole(slot, 'failed', message.message);
+      else this.plan.fail(slot, message.message, message.late);
+    } else if (isPart && !this.editOf(slot, message.id)) {
       // Of a view that is gone, or for an edit that another has taken the place of: a part of what is
       // wanted now is no use, and is not all of it either.
-      if (message.type !== 'part') this.plan.redo(slot, true);
-    } else if (message.type === 'error') {
-      // What was to be a part of it is built whole: that may go well, or fails as it ever did.
-      if (isPart) this.buildWhole(slot);
-      else this.plan.fail(slot, message.message, message.late);
-    } else if (message.type === 'rebuilt') this.takeRebuilt(slot, message);
+      if (message.type === 'part') return;
+      if (this.editOf(slot)) this.plan.redo(slot, true);
+      else this.buildWhole(slot, 'behind');
+    } else if (message.type === 'unlike') this.buildWhole(slot, message.why);
+    else if (message.type === 'rebuilt') this.takeRebuilt(slot, message);
     else if (message.type === 'part') this.takePart(slot, message);
     else if (message.type === 'detail') this.takeDetail(slot, message);
     else if (message.type === 'first') this.takeFirst(slot, message);
@@ -788,10 +826,19 @@ export class Tiles {
     return holds && (job === undefined || edit.job === job) ? edit : undefined;
   }
 
-  /** A part of a tile did not come out: all of it is built. */
-  private buildWhole(slot: TileSlot) {
-    this.edits.delete(slot);
+  /** A part of a tile is of no use, or did not come out: all of it is built. */
+  private buildWhole(slot: TileSlot, why: Why, reason?: string) {
+    this.givesUp(slot, why, reason);
     this.plan.redo(slot, true);
+  }
+
+  /** The next job of a tile is for all of it: counted, and said if something went wrong. Without that
+   * partial rebuilding could stop working, and the page would only be slow. */
+  private givesUp(slot: TileSlot, why: Why, reason?: string) {
+    this.edits.delete(slot);
+    if (this.lastChange) this.lastChange[slot.level === 'N' ? 'nearWhole' : 'whole'][why]++;
+    if (reason !== undefined)
+      console.warn(`${slot.name}: a part of it ${why}, all of it is built. ${reason}`);
   }
 
   /** Buildings of a tile's own view that were made anew: put in the place of what they were, or all of
@@ -815,12 +862,14 @@ export class Tiles {
         textures: 0,
         join: () => {
           if (slot.rules !== rules) return letGo();
-          if (
-            this.editOf(slot, message.id) !== edit ||
-            !readAlike(message.uses.read, layer.uses?.read)
-          ) {
+          if (this.editOf(slot, message.id) !== edit) {
             letGo();
-            return this.buildWhole(slot);
+            // One for the same rules that came since has a job of its own.
+            return this.editOf(slot) ? undefined : this.buildWhole(slot, 'behind');
+          }
+          if (!readAlike(message.uses.read, layer.uses?.read)) {
+            letGo();
+            return this.buildWhole(slot, 'read');
           }
           // It would end by writing what the buildings were.
           if (this.inPaint?.layer === layer) this.inPaint = undefined;
@@ -832,6 +881,7 @@ export class Tiles {
           if (replacement) this.layers.putIn(layer, replacement, message.paint);
           else if (dressed) this.keepBuildings(slot, layer, dressed, message);
           if (lastChange) lastChange[replacement ? 'inPlace' : 'layers']++;
+          if (lastChange && message.unfit) lastChange.layersFor[message.unfit]++;
           layer.uses = message.uses;
           this.patched.set(layer, message.patches);
           this.edits.delete(slot);
@@ -954,7 +1004,7 @@ export class Tiles {
   private arrivalOf(slot: TileSlot, job: number) {
     let arrival = this.nearing.get(slot);
     if (arrival?.job !== job) {
-      arrival = { job, layer: this.under(slot), lost: false, drawn: false };
+      arrival = { job, layer: this.under(slot), lost: false, drawn: false, parts: 0 };
       this.nearing.set(slot, arrival);
     }
     // That view may have been made again since the first part: what joined it went with it.
@@ -984,6 +1034,7 @@ export class Tiles {
         join: () => {
           if (!arrival.drawn) this.plan.ready(slot, layer, rules);
           arrival.drawn = true;
+          arrival.parts++;
           this.details.join(layer, part, asked, edit);
         },
         discard: () => this.details.discard(layer, part),
@@ -1001,8 +1052,12 @@ export class Tiles {
   private takeDetail(slot: TileSlot, { id, stats }: DetailMessage) {
     const edit = this.editOf(slot, id),
       made = this.sent.get(slot);
+    // A layer that failed would stay as it was before the edit. What failed then too is no news.
+    const had = edit?.layer.detail?.stats?.errors ?? [];
+    const failed = stats.errors.filter((error) => !had.includes(error));
+    if (edit && (!stats.ok || failed.length))
+      return this.buildWhole(slot, 'failed', failed.join('; ') || 'not all of it could be made');
     if (!stats.ok) {
-      if (edit) return this.buildWhole(slot);
       this.detailStats.set(slot.name, stats);
       return this.plan.fail(slot, stats.errors.join('; ') || 'no detail for this tile');
     }
@@ -1017,11 +1072,15 @@ export class Tiles {
       join: () => {
         // The parts that were not made anew are of other buildings than these.
         if (edit && stats.uses.known !== layer.detail?.stats?.uses.known)
-          return this.buildWhole(slot);
+          return this.buildWhole(slot, 'read');
         if (!arrival.drawn) this.plan.ready(slot, layer, rules);
         this.details.finish(layer, id, stats, asked, edit !== undefined);
         if (edit) {
           this.edits.delete(slot);
+          if (this.lastChange) {
+            this.lastChange.near++;
+            this.lastChange.nearParts += arrival.parts;
+          }
           // As the job was sent: the rules in force may be others by now.
           if (made) this.nearStands(layer, made, rules);
           this.plan.weigh(slot, this.details.bytesOf(layer));
@@ -1148,8 +1207,9 @@ export class Tiles {
 
   /** Finds what the rules and patches now in force change of the tiles that are held. By what each was
    * built by (rebuild.ts), and by its buildings' facts, a tile stands as it is (`TilePlan.keep`), or is
-   * given an `Edit`; the plan has all others built whole. */
+   * given an `Edit`; the plan has all others built whole, those that are given for the reason they have. */
   private settle() {
+    const whole = new Map<TileSlot, Why>();
     const slots = [...this.plan.slots.values()];
     /** The tile's key now, if there is anything to find out. */
     const asked = (slot: TileSlot) => {
@@ -1174,7 +1234,8 @@ export class Tiles {
       const built = { uses: layer.uses, picks };
       const changed = changeOf(this.frameOf(slot), built, { sheets, patches });
       if (changed === 'none') this.plan.keep(slot, rules);
-      else if (changed !== 'tile') this.edits.set(slot, { rules, layer, changed });
+      else if (changed === 'tile') whole.set(slot, picks ? 'outline' : 'coarse');
+      else this.edits.set(slot, { rules, layer, changed });
     }
     // The near detail goes with its tile's own view where all of that is built.
     for (const slot of slots) {
@@ -1184,7 +1245,10 @@ export class Tiles {
         { tile } = slot;
       const own = this.plan.slots.get(nameOf({ tile, level: 'L1' }));
       const stays = own && own.made === layer && !own.partly;
-      if (!stays || !(this.edits.has(own) || own.madeWith === this.rulesOf(tile, 'L1'))) continue;
+      if (!stays || !(this.edits.has(own) || own.madeWith === this.rulesOf(tile, 'L1'))) {
+        whole.set(slot, 'under');
+        continue;
+      }
       const near = this.nearChange(slot, layer);
       if (near) {
         if (near !== 'all') {
@@ -1193,12 +1257,13 @@ export class Tiles {
           this.plan.unstage(slot);
           const arrival = this.nearing.get(slot);
           if (arrival) arrival.lost = true;
-        }
+        } else whole.set(slot, 'read');
         continue;
       }
       this.plan.keep(slot, rules);
       this.nearStands(layer, this.rulingAt(tile), rules);
     }
+    return whole;
   }
 
   /** What of a near detail the rules and patches in force change: nothing if undefined. */
@@ -1234,7 +1299,21 @@ export class Tiles {
     this.patches = patches;
     const change = ++this.changes;
     this.epoch = performance.now();
-    this.settle();
+    const wholeFor = this.settle();
+    /** Counts of some tiles whose rules are others now those that are built whole, by why. */
+    const countWhole = (names: Iterable<string>) => {
+      const counts = noWhys();
+      for (const name of names) {
+        const slot = this.plan.slots.get(name);
+        if (slot && !this.edits.has(slot)) counts[wholeFor.get(slot) ?? 'unmade']++;
+      }
+      return counts;
+    };
+    const near = [...this.plan.wanted()].filter((name) => {
+      const slot = this.plan.slots.get(name);
+      return slot?.level === 'N' && slot.rules !== this.rulesOf(slot.tile, 'N');
+    });
+    const nearWhole = countWhole(near);
     const { changed, kept } = this.plan.setRules();
     // Those that went meanwhile will not show it.
     this.changing = new Set(changed.filter((name) => this.plan.slots.has(name)));
@@ -1251,8 +1330,10 @@ export class Tiles {
       .sort((a, b) => a.since - b.since || hidden(a) - hidden(b));
     this.lastChange = {
       buildings: 0,
+      looked: changed.length + kept.length,
       tiles: changed.length,
-      ...{ inPlace: 0, layers: 0 },
+      ...{ inPlace: 0, layers: 0, layersFor: { many: 0, room: 0, table: 0 } },
+      ...{ near: 0, nearParts: 0, whole: countWhole(changed), nearWhole },
       kept: kept.length,
       painted: held.length,
       startedAt: this.epoch,

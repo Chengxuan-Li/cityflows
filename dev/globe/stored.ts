@@ -26,7 +26,7 @@ import { nearKey, patchVersion, shapeKey, sheetsAt, type Sheets } from './sheets
 export const versions = {
   /** What is read of a map object: overture.ts `factsOf`, assemble.ts and its `Pick`, and the record
    * made of those (rebuild.ts `Uses`). */
-  facts: '3',
+  facts: '4',
   /** How buffers are laid out, and all that is not named here. */
   layout: GENERATOR,
   /** A tile's own view (job-build.ts), and that its buildings are kept beside it (facts.ts). */

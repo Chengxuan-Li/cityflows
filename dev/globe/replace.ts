@@ -33,6 +33,9 @@ export interface LayerTable {
 /** More of a tile's buildings than this share are not put in place: to make them all is as quick, and
  * writes as much. */
 const MOST_SHARE = 1 / 4;
+/** Why buildings are not put in the place of what they were: they are too many, one needs more room than
+ * it had (or has none of its own), or the page has no table of where they are. All are made then. */
+export type Unfit = 'many' | 'room' | 'table';
 /** Two walls shade one another's corner within the same 5 cm (facade-normals.ts), metres. */
 const TOUCH_M = 0.1;
 /** The cells in which the app sums how built up a place is (facade-style.ts `builtShare`), metres. */
@@ -171,10 +174,10 @@ export function replacementOf(
   key: string,
   changed: readonly number[],
   table: LayerTable | undefined,
-): Replacement | undefined {
-  if (!table || table.rows.length !== features.length + 1) return undefined;
+): Replacement | Unfit {
+  if (!table || table.rows.length !== features.length + 1) return 'table';
   const needed = neededFor(features, changed);
-  if (!needed) return undefined;
+  if (!needed) return 'many';
   const { put, made } = needed,
     low = standIns(features, put, made);
   // One alone would have its walls and its plinth, which come after all walls, as one range.
@@ -196,11 +199,8 @@ export function replacementOf(
     detail,
     key,
   );
-  return fitted(
-    packed,
-    taken.flatMap((at, from) => (put.has(at) ? [{ at, from }] : [])),
-    table,
-  );
+  const list = taken.flatMap((at, from) => (put.has(at) ? [{ at, from }] : []));
+  return fitted(packed, list, table) ?? 'room';
 }
 
 /** Ranges and rooms by ref. */

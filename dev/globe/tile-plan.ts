@@ -100,7 +100,7 @@ export interface PlanHost<M, W> {
   start(worker: W, id: number, slot: Slot<M>): boolean | void;
   cancel(worker: W, id: number): void;
   /** Such a job for a part of a tile got stuck: the next is to be for the whole of it. */
-  whole?(slot: Slot<M>): void;
+  whole?(slot: Slot<M>, reason: string): void;
   /** Whether a tile that is all there would now come out better than it did. */
   better(slot: Slot<M>): boolean;
   /** Ends a worker that is stuck and gives another in its place. */
@@ -613,16 +613,16 @@ export class TilePlan<M, W> {
       const { workers } = this.host;
       workers[workers.indexOf(worker)] = this.host.renew(worker);
       const slot = this.finish(worker, job.id);
+      const reason = `stopped: no answer for ${STUCK_MS / 1000} s`;
       if (job.part) {
         // The tile itself may well be made: only what hangs that is given up.
         if (slot) {
-          this.host.whole?.(slot);
+          this.host.whole?.(slot, reason);
           this.redo(slot, true);
         }
         this.pump();
         continue;
       }
-      const reason = `stopped: no answer for ${STUCK_MS / 1000} s`;
       this.failures.set(job.key, { n: 1, at: Infinity, reason, stuck: true });
       if (slot) {
         Object.assign(slot, { arrived: false, state: 'failed' });

@@ -11,7 +11,7 @@ import { tileFrame, type TileId } from './overture';
 import type { TileReport } from './patch-report';
 import type { TilePatches } from './patches';
 import { readAlike, readAs, usesOf, type Uses } from './rebuild';
-import { replacementOf, roomsOf, type LayerTable, type Replacement } from './replace';
+import { replacementOf, roomsOf, type LayerTable, type Replacement, type Unfit } from './replace';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
 import { generatorsOf } from './stored';
 import { heightAt, loadBuildings, loadHeights, post } from './worker-data';
@@ -28,12 +28,22 @@ export interface RebuildJob {
   changed: number[];
   /** What the page has of the tile's buildings. */
   table?: LayerTable;
-  /** What the tile was read as (`Uses.read`). If it is read otherwise now, as where a neighbour came
-   * that did not come then, the job fails: the tile is to be built whole. */
+  /** What the tile was read as (`Uses.read`), and how many buildings it has. If it is read otherwise
+   * now, as where a neighbour came that did not come then, the answer is an `UnlikeMessage`. */
   read: Uses['read'];
+  count: number | undefined;
 }
 
-/** Answered once, with either of `replacement` and `buildings`. */
+/** The facts are not those that the tile was built of, or not as many buildings: nothing was made, and
+ * the tile is to be built whole. */
+export interface UnlikeMessage {
+  type: 'unlike';
+  id: number;
+  tile: TileId;
+  why: 'read' | 'count';
+}
+
+/** The other answer, with either of `replacement` and `buildings`. */
 export interface RebuiltMessage {
   type: 'rebuilt';
   id: number;
@@ -42,6 +52,8 @@ export interface RebuiltMessage {
   replacement?: Replacement;
   /** All of them, where some do not fit or they are many. */
   buildings?: Packed;
+  /** Why, then. */
+  unfit?: Unfit;
   /** The colours they have (sheets.ts `paintKey`): the page may want others by now. */
   paint: string;
   /** What is known now of the buildings that were made, and their places in the tile's list. */
@@ -73,17 +85,24 @@ export async function rebuild(job: RebuildJob) {
   const assembled = assembleBuildings(frame, own, neighbours, sheets, patches);
   const grid = terrainGrid(frame, heightAt),
     read = readAs(assembled, grid);
-  if (!readAlike(read, job.read)) throw new Error('not read as when the tile was built');
+  const isCount = assembled.picks.length === job.count;
+  if (!isCount || !readAlike(read, job.read)) {
+    const why = isCount ? 'read' : 'count';
+    return post({ type: 'unlike', id, tile, why } satisfies UnlikeMessage);
+  }
   const terrain = createTerrain(grid, []);
   const key = paintKey(sheets, tile, patches);
   const { changed, table } = job;
-  const replacement = replacementOf(frame, assembled, terrain, detail, key, changed, table);
-  let all: Pick<RebuiltMessage, 'buildings' | 'bytes' | 'triangles'> = {};
+  const found = replacementOf(frame, assembled, terrain, detail, key, changed, table);
+  const unfit = typeof found === 'string' ? found : undefined,
+    replacement = typeof found === 'string' ? undefined : found;
+  let all: Pick<RebuiltMessage, 'buildings' | 'unfit' | 'bytes' | 'triangles'> = {};
   if (!replacement) {
     await checkpoint(id);
     const { packed } = buildingMesh(frame, assembled, terrain, detail, key);
     all = {
       buildings: { ...packed, rooms: roomsOf(packed) },
+      unfit,
       bytes: packedBytes(packed),
       triangles: ((packed.index as Uint32Array | undefined)?.length ?? 0) / 3,
     };

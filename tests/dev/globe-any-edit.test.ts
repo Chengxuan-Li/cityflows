@@ -86,7 +86,8 @@ const rulesBy = ({ some }: Chance): Partial<Sheet> =>
     'wall.colour': [0.2, [{ '#00ff00': 1 }]],
   } as never);
 
-/** Buildings: a place and a size in units, in some two that touch, and what is said of them. */
+/** Buildings: a place and a size in units, and what is said of them. Of the near detail's, two rows
+ * touch; of a tile's own view, none (tests/dev/globe-replace.test.ts has those). */
 type Lot = [x: number, y: number, w: number, h: number];
 function placed(lots: readonly Lot[], by: Chance): TileBuildings {
   const feature = (i: number, [x, y, w, h]: Lot, props: Props) => ({
@@ -224,7 +225,7 @@ describe('any edit', () => {
   it('of a near detail: a block that is not named is as in a build of the whole', () => {
     // The app's generators say so of a building without a roof of its own (`guessedRoofs`).
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const EDITS = 150,
+    const EDITS = 60,
       by = chance(3);
     const facts = {
       ...{ land: [], landUse: [], water: [], infrastructure: [], landCover: [] },

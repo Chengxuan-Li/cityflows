@@ -444,7 +444,7 @@ describe('a tile after an edit of a shape', () => {
     worker.read = [];
     const job: RebuildJob = {
       ...{ type: 'rebuild', id: 2, tile: here, detail: 'near', sheets: world },
-      ...{ changed: [], read: undefined },
+      ...{ changed: [], count: undefined, read: undefined },
       ...more,
     };
     await rebuild(job);
@@ -458,7 +458,8 @@ describe('a tile after an edit of a shape', () => {
     const at = old.picks.findIndex(({ ref }) => ref === 'osm:way/200');
     const table = tableFor(old.buildings),
       { read } = old.uses;
-    const made = await anew({ patches, changed: [at], table, read });
+    const count = old.picks.length;
+    const made = await anew({ patches, changed: [at], table, count, read });
     expect([...new Set(worker.read)].sort()).toEqual(['buildings', 'heights']);
     expect(made.picks.map(({ at: place }) => place)).toEqual([at]);
     const now = await first({ patches, useCache: false });
@@ -474,19 +475,26 @@ describe('a tile after an edit of a shape', () => {
 
   it('has all of them made where the page cannot say where they are', async () => {
     const now = await first({ sheets: taller });
-    const { read } = now.uses;
-    const made = await anew({ sheets: taller, changed: [3], read });
+    const { read } = now.uses,
+      count = now.picks.length;
+    const made = await anew({ sheets: taller, changed: [3], count, read });
+    expect(made).toMatchObject({ unfit: 'table' });
     expect(made.replacement).toBeUndefined();
     expect(made.buildings).toEqual(now.buildings);
     expect(made.picks.map(({ pick }) => pick)).toEqual(now.picks);
   });
 
-  it('is not made of other facts than the tile: the job fails', async () => {
-    const { read } = (await first({})).uses;
+  it('is not made of other facts than the tile: the job says so', async () => {
+    const { uses, picks } = await first({});
+    const { read } = uses,
+      count = picks.length;
     const other = { ...read!, buildings: '0' },
       lower = { ...read!, ground: '0' };
+    const unlike = { type: 'unlike', id: 2, tile: here };
     for (const read of [other, lower, undefined])
-      await expect(anew({ changed: [0], read })).rejects.toThrow('not read as');
+      expect(await anew({ changed: [0], count, read })).toEqual({ ...unlike, why: 'read' });
+    for (const n of [count - 1, count + 1])
+      expect(await anew({ changed: [0], count: n, read })).toEqual({ ...unlike, why: 'count' });
   });
 
   it('is not made by half: the job fails without the tile beside it', async () => {

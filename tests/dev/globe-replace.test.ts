@@ -8,7 +8,13 @@ import { buildingMesh, copyOf } from '../../dev/globe/job-build';
 import { tileFrame } from '../../dev/globe/overture';
 import type { PatchValues } from '../../dev/globe/patches';
 import { changedBy, drawnBy } from '../../dev/globe/rebuild';
-import { putInPlace, replacementOf, roomsOf, tableFor } from '../../dev/globe/replace';
+import {
+  putInPlace,
+  replacementOf,
+  roomsOf,
+  tableFor,
+  type Replacement,
+} from '../../dev/globe/replace';
 import { paintKey, worldSheet, type Ruling } from '../../dev/globe/sheets';
 import type { Packed } from '../../dev/globe/job-build';
 import { createTerrain } from '../../src/render3d/terrain';
@@ -73,17 +79,20 @@ const buffers = ({ attributes, index, painting, surfaces }: Packed) => ({
   buildings: painting!.buildings,
 });
 
-/** An edit by what is changed alone; undefined where it does not go in place. */
+/** An edit by what is changed alone; without `replacement`, and with why, where it does not go in
+ * place. */
 function edited(after: Ruling, detail: Detail, before = world) {
   const old = whole(before, detail);
   const changed = changedBy(old.picks, drawnBy(frame, old.picks, after));
   const table = tableFor({ ...old.packed, rooms: roomsOf(old.packed) });
   const made = assembled(after),
     key = paintKey(after.sheets, here, after.patches);
-  const replacement = replacementOf(frame, made, terrain, detail, key, changed, table);
+  const found = replacementOf(frame, made, terrain, detail, key, changed, table);
+  const unfit = typeof found === 'string' ? found : undefined,
+    replacement = typeof found === 'string' ? undefined : found;
   const target = copyOf(old.packed);
   if (replacement) putInPlace(target, replacement);
-  return { changed, replacement, target, old, now: whole(after, detail) };
+  return { changed, replacement, unfit, target, old, now: whole(after, detail) };
 }
 
 const gabled = 4,
@@ -150,7 +159,7 @@ describe.each<Detail>(['near', 'far'])('a building in its place, %s', (detail) =
     const table = tableFor({ ...flat.old.packed, rooms: roomsOf(flat.old.packed) });
     const back = replacementOf(
       ...([frame, assembled(world), terrain, detail, flat.old.key, [gabled], table] as const),
-    )!;
+    ) as Replacement;
     putInPlace(flat.target, back);
     expect(buffers(flat.target)).toEqual(buffers(flat.old.packed));
   });
@@ -169,10 +178,10 @@ describe.each<Detail>(['near', 'far'])('a building in its place, %s', (detail) =
       old.key,
       [at(4)],
       table,
-    );
-    expect(replacement!.buildings.map(({ at }) => at)).toEqual([at(3), at(4), at(5)]);
+    ) as Replacement;
+    expect(replacement.buildings.map(({ at }) => at)).toEqual([at(3), at(4), at(5)]);
     const target = copyOf(old.packed);
-    putInPlace(target, replacement!);
+    putInPlace(target, replacement);
     expect(buffers(target)).toEqual(buffers(old.packed));
   });
 
@@ -180,12 +189,12 @@ describe.each<Detail>(['near', 'far'])('a building in its place, %s', (detail) =
     const higher = edited(patchedBy({ 3: { roofShape: 'mansard' } }), detail);
     expect(higher.changed).toEqual([3]);
     // A plain block has no roof but its top.
-    expect(higher.replacement === undefined).toBe(detail === 'near');
+    expect(higher.unfit).toBe(detail === 'near' ? 'room' : undefined);
     const most = edited(
       { sheets: { world: { ...worldSheet, 'storey.height': 3.4, 'height.default': 12 } } },
       detail,
     );
     expect(most.changed.length).toBeGreaterThan(20);
-    expect(most.replacement).toBeUndefined();
+    expect(most.unfit).toBe('many');
   });
 });
