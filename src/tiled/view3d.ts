@@ -67,7 +67,7 @@ import { sceneLabels } from './layers/labels/view';
 import { trainLabelAnchors } from './layers/trains/view';
 import { Occupancy } from '../render/labels';
 import { Projector } from '../render3d/labels';
-import type { VehicleLabelKind } from '../render/vehicle-describe';
+import type { VehicleDescription, VehicleLabelKind } from '../render/vehicle-describe';
 import {
   VehicleLabelLayout,
   type PlacedVehicleLabel,
@@ -2277,15 +2277,8 @@ export function createView3d(
       const p = new Projector(view);
       const labels = sceneLabels(scene);
       const anchors: VehicleAnchor[] = [];
-      const add = (
-        key: string,
-        kind: VehicleLabelKind,
-        text: string,
-        x: number,
-        y: number,
-        z: number,
-      ) => {
-        if (!kinds.has(kind) || !p.project(x, z, y)) return;
+      const add = (key: string, words: VehicleDescription, x: number, y: number, z: number) => {
+        if (!kinds.has(words.kind) || !p.project(x, z, y)) return;
         const sx = p.sx,
           sy = p.sy,
           mpp = p.depth / p.focal;
@@ -2294,10 +2287,10 @@ export function createView3d(
           seen = { atMs: now, hidden: !!labels?.hides(p, x, z, y) };
           vehicleSight.set(key, seen);
         }
-        if (!seen.hidden) anchors.push({ key, kind, text, x: sx, y: sy, mpp });
+        if (!seen.hidden) anchors.push({ ...words, key, x: sx, y: sy, mpp });
       };
-      for (const a of trainLabelAnchors) add(a.key, a.kind, a.text, a.x, a.y, a.z);
-      for (const a of aircraftLabelAnchors) add(a.key, 'aircraft', a.text, a.x, a.y, a.z);
+      for (const a of trainLabelAnchors) add(a.key, a, a.x, a.y, a.z);
+      for (const a of aircraftLabelAnchors) add(a.key, a, a.x, a.y, a.z);
       if (vehicleSight.size > 4 * anchors.length + 256)
         for (const [key, seen] of vehicleSight)
           if (now - seen.atMs > 2000) vehicleSight.delete(key);
