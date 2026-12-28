@@ -5,13 +5,40 @@ import { expect, test } from 'vitest';
 
 /**
  * The tiled core is shared by the apps that draw tiles (docs/decisions/2026-12-28-shared-basis.md):
- * a file of it imports only the core, and `geo/projection` for its types. A package is allowed
- * only where this list names it.
+ * a file of it (`CORE`) imports only files of the core, and `geo/projection` for its types. A
+ * package is allowed only where this list names it.
  */
 const PACKAGES: Record<string, readonly string[]> = {
   // Cut 6: the formats are three-free; a view makes its geometries here.
   'three-adapter.ts': ['three'],
 };
+
+/** The core's files, by name: on main every file of src/tiled. An app that keeps its own files
+ * beside them (Frankfurt's line, TASK-709) checks the same list: a core file may not import one of
+ * the app's. Each must exist; a new core file joins the list. */
+const CORE = new Set([
+  'coarse.ts',
+  'far-roofs.ts',
+  'file-cache.ts',
+  'format.ts',
+  'geometry3d.ts',
+  'grid.ts',
+  'layers/format.ts',
+  'layers/terrain/heights.ts',
+  'layers/terrain/view.ts',
+  'layers/tile.ts',
+  'lod.ts',
+  'pack-open.ts',
+  'place-names.ts',
+  'pmtiles.ts',
+  'release.ts',
+  'stream3d.ts',
+  'three-adapter.ts',
+  'tile-decoder.ts',
+  'tile-protocol.ts',
+  'tile-worker.ts',
+  'tiles.ts',
+]);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const projection = resolve(here, '../geo/projection');
@@ -42,12 +69,13 @@ function importsOf(source: string) {
   return out;
 }
 
-test('the tiled core imports nothing outside itself but the types of geo/projection', () => {
+test('a core file imports only core files, and the types of geo/projection', () => {
   const bad: string[] = [];
-  const core = files(here);
-  expect(core.length).toBeGreaterThan(0);
+  const nameOf = (file: string) => relative(here, file).replaceAll('\\', '/');
+  const core = files(here).filter((file) => CORE.has(nameOf(file)));
+  expect(core.map(nameOf).sort()).toEqual([...CORE].sort());
   for (const file of core) {
-    const name = relative(here, file).replaceAll('\\', '/');
+    const name = nameOf(file);
     for (const { spec, typeOnly } of importsOf(readFileSync(file, 'utf8'))) {
       if (!spec.startsWith('.')) {
         if (!PACKAGES[name]?.includes(spec)) bad.push(`${name} imports the package ${spec}`);
@@ -55,7 +83,7 @@ test('the tiled core imports nothing outside itself but the types of geo/project
       }
       const target = resolve(dirname(file), spec);
       if (target === projection && typeOnly) continue;
-      if (relative(here, target).startsWith('..')) bad.push(`${name} imports ${spec}`);
+      if (!CORE.has(`${nameOf(target)}.ts`)) bad.push(`${name} imports ${spec}`);
     }
   }
   expect(bad).toEqual([]);
