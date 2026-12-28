@@ -6,8 +6,8 @@
 // `Scene3D.buildCity` calls them (src/render3d/scene.ts), without what follows the camera or the
 // clock.
 //
-// A tile is imported with a margin round it and draws what is its own (seams.ts). It can also be built
-// in quarters, the nearest first (quarters.ts).
+// A tile is imported with a margin round it (seams.ts) and draws what lies on its own ground, cut at its
+// edge. It can also be built in quarters, the nearest first (quarters.ts).
 import {
   BoxGeometry,
   BufferGeometry,
@@ -91,17 +91,8 @@ import type { HeightAt } from './ground';
 import { tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, unitToLonLat, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
-import { cutObject, middleOf, quarterAt, trianglesAt, trianglesOf } from './quarters';
-import {
-  boundsRound,
-  boxOf,
-  boxOfUnit,
-  factsOfUnit,
-  holds,
-  settled,
-  streetShare,
-  type Box,
-} from './seams';
+import { cutObject, middleOf, quarterAt } from './quarters';
+import { boundsRound, boxOf, boxOfUnit, factsOfUnit, holds, settled, type Box } from './seams';
 import { withSkirt } from './skirt';
 
 // The scene's origin moves (scene-frame.ts): a tree's leaf colour comes from its place in its tile.
@@ -139,7 +130,8 @@ export interface DetailStats {
   ok: boolean;
   /** Why there is no detail, or what a layer failed with. */
   errors: string[];
-  /** Milliseconds a stage, named `layer: what`. Of quarters, the sum. */
+  /** Milliseconds a stage, named `layer: what`. Of quarters, the sum. No stage counts what another
+   * one within it does, and what is in none is `core: the rest`, so together they are all the work. */
   stages: Record<string, number>;
   sizes: Record<string, LayerSize>;
   totalMs: number;
@@ -230,6 +222,16 @@ function detailTerrain(
   };
 }
 
+/** The next line of a terrain grid past `at`, to one side of it. `groundMesh` keeps to the grid's own
+ * triangles only if its bounds are lines of the grid to the last digit, reckoned back from the place;
+ * any other bound makes it drape each cell anew, many times slower and heavier. */
+function gridLine(at: number, origin: number, cellM: number, count: number, side: 1 | -1) {
+  let n = (side < 0 ? Math.floor : Math.ceil)((at - origin) / cellM) + side;
+  while (n > 0 && n < count - 1 && !Number.isInteger((origin + n * cellM - origin) / cellM))
+    n += side;
+  return origin + Math.min(count - 1, Math.max(0, n)) * cellM;
+}
+
 const PIER_COLOUR = 0x95a29c;
 const KERB_COLOUR = 0xc9c9bb;
 
@@ -240,6 +242,10 @@ const brief = (result: Imported) => {
   const problem = problemOf(result);
   return `${problem?.code}: ${problem?.message.split('\n').slice(0, 2).join(' ').slice(0, 260)}`;
 };
+
+/** The work that is in no stage of its own. */
+const REST = 'core: the rest';
+const staged = ({ stages }: DetailStats) => Object.values(stages).reduce((sum, ms) => sum + ms, 0);
 
 /** The near detail of a tile, a part at a time: yields each layer once it is made, in the order of
  * `detailLayers`, and nothing in between where the caller may pause; returns what was measured. A
@@ -268,8 +274,16 @@ export function* detailParts(
   for (const quarter of options.quarters ?? [undefined]) {
     let made = 0;
     const steps = blockParts(frame, facts, buildings, heightAt, options, beside, quarter, stats);
-    let step = steps.next();
-    for (; !step.done; step = steps.next()) {
+    const next = () => {
+      const from = performance.now(),
+        before = staged(stats);
+      const step = steps.next();
+      stats.stages[REST] =
+        (stats.stages[REST] ?? 0) + performance.now() - from - (staged(stats) - before);
+      return step;
+    };
+    let step = next();
+    for (; !step.done; step = next()) {
       if (step.value) made++;
       yield step.value;
     }
@@ -314,12 +328,18 @@ function* blockParts(
   const { stages, errors, counts } = stats;
   const wanted = new Set<string>(options.layers);
   const count = (name: string, n: number) => (counts[name] = (counts[name] ?? 0) + n);
+  /** Milliseconds of the stages that ended within the one that runs. */
+  let within = 0;
   const stage = <T>(name: string, work: () => T): T => {
-    const start = performance.now();
+    const start = performance.now(),
+      outer = within;
+    within = 0;
     try {
       return work();
     } finally {
-      stages[name] = (stages[name] ?? 0) + performance.now() - start;
+      const ms = performance.now() - start;
+      stages[name] = (stages[name] ?? 0) + ms - within;
+      within = outer + ms;
     }
   };
   const failed = (name: string, error: unknown) =>
@@ -559,8 +579,8 @@ function* blockParts(
     const { x, y } = toTile(p);
     return { x: frame.cx + x / frame.mPerUnit, y: frame.cy + y / frame.mPerUnit };
   };
-  const inUnit = (place: Vec2) => holds(own, place);
-  const inBlock = (p: Vec2) => inUnit(settled(toWorld(p)));
+  /** What stands at a place belongs to the one block that holds it. */
+  const inBlock = (p: Vec2) => holds(own, settled(toWorld(p)));
   const drawnBuildings = buildings.filter(
     (feature) => quarter === undefined || quarterAt(middleOf(feature)) === quarter,
   );
@@ -580,10 +600,15 @@ function* blockParts(
     toOwn(toLocal(frame, [own[2], own[3]])),
   ];
   const limits = boxOf([northWest, southEast]);
-  const cut = <T extends Object3D>(object: T): T => cutObject(object, limits, inBlock) as T;
-  const share = streetShare(city, toWorld, inUnit);
-  // Paint, kerbs and decks go piece by piece, each with the street it is on.
-  const ofStreets = (geometry: BufferGeometry) => trianglesAt(geometry, share.at);
+  /** Surfaces end at the block's own edge, whatever is drawn beyond it. */
+  const cut = <T extends Object3D>(object: T): T =>
+    stage('core: cut at the edge', () => cutObject(object, limits, inBlock) as T);
+  const packing = () => {
+    const packer = new Packer();
+    const add = packer.add.bind(packer);
+    packer.add = (...args) => stage('core: hand-over', () => add(...args));
+    return packer;
+  };
 
   // Roads and heights: one generator in the app, timed between its yields (after the heights; then
   // its last five: junctions, places and signals, context, draped surfaces, markings). The heights
@@ -664,7 +689,10 @@ function* blockParts(
   };
 
   // Rail and tunnels are made first: they open the ground.
-  const rail = stage('rail: tracks and structures', () => buildRail(city, rendered, heights));
+  // A track goes on past the edge, maybe to a bridge far off: it is fine only where it rises.
+  const rail = stage('rail: tracks and structures', () =>
+    buildRail(city, rendered, heights, { wholeWhereLevel: true }),
+  );
   openGround(terrain, rail.openedGround);
   yield;
   const tunnels = stage('bridges: tunnels', () => buildTunnels(city, heights, rail.heights));
@@ -673,23 +701,20 @@ function* blockParts(
   yield;
 
   if (wanted.has('streets')) {
-    const packer = new Packer();
+    const packer = packing();
     const asphalt = lambert(style.asphalt);
     asphalt.map = surfaceTexture('asphalt');
-    packer.add('streets', mesh(trianglesOf(geometry.surfaces, share), asphalt));
+    packer.add('streets', cut(mesh(geometry.surfaces, asphalt)));
     const paint = new MeshLambertMaterial({
       color: 0xffffff,
       side: DoubleSide,
       vertexColors: true,
     });
     thinPaint(paint);
-    packer.add('streets', mesh(ofStreets(geometry.markings), paint));
+    packer.add('streets', cut(mesh(geometry.markings, paint)));
     packer.add(
       'streets',
-      mesh(
-        ofStreets(geometry.crossings),
-        lambert(markingThemes[cityMarkingTheme(source)].colors.stop),
-      ),
+      cut(mesh(geometry.crossings, lambert(markingThemes[cityMarkingTheme(source)].colors.stop))),
     );
     const places = mesh(
       geometry.places,
@@ -736,9 +761,9 @@ function* blockParts(
       const kerbs = yield* attemptAll('streets: kerbs', () => placeStreetParts(city, mapped, []));
       if (kerbs)
         attempt('streets: kerbs', () => {
-          const shape = ofStreets(buildCurbs(kerbs.curbs, city, heights));
+          const shape = buildCurbs(kerbs.curbs, city, heights);
           // As `buildStreet` makes them: without the shadows on them.
-          packer.add('streets', new Mesh(shape, lambertOneSided(KERB_COLOUR)));
+          packer.add('streets', cut(new Mesh(shape, lambertOneSided(KERB_COLOUR))));
         });
     }
     yield part('streets', packer);
@@ -747,12 +772,12 @@ function* blockParts(
   // The ground: the terrain mesh cut to the block, with the land cover cut into it.
   if (wanted.has('ground')) {
     const ring = cornersOf(own).map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
-    const beyond = GRID_MARGIN * rendered.terrain!.cellM;
+    const grid = rendered.terrain!;
     const bounds = {
-      minX: limits.minX - beyond,
-      minY: limits.minY - beyond,
-      maxX: limits.maxX + beyond,
-      maxY: limits.maxY + beyond,
+      minX: gridLine(limits.minX, grid.originM.x, grid.cellM, grid.cols, -1),
+      minY: gridLine(limits.minY, grid.originM.y, grid.cellM, grid.rows, -1),
+      maxX: gridLine(limits.maxX, grid.originM.x, grid.cellM, grid.cols, 1),
+      maxY: gridLine(limits.maxY, grid.originM.y, grid.cellM, grid.rows, 1),
     };
     const ground = attempt('ground: mesh, cut to the tile', () =>
       clipGround(groundMesh(terrain, bounds, -0.04), ring),
@@ -772,7 +797,7 @@ function* blockParts(
       material.depthWrite = true;
       const surroundings = mesh(withSkirt(cover.opaque, ring), material);
       surroundings.renderOrder = 3;
-      yield part('ground', new Packer().add('ground', surroundings, undefined, 'surroundings'));
+      yield part('ground', packing().add('ground', surroundings, undefined, 'surroundings'));
     }
   }
 
@@ -783,7 +808,7 @@ function* blockParts(
   const region = roofRegion(source.country, origin);
   const sun = origin.lat < 0 ? -1 : 1;
   if (wanted.has('buildings')) {
-    const packer = new Packer();
+    const packer = packing();
     const context =
       drawnBuildings.length > 0 &&
       attempt('buildings: walls and roofs on graded ground', () => {
@@ -859,7 +884,7 @@ function* blockParts(
         terrain,
       ),
     );
-    const packer = new Packer();
+    const packer = packing();
     if (water && !water.empty) {
       elements.set(water.body, 'surroundings');
       elements.set(water.surface, 'water');
@@ -918,7 +943,7 @@ function* blockParts(
     yield;
   }
   if (wanted.has('trees') && placed) {
-    const packer = new Packer();
+    const packer = packing();
     const vegetation = trees.length
       ? attempt('trees: meshes', () =>
           buildVegetation(trees, (p) => terrain.groundAt(p.x, p.y), look),
@@ -937,12 +962,12 @@ function* blockParts(
   }
 
   if (wanted.has('bridges')) {
-    const packer = new Packer();
+    const packer = packing();
     elements.set(tunnels.group, 'deck');
     elements.set(tunnels.mouths, 'other');
     packer.add('bridges', cut(tunnels.group), elements);
-    packer.add('bridges', mesh(ofStreets(geometry.slabs), lambert(0x899b99), true));
-    const standing = geometry.piers.filter(share.at);
+    packer.add('bridges', cut(mesh(geometry.slabs, lambert(0x899b99), true)));
+    const standing = geometry.piers.filter(inBlock);
     if (standing.length) {
       const transform = new Object3D();
       const piers = new InstancedMesh(
@@ -968,7 +993,7 @@ function* blockParts(
   }
 
   if (wanted.has('rail')) {
-    const packer = new Packer();
+    const packer = packing();
     elements.set(rail.group, 'rail');
     packer.add('rail', cut(rail.group), elements);
     if (rail.heights) {
@@ -981,7 +1006,7 @@ function* blockParts(
   }
 
   if (wanted.has('greenery')) {
-    const packer = new Packer();
+    const packer = packing();
     const plants = yield* attemptAll('greenery: shrubs, hedges and beds', () =>
       greeneryParts(features, groundAt, centre, extent, season, {
         clear,
@@ -1043,7 +1068,7 @@ function* blockParts(
   }
 
   if (wanted.has('airport')) {
-    const packer = new Packer();
+    const packer = packing();
     for (const { kind, geometry: shape } of geometry.airside ?? []) {
       const material = new MeshLambertMaterial({
         color: 0xffffff,
@@ -1077,7 +1102,7 @@ function* blockParts(
   }
 
   if (wanted.has('decor')) {
-    const packer = new Packer();
+    const packer = packing();
     const furniture =
       placed && hasRoads
         ? yield* attemptAll('decor: lamps and signs, placement', () =>

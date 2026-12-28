@@ -1,10 +1,9 @@
 // Prototype (not for main): a tile's near detail in quarters (zoom-15 tiles): which there are, in what
-// order they are built, and how the meshes a block made are cut to it. What a block imports, and which
-// streets it draws, is seams.ts's: the same rule for a tile and for a quarter. Buildings are drawn whole,
-// by the quarter their middle lies in; trees, lamps and the like by the one they stand in; the rest
-// (ground, water, paths, rails) is cut along the edge. detail.ts builds a block, whole tile or quarter,
-// with these.
-import { areaD } from 'clipper2-ts';
+// order they are built, and how the meshes a block made are cut to it. What a block imports is
+// seams.ts's: the same rule for a tile and for a quarter. Buildings are drawn whole, by the quarter
+// their middle lies in; trees, lamps and the like by the one they stand in; every surface (streets,
+// ground, water, paths, rails) is cut along the block's own edge, so that a block lacks nothing on its
+// ground whatever is drawn beside it. detail.ts builds a block, whole tile or quarter, with these.
 import {
   BufferAttribute,
   BufferGeometry,
@@ -13,16 +12,13 @@ import {
   InstancedMesh,
   Mesh,
   Object3D,
-  ShapeUtils,
-  Vector2,
   Vector3,
   type TypedArray,
 } from 'three';
-import { pointInPolygon } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { EXTENT, type TileId } from './overture';
-import { boxOf, type Limits, type StreetShare } from './seams';
+import { boxOf, type Limits } from './seams';
 
 /** The quarter of a tile a point of the tile's frame lies in: 0 north-west, 1 north-east, 2 south-
  * west, 3 south-east. Each point lies in one, those past the tile's edge too. */
@@ -80,66 +76,6 @@ function remade(
   return made.setIndex(new BufferAttribute(indices, 1));
 }
 
-/** The triangles of a geometry (y up) whose middle, seen from above, is to be kept. */
-export function trianglesAt(geometry: BufferGeometry, keep: (p: Vec2) => boolean) {
-  const { position } = geometry.attributes;
-  if (!position?.count) return geometry;
-  const list = geometry.index;
-  const index: number[] = [];
-  for (let i = 0; i < (list?.count ?? position.count); i += 3) {
-    const v = [0, 1, 2].map((k) => list?.getX(i + k) ?? i + k);
-    const mean = (of: (v: number) => number) => (of(v[0]!) + of(v[1]!) + of(v[2]!)) / 3;
-    if (keep({ x: mean((n) => position.getX(n)), y: mean((n) => position.getZ(n)) }))
-      index.push(...v);
-  }
-  return remade(geometry, index);
-}
-
-/** The parts of a geometry's triangles that `share` gives, seen from above. A triangle over the line
- * between two owners is cut along it. */
-export function trianglesOf(geometry: BufferGeometry, share: StreetShare) {
-  const { position } = geometry.attributes;
-  if (!position?.count) return geometry;
-  const list = geometry.index;
-  const index: number[] = [];
-  const extra: { of: number[]; by: number[] }[] = [];
-  for (let i = 0; i < (list?.count ?? position.count); i += 3) {
-    const of = [0, 1, 2].map((k) => list?.getX(i + k) ?? i + k);
-    const [a, b, c] = of.map((v) => ({ x: position.getX(v), y: position.getZ(v) })) as [
-      Vec2,
-      Vec2,
-      Vec2,
-    ];
-    const twice = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-    // One that stands upright has no area to cut.
-    const mine =
-      Math.abs(twice) < 1e-6
-        ? share.at({ x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 })
-        : share.of([a, b, c]);
-    if (mine === true) index.push(...of);
-    if (typeof mine === 'boolean') continue;
-    const holes = mine.filter((ring) => areaD(ring) < 0);
-    for (const outer of mine.filter((ring) => areaD(ring) > 0)) {
-      const closed = [...outer, outer[0]!];
-      const inner = holes.filter((hole) => pointInPolygon(hole[0]!, closed));
-      const corners = [outer, ...inner].flat().map((p) => {
-        const v = ((p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y)) / twice,
-          w = ((b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y)) / twice;
-        return position.count + extra.push({ of, by: [1 - v - w, v, w] }) - 1;
-      });
-      const flat = (ring: readonly Vec2[]) => ring.map(({ x, y }) => new Vector2(x, y));
-      for (const [p, q, r] of ShapeUtils.triangulateShape(flat(outer), inner.map(flat)) as [
-        number,
-        number,
-        number,
-      ][])
-        // The new triangles turn as Clipper's outlines do; they must face as the old one did.
-        index.push(corners[p]!, corners[twice > 0 ? q : r]!, corners[twice > 0 ? r : q]!);
-    }
-  }
-  return remade(geometry, index, extra);
-}
-
 /** A geometry (y up) cut at the sides of a box, seen from above. */
 function trianglesIn(geometry: BufferGeometry, limits: Limits) {
   const { position } = geometry.attributes;
@@ -157,6 +93,21 @@ function trianglesIn(geometry: BufferGeometry, limits: Limits) {
   ).filter(([, at]) => Number.isFinite(at));
   for (let i = 0; i < (list?.count ?? position.count); i += 3) {
     const of = [0, 1, 2].map((k) => list?.getX(i + k) ?? i + k);
+    const xs = of.map((v) => position.getX(v)),
+      ys = of.map((v) => position.getZ(v));
+    const [minX, minY, maxX, maxY] = [
+      Math.min(...xs),
+      Math.min(...ys),
+      Math.max(...xs),
+      Math.max(...ys),
+    ];
+    // Most lie wholly to one side.
+    if (maxX < limits.minX || minX > limits.maxX || maxY < limits.minY || minY > limits.maxY)
+      continue;
+    if (minX >= limits.minX && maxX <= limits.maxX && minY >= limits.minY && maxY <= limits.maxY) {
+      index.push(...of);
+      continue;
+    }
     let ring = of.map((v, k) => ({
       x: position.getX(v),
       y: position.getZ(v),

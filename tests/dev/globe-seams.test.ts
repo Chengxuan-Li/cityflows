@@ -11,16 +11,13 @@ import {
   type TileId,
   type Unit,
 } from '../../dev/globe/overture';
+import { joinLines, joinStreets } from '../../dev/globe/join';
 import {
   boundsRound,
   boxOfUnit,
   factsOfUnit,
   factsRound,
   holds,
-  joinLines,
-  joinStreets,
-  middleOfStreet,
-  ownsStreet,
   settled,
 } from '../../dev/globe/seams';
 import { unpack } from '../../dev/globe/unpack';
@@ -37,12 +34,14 @@ const MIDDLE: Unit = [8549.5 * EXTENT, 5695.5 * EXTENT];
 /** Past its edge a tile holds a line to here, units. */
 const BUFFER = 64;
 
-/** Streets round a point, as mapped: a grid of them, one of which runs along the line through the
- * point, two that lie so close that their junctions are one, one at a slant and one that bends. */
+/** Streets round a point, as mapped: a grid of them, one along the row's line through the point and one
+ * along the column's, which meet in the point; twice two that lie so close that their junctions are
+ * one, the western two just past the margin of the units east of the point; one at a slant, one that
+ * bends, and a little one by itself, which crosses no line, but whose junction reaches over one. */
 function streetsRound([cx, cy]: Unit) {
-  const columns = [-700, -330, 230, 250, 690],
+  const columns = [-700, -350, -330, 230, 250, 690],
     rows = [-560, -210, 0, 410];
-  const lines: { id: string; points: Unit[]; oneway?: boolean }[] = [];
+  const lines: { id: string; points: Unit[]; oneway?: boolean; tram?: boolean }[] = [];
   const nodes = new Map<string, Unit>();
   const node = (x: number, y: number): Unit => {
     const p: Unit = [cx + x, cy + y];
@@ -52,24 +51,29 @@ function streetsRound([cx, cy]: Unit) {
   rows.forEach((y, i) =>
     lines.push({
       id: `w${10 + i}`,
-      points: [node(-1000, y), ...columns.map((x) => node(x, y)), node(1000, y)],
+      points: [-1000, ...columns, ...(y < 0 ? [] : [0]), 1000]
+        .sort((a, b) => a - b)
+        .map((x) => node(x, y)),
     }),
   );
   columns.forEach((x, i) =>
     lines.push({
       id: `w${20 + i}`,
       points: [node(x, -900), ...rows.map((y) => node(x, y)), node(x, 900)],
-      oneway: x === 230 || x === 250,
+      oneway: Math.abs(x) < 400,
     }),
   );
+  lines.push({ id: 'w29', points: [node(0, 0), node(0, 410), node(0, 900)] });
+  lines.push({ id: 'w32', points: [node(5, -450), node(5, -385), node(5, -320)] });
+  lines.push({ id: 'w33', points: [node(5, -385), node(150, -385)] });
   lines.push({ id: 'w30', points: [node(-1000, 0), node(-700, 410)] });
   const bend = [
     [-700, -560],
     [-660, -400],
     [-560, -300],
-    [-430, -250],
+    [-450, -250],
   ].map(([x, y]): Unit => [cx + x!, cy + y!]);
-  lines.push({ id: 'w31', points: [...bend, node(-330, -210)] });
+  lines.push({ id: 'w31', points: [...bend, node(-350, -210)] });
   return { lines, nodes: [...nodes.values()] };
 }
 type Town = ReturnType<typeof streetsRound>;
@@ -109,7 +113,7 @@ const source = (id: string) =>
 function streetsOf({ lines, nodes }: Town, tile: TileId) {
   const [west, north, east, south] = boxOfUnit(tile);
   const box = [west - BUFFER, north - BUFFER, east + BUFFER, south + BUFFER];
-  const segments = lines.flatMap(({ id, points, oneway }): RawFeature[] => {
+  const segments = lines.flatMap(({ id, points, oneway, tram }): RawFeature[] => {
     const geometry = pieces(points, box);
     if (!geometry.length) return [];
     const length = (to: number) =>
@@ -122,8 +126,8 @@ function streetsOf({ lines, nodes }: Town, tile: TileId) {
         : [],
     );
     const props = {
-      subtype: 'road',
-      class: 'residential',
+      subtype: tram ? 'rail' : 'road',
+      class: tram ? 'tram' : 'residential',
       connectors: JSON.stringify(connectors),
       sources: source(id),
       ...(oneway && {
@@ -150,23 +154,23 @@ interface Block {
   quarter?: number;
 }
 /** What a unit is given, by the tiles round it. */
-function factsFor(town: Town, tile: TileId): TileFacts {
+function factsFor(town: Town, tile: TileId, landUse: RawFeature[] = []): TileFacts {
   const round = [0, -1, 1].flatMap((dy) =>
     [0, -1, 1].map((dx) => ({ z: 14, x: tile.x + dx, y: tile.y + dy })),
   );
   return factsRound(
     tileFrame(tile),
     round.map((at) => ({ tile: at, ...streetsOf(town, at) })),
-    [{ tile: { z: 13, x: tile.x >> 1, y: tile.y >> 1 }, ...nothing }],
+    [{ tile: { z: 13, x: tile.x >> 1, y: tile.y >> 1 }, ...nothing, landUse }],
   );
 }
 
 // --- The network ----------------------------------------------------------------------------------
 
-/** The roads and junctions a unit imports, each with its middle and outlines in units. */
-function cityOf(town: Town, { tile, quarter }: Block) {
+/** The city a unit imports, and where a place of it lies in units. */
+function imported(town: Town, { tile, quarter }: Block, landUse?: RawFeature[]) {
   const frame = tileFrame(tile);
-  const { facts, read } = factsOfUnit(frame, factsFor(town, tile), quarter);
+  const { facts, read } = factsOfUnit(frame, factsFor(town, tile, landUse), quarter);
   const made = importOsmData(tileOsm(frame, facts, { box: read }).data, {
     importerVersion: 'test',
     bbox: boundsRound(frame, read),
@@ -175,57 +179,42 @@ function cityOf(town: Town, { tile, quarter }: Block) {
     finalCompile: false,
   });
   if (!made.ok) throw new Error(JSON.stringify(made.diagnostics));
-  const compiled = compile(made.city);
-  if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics));
-  const city = compiled.compiled;
   const { origin, scale } = made.city.geo!;
   const [ox, oy] = lonLatToUnit(origin.lon, origin.lat);
   const perM = frame.scale / scale / frame.mPerUnit;
   const toWorld = (p: Vec2) => ({ x: ox + p.x * perM, y: oy + p.y * perM });
-  const inUnit = (p: Vec2) => holds(boxOfUnit(tile, quarter), p);
-  const item = (which: { road: number } | { node: number }, rings: readonly Vec2[][]) => {
-    const middle = toWorld(middleOfStreet(city, which));
-    // The two directions of a street have one middle.
-    const from = 'road' in which ? toWorld(city.roads[which.road]!.reference[0]!) : middle;
-    return {
-      kind: 'road' in which ? 'road' : 'junction',
-      middle,
-      key: [Object.keys(which)[0], ...[middle.x, middle.y, from.x, from.y].map(Math.round)].join(
-        ' ',
-      ),
-      own: ownsStreet(city, which, toWorld, inUnit),
-      rings: rings.map((ring) => ring.map(toWorld)),
-    };
-  };
-  return [
-    ...city.roads.map((road) => item({ road: road.idx }, [road.surface])),
-    ...city.nodes.flatMap((node) => {
-      const rings = drawnRings(city, node);
-      return rings.length ? [item({ node: node.idx }, rings)] : [];
-    }),
-  ];
+  return { city: made.city, toWorld };
 }
-type Item = ReturnType<typeof cityOf>[number];
+
+/** The middle lines of the roads a unit imports, and the outlines of roads and junctions, in units. */
+function cityOf(town: Town, block: Block) {
+  const { city: made, toWorld } = imported(town, block);
+  const compiled = compile(made);
+  if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics));
+  const city = compiled.compiled;
+  const outlines = [
+    ...city.roads.map(({ surface }) => surface),
+    ...city.nodes.flatMap((node) => drawnRings(city, node)),
+  ];
+  return {
+    middles: city.roads.map(({ reference }) => reference.map(toWorld)),
+    outlines: outlines.map((ring) => [...ring, ring[0]!].map(toWorld)),
+  };
+}
 
 const { mPerUnit } = tileFrame(here);
-/** The furthest a point of one item's outlines lies from the other's, metres. */
-function apart(a: Item, b: Item) {
-  const away = (p: Vec2, rings: Vec2[][]) =>
-    Math.min(
-      ...rings.flatMap((ring) =>
-        ring.map((from, i) => {
-          const to = ring[(i + 1) % ring.length]!;
-          const [dx, dy] = [to.x - from.x, to.y - from.y];
-          const t = ((p.x - from.x) * dx + (p.y - from.y) * dy) / (dx * dx + dy * dy || 1);
-          const k = Math.min(1, Math.max(0, t));
-          return Math.hypot(from.x + k * dx - p.x, from.y + k * dy - p.y);
-        }),
-      ),
-    );
-  const most = (from: Item, to: Item) =>
-    Math.max(...from.rings.flat().map((p) => away(p, to.rings)));
-  return Math.max(most(a, b), most(b, a)) * mPerUnit;
-}
+/** Where lines cross one along an axis (`x`: from north to south, at x = `at`), in its order. */
+const crossings = (lines: readonly Vec2[][], axis: 'x' | 'y', at: number) =>
+  lines
+    .flatMap((line) =>
+      line.slice(1).flatMap((b, i) => {
+        const a = line[i]!,
+          along = axis === 'x' ? 'y' : 'x';
+        if (a[axis] < at === b[axis] < at) return [];
+        return [a[along] + ((at - a[axis]) / (b[axis] - a[axis])) * (b[along] - a[along])];
+      }),
+    )
+    .sort((p, q) => p - q);
 
 // --- What is drawn --------------------------------------------------------------------------------
 
@@ -319,58 +308,33 @@ describe('a grid of streets over four units', () => {
   };
   for (const [kind, { town, blocks }] of Object.entries(kinds)) {
     const cities = blocks.map((block) => cityOf(town, block));
-    const whole = cityOf(streetsRound(MIDDLE), { tile: here });
 
-    it(`${kind}: each road and each junction is one unit's`, () => {
-      const owned = cities.flatMap((items) => items.filter(({ own }) => own));
-      const count = (items: readonly Item[], of: string) =>
-        items.filter((item) => item.kind === of).length;
-      for (const of of ['road', 'junction']) {
-        expect(count(owned, of)).toBeGreaterThan(20);
-        expect(count(owned, of)).toBe(count(whole, of));
-      }
-      for (const items of cities) expect(items.some(({ own }) => own)).toBe(true);
-    });
-
-    it(`${kind}: what two units see of a street that crosses the line is the same`, () => {
-      let shared = 0;
-      const far = { row: 0, column: 0 };
-      blocks.forEach((a, i) =>
-        blocks.slice(i + 1).forEach((b, k) => {
-          const boxes = [a, b].map(({ tile, quarter }) => boxOfUnit(tile, quarter));
-          const crosses = ({ rings }: Item) =>
-            boxes.every((box) => rings.flat().some(({ x, y }) => holds(box, { x, y })));
-          const others = new Map(cities[i + 1 + k]!.map((item) => [item.key, item]));
-          for (const item of cities[i]!.filter(crosses)) {
-            const other = others.get(item.key);
-            expect(other, item.key).toBeDefined();
-            shared++;
-            const along = boxes[0]![1] === boxes[1]![1] ? 'row' : 'column';
-            far[along] = Math.max(far[along], apart(item, other!));
+    it(`${kind}: the streets of two units meet where they lie side by side`, () => {
+      const [x, y] = kind === 'tiles' ? CORNER : MIDDLE;
+      // North-west and north-east, and so on. Past the outer ends a unit knows no more than its margin.
+      const sides = [
+        { of: [0, 1], axis: 'x', at: x, from: y - 800, to: y },
+        { of: [2, 3], axis: 'x', at: x, from: y, to: y + 800 },
+        { of: [0, 2], axis: 'y', at: y, from: x - 800, to: x },
+        { of: [1, 3], axis: 'y', at: y, from: x, to: x + 800 },
+      ] as const;
+      for (const { of, axis, at, from, to } of sides) {
+        // Streets run along the line itself: to either side of it, off their carriageways, there is a
+        // place where both units must see the same.
+        for (const by of [-25, -10, 10, 25])
+          for (const what of ['middles', 'outlines'] as const) {
+            const [one, other] = of.map((i) =>
+              crossings(cities[i]![what], axis, at + by).filter((p) => p > from && p < to),
+            );
+            const where = `${what} ${of.join()} at ${by}`;
+            expect(one!.length, where).toBeGreaterThan(1);
+            expect(other!.length, where).toBe(one!.length);
+            const jog = Math.max(...one!.map((p, i) => Math.abs(p - other![i]!))) * mPerUnit;
+            // Tiles of two rows are each in true metres at a latitude of their own (`tileFrame`), here
+            // 0.03 % apart: some millimetres at the rim of a junction. Quarters have one scale.
+            expect(jog, where).toBeLessThan(kind === 'tiles' ? 0.02 : 0.005);
           }
-        }),
-      );
-      expect(shared).toBeGreaterThan(10);
-      expect(far.row).toBeLessThan(0.001);
-      // Tiles of two rows are each in true metres at a latitude of their own (`tileFrame`), here 0.03 %
-      // apart: 3 mm at the rim of a junction, more where two are one and its curves have other
-      // points. Quarters of a tile have one scale.
-      expect(far.column).toBeLessThan(kind === 'tiles' ? 0.02 : 0.001);
-    });
-
-    it(`${kind}: a road along the line belongs to one side of it`, () => {
-      const along = town.lines.find(({ id }) => id === 'w12')!.points[0]![1];
-      const on = cities.map(
-        (items) =>
-          items.filter(
-            ({ kind: of, own, middle }) =>
-              of === 'road' && own && Math.abs(middle.y - along) < 1 / 32,
-          ).length,
-      );
-      // The line is the north edge of the units south of it.
-      expect(on.slice(0, 2)).toEqual([0, 0]);
-      expect(on[2]! + on[3]!).toBeGreaterThan(5);
-      expect(Math.min(on[2]!, on[3]!)).toBeGreaterThan(0);
+      }
     });
   }
 
@@ -393,42 +357,165 @@ describe('a grid of streets over four units', () => {
     }
   });
 
-  it('no place on a street is drawn twice, and none is left out', () => {
-    // The asphalt, at every 20 cm round the point where the units meet.
-    const ASPHALT = 'acb0b3';
-    const [reach, step] = [740, 0.5];
-    const one = covered(
-      drawnBy(kinds.quarters.town, here).triangles.get(ASPHALT)!,
-      MIDDLE,
-      reach,
-      step,
-    );
-    const asphalt = one.reduce((sum, n) => sum + Number(n > 0), 0);
-    expect(asphalt).toBeGreaterThan(50_000);
-    const sets = {
-      tiles: {
-        at: CORNER,
-        units: FOUR.map((tile) => drawnBy(kinds.tiles.town, tile).triangles.get(ASPHALT)!),
-      },
-      quarters: {
-        at: MIDDLE,
-        units: [drawnBy(kinds.quarters.town, here, [0, 1, 2, 3]).triangles.get(ASPHALT)!],
-      },
-    };
-    for (const [kind, { at, units }] of Object.entries(sets)) {
+  const ASPHALT = 'acb0b3';
+  const [reach, step] = [740, 0.5];
+  /** Every 20 cm round the point where the units meet, whether one unit that holds the whole town
+   * draws asphalt there. */
+  const one = covered(
+    drawnBy(kinds.quarters.town, here).triangles.get(ASPHALT)!,
+    MIDDLE,
+    reach,
+    step,
+  );
+  const asphalt = one.reduce((sum, n) => sum + Number(n > 0), 0);
+  const drawing = {
+    tiles: { at: CORNER, units: FOUR.map((tile) => () => drawnBy(kinds.tiles.town, tile)) },
+    quarters: {
+      at: MIDDLE,
+      units: [0, 1, 2, 3].map((quarter) => () => drawnBy(kinds.quarters.town, here, [quarter])),
+    },
+  };
+  for (const [kind, { at, units }] of Object.entries(drawing)) {
+    const drawn = units.map((unit) => unit());
+
+    it(`${kind}: a unit alone draws all of the streets on its own ground, and none past its edge`, () => {
+      expect(asphalt).toBeGreaterThan(50_000);
+      drawn.forEach(({ triangles }, i) => {
+        const [west, north, east, south] = boxOfUnit(
+          kinds[kind as keyof typeof kinds].blocks[i]!.tile,
+          kinds[kind as keyof typeof kinds].blocks[i]!.quarter,
+        );
+        // To the rounding of a vertex, a tenth of a millimetre.
+        const by = 1e-4 / mPerUnit;
+        for (const [colour, list] of triangles)
+          expect(
+            list
+              .flat()
+              .filter(
+                ({ x, y }) => x < west - by || x > east + by || y < north - by || y > south + by,
+              ),
+            `${i} ${colour}`,
+          ).toEqual([]);
+        const all = covered(triangles.get(ASPHALT)!, at, reach, step);
+        const n = Math.round((2 * reach) / step);
+        let missing = 0;
+        all.forEach((times, k) => {
+          const p = {
+            x: at[0] - reach + 0.137 + (k % n) * step,
+            y: at[1] - reach + 0.291 + Math.floor(k / n) * step,
+          };
+          if (!times && one[k]! && holds([west, north, east, south], p)) missing++;
+        });
+        // A point here and there lies on an outline, to a millimetre or two.
+        expect(missing / asphalt, `${i} missing`).toBeLessThan(1e-4);
+      });
+    });
+
+    it(`${kind}: together they draw no place on a street twice, and leave none out`, () => {
+      const triangles = drawn.flatMap((unit) => unit.triangles.get(ASPHALT)!);
       // They face the sky: x east and z south, so seen from above they turn the other way.
-      const facing = units.flat().map(([a, b, c]) => turn(a, b, c) * mPerUnit ** 2);
-      expect(Math.max(...facing), `${kind} upside down`).toBeLessThan(1e-3);
-      const all = covered(units.flat(), at, reach, step);
+      const facing = triangles.map(([a, b, c]) => turn(a, b, c) * mPerUnit ** 2);
+      expect(Math.max(...facing), 'upside down').toBeLessThan(1e-3);
       const wrong = { twice: 0, missing: 0 };
-      all.forEach((n, i) => {
+      covered(triangles, at, reach, step).forEach((n, i) => {
         if (n > 1 && one[i]! < n) wrong.twice++;
         if (!n && one[i]!) wrong.missing++;
       });
-      // A point here and there lies on an outline, to a millimetre or two.
-      expect(wrong.twice / asphalt, `${kind} twice`).toBeLessThan(2e-4);
-      expect(wrong.missing / asphalt, `${kind} missing`).toBeLessThan(2e-4);
-    }
+      expect(wrong.twice / asphalt, 'twice').toBeLessThan(2e-4);
+      expect(wrong.missing / asphalt, 'missing').toBeLessThan(2e-4);
+    });
+  }
+});
+
+describe('a tram track over the line', () => {
+  // From 400 m west of the line to 400 m east of it: further than either margin.
+  const at = (x: number, y: number): Unit => [CORNER[0] + x, CORNER[1] + y];
+  const ends = [at(-1000, -750), at(1000, -750)];
+  const withTram = () => {
+    const town = streetsRound(CORNER);
+    town.lines.push({ id: 'w40', points: ends, tram: true });
+    town.nodes.push(...ends);
+    return town;
+  };
+  /** The tracks as the units west and east of the line see them. */
+  const tracks = (town: Town, landUse?: RawFeature[]) =>
+    FOUR.slice(0, 2).map((tile) => {
+      const { city, toWorld } = imported(town, { tile }, landUse);
+      return Object.values(city.rail!.tracks).map(({ form, line }) => ({
+        form,
+        from: Math.round(toWorld(line[0]!).x - CORNER[0]),
+        to: Math.round(toWorld(line.at(-1)!).x - CORNER[0]),
+      }));
+    });
+
+  it('has one bed on both sides, that of most of its length', () => {
+    // A strip of grass 8 m wide under 55 % of it, most of that in the west.
+    const grass: RawFeature = {
+      id: 'gers-w41',
+      type: 3,
+      geometry: [[at(-1000, -760), at(100, -760), at(100, -740), at(-1000, -740)]],
+      crosses: false,
+      props: { class: 'grass', sources: source('w41'), source_tags: '{"landuse":"grass"}' },
+    };
+    const seen = tracks(withTram(), [grass]);
+    expect(seen).toEqual([0, 1].map(() => [{ form: 'grass', from: -1000, to: 1000 }]));
+  });
+
+  it('lies in the street on both sides, where most of it does', () => {
+    // A street 2 m beside it for 85 % of its length; the unit in the east has a joint of it past its
+    // margin.
+    const town = withTram();
+    const points = [at(-1000, -755), at(-500, -755), at(700, -755)];
+    town.lines.push({ id: 'w42', points }, { id: 'w43', points: [at(-500, -755), at(-500, -860)] });
+    town.nodes.push(...points, at(-500, -860));
+    const seen = tracks(town);
+    expect(seen).toEqual([0, 1].map(() => [{ form: 'embedded', from: -1000, to: 1000 }]));
+  });
+});
+
+describe('a railway over the line', () => {
+  it('is no heavier in a tile for a bridge beyond it', () => {
+    // From the west end of the tile past its east edge, straight and level but for the bridge.
+    const at = (x: number): Unit => [here.x * EXTENT + x, here.y * EXTENT + 1000];
+    const ends = [at(100), at(4700)];
+    const triangles = [false, true].map((bridge) => {
+      const flags = JSON.stringify([{ values: ['is_bridge'], between: [0.9, 0.94] }]);
+      const segment: RawFeature = {
+        id: 'gers-w50',
+        type: 2,
+        geometry: [ends],
+        crosses: false,
+        props: {
+          subtype: 'rail',
+          class: 'standard_gauge',
+          connectors: '[{"connector_id":"a","at":0},{"connector_id":"b","at":1}]',
+          sources: source('w50'),
+          ...(bridge && { rail_flags: flags, level_rules: '[{"value":1,"between":[0.9,0.94]}]' }),
+        },
+      };
+      const connectors = ends.map((p, i): RawFeature => ({
+        id: 'ab'[i]!,
+        type: 1,
+        geometry: [[p]],
+        crosses: false,
+        props: {},
+      }));
+      const town = factsFor(streetsRound(MIDDLE), here);
+      const facts = {
+        ...town,
+        segments: [...town.segments, segment],
+        connectors: [...town.connectors, ...connectors],
+      };
+      const { stats } = buildDetail(tileFrame(here), facts, [], slope, {
+        ...options,
+        layers: ['rail'],
+      });
+      expect(stats.errors).toEqual([]);
+      return stats.sizes.rail!.triangles;
+    });
+    expect(triangles[0]).toBeGreaterThan(500);
+    // Finer where it rises to the bridge; finer all along, it is 117,000.
+    expect(triangles[1]).toBeLessThan(10 * triangles[0]!);
   });
 });
 
