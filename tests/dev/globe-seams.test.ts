@@ -248,17 +248,20 @@ const options: DetailOptions = {
 const ASPHALT = 'acb0b3';
 const slope = (ux: number, uy: number) => 280 + (ux - CORNER[0]) / 200 + 6 * Math.sin(uy / 700);
 
-/** The highest asphalt a unit draws at a place, metres; nothing where it draws none. */
+/** The highest asphalt a unit draws at a place, metres; nothing where it draws none. With `all`, the
+ * highest of its streets, paths and bridges, whatever they are of. */
 function highest(
   town: Town,
   { tile, quarter }: Block,
   ground: HeightAt,
   [px, py]: Unit,
   base?: Base,
+  all = false,
 ) {
   const frame = tileFrame(tile);
   const { parts, stats } = buildDetail(frame, factsFor(town, tile, base), [], ground, {
     ...options,
+    ...(all && { layers: ['streets', 'bridges'] as const }),
     ...(quarter !== undefined && { quarters: [quarter] }),
   });
   expect(stats.errors).toEqual([]);
@@ -268,7 +271,7 @@ function highest(
       group.traverse((object) => {
         if (!(object instanceof Mesh) || object instanceof InstancedMesh) return;
         const { color } = object.material as { color?: { getHexString(): string } };
-        if (color?.getHexString() !== ASPHALT) return;
+        if (!all && color?.getHexString() !== ASPHALT) return;
         const { position } = object.geometry.attributes;
         const { index } = object.geometry;
         const at = (i: number) => {
@@ -281,10 +284,10 @@ function highest(
         };
         for (let i = 0; i < (index?.count ?? position?.count ?? 0); i += 3) {
           const [a, b, c] = [at(i), at(i + 1), at(i + 2)];
-          const all = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+          const area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
           const [u, v, w] = [b.x * c.y - c.x * b.y, c.x * a.y - a.x * c.y, a.x * b.y - b.x * a.y];
-          if (!all || Math.min(u / all, v / all, w / all) < 0) continue;
-          top = Math.max(top ?? -Infinity, (u * a.z + v * b.z + w * c.z) / all);
+          if (!area || Math.min(u / area, v / area, w / area) < 0) continue;
+          top = Math.max(top ?? -Infinity, (u * a.z + v * b.z + w * c.z) / area);
         }
       });
   return top;
@@ -585,9 +588,11 @@ describe('a deck over the line with a junction on it', () => {
 
   // Units from the line. Wider than what counts for a street, so that it was land of the tile it lies in.
   it.each([
-    ['16 to 80 m west of the line', -200, -40],
-    ['past the margin of the unit in the east', -450, -320],
-  ])('has one height there on both sides where it crosses a river %s', (_, from, to) => {
+    ['a street', '16 to 80 m west of the line', -200, -40],
+    ['a street', 'past the margin of the unit in the east', -450, -320],
+    ['a footbridge', '16 to 80 m west of the line', -200, -40],
+    ['a footbridge', 'past the margin of the unit in the east', -450, -320],
+  ])('has one height there on both sides where %s crosses a river %s', (what, _, from, to) => {
     const river: RawFeature = {
       id: 'gers-w80',
       type: 3,
@@ -602,14 +607,14 @@ describe('a deck over the line with a junction on it', () => {
       town.lines.push({
         id: `w8${i + 1}`,
         points: [joints[i]!, end],
-        kind: 'primary',
+        kind: what === 'a street' ? 'primary' : 'footway',
         ...(i === 1 && { levels: '[{"value":1}]' }),
       }),
     );
     town.nodes.push(...joints);
     const [dry, wet] = [undefined, { water: [river] }].map((base) =>
       FOUR.slice(0, 2).map((tile, i) =>
-        highest(town, { tile }, () => 280, at(i ? 0.02 : -0.02, -1100), base)!,
+        highest(town, { tile }, () => 280, at(i ? 0.02 : -0.02, -1100), base, what !== 'a street')!,
       ),
     );
     // The app sets it by the water under it.

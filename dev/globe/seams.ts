@@ -125,6 +125,14 @@ const isRaised = ({ level_rules: levels, road_flags: flags }: Props) =>
   (typeof levels === 'string' && /"value":\s*-?[1-9]/.test(levels)) ||
   (typeof flags === 'string' && /is_(bridge|tunnel)/.test(flags));
 
+/** Whether a segment is a path on a bridge somewhere: a footbridge, which the app gives its height as it
+ * does a street's bridge. */
+const isFootbridge = ({ subtype, level_rules: levels, road_flags: flags, ...props }: Props) =>
+  subtype === 'road' &&
+  !isStreet({ subtype, ...props }) &&
+  ((typeof levels === 'string' && /"value":\s*[1-9]/.test(levels)) ||
+    (typeof flags === 'string' && flags.includes('is_bridge')));
+
 /** Whether a feature is land, which its tile alone draws, cut at its edge: a wood, a park, a lake. The
  * rest (car parks, medians, hedges, signals) can shape a street. */
 function isLand({ type, geometry, props }: RawFeature, { mPerUnit }: TileFrame) {
@@ -169,8 +177,12 @@ export function factsRound(
  * where a path meets it, and where one segment goes on as another, it goes on. The app draws a street
  * in one curve from the level of its one end to that of the other, so its height at an edge hangs on
  * both, and on the level of the streets they are on. What is raised goes on past a junction in `reach`
- * with all that is raised there (`STRUCTURE_M`). */
-function climbs({ segments, connectors }: Streets, reach: Box): Limits[][] {
+ * with all that is raised there (`STRUCTURE_M`). Footbridges are followed the same way, by themselves. */
+function climbs(
+  { segments, connectors }: Streets,
+  reach: Box,
+  takes: (props: Props) => boolean,
+): Limits[][] {
   const joints = new Set(connectors.map(({ geometry }) => String(geometry[0]?.[0])));
   const reached = new Set(
     connectors.flatMap(({ geometry }) => {
@@ -182,7 +194,7 @@ function climbs({ segments, connectors }: Streets, reach: Box): Limits[][] {
   const pieces: { line: Unit[]; ends: [string, string]; raised: boolean }[] = [];
   const at = new Map<string, number[]>();
   for (const { props, geometry } of segments) {
-    if (!isStreet(props)) continue;
+    if (!takes(props)) continue;
     const raised = isRaised(props);
     for (const line of geometry) {
       let from = 0;
@@ -302,7 +314,11 @@ export function regionOf(
   const [cx, cy] = [(tile.x + 0.5) * EXTENT, (tile.y + 0.5) * EXTENT];
   const along: Box[] = [];
   const reach = grown(own, STRUCTURE_M / mPerUnit);
-  for (const boxes of [...climbs(facts, reach), ...tramBoxes(facts.segments, mPerUnit)]) {
+  for (const boxes of [
+    ...climbs(facts, reach, isStreet),
+    ...climbs(facts, reach, isFootbridge),
+    ...tramBoxes(facts.segments, mPerUnit),
+  ]) {
     if (!boxes.some((box) => meets(box, own))) continue;
     for (const { minX, minY, maxX, maxY } of boxes) {
       const box = grown([minX, minY, maxX, maxY], past);
@@ -363,7 +379,7 @@ export function factsOfUnit(
     const { geometry, props } = segment;
     const box = bboxOf(geometry);
     if (!meets(box, region.near) && !meets(box, region.read)) return [];
-    const wheeled = isStreet(props) || props.subtype === 'rail';
+    const wheeled = isStreet(props) || isFootbridge(props) || props.subtype === 'rail';
     const kept = geometry.flatMap((line) => {
       const runs: Unit[][] = [];
       let from = 0,

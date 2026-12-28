@@ -628,7 +628,12 @@ function* blockParts(
   // They need the water beside the block as well, which nothing after them sees.
   const waters = stage('core: water round the block', () => {
     const { waterRound: water = [] } = near;
-    if (!water.length || !city.roads.some(({ grade }) => grade > 0)) return [];
+    // Streets and footbridges: `profileBridges` sets both.
+    if (
+      !water.length ||
+      !(city.roads.some(({ grade }) => grade > 0) || city.walk.links.some(({ layer }) => layer > 0))
+    )
+      return [];
     const none = { segments: [], connectors: [], land: [], landUse: [], infrastructure: [] };
     const round = tileOsm(
       frame,
