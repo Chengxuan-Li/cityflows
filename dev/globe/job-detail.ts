@@ -1,15 +1,17 @@
 // Prototype (not for main): the job that makes the near detail of a tile already drawn, and sends
 // each layer of it as soon as it is there.
-import { assembleBuildings, neighboursNeeded, type TileBuildings } from './assemble';
+import { assembleBuildings } from './assemble';
 import { transferOf } from './cache';
 import { checkpoint } from './cancel';
 import { detailParts, type DetailLayer, type DetailPart, type DetailStats } from './detail';
-import { tileFrame, type TileId } from './overture';
+import { EXTENT, parentsOf, tileFrame, tileKey, tilesRound, type TileId } from './overture';
 import type { TilePatches } from './patches';
+import { buildingsBeside, factsRound, regionOf, type Box } from './seams';
 import { sheetsAt, type Sheets } from './sheets';
 import { mustHave, nearKeys, storeTile, storedTile, used } from './stored';
 import {
-  baseFor,
+  NetworkFailure,
+  Refused,
   decodedMs,
   heightAt,
   loadBase,
@@ -17,11 +19,12 @@ import {
   loadHeights,
   loadStreets,
   post,
+  request,
 } from './worker-data';
 
 /** The near detail of a tile already drawn: streets, the graded ground, trees and the rest, by
- * the app's own generators (detail.ts). Answered with a `part` for each layer (of each quarter), and
- * a `detail` once all are sent. */
+ * the app's own generators (detail.ts). Answered with a `part` for each layer (of each quarter), two
+ * for the streets, and a `detail` once all are sent. */
 export interface DetailJob {
   type: 'detail';
   id: number;
@@ -39,7 +42,7 @@ export interface DetailJob {
   quarters?: readonly number[];
 }
 
-/** A layer of the near detail, sent once it is made. What there is to know of it is `DetailPart`. */
+/** A layer of the near detail, or one of the two parts of the streets, sent once it is made. What there is to know of it is `DetailPart`. */
 export interface PartMessage extends Omit<DetailPart, 'transfer'> {
   type: 'part';
   id: number;
@@ -68,7 +71,8 @@ export type DetailTimes = DetailStats & {
  * `packTile`). */
 interface KeptPart extends Pick<DetailPart, 'layer'> {
   offset: { x: number; y: number };
-  rest: Omit<DetailPart, 'transfer' | 'layer'>;
+  /** All else that is said of it; among that `rest`, which marks the second part of the streets. */
+  about: Omit<DetailPart, 'transfer' | 'layer'>;
 }
 /** What is stored of a near detail as one value: all of a tile, or of a quarter. */
 interface Stored {
@@ -77,9 +81,9 @@ interface Stored {
 }
 
 /** Copies a part, since its buffers leave this thread with it. */
-const keptOf = ({ layer, ...rest }: Omit<DetailPart, 'transfer'>): KeptPart => {
-  const { x, y, scale } = rest.place;
-  return structuredClone({ layer, offset: { x: x / scale, y: y / scale }, rest });
+const keptOf = ({ layer, ...about }: Omit<DetailPart, 'transfer'>): KeptPart => {
+  const { x, y, scale } = about.place;
+  return structuredClone({ layer, offset: { x: x / scale, y: y / scale }, about });
 };
 
 /** Posts a near detail that is stored, all its parts at once. False if not all of it is. */
@@ -89,10 +93,10 @@ async function postStored(job: DetailJob, keys: readonly string[], start: number
     keys.map((key) =>
       storedTile(key, ({ parts, stats }: Stored) => {
         mustHave(stats, 'ok', 'errors');
-        const messages = parts.map(({ layer, rest }) => {
+        const messages = parts.map(({ layer, about }) => {
           mustHave(layer, 'buffers', 'geometries', 'textures');
-          mustHave(rest, 'name', 'place', 'block');
-          const message: PartMessage = { type: 'part', id, tile, atMs: 0, ...rest, layer };
+          mustHave(about, 'name', 'place', 'block');
+          const message: PartMessage = { type: 'part', id, tile, atMs: 0, ...about, layer };
           return { message, transfer: transferOf(message) };
         });
         return { stats, messages };
@@ -115,7 +119,19 @@ async function postStored(job: DetailJob, keys: readonly string[], start: number
  * once this long has passed since it last did, milliseconds: the app's generators pause more often
  * than that is worth. */
 const LOOK_MS = 25;
+/** Between two stages the page hears of the job once it has been silent this long, milliseconds: it
+ * ends a worker after a minute without a word (tile-plan.ts `STUCK_MS`), so that this measures a
+ * stage and not all that comes before the first part. */
+const SILENT_MS = 5000;
 
+/** The tiles a box of units lies on. */
+const under = ([west, north, east, south]: Box, z: number): TileId[] => {
+  const tiles: TileId[] = [];
+  for (let y = Math.floor(north / EXTENT); y <= Math.floor(south / EXTENT); y++)
+    for (let x = Math.floor(west / EXTENT); x <= Math.floor(east / EXTENT); x++)
+      tiles.push({ z, x, y });
+  return tiles;
+};
 /** Makes a tile's near detail and posts it. */
 export async function detail(job: DetailJob) {
   const start = performance.now();
@@ -126,47 +142,57 @@ export async function detail(job: DetailJob) {
   const keys = job.useCache ? await nearKeys(tile, job, job) : undefined;
   if (keys && (await postStored(job, keys, start))) return;
   const kept: KeptPart[] = [];
-  /** False once something of it could not be read: it is drawn, and not stored. */
-  let whole = true;
 
-  const parent = { z: 13, x: tile.x >> 1, y: tile.y >> 1 };
   const decodedBefore = decodedMs();
-  const [own, base, streets] = await Promise.all([
-    loadBuildings(job.id, tile),
-    loadBase(job.id, parent),
-    loadStreets(job.id, tile),
+  let heard = start;
+  /** Asks once more for a tile the page has at hand: any word of a worker says that it lives. */
+  const alive = () => {
+    heard = performance.now();
+    request(job.id, 'transportation', tile).catch(() => undefined);
+  };
+  // The tile and the eight beside it, for the margin it is imported with (seams.ts). All of them must
+  // come: without the facts of its margin a tile would be another one than with them. Where an archive
+  // has no tile the loader gives an empty one, which is an answer like any other.
+  const tiles = tilesRound(tile);
+  const all = <T>(list: readonly TileId[], load: (job: number, at: TileId) => Promise<T>) =>
+    Promise.all(
+      list.map(async (at) => {
+        try {
+          return { tile: at, ...(await load(job.id, at)) };
+        } catch (cause) {
+          // One that came and cannot be read is no better the next time.
+          const Failure = cause instanceof Refused ? NetworkFailure : Error;
+          throw new Failure(`facts of ${tileKey(at)}: ${String(cause)}`, { cause });
+        }
+      }),
+    );
+  const [buildings, bases, streets] = await Promise.all([
+    all(tiles, loadBuildings),
+    all(parentsOf(tiles), loadBase),
+    all(tiles, loadStreets),
     loadHeights(tile),
   ]);
-  const neighbours = await Promise.all(
-    neighboursNeeded(tile, own).map(([dx, dy]) =>
-      loadBuildings(job.id, { z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch(
-        (): TileBuildings => {
-          whole = false;
-          return { buildings: [], parts: [] };
-        },
-      ),
-    ),
-  );
+  await checkpoint(job.id);
+  const joining = performance.now();
+  const facts = factsRound(frame, streets, bases);
+  const region = regionOf(frame, facts);
+  const joinMs = performance.now() - joining;
+  // The ground under all that is imported: where no height is loaded it would lie at the sea's level.
+  await Promise.all(under(region.read, tile.z).map(loadHeights));
   const decodeMs = decodedMs() - decodedBefore;
-  const fetchMs = performance.now() - start - decodeMs;
+  const fetchMs = performance.now() - start - decodeMs - joinMs;
+  alive();
   await checkpoint(job.id);
   const assembling = performance.now();
   const sheets = sheetsAt(job.sheets, 'N');
-  const assembled = assembleBuildings(frame, own, neighbours, sheets, job.patches?.patches);
-  const assembleMs = performance.now() - assembling;
+  const patches = job.patches?.patches;
+  const assembled = assembleBuildings(frame, buildings[0]!, buildings.slice(1), sheets, patches);
+  const beside = buildingsBeside(frame, buildings, region, sheets, patches);
+  const assembleMs = joinMs + performance.now() - assembling;
   await checkpoint(job.id);
-  const layers = baseFor(base, tile);
   const steps = detailParts(
     frame,
-    {
-      segments: streets.segments,
-      connectors: streets.connectors,
-      land: layers.land,
-      landUse: layers.landUse,
-      water: layers.water,
-      infrastructure: layers.infrastructure,
-      landCover: layers.landCover,
-    },
+    facts,
     assembled.features,
     heightAt,
     {
@@ -176,6 +202,7 @@ export async function detail(job: DetailJob) {
       crowns: job.crowns,
       quarters: job.quarters,
     },
+    beside,
   );
   let looked = performance.now();
   let step = steps.next();
@@ -194,7 +221,9 @@ export async function detail(job: DetailJob) {
         ...transfer,
         ...(part.density ? [part.density.data.buffer as ArrayBuffer] : []),
       ]);
+      heard = performance.now();
     } else if (performance.now() - looked < LOOK_MS) continue;
+    if (performance.now() - heard > SILENT_MS) alive();
     await checkpoint(job.id);
     looked = performance.now();
   }
@@ -202,10 +231,10 @@ export async function detail(job: DetailJob) {
 
   // Stored before the page hears that the tile is complete, and gives this worker its next job. One
   // that lacks a layer is not: it may come out whole the next time.
-  if (keys && whole && stats.ok && !stats.errors.length)
+  if (keys && stats.ok && !stats.errors.length)
     for (const [unit, key] of keys.entries())
       await storeTile(key, tile, (): Stored => {
-        return { parts: kept.filter(({ rest }) => rest.block === unit), stats };
+        return { parts: kept.filter(({ about }) => about.block === unit), stats };
       });
 
   post({ type: 'detail', id: job.id, tile, stats } satisfies DetailMessage);

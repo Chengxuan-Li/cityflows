@@ -1464,10 +1464,23 @@ function upNormals(count: number) {
   return normals;
 }
 
+/** Whether a track keeps one height over a part of it, from the profile's stations round the part. */
+function levelOver(profile: Float64Array, lengthM: number, stations: readonly number[]) {
+  const n = profile.length - 1;
+  const at = stations.map((s) => (Math.max(0, Math.min(lengthM, s)) / lengthM) * n);
+  const to = Math.ceil(Math.max(...at));
+  for (let i = Math.floor(Math.min(...at)) + 1; i <= to; i++)
+    if (profile[i] !== profile[i - 1]) return false;
+  return true;
+}
+
+/** `wholeWhereLevel`: a track that rises somewhere has its paint split to 4 m only there, not along all
+ * its length. */
 export function buildRail(
   city: CompiledCity,
   source: CityGeometry,
   heights: ReturnType<typeof cityHeights>,
+  { wholeWhereLevel = false }: { wholeWhereLevel?: boolean } = {},
 ) {
   const group = new Group();
   const { roadGrades, nodeGrades } = cityGrades(city);
@@ -1544,8 +1557,16 @@ export function buildRail(
             : heights.terrain.groundAt(p.x, p.y) + shape.layer * 5,
     );
     const z = (p: Vec2, offset: number) => ground(p) + offset;
+    const whole = (...corners: Vec2[]) =>
+      wholeWhereLevel &&
+      rail!.grades[track!.idx] !== 'bridge' &&
+      levelOver(
+        profile!,
+        track!.lengthM,
+        corners.map((p) => trackAt(track!, p)),
+      );
     const emit = (a: Vec2, b: Vec2, c: Vec2) => {
-      if (ramp) {
+      if (ramp && !whole(a, b, c)) {
         const ab = distance(a, b),
           bc = distance(b, c),
           ca = distance(c, a);

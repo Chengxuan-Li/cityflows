@@ -465,7 +465,7 @@ describe('the near detail', () => {
   it('is read back on the second visit: every part at once, and nothing is fetched', async () => {
     const first = await run(near());
     expect(first.stats).toMatchObject({ ok: true, cache: 'miss' });
-    expect(first.parts.map(({ name }) => name)).toEqual([...detailLayers]);
+    expect(first.parts.map(({ name }) => name)).toEqual(['streets', ...detailLayers]);
     const second = await run(near()),
       third = await run(near());
     expect(second.read).toEqual([]);
@@ -475,6 +475,29 @@ describe('the near detail', () => {
     expect(furthest(first.parts, second.parts)).toBeLessThan(6e-4);
     expect(third.parts.map(({ layer }) => layer)).toEqual(second.parts.map(({ layer }) => layer));
     for (const { layer } of second.parts) expect(() => unpack(layer)).not.toThrow();
+  });
+
+  it.each([
+    ['of a tile', undefined],
+    ['of quarters', [1, 0, 3, 2]],
+  ])('%s has both parts of its streets, stored or not', async (_, quarters) => {
+    const first = await run(near({ quarters, layers: ['streets', 'ground'] }));
+    const second = await run(near({ quarters, layers: ['streets', 'ground'] }));
+    expect([first.stats.cache, second.stats.cache]).toEqual(['miss', 'hit']);
+    const streets = ({ parts }: { parts: Parts }) =>
+      parts
+        .filter(({ name }) => name === 'streets')
+        .map(({ block, rest, layer }) => ({ block, rest, objects: layer.objects.length }));
+    expect(streets(second)).toEqual(streets(first));
+    expect(streets(second).map(({ block, rest }) => [block, rest])).toEqual(
+      (quarters ?? [0]).flatMap((block) => [
+        [block, undefined],
+        [block, true],
+      ]),
+    );
+    // A quarter may have no kerb or path, but not all of them.
+    for (const part of [undefined, true])
+      expect(streets(second).some(({ rest, objects }) => rest === part && objects > 0)).toBe(true);
   });
 
   it('is kept by quarters where it is built in quarters, and read in the order asked for', async () => {
@@ -522,7 +545,7 @@ describe('the near detail', () => {
   it('is built anew where what is stored of it cannot be used', async () => {
     const { parts } = await run(near());
     const [key] = [...memory.stores.get('index')!.rows.keys()];
-    await cache.tilePut(key!, here, { parts: [{ layer: {}, rest: {} }], stats: { ok: true } });
+    await cache.tilePut(key!, here, { parts: [{ layer: {}, about: {} }], stats: { ok: true } });
     const again = await run(near());
     expect(again.stats).toMatchObject({ ok: true, cache: 'miss' });
     expect(plain(again.parts)).toEqual(plain(parts));
@@ -531,7 +554,9 @@ describe('the near detail', () => {
 
   it('is not stored if a tile beside it could not be read', async () => {
     worker.lacks = true;
-    expect((await run(near())).stats.ok).toBe(true);
+    // It is not made without it either (job-detail.ts).
+    await expect(run(near())).rejects.toThrow('facts of 14/8548/5695');
+    expect(await cache.cacheStats()).toMatchObject({ tiles: 0 });
     worker.lacks = false;
     expect((await run(near())).stats.cache).toBe('miss');
   });

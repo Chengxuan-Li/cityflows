@@ -24,7 +24,8 @@ export interface PlanView extends Omit<LevelView, 'budget' | 'detail'> {
 export const turns = {
   /** What the picture shows now. */
   view: 0,
-  /** The near detail. It keeps a worker for seconds, and what comes after it can wait. */
+  /** The near detail. It keeps a worker for seconds, and what comes after it waits until it has started:
+   * but not while it lacks only facts from beside its tile (`TilePlan.offer`). */
   near: 1,
   /** Just out of view. */
   margin: 2,

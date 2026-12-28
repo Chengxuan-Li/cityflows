@@ -409,6 +409,41 @@ describe('tileOsm', () => {
     expect(new Set(ends).size).toBe(4);
   });
 
+  it('finds the bridge of a long segment by the connectors a tile left out of its line', () => {
+    // 10,000 units long, a connector every 2,000, the bridge from 4,400 to 4,800. Of a tile's piece
+    // one connector at most is a point of the line, and the others lie up to a unit beside it.
+    const joints = [0, 1, 2, 3, 4, 5].map((i) => at(i * 2000 - 3000, 2000 + (i % 2)));
+    const level = JSON.stringify([{ value: 1, between: [0.44, 0.48] }]);
+    const bridgeOf = (line: Unit[], from: number, to: number) => {
+      const segment = road(
+        's9',
+        line,
+        joints.map((_, i) => [`k${i}`, i / 5]),
+        { level_rules: level },
+      );
+      const { data } = tileOsm(frame, {
+        ...cross,
+        segments: [segment],
+        connectors: joints
+          .slice(from, to)
+          .map((p, i) => feature(`k${i + from}`, 1, [[p]], { sources: osm(`n${900 + i + from}`) })),
+      });
+      const places = new Map(data.node.map((node) => [node.id, node]));
+      return data.way
+        .filter((way) => way.tag.layer === '1')
+        .map((way) => [way.nd[0]!, way.nd.at(-1)!].map((id) => places.get(id)!.lon));
+    };
+    const lon = (x: number) => unitToLonLat(...at(x, 2000)).lon;
+    // Two pieces of it, as the units on both sides of an edge read them.
+    const west = bridgeOf([at(-3000, 2000), at(2400, 2000)], 0, 3);
+    const east = bridgeOf([at(-200, 2000), at(7000, 2000)], 2, 6);
+    for (const found of [west, east]) {
+      expect(found).toHaveLength(1);
+      expect(found[0]![0]).toBeCloseTo(lon(1400), 5);
+      expect(found[0]![1]).toBeCloseTo(lon(1800), 5);
+    }
+  });
+
   it('keeps the tags OSM gave land, water and street furniture', () => {
     const square = (x: number, y: number, size: number): Unit[] => [
       at(x, y),

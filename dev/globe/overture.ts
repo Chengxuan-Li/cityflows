@@ -15,6 +15,19 @@ export interface TileId {
 }
 export const tileKey = (t: TileId) => `${t.z}/${t.x}/${t.y}`;
 
+/** A tile and the eight beside it, itself first. No row lies past a pole; past the date line the
+ * units would not go on, so there it ends as well. */
+export const tilesRound = ({ z, x, y }: TileId): TileId[] =>
+  [0, -1, 1]
+    .flatMap((dy) => [0, -1, 1].map((dx) => ({ z, x: x + dx, y: y + dy })))
+    .filter((at) => Math.min(at.x, at.y) >= 0 && Math.max(at.x, at.y) < 2 ** z);
+/** The tiles a zoom up that hold them, each once. The base has no zoom 14. */
+export const parentsOf = (tiles: readonly TileId[]): TileId[] => [
+  ...new Map(
+    tiles.map(({ z, x, y }) => [`${x >> 1}/${y >> 1}`, { z: z - 1, x: x >> 1, y: y >> 1 }]),
+  ).values(),
+];
+
 export const EXTENT = 4096;
 /** Units round the Earth. */
 export const WORLD = EXTENT * 2 ** 14;

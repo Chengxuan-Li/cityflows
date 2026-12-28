@@ -20,8 +20,10 @@ import type { Eye } from './clumps';
 import {
   EXTENT,
   WORLD,
+  parentsOf,
   tileFrame,
   tileKey,
+  tilesRound,
   unitToLonLat,
   type TileFrame,
   type TileId,
@@ -184,12 +186,21 @@ const coarseSourcesOf = (tile: TileId, level: CoarseLevel): Source[] => {
   ];
 };
 
-/** What a zoom-14 tile's own view and its near detail read. */
-const sourcesOf = (tile: TileId): Source[] => [
-  { theme: 'buildings', tile },
-  { theme: 'base', tile: { z: 13, x: tile.x >> 1, y: tile.y >> 1 } },
-  { theme: 'transportation', tile },
-];
+/** What a zoom-14 tile's own view reads, and its near detail: that of the tiles beside it too, for its
+ * margin. Those are fetched ahead only: the job fails, and is tried again, where one does not come
+ * (job-detail.ts). */
+export const sourcesOf = (tile: TileId, level: Level): Source[] => {
+  const of = (tiles: readonly TileId[]): Source[] => [
+    ...tiles.map((at) => ({ theme: 'buildings', tile: at })),
+    ...parentsOf(tiles).map((at) => ({ theme: 'base', tile: at })),
+    ...tiles.map((at) => ({ theme: 'transportation', tile: at })),
+  ];
+  const own = of([tile]);
+  if (level !== 'N') return own;
+  const has = new Set(own.map(({ theme, tile: at }) => `${theme}/${tileKey(at)}`));
+  const beside = of(tilesRound(tile)).filter((s) => !has.has(`${s.theme}/${tileKey(s.tile)}`));
+  return [...own, ...beside.map((source) => ({ ...source, ahead: true as const }))];
+};
 
 /** The skirts between a coarse tile and the finer ones in it go at least this deep, metres. */
 const LEAST_SKIRT_M = 40;
@@ -453,7 +464,7 @@ export class Tiles {
   /** What a tile is made of; nothing if the browser has it stored. */
   private sourcesFor({ tile, level }: TileSlot): Source[] | Promise<Source[]> {
     const sources =
-      zoomOf(level) < 14 ? coarseSourcesOf(tile, level as CoarseLevel) : sourcesOf(tile);
+      zoomOf(level) < 14 ? coarseSourcesOf(tile, level as CoarseLevel) : sourcesOf(tile, level);
     if (!this.settings.useCache) return sources;
     const looked = level === 'L2' && this.facts?.look([...childrenOf(tile), ...roundOf(tile)]);
     return Promise.all([this.isStored(tile, level), looked]).then(([has]) => (has ? [] : sources));

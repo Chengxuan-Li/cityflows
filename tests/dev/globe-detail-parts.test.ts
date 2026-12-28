@@ -23,17 +23,23 @@ import {
 } from '../../dev/globe/detail';
 import { groundMesh } from '../../dev/globe/ground';
 import { idsOf, rangesOf } from '../../dev/globe/ids';
-import { lightGround } from '../../dev/globe/layout';
 import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
-import { EXTENT, lonLatToUnit, tileFrame, type TileId, type Unit } from '../../dev/globe/overture';
+import { lightGround } from '../../dev/globe/layout';
+import {
+  EXTENT,
+  lonLatToUnit,
+  tileFrame,
+  tileKey,
+  type TileId,
+  type Unit,
+} from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
-import { middleOf, nearestFirst, ownsStreet, quarterAt, settled } from '../../dev/globe/quarters';
+import { middleOf, nearestFirst, quarterAt } from '../../dev/globe/quarters';
+import { settled } from '../../dev/globe/seams';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { STUCK_MS } from '../../dev/globe/tile-plan';
 import { Tiles, type Settings } from '../../dev/globe/tiles';
 import { unpack } from '../../dev/globe/unpack';
-import type { Vec2 } from '../../src/geo/vec2';
-import type { CompiledCity } from '../../src/network';
 import { town } from './globe-town';
 
 const posted = vi.hoisted(() => [] as unknown[]);
@@ -49,20 +55,43 @@ vi.mock('../../src/render3d/water', async (original) => {
     },
   };
 });
-const loads = vi.hoisted(() => ({ heights: () => Promise.resolve() }));
+const loads = vi.hoisted(() => ({
+  /** What the job asked for again, and how much it had posted by then. */
+  signs: [] as [theme: string, posted: number][],
+  heights: () => Promise.resolve(),
+  /** The street tiles that were asked for, and those that do not come. */
+  streets: [] as TileId[],
+  fails: (() => false) as (tile: TileId) => boolean,
+  /** Whether they came, but cannot be read. */
+  broken: false,
+  Refused: undefined as (new (why: string) => Error) | undefined,
+  /** Those the archive does not have. */
+  empty: (() => false) as (tile: TileId) => boolean,
+}));
 vi.mock('../../dev/globe/worker-data', async (original) => {
   const { town } = await import('./globe-town');
   const made = () => town({ z: 14, x: 8549, y: 5695 });
+  const real = await original<typeof import('../../dev/globe/worker-data')>();
+  loads.Refused = real.Refused;
   return {
-    ...(await original<object>()),
+    ...real,
     loadBuildings: (_: number, tile: TileId) =>
       Promise.resolve(tile.x === 8549 ? made().own : { buildings: [], parts: [] }),
     loadBase: () => Promise.resolve(made().facts),
-    loadStreets: () => Promise.resolve(made().facts),
+    loadStreets: (_: number, tile: TileId) => {
+      loads.streets.push(tile);
+      return loads.fails(tile)
+        ? Promise.reject(loads.broken ? new Error('unreadable') : new loads.Refused!('no net'))
+        : Promise.resolve(loads.empty(tile) ? { segments: [], connectors: [] } : made().facts);
+    },
     baseFor: (base: object) => base,
     loadHeights: () => loads.heights(),
     heightAt: made().heightAt,
     decodedMs: () => 0,
+    request: (_job: number, theme: string) => {
+      loads.signs.push([theme, posted.length]);
+      return Promise.reject(new Error('refused'));
+    },
     post: (message: unknown, transfer: Transferable[] = []) =>
       posted.push(
         structuredClone(message, { transfer: transfer.filter((t) => t instanceof ArrayBuffer) }),
@@ -70,9 +99,12 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
   };
 });
 const { detail } = await import('../../dev/globe/job-detail');
+const { NetworkFailure } = await import('../../dev/globe/worker-data');
 
 const here = { z: 14, x: 8549, y: 5695 };
 const ORDER = ['streets', 'ground', 'buildings', 'water', 'trees'];
+/** The layers as they come: the streets in two parts. */
+const SENT = ['streets', ...detailLayers];
 const options: DetailOptions = {
   layers: detailLayers,
   cells: 160,
@@ -102,7 +134,8 @@ describe('the parts of a tile’s near detail', () => {
     const { frame, facts, features, heightAt } = townAt(here);
     const steps = [...detailParts(frame, facts, features, heightAt, options)];
     const parts = steps.filter((step): step is DetailPart => Boolean(step));
-    expect(parts.map(({ name }) => name)).toEqual([...detailLayers]);
+    expect(parts.map(({ name }) => name)).toEqual(SENT);
+    expect(parts.flatMap(({ rest }, i) => (rest ? [i] : []))).toEqual([1]);
     expect(detailLayers.slice(0, 5)).toEqual(ORDER);
     for (const { name, layer } of parts)
       for (const object of layer.objects) expect(object.layer).toBe(name);
@@ -115,7 +148,28 @@ describe('the parts of a tile’s near detail', () => {
     const layers: DetailLayer[] = ['water', 'streets'];
     const { parts, stats } = buildDetail(frame, facts, features, heightAt, { ...options, layers });
     expect(stats.errors).toEqual([]);
-    expect(parts.map(({ name }) => name)).toEqual(['streets', 'water']);
+    expect(parts.map(({ name }) => name)).toEqual(['streets', 'streets', 'water']);
+  });
+});
+
+describe('what a tile costs', () => {
+  const { frame, facts, features, heightAt } = townAt(here);
+  const layers: DetailLayer[] = ['streets', 'ground'];
+  const { parts, stats } = buildDetail(frame, facts, features, heightAt, { ...options, layers });
+
+  it('its ground is the triangles of the terrain grid, but where streets cut them', () => {
+    // 160 cells a side, two triangles each. With bounds off the grid's lines by a rounding error the
+    // app's ground mesh takes the way for any bounds: 269,000.
+    const { triangles } = stats.sizes.ground!;
+    expect(triangles).toBeGreaterThan(160 * 160 * 1.5);
+    expect(triangles).toBeLessThan(60_000);
+    expect(parts.map(({ name }) => name)).toEqual(['streets', ...layers]);
+  });
+
+  it('its stages add up to the time it took', () => {
+    const sum = Object.values(stats.stages).reduce((all, ms) => all + ms, 0);
+    expect(sum / stats.totalMs).toBeGreaterThan(0.97);
+    expect(sum / stats.totalMs).toBeLessThan(1.001);
   });
 });
 
@@ -144,13 +198,57 @@ describe('the job', () => {
   it('posts each part when it is ready, and the measurements last', async () => {
     await run(1);
     const sent = posted as Sent[];
-    expect(sent.map(({ type }) => type)).toEqual([...detailLayers.map(() => 'part'), 'detail']);
+    expect(sent.map(({ type }) => type)).toEqual([...SENT.map(() => 'part'), 'detail']);
     const parts = sent.slice(0, -1) as PartMessage[];
-    expect(parts.map(({ name }) => name)).toEqual([...detailLayers]);
+    expect(parts.map(({ name }) => name)).toEqual(SENT);
     const times = parts.map(({ atMs }) => atMs);
     expect([...times].sort((a, b) => a - b)).toEqual(times);
     expect(times[0]).toBeLessThan(times.at(-1)!);
     expect((sent.at(-1) as DetailMessage).stats).toMatchObject({ ok: true, errors: [] });
+  });
+
+  it('reads the streets of the tiles beside its own, where there are any', async () => {
+    loads.streets.length = 0;
+    // The archive has no tile there (a 404): an answer, and no failure.
+    loads.empty = (tile) => tile.x !== here.x || tile.y !== here.y;
+    await run(5);
+    loads.empty = () => false;
+    expect(new Set(loads.streets.map(({ x, y }) => `${x}/${y}`)).size).toBe(9);
+    expect((posted.at(-1) as DetailMessage).stats).toMatchObject({ ok: true, errors: [] });
+  });
+
+  it('lets the page hear of it before its first part, however long the stages take', async () => {
+    // Each look at the clock finds it two seconds on.
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 2000));
+    loads.signs.length = 0;
+    await run(30);
+    clock.mockRestore();
+    // After the fetch, after the import, and after the compile.
+    expect(loads.signs.filter(([, before]) => before === 0).length).toBeGreaterThanOrEqual(3);
+    // A refused one costs nothing.
+    expect((posted.at(-1) as DetailMessage).stats).toMatchObject({ ok: true, errors: [] });
+  });
+
+  it('is not done without a tile beside its own that did not come, but tried again later', async () => {
+    loads.fails = (tile) => tile.x === here.x + 1 && tile.y === here.y;
+    // `NetworkFailure` is what the worker calls `late` (tile-plan.ts `fail`).
+    await expect(run(6)).rejects.toThrow(NetworkFailure);
+    expect(posted).toEqual([]);
+    await expect(run(7)).rejects.toThrow('14/8550/5695');
+    loads.fails = () => false;
+    await run(8);
+    expect((posted.at(-1) as DetailMessage).stats).toMatchObject({ ok: true, errors: [] });
+  });
+
+  it('fails for good on a tile beside its own that cannot be read', async () => {
+    loads.fails = (tile) => tile.x === here.x + 1 && tile.y === here.y;
+    loads.broken = true;
+    const failure = await run(9).catch((error: unknown) => error);
+    Object.assign(loads, { fails: () => false, broken: false });
+    expect(failure).not.toBeInstanceOf(NetworkFailure);
+    expect(String(failure)).toMatch(/14\/8550\/5695.*unreadable/);
+    expect(posted).toEqual([]);
   });
 
   it('stops between two stages once it is cancelled', async () => {
@@ -168,9 +266,9 @@ describe('the job', () => {
     await expect(run(2)).rejects.toThrow('job 2 cancelled');
     Reflect.deleteProperty(posted, 'push');
     const names = (posted as PartMessage[]).map(({ name }) => name);
-    expect(names.slice(0, 2)).toEqual(['streets', 'ground']);
+    expect(names.slice(0, 3)).toEqual(['streets', 'streets', 'ground']);
     // The one it was on may be done before the job looks; no other.
-    expect(sent).toBeGreaterThanOrEqual(2);
+    expect(sent).toBeGreaterThanOrEqual(3);
     expect(names.length).toBeLessThanOrEqual(sent + 1);
     expect((posted as Sent[]).every(({ type }) => type === 'part')).toBe(true);
     expect(isCancelled(2)).toBe(false);
@@ -184,7 +282,11 @@ describe('the job', () => {
     };
     await expect(run(4)).rejects.toThrow('job 4 cancelled');
     Reflect.deleteProperty(posted, 'push');
-    expect((posted as PartMessage[]).map(({ name }) => name)).toEqual(['streets', 'ground']);
+    expect((posted as PartMessage[]).map(({ name }) => name)).toEqual([
+      'streets',
+      'streets',
+      'ground',
+    ]);
   });
 
   it('stops before its first part too', async () => {
@@ -320,7 +422,8 @@ const nearOnly = (height: number): Sheets => ({
   },
 });
 
-async function page(more: Partial<Settings> = {}) {
+/** `asked`: is told of each tile that is fetched. */
+async function page(more: Partial<Settings> = {}, asked: string[] = []) {
   const tiles = new Tiles(
     nearOnly(10),
     {
@@ -339,7 +442,10 @@ async function page(more: Partial<Settings> = {}) {
     },
     () => new FakeWorker() as unknown as Worker,
   );
-  tiles.fetcher.fetch = () => Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+  tiles.fetcher.fetch = ({ theme, tile }) => {
+    asked.push(`${theme}/${tileKey(tile)}`);
+    return Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+  };
   tiles.enter(...FREIBURG);
   tiles.see(seen(...FREIBURG));
   await frames(tiles);
@@ -416,6 +522,38 @@ describe('on the page', () => {
       'decor',
     ]);
     expect(tiles.report().detailPending).toBe(0);
+  });
+
+  it('the second part of the streets joins the first, and each takes the place of its own', async () => {
+    const tiles = await page();
+    sendPart('streets', 'streets:1');
+    sendPart('streets', 'rest:1', { rest: true });
+    sendPart('ground', 'ground:1');
+    sendEnd();
+    await frames(tiles, 5);
+    expect(drawn(tiles).names).toEqual(['ground:1', 'rest:1', 'streets:1']);
+    // With other rules: the old kerbs lie at the new carriageway until theirs come.
+    tiles.setSheets(nearOnly(20));
+    await frames(tiles, 3);
+    sendPart('streets', 'streets:2');
+    await frames(tiles, 2);
+    expect(drawn(tiles).names).toEqual(['ground:1', 'rest:1', 'streets:2']);
+    sendPart('streets', 'rest:2', { rest: true });
+    await frames(tiles, 2);
+    expect(drawn(tiles).names).toEqual(['ground:1', 'rest:2', 'streets:2']);
+  });
+
+  it('what the near detail reads is asked for ahead, after what the tile itself is made of', async () => {
+    const asked: string[] = [];
+    await page({}, asked);
+    const own = ['buildings/14/8549/5695', 'base/13/4274/2847', 'transportation/14/8549/5695'];
+    expect(asked.slice(0, 3)).toEqual(own);
+    const of = (theme: string) => asked.filter((key) => key.startsWith(theme));
+    // Each once; the base is a zoom coarser.
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(
+      [of('buildings/14'), of('transportation/14'), of('base/13')].map((l) => l.length),
+    ).toEqual([9, 9, 4]);
   });
 
   it('a layer that never came keeps the tile’s own', async () => {
@@ -792,7 +930,7 @@ describe('the quarters of a tile', () => {
   it('are built one after the other, in the order asked for', () => {
     expect(quarters.stats.errors).toEqual([]);
     expect(quarters.parts.map(({ name, block }) => `${block} ${name}`)).toEqual(
-      [3, 0, 1, 2].flatMap((block) => layers.map((name) => `${block} ${name}`)),
+      [3, 0, 1, 2].flatMap((block) => ['streets', ...layers].map((name) => `${block} ${name}`)),
     );
     expect(quarters.parts.every(({ blocks }) => blocks === 4)).toBe(true);
   });
@@ -839,7 +977,7 @@ describe('the quarters of a tile', () => {
   });
 
   it('draw every street once', () => {
-    const one = areaOf(partsOf('streets', whole)[0]!);
+    const one = total(partsOf('streets', whole), areaOf);
     expect(one).toBeGreaterThan(5000);
     expect(total(partsOf('streets'), areaOf) / one).toBeCloseTo(1, 2);
   });
@@ -933,59 +1071,24 @@ describe('the quarters of a tile', () => {
     expect(total(four.parts, areaOf) / area).toBeCloseTo(1, 1);
   });
 
-  it('share the roads and junctions by one function', () => {
-    const city = {
-      roads: [
-        {
-          idx: 0,
-          reference: [
-            { x: -30, y: 0 },
-            { x: 50, y: 0 },
-          ],
-        },
-      ],
-      nodes: [
-        { idx: 0, pos: { x: -30, y: 0 } },
-        { idx: 1, pos: { x: 5, y: 0 }, group: 0 },
-        { idx: 2, pos: { x: -8, y: 0 }, group: 0 },
-      ],
-      groups: [{ nodes: [1, 2] }],
-    } as unknown as CompiledCity;
-    const east = (p: { x: number }) => p.x >= 0;
-    const asItIs = (p: Vec2) => p;
-    expect(ownsStreet(city, { road: 0 }, asItIs, east)).toBe(true);
-    expect(ownsStreet(city, { node: 0 }, asItIs, east)).toBe(false);
-    // The members of a junction are drawn as one surface, so they go together.
-    expect(ownsStreet(city, { node: 1 }, asItIs, east)).toBe(false);
-    expect(ownsStreet(city, { node: 2 }, asItIs, east)).toBe(false);
-  });
-
-  it('a street whose middle lies on the line has one owner, whichever quarter asks', () => {
+  it('a thing that stands on the line has one owner, whichever quarter asks', () => {
     // As two imports see it: each round an origin and at a scale of its own.
     const asked = Array.from({ length: 200 }, (_, i) => {
       const place = { x: -311.123456 + i * 1.7, y: 207.654321 - i * 0.9, scale: 1 + i * 1.3e-6 };
-      const toTile = (p: Vec2) => ({
-        x: p.x * place.scale + place.x,
-        y: p.y * place.scale + place.y,
-      });
       const own = (x: number, y: number) => ({
         x: (x - place.x) / place.scale,
         y: (y - place.y) / place.scale,
       });
-      const reference = [own(-37.7, 12.1), own(37.7, -12.1)];
-      const city = { roads: [{ idx: 0, reference }], nodes: [] } as unknown as CompiledCity;
-      const middle = toTile({
-        x: (reference[0]!.x + reference[1]!.x) / 2,
-        y: (reference[0]!.y + reference[1]!.y) / 2,
-      });
-      const owners = [0, 1, 2, 3].filter((quarter) =>
-        ownsStreet(city, { road: 0 }, toTile, (p) => quarterAt(p) === quarter),
-      );
-      return { owners, exact: quarterAt(middle) };
+      // Half-way along a street over the middle of the tile.
+      const [from, to] = [own(-37.7, 12.1), own(37.7, -12.1)];
+      return {
+        x: ((from.x + to.x) / 2) * place.scale + place.x,
+        y: ((from.y + to.y) / 2) * place.scale + place.y,
+      };
     });
     // Without the rounding they would not agree.
-    expect(new Set(asked.map(({ exact }) => exact)).size).toBeGreaterThan(1);
-    for (const { owners } of asked) expect(owners).toEqual([3]);
+    expect(new Set(asked.map(quarterAt)).size).toBeGreaterThan(1);
+    for (const p of asked) expect(quarterAt(settled(p))).toBe(3);
     expect(quarterAt(settled({ x: -1e-4, y: -1e-4 }))).toBe(3);
     expect(quarterAt(settled({ x: -0.02, y: -0.02 }))).toBe(0);
   });
