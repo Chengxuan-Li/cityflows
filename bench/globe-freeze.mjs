@@ -37,7 +37,7 @@
 import { chromium } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { availableParallelism, freemem, tmpdir } from 'node:os';
+import { availableParallelism, freemem, tmpdir, totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -728,7 +728,9 @@ async function visit(folder, name) {
     page.on('pageerror', (error) => errors.push(`page: ${String(error).slice(0, 300)}`));
     page.on('console', (message) => {
       if (['error', 'warning'].includes(message.type()))
-        errors.push(`${message.type()}: ${message.text().slice(0, 300)}`);
+        errors.push(
+          `${message.type()}: ${message.text().slice(0, 300)} (${message.location().url.replace(base, '').slice(0, 200)})`,
+        );
     });
     await page.addInitScript(probe, [Boolean(options.probe), Boolean(options.draw)]);
     const cdp = await context.newCDPSession(page);
@@ -833,12 +835,20 @@ async function visit(folder, name) {
 }
 
 const visits = [];
+const machine = { processors: availableParallelism(), memoryMB: Math.round(totalmem() / 1e6) };
 const startedAt = new Date().toISOString();
 const save = () =>
   writeFileSync(
     out,
     JSON.stringify(
-      { note: process.env.GLOBE_NOTE, options, page: url.replace(base, ''), startedAt, visits },
+      {
+        note: process.env.GLOBE_NOTE,
+        options,
+        page: url.replace(base, ''),
+        machine,
+        startedAt,
+        visits,
+      },
       null,
       1,
     ),
