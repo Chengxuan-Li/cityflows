@@ -34,7 +34,8 @@ const definitions = {
   uncoveredShare:
     'of the pixels below the horizon, those no geometry covers, from a plain draw over a key colour. Should be zero',
   nearestUncoveredM: 'ground distance from the camera to the nearest of them',
-  doubles: 'pairs of drawn tiles of which one lies inside the other. Should be zero',
+  doubles:
+    'pairs of drawn tiles of which one lies inside the other, in a cell that the other does not leave out (`mask`). Should be zero',
 };
 
 const street = { pitch: 38, bearing: 20 };
@@ -383,14 +384,20 @@ const state = (page) =>
       const known = tiles.every((tile) => tile.drawn !== undefined);
       // A coarse tile may be held without being drawn: only the page knows.
       if (known || oneZoom) {
-        const drawn = new Set(tiles.filter((tile) => tile.drawn ?? true).map((tile) => tile.tile));
+        const drawn = new Map(
+          tiles.filter((tile) => tile.drawn ?? true).map((tile) => [tile.tile, tile.mask ?? 0]),
+        );
         doubles = 0;
-        for (const key of drawn) {
-          let [z, x, y] = key.split('/').map(Number);
-          while (z-- > 0) {
-            x >>= 1;
-            y >>= 1;
-            if (drawn.has(`${z}/${x}/${y}`)) doubles++;
+        for (const key of drawn.keys()) {
+          const [z, x, y] = key.split('/').map(Number);
+          for (let k = 1; k <= z; k++) {
+            const mask = drawn.get(`${z - k}/${x >> k}/${y >> k}`);
+            if (mask === undefined) continue;
+            // The cell of the coarser tile's 4 by 4 that this one lies in; none for its child
+            // of the next zoom, which covers four.
+            const j = k - 2;
+            const bit = j < 0 ? 0 : 1 << (4 * ((y >> j) & 3) + ((x >> j) & 3));
+            if (!(mask & bit)) doubles++;
           }
         }
       }
