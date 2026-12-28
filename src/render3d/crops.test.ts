@@ -77,3 +77,17 @@ test('reach by preset: none on Low, more above Balanced', () => {
   expect(cropReach.high.budget).toBeGreaterThan(cropReach.balanced.budget);
   expect(cropReach.custom).toEqual(cropReach.balanced);
 });
+
+test('TASK-706: a plant stands where it stood when the crops are grown round another focus', () => {
+  const f = field('farmland:cereal');
+  const key = ({ at }: { at: Vector3 }) => `${at.x.toFixed(4)},${at.z.toFixed(4)}`;
+  const a = cropPlants([f], () => 0, { x: 0, y: 0 }, 60, 'summer', 50000);
+  const b = cropPlants([f], () => 0, { x: 13.7, y: 2.9 }, 60, 'summer', 50000);
+  const near = ({ at }: { at: Vector3 }) => Math.hypot(at.x - 7, at.z - 1.5) < 30;
+  const mine = new Set(plants(a).filter(near).map(key));
+  const theirs = plants(b).filter(near).map(key);
+  expect(theirs.length).toBeGreaterThan(200);
+  expect(theirs.filter((k) => mine.has(k)).length).toBe(theirs.length);
+  a.dispose();
+  b.dispose();
+});
