@@ -22,6 +22,7 @@ import {
 } from '../network/trains';
 import type { DrivingSide } from '../schema/city';
 import type { cityHeights } from './heights';
+import type { FollowPose } from '../render/follow';
 import { railElevation } from './rail';
 import type { TrackRise } from './track-rise';
 import {
@@ -402,6 +403,33 @@ export class Trains3D {
         material.needsUpdate = true;
       }
     this.lights.value = level;
+  }
+
+  /** TASK-710: where train `id` is drawn: the middle of its drawn cars (x east, height, y
+   * south), its heading and speed; null while none of its cars is drawn. */
+  poseOf(id: string): FollowPose | null {
+    let n = 0,
+      x = 0,
+      h = 0,
+      y = 0,
+      train: TrainPose | undefined;
+    for (let i = 0; i < this.count; i++) {
+      if (this.picked[i]!.id !== id) continue;
+      train = this.picked[i]!;
+      x += this.matrices[16 * i + 12]!;
+      h += this.matrices[16 * i + 13]!;
+      y += this.matrices[16 * i + 14]!;
+      n++;
+    }
+    return train
+      ? {
+          x: x / n,
+          y: y / n,
+          heightM: h / n,
+          heading: train.cars[0]!.heading,
+          speedMps: train.speedMps,
+        }
+      : null;
   }
 
   pick(index: number) {

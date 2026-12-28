@@ -95,7 +95,8 @@ import {
 import { drawSigns } from './layers/signs';
 import { DeckCoverage, deckCover, DeckGhosts, drawGradeShadows } from './layers/shadows';
 import { Tiles } from './layers/tiles';
-import { createVehicleLayer, Vehicles } from './layers/vehicles';
+import { createVehicleLayer, offView, Vehicles } from './layers/vehicles';
+import { carried } from './follow';
 import { ParkedCars } from './layers/parked-cars';
 import { stripTicks } from './strip-geometry';
 import { createPicker, pickParking, pickVehicle } from './picking';
@@ -414,6 +415,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let city: CompiledCity | undefined;
   let trainPoses: TrainPose[] = [];
   let trainTimeS = 0;
+  /** TASK-710: the moment `trainPoses` are of (a snapshot's or `trainTimeS`), and the shown one. */
+  let trainPosesS = 0;
+  let shownS = 0;
   let statefulTrains = false;
   let trainsVisible = true;
   let stations: ReturnType<typeof drawStations> | undefined;
@@ -491,6 +495,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     const controlled = vehicles.snapshot?.rail;
     trainPoses =
       controlled?.trains ?? (city?.rail ? plannedTrains(city.rail, trainTimeS).poses() : []);
+    trainPosesS = controlled?.trains ? vehicles.snapshot!.timeS : trainTimeS;
     redrawTrains();
   };
   const redrawTrains = () => {
@@ -1521,7 +1526,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (!city) return;
       // Playing, the next frame places the trains at the shown moment (TASK-523: behind this
       // snapshot), not here.
-      if (!(playbackSpeed > 0)) trainTimeS = snapshot.timeS;
+      if (!(playbackSpeed > 0)) trainTimeS = shownS = snapshot.timeS;
       // Paused (a step, a seek), the cars are drawn where the snapshot has them: no frame moves
       // them on from where they were.
       vehicles.update(snapshot, playbackSpeed > 0);
@@ -1584,6 +1589,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       }
       aircraftPlaying = playing;
       vehicleAgeS = elapsedS;
+      shownS = playing && motionTimeS !== undefined ? motionTimeS : trainPosesS;
       if (vehicles.snapshot?.count) invalidate();
       // Road vehicles at the shown moment (TASK-523: behind the newest snapshot while playing).
       const shown = vehicles.snapshot;
@@ -1616,8 +1622,39 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       for (const ghost of ghosts) ghost.sync();
       updateVehicleRing();
     },
-    aircraftPosition(id) {
-      return aircraftTracks.get(id)?.pose;
+    followPose(target) {
+      if (target.kind === 'aircraft') {
+        const pose = aircraftTracks.get(target.id)?.pose;
+        return pose
+          ? { x: pose.x, y: pose.y, heightM: 0, heading: pose.heading, speedMps: pose.speedMps }
+          : null;
+      }
+      if (target.kind === 'train') {
+        const pose = trainPoses.find((p) => p.id === target.id);
+        return pose
+          ? carried(
+              {
+                ...pose.centre,
+                heightM: 0,
+                heading: pose.cars[0]?.heading ?? 0,
+                speedMps: pose.speedMps,
+              },
+              shownS - trainPosesS,
+            )
+          : null;
+      }
+      const snapshot = vehicles.snapshot;
+      const i = snapshot ? snapshot.id.subarray(0, snapshot.count).indexOf(target.id) : -1;
+      if (i < 0) return null;
+      // A car the frame did not pose (far outside the view) is where its snapshot has it.
+      const drawn = i < vehicles.x.length && vehicles.x[i] !== offView;
+      return {
+        x: drawn ? vehicles.x[i]! : snapshot!.x[i]!,
+        y: drawn ? vehicles.y[i]! : snapshot!.y[i]!,
+        heightM: 0,
+        heading: snapshot!.heading[i]!,
+        speedMps: snapshot!.speed[i]!,
+      };
     },
     vehicleLabelAnchors(kinds) {
       const result: VehicleAnchor[] = [];

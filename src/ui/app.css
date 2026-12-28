@@ -3396,6 +3396,47 @@ a.menu-item:hover {
   text-transform: uppercase;
 }
 
+/* TASK-710: what the camera follows, over the map's top, with Chase (3D) and Stop. */
+.map-follow {
+  position: absolute;
+  top: var(--inset);
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 2 * var(--inset));
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-text-primary);
+  background: var(--ui-scrim);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.map-follow .follow-what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-follow .follow-speed {
+  color: var(--ui-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-follow .map-button {
+  min-height: 24px;
+  padding: 0 10px;
+  font: 600 10.5px var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.map-follow .map-button[aria-pressed='true'] {
+  color: var(--ui-on-accent);
+  background: var(--ui-accent);
+}
+
 /* Plan v2 step 5: the 3D view's callouts, map chips held over their places on thin leaders. The
    layer passes the pointer through to the map; only the chips take it. Sizes are set by
    src/render/callout-layout.ts, so its boxes and these chips agree. */
