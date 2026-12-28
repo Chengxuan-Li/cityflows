@@ -18,6 +18,7 @@ import { detailLayers, type DetailLayer } from '../../dev/globe/detail';
 import { restoreWires } from '../../dev/globe/detail-layer';
 import { Fetcher } from '../../dev/globe/fetcher';
 import { groundMesh } from '../../dev/globe/ground';
+import { lightGround } from '../../dev/globe/layout';
 import { WORLD, lonLatToUnit, tileFrame, tileOfUnit, unitToLonLat } from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
 import {
@@ -65,7 +66,7 @@ class FakeWorker {
     if (job.type === 'detail') return this.detail(job.id);
     if (job.type !== 'build' && job.type !== 'coarse') return;
     const frame = tileFrame(job.tile);
-    const { positions, normals, uvs, indices } = groundMesh(frame, () => GROUND_M);
+    const { positions, normals, uvs, indices } = lightGround(groundMesh(frame, () => GROUND_M));
     if (job.type === 'coarse') {
       const ground = { positions, normals, uvs, indices };
       const stats = { bytes: 1000, errorM: 5 };

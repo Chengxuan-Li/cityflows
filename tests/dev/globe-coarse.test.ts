@@ -52,6 +52,7 @@ import { terrainGrid } from '../../dev/globe/ground';
 import { buildingMesh } from '../../dev/globe/job-build';
 import { repaint, townLook } from '../../dev/globe/palette';
 import { createTerrain } from '../../src/render3d/terrain';
+import { vertexOf } from './globe-corners';
 
 /** What the job's loaders (worker-data.ts) give and what it posts. */
 const worker = vi.hoisted(() => ({
@@ -816,7 +817,6 @@ describe('building boxes', () => {
       Object.fromEntries(Object.entries(plain.attributes).map(([name, a]) => [name, a.itemSize])),
     );
     const p = mesh.attributes.position!.array as Float32Array,
-      n = mesh.attributes.normal!.array as Int8Array,
       index = mesh.index as Uint16Array;
     expect(index.length).toBe(list.length * 30);
     const point = (i: number) => [p[i * 3]!, p[i * 3 + 1]!, p[i * 3 + 2]!] as const;
@@ -829,7 +829,7 @@ describe('building boxes', () => {
         u[2]! * w[0]! - u[0]! * w[2]!,
         u[0]! * w[1]! - u[1]! * w[0]!,
       ];
-      const normal = [0, 1, 2].map((k) => n[index[t]! * 3 + k]! / 127);
+      const { normal } = vertexOf(mesh, index[t]!);
       const length = Math.hypot(...face);
       expect(face.reduce((sum, v, k) => sum + (v / length) * normal[k]!, 0)).toBeGreaterThan(0.98);
       // Away from the middle of its box.

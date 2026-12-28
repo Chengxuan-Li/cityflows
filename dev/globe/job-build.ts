@@ -5,6 +5,7 @@ import { buildContext, type SourceRange } from '../../src/render3d/context';
 import { smoothFacadeNormals } from '../../src/render3d/facade-normals';
 import { createTerrain, type Terrain } from '../../src/render3d/terrain';
 import { roofRegion } from '../../src/render3d/roof-finish';
+import { buildingPieces } from '../../src/render3d/roofs';
 import { mapPalettes } from '../../src/render/style';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { assembleBuildings, neighboursNeeded, type Pick, type TileBuildings } from './assemble';
@@ -21,6 +22,7 @@ import {
 } from './ground';
 import { RefList, tableOf, type IdTable } from './ids';
 import { inTime } from './in-time';
+import { lightGround, lighten } from './layout';
 import { paintedBuildings, paintingBytes, paintingOf, takeColours, type Painting } from './palette';
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
 import { paintKey, shapeKey, sheetsAt, type Sheets } from './sheets';
@@ -52,8 +54,10 @@ export interface Packed {
   index?: ArrayBufferView;
   /** The building each vertex was made from (ids.ts). */
   ids?: IdTable;
-  /** What the numbers of the attribute `row` stand for: the colours of its walls and roofs. */
+  /** What the rows of its vertices stand for: the colours of its walls and roofs. */
   painting?: Painting;
+  /** What the numbers of the attribute `surface` stand for (layout.ts `lighten`). */
+  surfaces?: Float32Array<ArrayBuffer>;
 }
 
 export interface TileStats {
@@ -88,9 +92,11 @@ export interface TileStats {
 /** The browser's store is waited for no longer than this, milliseconds. */
 const STORE_MS = 3000;
 
+type LightGround = ReturnType<typeof lightGround<ReturnType<typeof groundMesh>>>;
+
 interface Stored {
   buildings: Packed;
-  ground: ReturnType<typeof groundMesh>;
+  ground: LightGround;
   picks: Pick[];
   trees: Float32Array;
   texture: Blob;
@@ -121,6 +127,25 @@ function measureHeights(attributes: Packed['attributes'], sources: readonly Sour
     for (let i = start; i < start + count; i++) foot = Math.min(foot, position[i * 3 + 1]!);
     for (let i = start; i < start + count; i++) info[i * 3 + 1] = position[i * 3 + 1]! - foot;
   }
+}
+
+/** The vertices, not 0, of the undersides of plain blocks that stand on the ground: their walls and
+ * plinths go down into it all round (context.ts), so nobody sees them. A building of which a piece is
+ * a roof on posts, or begins higher up, keeps its own. */
+function undersides(
+  normal: Float32Array,
+  sources: readonly SourceRange[],
+  features: readonly ContextAreaFeature[],
+) {
+  const stands = ({ sub, minHeightM = 0 }: ContextAreaFeature) => sub !== 'roof' && minHeightM <= 0;
+  const standing = new Set(
+    features.filter((feature) => buildingPieces(feature).every(stands)).map(({ ref }) => ref),
+  );
+  const hidden = new Uint8Array(normal.length / 3);
+  for (const { ref, start, count } of sources)
+    if (standing.has(ref))
+      for (let i = start; i < start + count; i++) hidden[i] = Number(normal[i * 3 + 1]! < -0.99);
+  return hidden;
 }
 
 /** A tile's buildings (`assembleBuildings`) as one mesh, and that mesh packed with the table of its
@@ -156,9 +181,12 @@ export function buildingMesh(
   const packed = pack(geometry, sources);
   if (geometry.getAttribute('normal')) {
     const buildings = paintedBuildings(frame, assembled, { roofs: context.roofs });
-    packed.painting = { ...paintingOf(key, region, buildings), ...(!near && { plain: true }) };
+    packed.painting = paintingOf(key, region, buildings);
     if (!near) measureHeights(packed.attributes, sources);
     takeColours(packed.attributes, sources, packed.painting, !near);
+    const normal = geometry.getAttribute('normal').array as Float32Array;
+    const hidden = near ? undefined : undersides(normal, sources, assembled.features);
+    return { geometry, packed: { ...packed, ...lighten(packed, !near, hidden) } };
   }
   return { geometry, packed };
 }
@@ -170,6 +198,7 @@ const buffersOf = (packed: Packed) => [
   ...(packed.painting
     ? [packed.painting.texels.buffer as ArrayBuffer, packed.painting.fixed.buffer as ArrayBuffer]
     : []),
+  ...(packed.surfaces ? [packed.surfaces.buffer] : []),
 ];
 
 const copyOf = (packed: Packed): Packed => {
@@ -188,6 +217,7 @@ const copyOf = (packed: Packed): Packed => {
         fixed: copy(packed.painting.fixed),
       },
     }),
+    ...(packed.surfaces && { surfaces: copy(packed.surfaces) }),
   };
 };
 
@@ -273,10 +303,10 @@ export async function build(job: BuildJob) {
   await checkpoint(job.id);
   const grid = terrainGrid(frame, heightAt);
   const terrain = createTerrain(grid, []);
-  const mesh = groundMesh(frame, terrain.groundAt);
+  const mesh = lightGround(groundMesh(frame, terrain.groundAt));
   const terrainMs = lap();
   await checkpoint(job.id);
-  const { geometry, packed: buildings } = buildingMesh(
+  const { packed: buildings } = buildingMesh(
     frame,
     assembled,
     terrain,
@@ -320,7 +350,7 @@ export async function build(job: BuildJob) {
     osm: assembled.counts.osm,
     other: assembled.counts.other,
     datasets: assembled.datasets,
-    triangles: Math.round((geometry.index?.count ?? geometry.getAttribute('position').count) / 3),
+    triangles: ((buildings.index as Uint32Array | undefined)?.length ?? 0) / 3,
     bytes,
     builtOnUrban: builtOnUrban(tile, own.buildings, layers),
   };

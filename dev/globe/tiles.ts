@@ -504,7 +504,7 @@ export class Tiles {
       discard: () => this.dispose(layer),
     });
     this.arriving.set(slot, layer);
-    this.plan.weigh(slot, this.layers.bytesOf(message.stats, texturePx(slot.level)));
+    this.plan.weigh(slot, this.layers.bytesOf(message.stats, slot.level, texturePx(slot.level)));
   }
 
   /** A coarse tile, all at once. */
@@ -528,7 +528,7 @@ export class Tiles {
       },
       discard: () => this.dispose(layer),
     });
-    this.plan.weigh(slot, this.layers.bytesOf(message.stats, texturePx(slot.level)));
+    this.plan.weigh(slot, this.layers.bytesOf(message.stats, slot.level, texturePx(slot.level)));
   }
 
   /** The rest of it: the roads painted on the ground, and the plain trees. */
@@ -555,7 +555,7 @@ export class Tiles {
       },
       discard: () => bitmap?.close(),
     });
-    this.plan.weigh(slot, this.layers.bytesOf(stats, texturePx(slot.level), trees));
+    this.plan.weigh(slot, this.layers.bytesOf(stats, slot.level, texturePx(slot.level), trees));
   }
 
   /** The tile's own view a near detail is drawn over, if it is as the rules now have it. */

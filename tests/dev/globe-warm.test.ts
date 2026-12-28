@@ -497,13 +497,15 @@ describe('the program key', () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it('is one for the walls of a tile and those of its near detail', () => {
+  it('is one for the walls of all tiles and another for those of a near detail', () => {
     const own = paintedWalls(buildingMaterial(), { value: rowTexture() });
     const packed = new Packer().add('buildings', new Mesh(box, buildingMaterial(0x123456)));
     const mesh = unpack(packed.done().layer).layers.get('buildings')!.children[0] as Mesh;
     const near = mesh.material as Material;
-    expect(near.customProgramCacheKey()).toBe(own.customProgramCacheKey());
-    expect(key(near, 'building')).toBe(key(own, 'building'));
+    const other = paintedWalls(buildingMaterial(), { value: rowTexture() });
+    expect(key(other, 'building')).toBe(key(own, 'building'));
+    expect(near.customProgramCacheKey()).toBe(buildingMaterial().customProgramCacheKey());
+    expect(key(near, 'building')).not.toBe(key(own, 'building'));
   });
 });
 
@@ -1128,7 +1130,7 @@ describe('a tile in the scene', () => {
     await vi.advanceTimersByTimeAsync(5000);
     await settle();
     expect(samples.length).toBeGreaterThan(before + 25);
-    // Near walls are the first view's kind: nothing left to compile for them.
+    // Near walls are among the samples: nothing left to compile for them.
     const mesh = new Mesh(new BoxGeometry(), buildingMaterial());
     (mesh.material as MeshLambertMaterial).side = DoubleSide;
     const count = samples.length;

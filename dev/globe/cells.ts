@@ -2,6 +2,7 @@
 // drawn (select.ts `Drawn.mask`). The mesh keeps its corners and changes its list of triangles, so
 // that every pass of the renderer, the shadows' included, sees the same ground.
 import { GROUND_CELLS } from './ground';
+import type { Ground } from './layout';
 import type { TileFrame } from './overture';
 
 /** Corners along a side of the ground mesh, and squares to a cell. */
@@ -9,13 +10,6 @@ const N = GROUND_CELLS + 1;
 const PER_CELL = GROUND_CELLS / 4;
 /** Where the cells meet inside the tile, in corners from its edge. */
 const LINES = [1, 2, 3].map((k) => k * PER_CELL);
-
-export interface GroundParts {
-  positions: Float32Array;
-  normals: Float32Array;
-  uvs: Float32Array;
-  indices: Uint16Array;
-}
 
 export interface Cut<T extends ArrayBufferView = ArrayBufferView> {
   /** As long as the longest list, so that the buffer on the GPU keeps its size. */
@@ -26,19 +20,19 @@ export interface Cut<T extends ArrayBufferView = ArrayBufferView> {
 
 const has = (mask: number, row: number, column: number) => (mask >> (4 * row + column)) & 1;
 
-/** A ground mesh (ground.ts `groundMesh`) that can leave cells out. Where a drawn cell meets one
+/** A ground mesh (layout.ts `lightGround`) that can leave cells out. Where a drawn cell meets one
  * that is left out it gets a skirt of `depthM`, as at the tile's edge: the finer tile there does not
  * have the same heights. */
-export function cutGround(ground: GroundParts, depthM: number): GroundParts & { cut: Cut } {
+export function cutGround(ground: Ground, depthM: number): Ground & { cut: Cut } {
   const first = ground.positions.length / 3;
   const count = first + 2 * LINES.length * N;
-  const grown = (from: Float32Array, size: number) => {
-    const to = new Float32Array(count * size);
+  const grown = <T extends Float32Array | Int16Array | Uint16Array>(from: T, size: number) => {
+    const to = new (from.constructor as new (length: number) => T)(count * size);
     to.set(from);
     return to;
   };
   const positions = grown(ground.positions, 3),
-    normals = grown(ground.normals, 3),
+    normals = grown(ground.normals, 4),
     uvs = grown(ground.uvs, 2);
   /** The lower corners of the skirts inside: the lines from west to east, then north to south. */
   const lower = (vertical: boolean, line: number, k: number) =>
@@ -51,7 +45,7 @@ export function cutGround(ground: GroundParts, depthM: number): GroundParts & { 
         const from = corner(vertical, at, k),
           to = lower(vertical, line, k);
         positions.copyWithin(to * 3, from * 3, from * 3 + 3);
-        normals.copyWithin(to * 3, from * 3, from * 3 + 3);
+        normals.copyWithin(to * 4, from * 4, from * 4 + 4);
         uvs.copyWithin(to * 2, from * 2, from * 2 + 2);
         low = Math.min(low, positions[from * 3 + 1]!);
       }

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { cutBoxes, cutGround } from '../../dev/globe/cells';
 import { boxMesh, type Box } from '../../dev/globe/coarse';
 import { groundMesh } from '../../dev/globe/ground';
+import { lightGround } from '../../dev/globe/layout';
 import { tileFrame } from '../../dev/globe/overture';
 
 const frame = tileFrame({ z: 12, x: 2137, y: 1423 });
@@ -35,7 +36,7 @@ function trianglesOf(positions: Float32Array, indices: ArrayLike<number>, count:
   return out;
 }
 const cut = (mask: number) => {
-  const ground = cutGround(groundMesh(frame, height), DEPTH);
+  const ground = cutGround(lightGround(groundMesh(frame, height)), DEPTH);
   const count = ground.cut.write(mask);
   return trianglesOf(ground.positions, ground.cut.indices as Uint16Array, count);
 };
@@ -49,7 +50,7 @@ const flat = (triangle: Triangle) => triangle.normal[1]! > 1e-6;
 
 describe('the ground without some of its cells', () => {
   it('is the whole mesh, unchanged, for no mask', () => {
-    const mesh = groundMesh(frame, height);
+    const mesh = lightGround(groundMesh(frame, height));
     const { cut: list } = cutGround(mesh, DEPTH);
     const count = list.write(0);
     expect([...(list.indices as Uint16Array).subarray(0, count)]).toEqual([...mesh.indices]);
@@ -131,7 +132,7 @@ describe('the ground without some of its cells', () => {
   });
 
   it('takes back what it left out', () => {
-    const ground = cutGround(groundMesh(frame, height), DEPTH);
+    const ground = cutGround(lightGround(groundMesh(frame, height)), DEPTH);
     const count = ground.cut.write(0);
     const before = (ground.cut.indices as Uint16Array).slice(0, count);
     ground.cut.write(0xfffe);

@@ -13,16 +13,16 @@ export const BUDGET_BYTES: Readonly<Record<Group, number>> = { N: 300e6, L1: 300
 
 /** What a tile is taken to hold before any of its level is held. `N`: a town's (the bench found 4 MB
  * on farmland to 296 MB at Zurich main station). `L1`: a 2048 px picture with its smaller copies,
- * 22 MB, and the prisms; plain, a 1024 px one, 6 MB. Coarse: a 256 px picture and a ground of 64
- * by 64 cells, with some boxes at `L2`. */
+ * 22 MB, and 13 to 17 MB of a town's buildings; plain, a 1024 px one, 6 MB, and up to 9 MB. Coarse: a
+ * 256 px picture and a ground of 64 by 64 cells, with some boxes at `L2`. */
 const EXPECTED_BYTES: Readonly<Record<Level, number>> = {
   N: 150e6,
-  L1: 40e6,
-  'L1-plain': 12e6,
-  L2: 1.5e6,
-  L3: 1e6,
-  L4: 1e6,
-  L5: 1e6,
+  L1: 36e6,
+  'L1-plain': 10e6,
+  L2: 0.8e6,
+  L3: 0.6e6,
+  L4: 0.6e6,
+  L5: 0.6e6,
 };
 
 /** The most the factor can be; 1 is no change. */

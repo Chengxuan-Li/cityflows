@@ -7,6 +7,7 @@ import {
   ConeGeometry,
   DataTexture,
   DoubleSide,
+  Float16BufferAttribute,
   Group,
   IcosahedronGeometry,
   InstancedMesh,
@@ -28,20 +29,32 @@ import { latticeUnit } from '../../src/geo/seed';
 import { looks, vec, type Element } from '../../src/render3d/style-looks';
 import type { Pick } from './assemble';
 import { cutBoxes, cutGround, type Cut } from './cells';
-import { textureBytes } from './budget';
+import { groupOf, textureBytes } from './budget';
 import { HOUSE_SIDES, SHARE_PX, SQUARES, missingAt, refined, type BuiltGround } from './coarse';
 import type { Detail } from './detail-layer';
 import { setIds } from './ids';
 import type { Placement } from './scene-frame';
 import type { Packed, TileStats } from './job-build';
-import { paintedWalls, repaintSteps, rowTexture, townLook, type Painting } from './palette';
+import type { Ground } from './layout';
+import {
+  paintedWalls,
+  repaintSteps,
+  rowTexture,
+  surfaceTexture,
+  townLook,
+  type Painting,
+} from './palette';
 import type { PlacedPatch } from './patches';
+import type { Level } from './select';
 import type { Sheets } from './sheets';
 
 /** Points of a layer's `heights` along a tile's side. */
 export const GROUND_N = 65;
-/** A ground mesh: its corners and skirts at 32 bytes, and the triangles' indices. */
-const GROUND_BYTES = (GROUND_N * GROUND_N + 4 * GROUND_N) * 32 + 26112 * 2;
+/** A ground mesh on the GPU: its corners and skirts at 24 bytes, and its triangles' indices; that of a
+ * coarse tile with the skirts between its cells (cells.ts `cutGround`). */
+const groundBytes = (coarse: boolean) =>
+  (GROUND_N * GROUND_N + (coarse ? 10 : 4) * GROUND_N) * 24 +
+  (26112 + (coarse ? 24 * ((GROUND_N - 1) / 4) * 6 : 0)) * 2;
 
 /** The painted ground keeps its own colours in a drawn style, lit and shaded as the style does. */
 const GROUND_ELEMENT: Element = 'other';
@@ -164,6 +177,8 @@ export interface Layer {
   /** The colours of `buildings`, and the texture that holds them. */
   painting?: Painting;
   rows?: { value: DataTexture };
+  /** Of buildings with windows: what each of their walls and roofs has (layout.ts `lighten`). */
+  surfaces?: DataTexture;
   /** Of a coarse tile: its built-up ground as its own facts have it, what is known of its squares
    * from finer tiles (`refine`), and what its shader reads. */
   built?: BuiltGround;
@@ -184,12 +199,7 @@ export interface Layer {
 /** What a worker sends of a tile's own view. */
 export interface TileResult {
   buildings?: Packed;
-  ground?: {
-    positions: Float32Array;
-    normals: Float32Array;
-    uvs: Float32Array;
-    indices: Uint16Array;
-  };
+  ground?: Ground;
   bitmap?: ImageBitmap;
   /** Of a coarse tile. */
   built?: BuiltGround;
@@ -206,6 +216,8 @@ function geometryOf(packed: Packed) {
       name,
       new BufferAttribute(a.array as Float32Array, a.itemSize, a.normalized),
     );
+  // The same numbers under a second name, with all four of each (`lighten`): `normal` has three.
+  geometry.setAttribute('bend', geometry.getAttribute('normal'));
   if (packed.index) geometry.setIndex(new BufferAttribute(packed.index as Uint32Array, 1));
   geometry.computeBoundingSphere();
   geometry.computeBoundingBox();
@@ -254,9 +266,9 @@ export class TileLayers {
       const ground = cut ?? message.ground;
       const geometry = new BufferGeometry();
       geometry.setAttribute('position', new BufferAttribute(ground.positions, 3));
-      geometry.setAttribute('uv', new BufferAttribute(ground.uvs, 2));
+      geometry.setAttribute('uv', new Float16BufferAttribute(ground.uvs, 2));
       geometry.setIndex(new BufferAttribute(ground.indices, 1));
-      geometry.setAttribute('normal', new BufferAttribute(ground.normals, 3));
+      geometry.setAttribute('normal', new BufferAttribute(ground.normals, 4, true));
       layer.heights = new Float32Array(GROUND_N * GROUND_N);
       for (let i = 0; i < layer.heights.length; i++)
         layer.heights[i] = message.ground.positions[i * 3 + 1]!;
@@ -285,7 +297,9 @@ export class TileLayers {
       layer.rows = { value: rowTexture(layer.painting) };
       const walls = buildingMaterial(mapPalettes.light.buildings.window);
       walls.side = DoubleSide;
-      const mesh = new Mesh(geometry, paintedWalls(walls, layer.rows, layer.painting?.plain));
+      const { surfaces } = message.buildings;
+      if (surfaces) layer.surfaces = surfaceTexture(surfaces);
+      const mesh = new Mesh(geometry, paintedWalls(walls, layer.rows, layer.surfaces));
       mesh.frustumCulled = false;
       (geometry.attributes.position as BufferAttribute).onUpload(() => (mesh.frustumCulled = true));
       if (coarse) {
@@ -372,10 +386,15 @@ export class TileLayers {
   }
 
   /** What a tile's own view holds on the GPU: its buildings and ground, its picture with the smaller
-   * copies, and its trees (a matrix and a colour each). */
-  bytesOf(stats: TileStats | undefined, texturePx: number, trees?: Float32Array) {
+   * copies, and its trees (a matrix and a colour each). `stats` count the buildings. */
+  bytesOf(stats: TileStats | undefined, level: Level, texturePx: number, trees?: Float32Array) {
     const planted = trees ? (trees.length / 5) * 76 : 0;
-    return (stats?.bytes ?? 0) + GROUND_BYTES + textureBytes(texturePx) + planted;
+    return (
+      (stats?.bytes ?? 0) +
+      groundBytes(groupOf(level) === 'coarse') +
+      textureBytes(texturePx) +
+      planted
+    );
   }
 
   setTexture(layer: Layer, bitmap: ImageBitmap) {
@@ -448,6 +467,7 @@ export class TileLayers {
     layer.buildings?.geometry.dispose();
     (layer.buildings?.material as Material | undefined)?.dispose();
     layer.rows?.value.dispose();
+    layer.surfaces?.dispose();
     layer.ground?.geometry.dispose();
     (layer.ground?.material as Material | undefined)?.dispose();
     layer.texture?.dispose();
