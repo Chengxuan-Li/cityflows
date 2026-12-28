@@ -380,8 +380,9 @@ export class TileLayers {
   }
 
   /** Puts buildings that were made anew in the place of what they were. The GPU gets what changes and
-   * no more. */
-  putIn(layer: Layer, replacement: Replacement) {
+   * no more. `paint`: the `paintKey` of their colours; if that is not the others', the tile is painted by
+   * no one key, and `paintedBy` gives none that any rules have. */
+  putIn(layer: Layer, replacement: Replacement, paint: string) {
     const { buildings, room, painting, rows, surfaces } = layer;
     if (!buildings || !room || !painting || !rows) return;
     const { geometry } = buildings;
@@ -415,6 +416,7 @@ export class TileLayers {
     writeStretches(painting.texels, replacement.rows, 4);
     rows.value.needsUpdate = true;
     for (const { at, painted } of replacement.buildings) painting.buildings[at] = painted;
+    if (painting.key !== paint) painting.key = 'mixed';
     for (const corner of [replacement.from, replacement.to]) {
       const point = new Vector3(...corner);
       geometry.boundingBox?.expandByPoint(point);

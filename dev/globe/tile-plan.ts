@@ -96,8 +96,11 @@ export interface PlanHost<M, W> {
   sources(slot: Slot<M>): readonly Source[] | Promise<readonly Source[]>;
   /** The version of the rules a tile depends on. */
   rules(tile: TileId, level: Level): string;
-  start(worker: W, id: number, slot: Slot<M>): void;
+  /** Gives true for a job that makes a part of the tile anew and not all of it. */
+  start(worker: W, id: number, slot: Slot<M>): boolean | void;
   cancel(worker: W, id: number): void;
+  /** Such a job for a part of a tile got stuck: the next is to be for the whole of it. */
+  whole?(slot: Slot<M>): void;
   /** Whether a tile that is all there would now come out better than it did. */
   better(slot: Slot<M>): boolean;
   /** Ends a worker that is stuck and gives another in its place. */
@@ -137,7 +140,10 @@ export class TilePlan<M, W> {
   private readonly queue: RequestQueue<Request<M>, W>;
   private readonly staging = new Staging<Joining>();
   /** The job each worker is on, wanted or not, and when it was last heard from. */
-  private readonly jobs = new Map<W, { id: number; key: string; heard: number; needs: number }>();
+  private readonly jobs = new Map<
+    W,
+    { id: number; key: string; heard: number; needs: number; part?: boolean }
+  >();
   /** By name and rules, so that a changed rule is a new chance. */
   private readonly failures = new Map<string, Failure>();
   /** The rules' version by slot name: it is asked for at every selection. */
@@ -172,10 +178,11 @@ export class TilePlan<M, W> {
       fetch: (source, signal): Promise<Fetched> => host.fetch(source, signal),
       cached: (source) => host.cached(source),
       start: (worker, id, { slot, key }) => {
-        this.jobs.set(worker, { id, key, heard: performance.now(), needs: 0 });
+        const job = { id, key, heard: performance.now(), needs: 0 };
+        this.jobs.set(worker, job);
         slot.state = 'building';
         this.offering = true;
-        host.start(worker, id, slot);
+        if (host.start(worker, id, slot)) Object.assign(job, { part: true });
       },
       cancel: (worker, id) => host.cancel(worker, id),
       // The near detail is drawn over its tile, and hides what of it it replaces.
@@ -537,10 +544,15 @@ export class TilePlan<M, W> {
     if (near && !near.arrived && (level === 'N' || level === 'L1')) this.takeBack(near);
   }
 
+  /** What has come of a tile and has not joined does not join. */
+  unstage(slot: Slot<M>) {
+    for (const piece of this.staging.drop(slot.name)) piece.discard?.();
+  }
+
   /** New rules that leave what a tile is made into as it is: it stands for them too. Called before
    * `setRules`. */
   keep(slot: Slot<M>, rules: string) {
-    for (const piece of this.staging.drop(slot.name)) piece.discard?.();
+    this.unstage(slot);
     Object.assign(slot, { rules, madeWith: rules, arrived: true, state: 'complete' });
   }
 
@@ -601,6 +613,15 @@ export class TilePlan<M, W> {
       const { workers } = this.host;
       workers[workers.indexOf(worker)] = this.host.renew(worker);
       const slot = this.finish(worker, job.id);
+      if (job.part) {
+        // The tile itself may well be made: only what hangs that is given up.
+        if (slot) {
+          this.host.whole?.(slot);
+          this.redo(slot, true);
+        }
+        this.pump();
+        continue;
+      }
       const reason = `stopped: no answer for ${STUCK_MS / 1000} s`;
       this.failures.set(job.key, { n: 1, at: Infinity, reason, stuck: true });
       if (slot) {

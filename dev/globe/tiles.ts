@@ -36,7 +36,7 @@ import { NEAR_WAIT_MS, type Programs } from './programs';
 import { nearEdit, type NearEdit } from './near-rebuild';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
-import { changeOf } from './rebuild';
+import { changeOf, readAlike } from './rebuild';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
 import {
@@ -105,6 +105,8 @@ interface Edit {
   rules: string;
   /** The view that it is for: with another in its place all is built. */
   layer: Layer;
+  /** The last job that was sent for it: an answer of any other is not taken for one. */
+  job?: number;
   /** Buildings, by their places in the view's list. */
   changed?: number[];
   near?: NearEdit;
@@ -297,6 +299,8 @@ export class Tiles {
   private changing = new Set<string>();
   /** The tiles that are to be built anew in part. */
   private readonly edits = new WeakMap<TileSlot, Edit>();
+  /** The jobs under way that make a part of a tile and not all of it. */
+  private readonly partJobs = new Set<number>();
   /** Tiles that are held in colours of older rules, the next to be painted first, and the rule change
    * since which each is. */
   private unpainted: { slot: TileSlot; since: number }[] = [];
@@ -338,8 +342,18 @@ export class Tiles {
         if (slot.level === 'N') this.detailAsked.set(slot.name, performance.now());
         this.sent.set(slot, this.rulingAt(slot.tile));
         worker.postMessage(this.jobOf(slot, id));
+        const isPart = this.editOf(slot, id) !== undefined;
+        if (isPart) this.partJobs.add(id);
+        return isPart;
       },
-      cancel: (worker, id) => worker.postMessage(cancelMessage(id)),
+      whole: (slot) => {
+        this.edits.delete(slot);
+        console.warn(`${slot.name}: a part of it got stuck, all of it is built`);
+      },
+      cancel: (worker, id) => {
+        this.partJobs.delete(id);
+        worker.postMessage(cancelMessage(id));
+      },
       better: (slot) =>
         slot.level === 'L2' &&
         countOf(this.childrenHere(slot.tile)) > (this.children.get(slot) ?? 0),
@@ -560,11 +574,22 @@ export class Tiles {
     const { tile, level } = slot;
     const patches = this.patchesAt(tile, level);
     const edit = this.editOf(slot);
+    if (edit) edit.job = id;
     if (edit?.changed) {
       const { changed, layer } = edit;
       const detail = level === 'L1' ? 'near' : 'far';
       const table = this.layers.tableOf(layer);
-      return { type: 'rebuild', id, tile, detail, sheets, patches, changed, table };
+      return {
+        type: 'rebuild',
+        id,
+        tile,
+        detail,
+        sheets,
+        patches,
+        changed,
+        table,
+        read: layer.uses?.read,
+      };
     }
     if (level === 'N')
       return {
@@ -637,9 +662,15 @@ export class Tiles {
   }
 
   private take(slot: TileSlot, message: Exclude<Message, NeedMessage | StoreMessage>) {
-    if (message.type === 'error') {
+    const isPart = this.partJobs.has(message.id);
+    if (message.type !== 'part') this.partJobs.delete(message.id);
+    if (isPart && !this.editOf(slot, message.id)) {
+      // Of a view that is gone, or for an edit that another has taken the place of: a part of what is
+      // wanted now is no use, and is not all of it either.
+      if (message.type !== 'part') this.plan.redo(slot, true);
+    } else if (message.type === 'error') {
       // What was to be a part of it is built whole: that may go well, or fails as it ever did.
-      if (this.edits.delete(slot)) this.plan.redo(slot, true);
+      if (isPart) this.buildWhole(slot);
       else this.plan.fail(slot, message.message, message.late);
     } else if (message.type === 'rebuilt') this.takeRebuilt(slot, message);
     else if (message.type === 'part') this.takePart(slot, message);
@@ -749,18 +780,30 @@ export class Tiles {
     this.plan.weigh(slot, this.layers.bytesOf(message.stats, slot.level, texturePx(slot.level)));
   }
 
-  /** The edit that a tile's next job, or the one it has, is for. */
-  private editOf(slot: TileSlot) {
+  /** The edit that a tile's next job is for; with `job`, the one that this job was sent for. Nothing if
+   * the rules, or the view of the tile, are others by now. */
+  private editOf(slot: TileSlot, job?: number) {
     const edit = this.edits.get(slot);
-    return edit?.rules === slot.rules && edit.layer === slot.made ? edit : undefined;
+    const holds = edit?.rules === slot.rules && edit.layer === slot.made;
+    return holds && (job === undefined || edit.job === job) ? edit : undefined;
+  }
+
+  /** A part of a tile did not come out: all of it is built. */
+  private buildWhole(slot: TileSlot) {
+    this.edits.delete(slot);
+    this.plan.redo(slot, true);
   }
 
   /** Buildings of a tile's own view that were made anew: put in the place of what they were, or all of
-   * them in the place of all. The rest of the tile stays, and with it its near detail. */
+   * them in the place of all. The rest of the tile stays, and with it its near detail.
+   *
+   * What the page wants may have changed since the job was sent. Other rules of shape have asked for the
+   * tile again (`TilePlan.hold`), and this is let go. Another view of the tile, or one that was read
+   * otherwise (`Uses.read`: `picks` would not be the same buildings), is built whole. Other colours alone
+   * are no reason to ask again: the tile is painted as it joins. */
   private takeRebuilt(slot: TileSlot, message: RebuiltMessage) {
     const { rules } = slot;
-    const edit = this.editOf(slot);
-    if (!edit) return this.plan.redo(slot, true);
+    const edit = this.editOf(slot, message.id)!;
     const { layer } = edit;
     const { replacement, buildings } = message;
     const dressed = buildings && this.layers.dress(buildings);
@@ -771,8 +814,14 @@ export class Tiles {
         geometry: message.bytes ?? 0,
         textures: 0,
         join: () => {
-          // Rules of its shape have changed since: another job is for those.
-          if (slot.rules !== rules || slot.made !== layer) return letGo();
+          if (slot.rules !== rules) return letGo();
+          if (
+            this.editOf(slot, message.id) !== edit ||
+            !readAlike(message.uses.read, layer.uses?.read)
+          ) {
+            letGo();
+            return this.buildWhole(slot);
+          }
           // It would end by writing what the buildings were.
           if (this.inPaint?.layer === layer) this.inPaint = undefined;
           const { lastChange } = this;
@@ -780,7 +829,7 @@ export class Tiles {
             if (lastChange && layer.picks[at]!.drawn !== pick.drawn) lastChange.buildings++;
             layer.picks[at] = pick;
           }
-          if (replacement) this.layers.putIn(layer, replacement);
+          if (replacement) this.layers.putIn(layer, replacement, message.paint);
           else if (dressed) this.keepBuildings(slot, layer, dressed, message);
           if (lastChange) lastChange[replacement ? 'inPlace' : 'layers']++;
           layer.uses = message.uses;
@@ -924,7 +973,7 @@ export class Tiles {
     const made = this.sent.get(slot);
     if (made) this.partShows.set(part, { ...made, rules });
     const own = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'L1' }));
-    const edit = this.editOf(slot) && {
+    const edit = this.editOf(slot, message.id) && {
       before: () => (own && part.name === 'buildings' ? this.beforeOf(own, layer) : undefined),
     };
     this.stage(
@@ -950,9 +999,10 @@ export class Tiles {
   /** The end of a near detail's job. It is complete once all its parts have joined, which come before
    * this in the same line. */
   private takeDetail(slot: TileSlot, { id, stats }: DetailMessage) {
-    const edit = this.editOf(slot);
+    const edit = this.editOf(slot, id),
+      made = this.sent.get(slot);
     if (!stats.ok) {
-      if (this.edits.delete(slot)) return this.plan.redo(slot, true);
+      if (edit) return this.buildWhole(slot);
       this.detailStats.set(slot.name, stats);
       return this.plan.fail(slot, stats.errors.join('; ') || 'no detail for this tile');
     }
@@ -965,11 +1015,15 @@ export class Tiles {
       geometry: 0,
       textures: 0,
       join: () => {
+        // The parts that were not made anew are of other buildings than these.
+        if (edit && stats.uses.known !== layer.detail?.stats?.uses.known)
+          return this.buildWhole(slot);
         if (!arrival.drawn) this.plan.ready(slot, layer, rules);
         this.details.finish(layer, id, stats, asked, edit !== undefined);
         if (edit) {
           this.edits.delete(slot);
-          this.nearStands(slot, layer, rules);
+          // As the job was sent: the rules in force may be others by now.
+          if (made) this.nearStands(layer, made, rules);
           this.plan.weigh(slot, this.details.bytesOf(layer));
         }
         this.plan.complete(slot, rules);
@@ -1087,9 +1141,8 @@ export class Tiles {
     this.onChange();
   }
 
-  /** What of a near detail was not made anew is as the rules of the key `rules` have it. */
-  private nearStands({ tile }: TileSlot, { detail }: Layer, rules: string) {
-    const ruling = this.rulingAt(tile);
+  /** All of a near detail is as `ruling` has it, of the key `rules`, whatever it was made by. */
+  private nearStands({ detail }: Layer, ruling: Ruling, rules: string) {
     for (const part of detail?.parts.values() ?? []) this.partShows.set(part, { ...ruling, rules });
   }
 
@@ -1134,17 +1187,24 @@ export class Tiles {
       if (!stays || !(this.edits.has(own) || own.madeWith === this.rulesOf(tile, 'L1'))) continue;
       const near = this.nearChange(slot, layer);
       if (near) {
-        if (near !== 'all') this.edits.set(slot, { rules, layer, near });
+        if (near !== 'all') {
+          this.edits.set(slot, { rules, layer, near });
+          // It is found from what is drawn. What came for older rules would be drawn over that.
+          this.plan.unstage(slot);
+          const arrival = this.nearing.get(slot);
+          if (arrival) arrival.lost = true;
+        }
         continue;
       }
       this.plan.keep(slot, rules);
-      this.nearStands(slot, layer, rules);
+      this.nearStands(layer, this.rulingAt(tile), rules);
     }
   }
 
   /** What of a near detail the rules and patches in force change: nothing if undefined. */
-  private nearChange(slot: TileSlot, { detail, picks }: Layer): NearEdit | 'all' | undefined {
-    if (!detail?.stats?.uses) return 'all';
+  private nearChange(slot: TileSlot, { detail, picks, uses }: Layer): NearEdit | 'all' | undefined {
+    // Where a neighbour did not come for the tile's own view, that has other buildings.
+    if (!detail?.stats?.uses || detail.stats.uses.known !== uses?.read?.known) return 'all';
     const { tile } = slot;
     const near = ({ sheets, patches }: Ruling) => ({ sheets: sheetsAt(sheets, 'N'), patches });
     const parts = [...detail.parts.values()].filter(({ name }) => name === 'buildings');

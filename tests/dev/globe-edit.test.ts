@@ -21,9 +21,19 @@ const page = vi.hoisted(() => ({
   post: (() => undefined) as (message: unknown) => void,
   /** Set: a job of this type fails once. */
   fails: '',
+  /** Set: a job of this type is never heard of again, once. */
+  hangs: '',
+  /** Set: the type of the job that does not get the tile in the west. */
+  lacks: '',
+  /** The type of the job at work. */
+  at: '',
+  /** Set: a building stands across the west edge. With `west` the tile there has a second outline of
+   * it; with `theirs` most of it, so that it is drawn there. */
+  across: undefined as 'west' | 'theirs' | undefined,
 }));
 vi.mock('../../dev/globe/worker-data', async (original) => {
   const { town } = await import('./globe-town');
+  const { EXTENT } = await import('../../dev/globe/overture');
   const home = { z: 14, x: 8549, y: 5695 };
   const isHome = ({ x, y }: TileId) => x === home.x && y === home.y;
   const made = () => {
@@ -36,12 +46,38 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
       }
     return { own, facts, heightAt };
   };
+  /** The building across the west edge, as the tile has it or the one in the west. */
+  const across = (isWest: boolean) => {
+    const box = (x0: number, x1: number, y = 3000) =>
+      [
+        [x0, y],
+        [x1, y],
+        [x1, y + 40],
+        [x0, y + 40],
+      ].map(([x, y]) => [home.x * EXTENT + x!, home.y * EXTENT + y!] as [number, number]);
+    const theirs = page.across === 'theirs';
+    const west = theirs ? [box(-300, 8)] : [box(-60, 8), box(-60, -30, 3060)];
+    return {
+      ...{ id: 'gers-w900', type: 3, crosses: true },
+      geometry: isWest ? west : [box(-8, theirs ? 30 : 200)],
+      props: {
+        ...{ class: 'house', roof_height: 3 },
+        sources: JSON.stringify([{ property: '', dataset: 'OpenStreetMap', record_id: 'w900@1' }]),
+      },
+    };
+  };
   const none = { landCover: [], water: [], land: [], landUse: [], infrastructure: [] };
   const over = ({ x, y }: TileId) => x === home.x >> 1 && y === home.y >> 1;
   return {
     ...(await original<object>()),
-    loadBuildings: (_: number, tile: TileId) =>
-      Promise.resolve(isHome(tile) ? made().own : { buildings: [], parts: [] }),
+    loadBuildings: (_: number, tile: TileId) => {
+      const isWest = tile.x === home.x - 1 && tile.y === home.y;
+      if (isWest && page.at === page.lacks) return Promise.reject(new Error('refused'));
+      const own = isHome(tile) ? made().own : { buildings: [], parts: [] };
+      if (page.across && isHome(tile)) own.buildings.unshift(across(false));
+      if (page.across && isWest) own.buildings.push(across(true));
+      return Promise.resolve(own);
+    },
     loadBase: (_: number, tile: TileId) => Promise.resolve(over(tile) ? made().facts : none),
     loadStreets: (_: number, tile: TileId) =>
       Promise.resolve(isHome(tile) ? made().facts : { segments: [], connectors: [] }),
@@ -61,8 +97,12 @@ const { Tiles } = await import('../../dev/globe/tiles');
 type Job = BuildJob | DetailJob | RebuildJob;
 /** The jobs that were sent, with whether they were done. */
 let sent: Job[] = [];
+let opened = 0;
 class Worker {
   onmessage?: (event: { data: unknown }) => void;
+  constructor() {
+    opened++;
+  }
   terminate() {}
   private line = Promise.resolve();
   postMessage(job: Job | { type: 'cancel' }) {
@@ -72,6 +112,11 @@ class Worker {
     this.line = this.line.then(async () => {
       page.post = (data) => this.onmessage?.({ data });
       const { id, type } = copy;
+      page.at = type;
+      if (page.hangs === type) {
+        page.hangs = '';
+        await new Promise(() => undefined);
+      }
       try {
         if (page.fails === type) throw new Error(((page.fails = ''), 'made to fail'));
         await jobs[type]!(copy as never);
@@ -92,6 +137,7 @@ const pen = new Proxy(
 );
 beforeEach(() => {
   sent = [];
+  Object.assign(page, { fails: '', hangs: '', lacks: '', across: undefined });
   vi.stubGlobal(
     'OffscreenCanvas',
     class {
@@ -121,6 +167,8 @@ const patch = (record: number, x: number, y: number, set: PatchValues) => {
 };
 const flat = (set: PatchValues) => patch(200, 2250, 1716, set);
 const house = (set: PatchValues) => patch(100, 316, 1712, set);
+/** The one across the west edge, which has a roof height. */
+const across = (set: PatchValues) => patch(900, 50, 3010, set);
 
 type Page = InstanceType<typeof Tiles>;
 async function settle(tiles: Page) {
@@ -264,6 +312,17 @@ describe('an edit on the page', () => {
     expect(tiles.replacing()).toEqual([]);
   });
 
+  it('that makes a flat roof flat takes from it what the map says of a pitched one', async () => {
+    Object.assign(page, { across: 'west' });
+    const sheets = withRule('roof.shape', { flat: 1 });
+    const tiles = await open(sheets);
+    const patches = across({ roofShape: 'flat' });
+    tiles.setSheets(sheets, patches);
+    await settle(tiles);
+    expect(done()).toEqual([`rebuild ${key}`, `detail buildings 2 ${key}`]);
+    expect(drawn(tiles)).toEqual(drawn(await open(sheets, 'quarter', patches)));
+  });
+
   it('of a rule that many ask makes the layer of buildings, and nothing else of the tile', async () => {
     const tiles = await open();
     const was = objects(tiles);
@@ -355,6 +414,226 @@ describe('an edit on the page', () => {
     await settle(tiles);
     expect(done()).toEqual([`rebuild ${key}`, `build ${key}`, `detail ${key}`]);
     expect(drawn(tiles)).toEqual(drawn(await open(world, 'quarter', patches)));
+    error.mockRestore();
+  });
+});
+
+describe('an answer that is behind what the page wants', () => {
+  /** Waits until a job of a type is sent, and does not take its answer. */
+  async function sends(type: string) {
+    for (let i = 0; i < 3000 && !sent.some((job) => job.type === type); i++)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent.some((job) => job.type === type)).toBe(true);
+  }
+  /** As a page that began with these rules has it; what its records say of its paint may be older. */
+  async function expectAsNew(tiles: Page, sheets: Sheets, patches = patchSet([])) {
+    const strip = (page: Page) => {
+      const { uses, ...rest } = drawn(page);
+      return { ...rest, read: uses!.read };
+    };
+    expect(strip(tiles)).toEqual(strip(await open(sheets, 'quarter', patches)));
+    const { made, madeWith, rules, state } = slotOf(tiles, 'L1');
+    expect({ madeWith, state }).toEqual({ madeWith: rules, state: 'complete' });
+    expect(made!.painting!.buildings.map(({ ref }) => ref)).toEqual(made!.picks.map((p) => p.ref));
+  }
+
+  it('in its colour: it is painted as it joins', async () => {
+    const tiles = await open();
+    tiles.setSheets(tiles.sheets, flat({ height: 17, wallColour: '#2255cc' }));
+    await sends('rebuild');
+    const after = flat({ height: 17 });
+    tiles.setSheets(tiles.sheets, after);
+    await settle(tiles);
+    expect(done()[0]).toBe(`rebuild ${key}`);
+    expect(sent.filter(({ type }) => type === 'rebuild')).toHaveLength(1);
+    await expectAsNew(tiles, world, after);
+  });
+
+  it('in its colour, of the whole layer', async () => {
+    const tiles = await open();
+    const taller = withRule('roof.shape', { hipped: 1 });
+    tiles.setSheets(taller, flat({ wallColour: '#2255cc' }));
+    await sends('rebuild');
+    tiles.setSheets(taller, patchSet([]));
+    await settle(tiles);
+    expect(sent.filter(({ type }) => type === 'rebuild')).toHaveLength(1);
+    await expectAsNew(tiles, taller);
+  });
+
+  it('in its shape: it is dropped, and what is wanted now is asked', async () => {
+    const tiles = await open();
+    tiles.setSheets(tiles.sheets, flat({ height: 17 }));
+    await sends('rebuild');
+    const after = flat({ height: 21 });
+    tiles.setSheets(tiles.sheets, after);
+    await settle(tiles);
+    expect(sent.filter(({ type }) => type === 'rebuild')).toHaveLength(2);
+    await expectAsNew(tiles, world, after);
+  });
+
+  it('in its shape, there and back, and there again', async () => {
+    const tiles = await open();
+    const after = flat({ height: 17 });
+    tiles.setSheets(tiles.sheets, after);
+    await sends('rebuild');
+    tiles.setSheets(tiles.sheets, house({ height: 12 }));
+    tiles.setSheets(tiles.sheets, after);
+    await settle(tiles);
+    await expectAsNew(tiles, world, after);
+  });
+
+  it('since the tile was let go and is wanted again: it is built whole', async () => {
+    const tiles = await open();
+    const after = flat({ height: 17 });
+    tiles.setSheets(tiles.sheets, after);
+    await sends('rebuild');
+    const { plan } = tiles as unknown as {
+      plan: { drop(name: string): void; reconsider(): void };
+    };
+    plan.drop(`L1 ${key}`);
+    plan.reconsider();
+    tiles.tick(performance.now());
+    await settle(tiles);
+    expect(done()).toContain(`build ${key}`);
+    await expectAsNew(tiles, world, after);
+  });
+
+  it('since the tile was built whole meanwhile', async () => {
+    const tiles = await open();
+    // All of it is made for a region, and has not joined when a patch comes.
+    const corner = [unitToLonLat(...at(100, 100)), unitToLonLat(...at(900, 900))];
+    const polygon: [number, number][] = [
+      [corner[0]!.lon, corner[0]!.lat],
+      [corner[1]!.lon, corner[0]!.lat],
+      [corner[1]!.lon, corner[1]!.lat],
+      [corner[0]!.lon, corner[1]!.lat],
+    ];
+    const sheets = { ...world, region: { name: 'r', polygon, sheet: {} } };
+    tiles.setSheets(sheets);
+    await sends('build');
+    const slot = slotOf(tiles, 'L1');
+    while (!slot.arrived) await new Promise((resolve) => setTimeout(resolve, 5));
+    const old = slot.made;
+    const after = flat({ height: 17 });
+    tiles.setSheets(sheets, after);
+    await settle(tiles);
+    expect(slot.made).not.toBe(old);
+    await expectAsNew(tiles, sheets, after);
+  });
+
+  it('of the near detail: a second edit while its last part joins', async () => {
+    const tiles = await open();
+    tiles.setSheets(tiles.sheets, flat({ wallColour: '#2255cc' }));
+    await sends('detail');
+    const slot = slotOf(tiles, 'N');
+    while (!slot.arrived) await new Promise((resolve) => setTimeout(resolve, 5));
+    // It has come and has not joined; two more edits, of another block, come before the next is made.
+    tiles.setSheets(tiles.sheets, house({ wallColour: '#22cc55' }));
+    for (let i = 0; i < 5; i++) tiles.tick(performance.now());
+    const after = house({ wallColour: '#22cc55', wallMaterial: 'brick' });
+    tiles.setSheets(tiles.sheets, after);
+    await settle(tiles);
+    await expectAsNew(tiles, world, after);
+  });
+
+  it('of the near detail: what has come of the edit before does not join', async () => {
+    const tiles = await open();
+    tiles.setSheets(tiles.sheets, flat({ wallColour: '#2255cc' }));
+    await sends('detail');
+    const slot = slotOf(tiles, 'N');
+    while (!slot.arrived) await new Promise((resolve) => setTimeout(resolve, 5));
+    const after = house({ wallColour: '#22cc55' });
+    tiles.setSheets(tiles.sheets, after);
+    await settle(tiles);
+    await expectAsNew(tiles, world, after);
+  });
+
+  it('of the near detail, there and back, and there again', async () => {
+    const tiles = await open();
+    const after = flat({ wallColour: '#2255cc' });
+    tiles.setSheets(tiles.sheets, after);
+    await sends('detail');
+    tiles.setSheets(tiles.sheets, house({ wallColour: '#22cc55' }));
+    tiles.setSheets(tiles.sheets, after);
+    await settle(tiles);
+    await expectAsNew(tiles, world, after);
+  });
+
+  it('of the near detail that went meanwhile: a part of it is not taken for all', async () => {
+    const tiles = await open();
+    const patches = flat({ wallColour: '#2255cc' });
+    tiles.setSheets(tiles.sheets, patches);
+    await sends('detail');
+    // As when the view of the tile that it is drawn over is replaced (`TilePlan.uncover`).
+    const slot = slotOf(tiles, 'N');
+    const { details } = tiles as unknown as { details: { drop(layer: Layer): void } };
+    details.drop(slot.made!);
+    Object.assign(slot, { made: undefined, partly: false });
+    await settle(tiles);
+    expect(done()).toEqual([`detail buildings 1 ${key}`, `detail ${key}`]);
+    await expectAsNew(tiles, world, patches);
+  });
+});
+
+describe('a tile that was built without the one beside it', () => {
+  it.each(['west', 'theirs'] as const)('is built whole at its next edit: %s', async (across) => {
+    Object.assign(page, { across, lacks: 'build' });
+    const tiles = await open();
+    const had = slotOf(tiles, 'L1').made!.picks.length;
+    page.lacks = '';
+    const sheets = withRule('roof.shape', { hipped: 1 });
+    tiles.setSheets(sheets);
+    await settle(tiles);
+    const own = done().filter((job) => job.endsWith(key));
+    expect(own).toEqual([`rebuild ${key}`, `build ${key}`, `detail ${key}`]);
+    const { picks, painting } = slotOf(tiles, 'L1').made!;
+    expect(picks).toHaveLength(had + (across === 'west' ? 1 : -1));
+    expect(painting!.buildings.map(({ ref }) => ref)).toEqual(picks.map(({ ref }) => ref));
+    expect(drawn(tiles)).toEqual(drawn(await open(sheets)));
+    // From then on both are made of the same, and are edited in part.
+    sent = [];
+    tiles.setSheets(sheets, flat({ height: 17 }));
+    await settle(tiles);
+    expect(done()).toEqual([`rebuild ${key}`, `detail buildings 1 ${key}`]);
+  });
+});
+
+describe('a part that hangs its worker', () => {
+  /** Lets a second go by a frame for the plan, until it has another worker in the place of its one. */
+  async function wait(tiles: Page) {
+    const start = performance.now(),
+      had = opened;
+    for (let s = 0; opened === had; s++) {
+      expect(s).toBeLessThan(90);
+      tiles.tick(start + s * 1000);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+  }
+  it.each(['rebuild', 'detail'])('has the tile built whole: %s', async (type) => {
+    const tiles = await open();
+    page.hangs = type;
+    const patches = flat({ height: 17 });
+    tiles.setSheets(tiles.sheets, patches);
+    await wait(tiles);
+    await settle(tiles);
+    expect(done()).toEqual(
+      type === 'rebuild'
+        ? [`rebuild ${key}`, `build ${key}`, `detail ${key}`]
+        : [`rebuild ${key}`, `detail buildings 1 ${key}`, `detail ${key}`],
+    );
+    expect(drawn(tiles)).toEqual(drawn(await open(world, 'quarter', patches)));
+  });
+
+  it('is given up if the whole hangs it too', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tiles = await open();
+    page.fails = 'rebuild';
+    page.hangs = 'build';
+    tiles.setSheets(tiles.sheets, flat({ height: 17 }));
+    await wait(tiles);
+    await settle(tiles);
+    expect(done()).toEqual([`rebuild ${key}`, `build ${key}`]);
+    expect(slotOf(tiles, 'L1').state).toBe('failed');
     error.mockRestore();
   });
 });

@@ -26,7 +26,7 @@ import { paintedBuildings, paintingBytes, paintingOf, takeColours, type Painting
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
 import type { TileReport } from './patch-report';
 import type { TilePatches } from './patches';
-import { usesOf, type Uses } from './rebuild';
+import { readAs, usesOf, type Uses } from './rebuild';
 import { roomsOf } from './replace';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
 import { generatorsOf, mustHave, skipped, storeTile, storedTile, used, viewKey } from './stored';
@@ -326,10 +326,13 @@ export async function build(job: BuildJob) {
   const { patches, hash } = job.patches ?? { patches: [], hash: '' };
   const assembled = assembleBuildings(frame, own, neighbours, sheets, patches);
   const patched: TileReport = { hash, ...assembled.patches };
-  const uses = usesOf(frame, assembled.picks, { sheets, patches }, generatorsOf(level));
   const assembleMs = lap();
   await checkpoint(job.id);
   const grid = terrainGrid(frame, heightAt);
+  const uses = {
+    ...usesOf(frame, assembled.picks, { sheets, patches }, generatorsOf(level)),
+    read: readAs(assembled, grid),
+  };
   const terrain = createTerrain(grid, []);
   const mesh = lightGround(groundMesh(frame, terrain.groundAt));
   const terrainMs = lap();

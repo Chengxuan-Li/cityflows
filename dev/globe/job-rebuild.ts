@@ -10,7 +10,7 @@ import { buildingMesh, packedBytes, type Packed } from './job-build';
 import { tileFrame, type TileId } from './overture';
 import type { TileReport } from './patch-report';
 import type { TilePatches } from './patches';
-import { usesOf, type Uses } from './rebuild';
+import { readAlike, readAs, usesOf, type Uses } from './rebuild';
 import { replacementOf, roomsOf, type LayerTable, type Replacement } from './replace';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
 import { generatorsOf } from './stored';
@@ -28,6 +28,9 @@ export interface RebuildJob {
   changed: number[];
   /** What the page has of the tile's buildings. */
   table?: LayerTable;
+  /** What the tile was read as (`Uses.read`). If it is read otherwise now, as where a neighbour came
+   * that did not come then, the job fails: the tile is to be built whole. */
+  read: Uses['read'];
 }
 
 /** Answered once, with either of `replacement` and `buildings`. */
@@ -39,6 +42,8 @@ export interface RebuiltMessage {
   replacement?: Replacement;
   /** All of them, where some do not fit or they are many. */
   buildings?: Packed;
+  /** The colours they have (sheets.ts `paintKey`): the page may want others by now. */
+  paint: string;
   /** What is known now of the buildings that were made, and their places in the tile's list. */
   picks: { at: number; pick: Picked }[];
   patches: TileReport;
@@ -66,7 +71,10 @@ export async function rebuild(job: RebuildJob) {
   );
   await checkpoint(id);
   const assembled = assembleBuildings(frame, own, neighbours, sheets, patches);
-  const terrain = createTerrain(terrainGrid(frame, heightAt), []);
+  const grid = terrainGrid(frame, heightAt),
+    read = readAs(assembled, grid);
+  if (!readAlike(read, job.read)) throw new Error('not read as when the tile was built');
+  const terrain = createTerrain(grid, []);
   const key = paintKey(sheets, tile, patches);
   const { changed, table } = job;
   const replacement = replacementOf(frame, assembled, terrain, detail, key, changed, table);
@@ -89,7 +97,8 @@ export async function rebuild(job: RebuildJob) {
     ...(replacement ? { replacement } : all),
     picks: made.map((at) => ({ at, pick: assembled.picks[at]! })),
     patches: { hash, ...assembled.patches },
-    uses: usesOf(frame, assembled.picks, { sheets, patches }, generatorsOf(level)),
+    paint: key,
+    uses: { ...usesOf(frame, assembled.picks, { sheets, patches }, generatorsOf(level)), read },
     ms: performance.now() - start,
   };
   post(message, transferOf([message.replacement, message.buildings]));

@@ -443,7 +443,8 @@ describe('a tile after an edit of a shape', () => {
     worker.posted = [];
     worker.read = [];
     const job: RebuildJob = {
-      ...{ type: 'rebuild', id: 2, tile: here, detail: 'near', sheets: world, changed: [] },
+      ...{ type: 'rebuild', id: 2, tile: here, detail: 'near', sheets: world },
+      ...{ changed: [], read: undefined },
       ...more,
     };
     await rebuild(job);
@@ -455,8 +456,9 @@ describe('a tile after an edit of a shape', () => {
     const old = await first({});
     const patches = patched({ height: 13 }, here);
     const at = old.picks.findIndex(({ ref }) => ref === 'osm:way/200');
-    const table = tableFor(old.buildings);
-    const made = await anew({ patches, changed: [at], table });
+    const table = tableFor(old.buildings),
+      { read } = old.uses;
+    const made = await anew({ patches, changed: [at], table, read });
     expect([...new Set(worker.read)].sort()).toEqual(['buildings', 'heights']);
     expect(made.picks.map(({ at: place }) => place)).toEqual([at]);
     const now = await first({ patches, useCache: false });
@@ -472,10 +474,19 @@ describe('a tile after an edit of a shape', () => {
 
   it('has all of them made where the page cannot say where they are', async () => {
     const now = await first({ sheets: taller });
-    const made = await anew({ sheets: taller, changed: [3] });
+    const { read } = now.uses;
+    const made = await anew({ sheets: taller, changed: [3], read });
     expect(made.replacement).toBeUndefined();
     expect(made.buildings).toEqual(now.buildings);
     expect(made.picks.map(({ pick }) => pick)).toEqual(now.picks);
+  });
+
+  it('is not made of other facts than the tile: the job fails', async () => {
+    const { read } = (await first({})).uses;
+    const other = { ...read!, buildings: '0' },
+      lower = { ...read!, ground: '0' };
+    for (const read of [other, lower, undefined])
+      await expect(anew({ changed: [0], read })).rejects.toThrow('not read as');
   });
 
   it('is not made by half: the job fails without the tile beside it', async () => {
