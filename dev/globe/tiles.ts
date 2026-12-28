@@ -1161,9 +1161,9 @@ export class Tiles {
 
   /** New rules: of the tiles whose key changed what the change reaches is built again (`settle`), and
    * what they drew is drawn until then; the rest keeps its geometry, and is painted anew where its
-   * colours changed. Those
-   * that have waited for that through more changes come first, or quick edits would leave the last
-   * tiles as they are for good; one that is being painted is finished first, for the same reason.
+   * colours changed. Those that have waited for that through more changes come first, or quick edits
+   * would leave the last tiles as they are for good; one that is being painted is finished first, for
+   * the same reason.
    * Without `patches` those in force stay; an empty set (patches.ts `patchSet`) takes them away. */
   setSheets(sheets: Sheets, patches = this.patches) {
     for (const slot of this.plan.slots.values())
