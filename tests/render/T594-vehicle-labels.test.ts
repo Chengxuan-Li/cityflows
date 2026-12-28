@@ -242,9 +242,12 @@ test('T594 line badges: the names, published colours, and readable text', () => 
   // A line's own colour wins; the plan's defaults for a mode are not a line's own.
   expect(lineBadge('tram', 'Tram 3', { colour: '#00ff00' }).background).toBe('#00ff00');
   expect(lineBadge('sbahn', 'Train 1', { colour: '#bc4647' }).background).toBe('#358f3e');
-  // Text reads on every badge: S4's and U9's yellow takes dark text.
+  // White text, as the operators letter their badges, where it reads at 3:1 (Frankfurt's red
+  // trams); dark text on S4's and U9's yellow and S8's light green.
   expect(lineBadge('sbahn', 'S4', rm).color).toBe('#111111');
   expect(lineBadge('metro', 'U9', rm).color).toBe('#111111');
+  expect(lineBadge('sbahn', 'S8', rm).color).toBe('#111111');
+  expect(lineBadge('tram', '17', rm).color).toBe('#ffffff');
   for (const name of [
     'S1',
     'S2',

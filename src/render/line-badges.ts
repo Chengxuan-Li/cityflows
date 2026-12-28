@@ -118,9 +118,10 @@ export const contrast = (a: string, b: string) => {
 
 const white = '#ffffff';
 const ink = '#111111';
-/** White or near-black text, whichever reads better on `fill`. */
-export const readableOn = (fill: string) =>
-  contrast(white, fill) >= contrast(ink, fill) ? white : ink;
+/** A badge's text colour on `fill`: white, as the German operators letter their badges, where it
+ * reads at 3:1 or better (bold text at the badge's size), else near-black (a yellow or light
+ * green badge). */
+export const readableOn = (fill: string) => (contrast(white, fill) >= 3 ? white : ink);
 
 /** A CSS hex colour as `#rrggbb` (from `rgb`, `#rgb` or `#rrggbb`), or null. */
 export function hexColour(value: string | null | undefined) {

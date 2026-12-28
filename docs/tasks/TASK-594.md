@@ -35,14 +35,14 @@ corner rectangle with realistic (like real conditions) coloring".
     that turns at buffers has one destination out and one back. A train that calls nowhere has none.
   - A train's label is its line's badge and its destination, with no arrow: [S1] Freiburg
     (Breisgau) Hauptbahnhof, [T3] Bertoldsbrunnen. The badge (`src/render/line-badges.ts`) is a
-    rounded box in the line's colour with readable text. Its name is the line's ("S8", "RB61",
+    rounded box in the line's colour, its text white where that reads at 3:1, else dark. Its name is the line's ("S8", "RB61",
     "U4"; a tram's bare number takes a T: "T17"); the plan's generated names become a letter and
     number ("Tram 7" T7, an S-Bahn's "Train 2" S2, a metro's M2, any other train's R2). Its
     colour is the line's own where the data has one, else the published colour of the line in
     the Rhine-Main area, else its product's conventional colour (decision D7).
   - An aircraft's label has two lines: its flight's callsign and its registration, then what it
-    does and the airport at the other end: "DLH401 D-AIXQ / On final RWY 25R · from ORD",
-    "SWR1573 HB-JCQ / Taxiing to RWY 28 · to GVA", "DLH846 D-AIXQ / At stand B23 · to ORD".
+    does and the airport at the other end: "SWR908 HB-JIP / At stand A03 · to DUB" (Zurich),
+    "DLH1136 D-AIRS / Take-off roll RWY 25L · to AMS" (the A2 replay of FRA).
     The runway is the sim's (`runwayEnd`) and the stand its name (`ref`); each is left out where
     it is not known, and the stand where the line would be too long. A towed aircraft has no
     flight: its registration and "Under tow".
