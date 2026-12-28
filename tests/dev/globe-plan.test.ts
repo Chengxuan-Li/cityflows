@@ -32,7 +32,11 @@ const weights: Record<Level, number> = {
   L5: 0.9e6,
 };
 
-function world(settings: Partial<PlanSettings> = {}, bytes: Partial<Record<Level, number>> = {}) {
+function world(
+  settings: Partial<PlanSettings> = {},
+  bytes: Partial<Record<Level, number>> = {},
+  facts: Partial<Pick<PlanHost<string, FakeWorker>, 'fetch' | 'sources'>> = {},
+) {
   const weighs = { ...weights, ...bytes };
   let made = 0;
   const workers: FakeWorker[] = [1, 2, 3].map((n) => ({ n, jobs: [], cancelled: [] }));
@@ -70,6 +74,7 @@ function world(settings: Partial<PlanSettings> = {}, bytes: Partial<Record<Level
     draw: (drawn) => (log.drawn = drawn),
     failed: (name, reason) => log.failed.push([name, reason]),
     dropped: () => {},
+    ...facts,
   };
   const plan = new TilePlan<string, FakeWorker>(
     { select: 'rings', near: 1, far: 2, detail: 1, ...settings },
@@ -556,6 +561,67 @@ describe('near detail that fails', () => {
     }
     expect(log.started.filter((name) => name.startsWith('N '))).toHaveLength(times);
     expect(plan.pending()).toMatchObject({ complete: 0, near: 0 });
+  });
+});
+
+describe('near detail that reads the tiles beside it', () => {
+  const near = 'N 14/8549/5695';
+  const beside = { theme: 'beside', tile: at(1) };
+  /** The facts beside the tile never come: refused at once, or never answered. */
+  const without = (refused: boolean) =>
+    world(
+      { select: 'levels' },
+      {},
+      {
+        sources: ({ tile, level }) => [
+          { theme: 'base', tile },
+          ...(level === 'N' ? [{ ...beside, ahead: true as const }] : []),
+        ],
+        fetch: ({ theme }) =>
+          theme !== beside.theme
+            ? Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 })
+            : refused
+              ? Promise.reject(new Error('connection reset'))
+              : new Promise(() => {}),
+      },
+    );
+  /** As job-detail.ts: it asks for them, and fails late without them. */
+  const run = async ({ plan, workers, step }: ReturnType<typeof world>, steps: number) => {
+    for (let i = 0; i < steps; i++) {
+      await step(({ level }) => level === 'N');
+      for (const worker of workers) {
+        const job = worker.jobs[0];
+        if (job?.slot.level !== 'N' || job.began) continue;
+        job.began = true;
+        void plan.need(worker, job.id, beside).catch((error: Error) => {
+          worker.jobs.shift();
+          plan.fail(plan.finish(worker, job.id)!, error.message, true);
+          plan.pump();
+        });
+      }
+    }
+  };
+  /** The coarsest tile stands in for what is out of view, which comes after the near detail. */
+  const last = nameOf({ tile: { z: 6, x: 33, y: 22 }, level: 'L5' });
+
+  it('fails with a reason where one of them does not come, after four tries', async () => {
+    const made = without(true);
+    const { plan, log } = made;
+    plan.see(viewOf(FREIBURG, 900));
+    await run(made, 4000);
+    expect(log.failed).toEqual(Array(4).fill([near, 'connection reset']));
+    expect(plan.failureOf(plan.slots.get(near)!)).toBe('connection reset');
+    expect(plan.pending()).toMatchObject({ complete: 0, near: 0 });
+  });
+
+  it('holds back nothing of the view while it waits for them', async () => {
+    const made = without(false);
+    const { plan, log } = made;
+    plan.see(viewOf(FREIBURG, 900));
+    await run(made, 400);
+    expect(log.started).toContain(last);
+    expect(log.started).not.toContain(near);
+    expect(plan.pending()).toMatchObject({ complete: 0, near: 1 });
   });
 });
 

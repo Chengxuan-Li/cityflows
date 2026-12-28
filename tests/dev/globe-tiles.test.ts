@@ -31,7 +31,7 @@ import {
 import { paintingOf, repaint } from '../../dev/globe/palette';
 import { patchSet, type PatchFile } from '../../dev/globe/patches';
 import { paintKey, sheetsAt, worldSheet, type Sheets } from '../../dev/globe/sheets';
-import { KNOWN_MOST, keepNearest, Tiles, type Settings } from '../../dev/globe/tiles';
+import { KNOWN_MOST, keepNearest, sourcesOf, Tiles, type Settings } from '../../dev/globe/tiles';
 import { buildWires } from '../../src/render3d/power-wires';
 
 type Tile = { z: number; x: number; y: number };
@@ -724,5 +724,21 @@ describe('the wires of a power line', () => {
     const other = new Object3D();
     restoreWires(other);
     expect(other.onBeforeRender).toBe(Object3D.prototype.onBeforeRender);
+  });
+});
+
+describe('what the near detail of a tile reads', () => {
+  it('is its own first, and what lies beside it ahead of the job only', () => {
+    // A tile whose neighbours lie in four tiles of the base.
+    const tile = { z: 14, x: 8549, y: 5695 };
+    const near = sourcesOf(tile, 'N');
+    expect(near.slice(0, 3)).toEqual(sourcesOf(tile, 'L1'));
+    expect(near.slice(0, 3).some(({ ahead }) => ahead)).toBe(false);
+    expect(near.slice(3).every(({ ahead }) => ahead)).toBe(true);
+    const count = (name: string) => near.filter(({ theme }) => theme === name).length;
+    expect([count('buildings'), count('base'), count('transportation')]).toEqual([9, 4, 9]);
+    expect(new Set(near.map((s) => `${s.theme} ${s.tile.z}/${s.tile.x}/${s.tile.y}`)).size).toBe(
+      22,
+    );
   });
 });
