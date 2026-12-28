@@ -4,6 +4,7 @@
 import {
   BoxGeometry,
   CanvasTexture,
+  Group,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -21,6 +22,7 @@ import {
   type DetailOptions,
   type DetailPart,
 } from '../../dev/globe/detail';
+import { DetailLayers } from '../../dev/globe/detail-layer';
 import { groundMesh } from '../../dev/globe/ground';
 import { idsOf, rangesOf } from '../../dev/globe/ids';
 import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
@@ -37,9 +39,11 @@ import { Packer } from '../../dev/globe/pack';
 import { middleOf, nearestFirst, quarterAt } from '../../dev/globe/quarters';
 import { settled } from '../../dev/globe/seams';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
+import type { Layer } from '../../dev/globe/tile-layer';
 import { STUCK_MS } from '../../dev/globe/tile-plan';
 import { Tiles, type Settings } from '../../dev/globe/tiles';
 import { unpack } from '../../dev/globe/unpack';
+import type { Element } from '../../src/render3d/style-looks';
 import { town } from './globe-town';
 
 const posted = vi.hoisted(() => [] as unknown[]);
@@ -205,6 +209,41 @@ describe('the job', () => {
     expect([...times].sort((a, b) => a - b)).toEqual(times);
     expect(times[0]).toBeLessThan(times.at(-1)!);
     expect((sent.at(-1) as DetailMessage).stats).toMatchObject({ ok: true, errors: [] });
+  });
+
+  it('gives trees that change with their distance, while the streets come in two parts', async () => {
+    await run(4);
+    const frame = tileFrame(here);
+    const elements = new Map<Object3D, Element>();
+    const layers = new DetailLayers(elements);
+    const tile = { group: new Group(), trees: [] } as unknown as Layer;
+    const eye = (awayM: number) => ({
+      ux: frame.cx,
+      uy: frame.cy + awayM / frame.mPerUnit,
+      heightM: 500,
+    });
+    const parts = (posted.slice(0, -1) as PartMessage[]).map((message) => {
+      const part = layers.make(tile, message, frame, eye(0));
+      layers.join(tile, part, 0);
+      return part;
+    });
+    expect(tile.detail!.parts.size).toBe(SENT.length);
+    expect(parts.filter(({ trees }) => trees).map(({ name }) => name)).toEqual([
+      'trees',
+      'greenery',
+    ]);
+    const drawn = () => layers.treesDrawn([tile], eye(0));
+    const near = drawn();
+    expect(near.clump).toBe(0);
+    expect(near['model-crown'] + near['low-crown']).toBeGreaterThan(100);
+    // What is not a tree stays as it is.
+    const streets = parts.filter(({ name }) => name === 'streets');
+    expect(streets.map(({ rest }) => rest)).toEqual([undefined, true]);
+    const others = () => streets.map(({ group }) => group.children.map(({ uuid }) => uuid));
+    const before = others();
+    layers.followTrees([tile], eye(6000), 1, () => undefined);
+    expect(drawn().clump).toBeGreaterThan(20);
+    expect(others()).toEqual(before);
   });
 
   it('reads the streets of the tiles beside its own, where there are any', async () => {
