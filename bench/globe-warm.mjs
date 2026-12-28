@@ -3,11 +3,13 @@
 // (what the graphics driver keeps for itself is not cleared). Every frame that is drawn is timed from
 // its start until the GPU has finished it: one pixel is read back.
 //   node bench/globe-with-server.mjs node bench/globe-warm.mjs <out.json> <runs> "lon|lat|dist|pitch|bearing" [query]
-// A run before the first is left out: the dev server compiles its modules then.
+// A run before the first is left out: the dev server compiles its modules then. With
+// GLOBE_NO_PARALLEL=1 the browser says that it lacks KHR_parallel_shader_compile, as some do.
 import { chromium } from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { atRest, browserArgs, hideParallel, record } from './globe-frames.mjs';
 
 const [out, runsText = '3', place = '', query = 'detail=1'] = process.argv.slice(2);
 const [lon, lat, dist = '900', pitch = '38', bearing = '20'] = place.split('|');
@@ -17,76 +19,6 @@ if (!out || !lat) {
 }
 const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
 const url = `${base}/dev/globe.html?lat=${lat}&lon=${lon}&dist=${dist}&pitch=${pitch}&bearing=${bearing}&${query}`;
-
-/** Runs in the page before its own code: times the view's frames from the first on. */
-function record() {
-  const seen = (window.warm = { frames: [], firsts: {}, made: [], longest: 0 });
-  new PerformanceObserver((list) => {
-    for (const { duration } of list.getEntries()) seen.longest = Math.max(seen.longest, duration);
-  }).observe({ type: 'longtask', buffered: true });
-  let page;
-  const watch = ({ view, tiles }) => {
-    const gl = view.renderer.getContext();
-    const pixel = new Uint8Array(4);
-    const own = view.frame.bind(view);
-    let last = performance.now();
-    const known = new Set();
-    /** The walls in the scene: the tiles' own, or the near detail's; those a stand-in draws apart. */
-    const walls = () => {
-      const found = new Set();
-      for (const { made, level } of tiles.plan.slots.values()) {
-        if (!made || level === 'N' || made.group.parent !== tiles.root) continue;
-        const mark = (whose, mesh) => {
-          const { material } = mesh;
-          if (!mesh.visible || !material.userData?.lights?.windowShare) return;
-          found.add(
-            `${whose} ${material.customProgramCacheKey().endsWith('quick') ? 'quick' : 'own'}`,
-          );
-        };
-        if (made.buildings)
-          mark(level === 'L1' || level === 'L1-plain' ? 'tile' : 'coarse', made.buildings);
-        for (const part of made.detail?.parts.values() ?? [])
-          if (part.name === 'buildings' && part.group.visible)
-            part.group.traverse((o) => o.material && mark('near', o));
-      }
-      return found;
-    };
-    view.frame = (now) => {
-      const start = performance.now(),
-        before = view.frames;
-      own(now);
-      const ran = performance.now() - start;
-      if (view.frames > before) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      const end = performance.now();
-      if (view.frames > before) {
-        const frame = {
-          at: Math.round(start),
-          ran: Math.round(ran),
-          ms: Math.round(end - start),
-          gap: Math.round(start - last),
-        };
-        seen.frames.push(frame);
-        for (const what of walls()) seen.firsts[what] ??= frame;
-        // Programs that this frame made, once tiles are drawn.
-        for (const program of view.renderer.info.programs) {
-          if (known.has(program.id)) continue;
-          known.add(program.id);
-          const asked = tiles.warm?.report?.();
-          if (!asked) seen.made.push({ at: frame.at, name: program.name });
-        }
-      }
-      last = performance.now();
-    };
-  };
-  Object.defineProperty(window, 'globe', {
-    configurable: true,
-    get: () => page,
-    set(value) {
-      page = value;
-      watch(value);
-    },
-  });
-}
 
 /** Frame times of a turning camera at rest over its tiles, and what one frame draws in all passes. */
 const turning = async () => {
@@ -126,7 +58,7 @@ for (let run = -1; run < Number(runsText); run++) {
   const context = await chromium.launchPersistentContext(profile, {
     channel: 'chromium',
     viewport: { width: 1600, height: 900 },
-    args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'],
+    args: browserArgs,
   });
   const page = await context.newPage();
   const errors = [];
@@ -135,16 +67,10 @@ for (let run = -1; run < Number(runsText); run++) {
     if (message.type() === 'error' && !message.text().includes('404'))
       errors.push(message.text().slice(0, 300));
   });
+  if (process.env.GLOBE_NO_PARALLEL) await page.addInitScript(hideParallel);
   await page.addInitScript(record);
   await page.goto(url);
-  await page.waitForFunction(
-    () => window.globe?.settled() && window.globe.report().tiles.length > 0,
-    null,
-    {
-      timeout: 300000,
-      polling: 100,
-    },
-  );
+  await atRest(page);
   const result = await page.evaluate(() => {
     const { warm, globe } = window;
     const gl = globe.view.renderer.getContext();
