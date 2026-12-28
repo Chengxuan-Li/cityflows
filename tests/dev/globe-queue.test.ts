@@ -539,6 +539,17 @@ describe('near detail, which holds most of the memory a page has', () => {
     expect(started.map((s) => s.key)).toEqual([one.key, plain.key]);
   });
 
+  it('goes to the worker that built the last one, where the memory is that this has left', () => {
+    const { queue, started } = rig({ workers: free });
+    const plain = ask('L1', at(3), { sources: [] });
+    queue.want([plain, one, two], view);
+    expect(started.map((s) => s.worker)).toEqual(['a', 'b']);
+    queue.finish('a', started[0]!.id);
+    queue.finish('b', started[1]!.id);
+    queue.pump();
+    expect(started.at(-1)).toMatchObject({ key: two.key, worker: 'b' });
+  });
+
   it('still holds its memory when it is cancelled, until its worker says that it stopped', () => {
     const { queue, started, cancelled } = rig({ workers: free });
     queue.want([one], view);

@@ -269,6 +269,8 @@ export class RequestQueue<T extends TileRequest, W> {
   /** The job each worker is on; without an entry once it is cancelled. Its level stays: a job holds its
    * memory until its worker says that it stopped. */
   private readonly busy = new Map<W, { id: number; level: Level; entry?: Entry<T> }>();
+  /** The worker that built a near detail last. */
+  private lastNear?: W;
   /** Sources that failed: how often, and when to ask again (never, for a final failure). Kept when
    * the tile is dropped, so that a camera that moves does not ask a failing host again at once. */
   private readonly failed = new Map<string, { n: number; at: number; error: Error }>();
@@ -542,8 +544,14 @@ export class RequestQueue<T extends TileRequest, W> {
         continue;
       }
       if (this.options.mayStart && !this.options.mayStart(item)) continue;
-      near ||= item.level === 'N';
-      const worker = free.shift()!;
+      let worker = free[0]!;
+      if (item.level === 'N') {
+        near = true;
+        // What the last one left is not collected before that worker needs the room, or is long idle.
+        if (this.lastNear !== undefined && free.includes(this.lastNear)) worker = this.lastNear;
+        this.lastNear = worker;
+      }
+      free.splice(free.indexOf(worker), 1);
       entry.job = this.nextId();
       this.busy.set(worker, { id: entry.job, level: item.level, entry });
       this.options.start(worker, entry.job, item);
