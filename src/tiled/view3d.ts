@@ -304,6 +304,9 @@ export interface View3dStats {
     buildMs: number;
     buildMaxMs: number;
     inline: number;
+    /** The terrain's heights tiles (the ground's, not counted above): those decoded, ms a tile in
+     * the worker, and how many on the main thread. */
+    heights: { tiles: number; gunzipMs: number; decodeMs: number; inline: number };
     pool: ReturnType<TileDecoder['stats']>;
   };
   /** Phase D: each layer with a manifest, its tiles shown and kept, their gz MB, the GPU bytes of
@@ -863,6 +866,8 @@ export function createView3d(
   const boxOf = new Map<string, Box3>();
   let error: string | null = null;
   const decode = { tiles: 0, gunzipMs: 0, decodeMs: 0, buildMs: 0, buildMaxMs: 0, inline: 0 };
+  /** The terrain's heights tiles, decoded for the ground (layers/terrain/view.ts). */
+  const heightsDecode = { tiles: 0, gunzipMs: 0, decodeMs: 0, inline: 0 };
   const decoded = (ms: DecodeMs, inline: boolean, buildMs: number) => {
     decode.tiles++;
     decode.gunzipMs += ms.gunzip;
@@ -944,10 +949,27 @@ export function createView3d(
 
   // The ground's height (layers/terrain): until a point's heights are in, the middle of the 3D
   // tiles' heights.
-  const ground = createGround(sourceReady, () => {
-    const range = manifest?.heightRange?.near ?? manifest?.heightRange?.far;
-    return range ? (range[0] + range[1]) / 2 : null;
-  });
+  // Its tiles decoded in the page's decode workers (the TASK-704 follow-up), counted apart from the
+  // drawn tiles' (no GPU objects to build).
+  const ground = createGround(
+    sourceReady,
+    () => {
+      const range = manifest?.heightRange?.near ?? manifest?.heightRange?.far;
+      return range ? (range[0] + range[1]) / 2 : null;
+    },
+    {
+      decoder: {
+        async decode(kind, bytes, options) {
+          const got = await decoder.decode(kind, bytes, options);
+          heightsDecode.tiles++;
+          heightsDecode.gunzipMs += got.ms.gunzip;
+          heightsDecode.decodeMs += got.ms.decode;
+          if (got.inline) heightsDecode.inline++;
+          return got;
+        },
+      },
+    },
+  );
   const groundOf = (x: number, z: number) => ground.at(x, z);
 
   // Large regions: a release's coarse levels (coarse-view.ts), and where the detailed ones show.
@@ -2443,6 +2465,12 @@ export function createView3d(
           buildMs: round(decode.buildMs / Math.max(1, decode.tiles)),
           buildMaxMs: round(decode.buildMaxMs),
           inline: decode.inline,
+          heights: {
+            tiles: heightsDecode.tiles,
+            gunzipMs: round(heightsDecode.gunzipMs / Math.max(1, heightsDecode.tiles)),
+            decodeMs: round(heightsDecode.decodeMs / Math.max(1, heightsDecode.tiles)),
+            inline: heightsDecode.inline,
+          },
           pool: decoder.stats(),
         },
         layers: byLayer,
