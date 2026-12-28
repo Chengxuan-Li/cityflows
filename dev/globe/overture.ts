@@ -264,6 +264,8 @@ export interface BuildingFacts {
   heightM?: number;
   levels?: number;
   minHeightM?: number;
+  /** The lowest floor, where `minHeightM` was worked out from it (3 m a floor). */
+  minFloor?: number;
   roofShape?: string;
   roofHeightM?: number;
   roofColour?: string;
@@ -315,12 +317,14 @@ function sourcesOf(props: Props): MapSource[] | undefined {
 export function factsOf(props: Props): BuildingFacts {
   const shape = textOf(props.roof_shape)?.replace('_', '-');
   const orientation = textOf(props.roof_orientation);
-  const minFloor = numberOf(props.min_floor);
+  const minHeight = numberOf(props.min_height),
+    minFloor = numberOf(props.min_floor);
   const facts: BuildingFacts = {
     sub: textOf(props.class) ?? textOf(props.subtype),
     heightM: numberOf(props.height),
     levels: numberOf(props.num_floors),
-    minHeightM: numberOf(props.min_height) ?? (minFloor ? minFloor * 3 : undefined),
+    minHeightM: minHeight ?? (minFloor ? minFloor * 3 : undefined),
+    minFloor: minHeight === undefined && minFloor ? minFloor : undefined,
     roofShape: shape && roofShapes.has(shape) ? shape : undefined,
     roofHeightM: numberOf(props.roof_height),
     roofColour: textOf(props.roof_color),

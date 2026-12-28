@@ -114,6 +114,10 @@ function outgrows({ x, y }: TileId, polygons: Unit[][][]) {
   );
 }
 
+/** Whether a patch made a building's roof flat: the map may give it what only a pitched one has. */
+export const roofMadeFlat = ({ why, roofShape }: Resolved) =>
+  why.roof.source === 'patch' && roofShape === 'flat';
+
 /** The facts of a building whose roof a patch made flat, without what a flat roof cannot have: the
  * app takes one with a height or with tiles for a roof of no known shape, and guesses. */
 export function withFlatRoof(facts: BuildingFacts): BuildingFacts {
@@ -253,14 +257,13 @@ export function assembleBuildings(
         roofHeightM: resolved.roofHeightM,
         roofColour: resolved.roofColour,
       };
-      const madeFlat = resolved.why.roof.source === 'patch' && resolved.roofShape === 'flat';
       const feature: ContextAreaFeature = {
         kind: 'area',
         class: 'building',
         rings,
         ref,
         sub: facts.sub ?? 'yes',
-        roof: roofOf(madeFlat ? withFlatRoof(drawn) : drawn, resolved.roofShape),
+        roof: roofOf(roofMadeFlat(resolved) ? withFlatRoof(drawn) : drawn, resolved.roofShape),
         ...(resolved.heightM !== undefined && { heightM: resolved.heightM }),
         ...(resolved.levels !== undefined && { levels: resolved.levels }),
         ...(facts.minHeightM !== undefined && { minHeightM: facts.minHeightM }),

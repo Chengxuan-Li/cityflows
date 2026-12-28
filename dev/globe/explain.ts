@@ -1,25 +1,28 @@
 // Prototype (not for main): where each of a building's drawn values comes from. For one building,
-// every property with its candidate values, the source of each, the one that is drawn, and why the
-// others are not.
+// every property with its candidate values, the source of each, the one that won, and why the others
+// did not. The generator is given the value that won; of a building mapped in parts it may not be the
+// one on screen (`onParts`).
 //
 // The candidates stand in the order in which sheets.ts resolves them:
 //   1. patches, a later one before an earlier (patches.ts: by date, then by file id);
 //   2. the map's fact;
 //   3. the rules of the sheets, a region's setting in place of the world's. A height: the floors
 //      times the storey height, then the height of an outbuilding, then the default height. A roof
-//      shape: flat from a footprint up, then a draw by shares;
-//   4. the default: what the generator does where nothing states a value.
-// The first is drawn, with two exceptions, where the first are listed and not used: floors the map
+//      shape: flat from a footprint up, then flat for an outbuilding, then a draw by shares. The
+//      outbuilding's flat roof is written in `resolve` and in no sheet: it is a `default` with a
+//      value, and stands among the rules;
+//   4. the default: what the generator does where nothing states a value. Its value is null.
+// The first wins, with two exceptions, where the first are listed and not used: floors the map
 // gives beside a height (sheets.ts leaves them out), and what a flat roof cannot have where a patch
 // made the roof flat (assemble.ts).
 //
 // The order is not written down again here: `resolve` is asked, then asked again without the value
 // that won, until nothing is left. No DOM.
 import { storeyM } from '../../src/render3d/roofs';
-import { withFlatRoof } from './assemble';
+import { roofMadeFlat, withFlatRoof } from './assemble';
 import type { BuildingFacts, MapSource } from './overture';
 import type { Section } from './panel';
-import type { PatchHeader, PatchValues, PlacedPatch } from './patches';
+import type { AppliedPatch, PatchHeader, PatchValues, PlacedPatch } from './patches';
 import {
   resolve,
   sheetVersion,
@@ -29,6 +32,21 @@ import {
   type Sheet,
   type Why,
 } from './sheets';
+
+/** Why a candidate did not win: every code there is, and what it says. */
+export const lostReasons = {
+  'later-patch': 'a later patch sets this property too',
+  'patch-over-map': 'a patch wins over the map for the properties it sets',
+  'patch-over-rule': 'a patch sets this property, and a rule fills only what is left open',
+  'map-over-rule': 'a mapped value is never changed by a rule',
+  'floors-known': 'the floors are known, and they give the height',
+  outbuilding: 'an outbuilding has a height and a flat roof of its own',
+  'large-footprint': 'a footprint this large has a flat roof',
+  'floors-beside-height': 'the map gives a height too, and its floors are not used beside it',
+  'roof-made-flat': 'a patch made the roof flat, and this belongs on a pitched one',
+  'last-resort': 'used only where nothing gives a value',
+} as const;
+export type LostCode = keyof typeof lostReasons;
 
 type Value = string | number;
 
@@ -63,9 +81,11 @@ export type Candidate = {
   value: Value | null;
   /** The value as a person reads it. */
   text: string;
-  /** Whether this is the one that is drawn. */
+  /** Whether this is the one the generator is given for the building. Where the building has parts
+   * that does not mean it is on screen: see the property's `onParts`. */
   won: boolean;
-  /** Why it is not drawn, where it is not. */
+  /** Why it did not win, where it did not: a code, and the same in words. */
+  lostCode?: LostCode;
   lost?: string;
 } & (
   | { kind: 'map'; origin: MapOrigin }
@@ -75,14 +95,24 @@ export type Candidate = {
 );
 
 export interface ExplainedProperty {
-  /** The value drawn, and its kind: those of the candidate that won. A height worked out from
-   * floors is that of the walls, with the roof on top. */
+  /** The value of the building, and its kind: those of the candidate that won. A height worked out
+   * from floors is that of the walls, with the roof on top. */
   value: Value | null;
   text: string;
   unit?: 'm' | 'degrees';
   from: Candidate['kind'];
+  /** What the generator gets where that is not `value`, and why. */
+  given?: { value: number; note: string };
+  /** Only of a building mapped in parts, and then always: what its parts do with the value.
+   * `not-used`: none is drawn with it, each has its own or, for a roof, a flat one. `unless-own`:
+   * a part that has its own is drawn with that, and the others with this one (a height that comes
+   * from floors with 4 m more, for the roof). In both cases the value may still show where no part
+   * covers the building. */
+  onParts?: 'not-used' | 'unless-own';
   candidates: Candidate[];
 }
+
+type Parts = NonNullable<AppliedPatch['parts']>;
 
 /** What only the map states, listed where it does. */
 type MapOnly = 'roofMaterial' | 'roofOrientation' | 'roofDirection' | 'minHeight';
@@ -98,6 +128,9 @@ export interface Explanation {
   scope: string;
   /** Where the outline comes from. */
   source?: Omit<MapSource, 'property'>;
+  /** Of a building mapped in parts: how many, and how many with a height or floors of their own.
+   * The parts are drawn in place of the building, and are not explained here. */
+  parts?: Parts;
   properties: Record<keyof PatchValues, ExplainedProperty> &
     Partial<Record<MapOnly, ExplainedProperty>>;
 }
@@ -189,6 +222,9 @@ const mapOnly = [
   'roofDirection',
   'minHeight',
 ] as const satisfies readonly MapOnly[];
+
+/** What `assemble.ts` and the builder give a part from its building where it has none itself. */
+const inherited: readonly string[] = ['height', 'wallColour', 'wallMaterial'];
 
 const show = (value: Value, unit: Row['unit']) =>
   unit && typeof value === 'number'
@@ -293,30 +329,28 @@ function candidateOf({ value, why }: { value: Value; why: Why }, scope: Scope): 
   return { kind: 'rule', ...said, origin: ruleOrigin(scope, why.rule) };
 }
 
-/** Why a candidate is not drawn where another is. */
-function lostTo(winner: Candidate, loser: Candidate): string {
-  if (loser.kind === 'default') return 'used only where nothing gives a value';
+/** Why a candidate loses to another. */
+function lostTo(winner: Candidate, loser: Candidate): LostCode {
+  // A default with a value is the flat roof of an outbuilding, which loses as a rule does.
+  if (loser.value === null) return 'last-resort';
   if (winner.kind === 'patch')
-    return {
-      patch: 'a later patch sets this property too',
-      map: 'a patch wins over the map for the properties it sets',
-      rule: 'a patch sets this property, and a rule fills only what is left open',
-    }[loser.kind];
-  if (winner.kind === 'map') return 'a mapped value is never changed by a rule';
-  if (winner.kind === 'default') return winner.origin.note;
-  const { rule, setting } = winner.origin;
-  if (rule === 'storey.height') return 'the floors are known, and they give the height';
-  if (rule === 'roof.flat-above-m2')
-    return `a footprint of ${String(setting)} m² or more has a flat roof`;
-  return 'an outbuilding has a height of its own';
+    return loser.kind === 'patch'
+      ? 'later-patch'
+      : loser.kind === 'map'
+        ? 'patch-over-map'
+        : 'patch-over-rule';
+  if (winner.kind === 'map') return 'map-over-rule';
+  if (winner.kind === 'default') return 'outbuilding';
+  const { rule } = winner.origin;
+  if (rule === 'storey.height') return 'floors-known';
+  return rule === 'roof.flat-above-m2' ? 'large-footprint' : 'outbuilding';
 }
 
-/** The candidates as one property. `unused` says why none but the default is drawn, where that is
- * so. */
+/** The candidates as one property. `unused` says why none but the default wins, where that is so. */
 function property(
   { unit, note }: Row,
   candidates: Candidate[],
-  unused?: string,
+  unused?: LostCode,
 ): ExplainedProperty {
   if (note) {
     const origin = { note };
@@ -325,11 +359,10 @@ function property(
   const winner = unused === undefined ? candidates[0]! : candidates.at(-1)!;
   winner.won = true;
   for (const candidate of candidates)
-    if (!candidate.won)
-      candidate.lost =
-        candidate.kind === 'default'
-          ? lostTo(winner, candidate)
-          : (unused ?? lostTo(winner, candidate));
+    if (!candidate.won) {
+      candidate.lostCode = unused ?? lostTo(winner, candidate);
+      candidate.lost = lostReasons[candidate.lostCode];
+    }
   const { value, text, kind: from } = winner;
   return { value, text, ...(unit && { unit }), from, candidates };
 }
@@ -338,30 +371,39 @@ function property(
  * own facts, the ref, the footprint and the scope at the middle of the building's box. `patches`
  * may be a tile's whole list (`PatchSet.at`).
  *
+ * `parts` counts the parts of a building mapped in parts, as `AppliedPatch.parts` does; without it
+ * the explanation takes the building for one with none.
+ *
  * It explains the values the generator is given. What it makes of them is not told here: a colour
- * is muted, and a pitched roof that does not fit its outline is built flat. */
+ * is muted; a pitched roof that does not fit its outline is built flat; and the near detail takes a
+ * `flat` roof with mapped tiles or a mapped roof height for one of no known shape
+ * (`mappedRoofShape`), and may guess a pitched one. */
 export function explain(
   facts: BuildingFacts,
   ref: string,
   areaM2: number,
   scope: Scope,
   patches: readonly PlacedPatch[] = [],
+  parts?: Parts,
 ): Explanation {
   const object = ref.replace(/#\d+$/, '');
   const first: Asked = { facts, scope, patches: patches.filter((patch) => patch.ref === object) };
   const ask = ({ facts, scope, patches }: Asked) => resolve(facts, ref, areaM2, scope, patches);
   const drawn = ask(first);
-  // As assemble.ts draws it.
-  const madeFlat = drawn.why.roof.source === 'patch' && drawn.roofShape === 'flat';
+  const madeFlat = roofMadeFlat(drawn);
   const kept = madeFlat ? withFlatRoof(facts) : facts;
 
-  const mapCandidate = (key: keyof typeof rows, value: Value): Candidate => ({
-    kind: 'map',
-    value,
-    text: show(value, rows[key].unit),
-    won: false,
-    origin: mapOrigin(facts, rows[key].attribute),
-  });
+  const mapCandidate = (key: keyof typeof rows, value: Value): Candidate => {
+    const { unit, attribute } = rows[key];
+    const floor = key === 'minHeight' ? facts.minFloor : undefined;
+    return {
+      kind: 'map',
+      value,
+      text: floor === undefined ? show(value, unit) : `${floor} floors × 3 m`,
+      won: false,
+      origin: mapOrigin(facts, floor === undefined ? attribute : 'min_floor'),
+    };
+  };
   const properties: Partial<Explanation['properties']> = {};
   for (const key of patchable) {
     const candidates: Candidate[] = [];
@@ -374,30 +416,38 @@ export function explain(
       );
       asked = next(asked, key, found.why);
     }
-    let unused: string | undefined;
+    let unused: LostCode | undefined;
     if (
       key === 'levels' &&
       facts.levels !== undefined &&
       !candidates.some((c) => c.kind === 'map')
     ) {
-      if (!candidates.length)
-        unused = 'the map gives a height too, and its floors are not used beside it';
+      if (!candidates.length) unused = 'floors-beside-height';
       candidates.push(mapCandidate(key, facts.levels));
     }
-    if (key === 'roofHeight' && madeFlat && candidates.length)
-      unused = 'a patch made the roof flat, and a flat roof has no height';
+    if (key === 'roofHeight' && madeFlat && candidates.length) unused = 'roof-made-flat';
     properties[key] = property(rows[key], candidates, unused);
   }
   for (const key of mapOnly) {
     const { fact } = rows[key];
     const value = facts[fact];
     if (value === undefined) continue;
-    const unused =
-      kept[fact] === undefined
-        ? 'a patch made the roof flat, and this belongs on a pitched one'
-        : undefined;
+    const unused = kept[fact] === undefined ? 'roof-made-flat' : undefined;
     properties[key] = property(rows[key], [mapCandidate(key, value)], unused);
   }
+
+  const { levels } = properties;
+  if (levels && drawn.levels !== undefined && drawn.levels !== levels.value)
+    levels.given = {
+      value: Math.round(drawn.levels * 100) / 100,
+      note: `the builder counts storeys of ${storeyM} m, and the sheet has ${scope.sheet['storey.height']} m a storey`,
+    };
+  if (parts)
+    for (const [key, found] of Object.entries(properties))
+      found.onParts =
+        !inherited.includes(key) || (key === 'height' && parts.ownHeight === parts.total)
+          ? 'not-used'
+          : 'unless-own';
 
   const whole = facts.sources?.find(({ property }) => !property);
   return {
@@ -407,6 +457,7 @@ export function explain(
     areaM2: Math.round(areaM2 * 10) / 10,
     scope: scope.region ?? 'world',
     ...(whole && { source: whole }),
+    ...(parts && { parts }),
     properties: properties as Explanation['properties'],
   };
 }
@@ -418,8 +469,6 @@ export interface Picked {
   gers?: string;
   /** When the map's object was last edited. */
   updated?: string;
-  /** How many parts it is mapped in. */
-  parts?: number;
   /** The tile that draws it. */
   tile?: string;
 }
@@ -434,7 +483,7 @@ const esc = (text: unknown) =>
 
 const sourceText = ({ dataset, record, confidence }: Partial<MapSource>) =>
   [
-    dataset ?? 'dataset not known',
+    dataset ?? 'source not recorded for this tile',
     record,
     confidence !== undefined && `confidence ${Math.round(confidence * 100) / 100}`,
   ]
@@ -471,15 +520,23 @@ function patchHtml({ id, credit, licence, date, source, evidence, confidence }: 
 /** The page's own classes (globe.css); a patch has none yet. */
 const classes = { map: 'mapped', patch: 'patch', rule: 'rule', default: 'muted' };
 
-function propertyHtml(label: string, { text, from, candidates }: ExplainedProperty) {
-  const drawn = candidates.find(({ won }) => won)!;
-  const others = candidates
-    .filter(({ won, kind }) => !won && kind !== 'default')
-    .map(
-      (other) =>
-        `<br/><span class="muted">Not used: ${esc(other.text)} (${esc(originText(other))}), because ${esc(other.lost)}.</span>`,
-    );
-  return `<tr><td>${label}</td><td><b>${esc(text)}</b><br/><span class="${classes[from]}">${esc(originText(drawn))}</span>${others.join('')}</td></tr>`;
+const partsText = { 'not-used': 'not on its parts', 'unless-own': 'a part may have its own' };
+
+function propertyHtml(label: string, property: ExplainedProperty) {
+  const { text, from, given, onParts, candidates } = property;
+  const muted = (words: string) => `<span class="muted">${esc(words)}</span>`;
+  const winner = candidates.find(({ won }) => won)!;
+  const lines = [
+    `<b>${esc(text)}</b>${onParts ? ` ${muted(`(${partsText[onParts]})`)}` : ''}`,
+    `<span class="${classes[from]}">${esc(originText(winner))}</span>`,
+    ...(given ? [muted(`The generator gets ${given.value}: ${given.note}.`)] : []),
+    ...candidates
+      .filter(({ won, value }) => !won && value !== null)
+      .map((other) =>
+        muted(`Not used: ${other.text} (${originText(other)}), because ${other.lost}.`),
+      ),
+  ];
+  return `<tr><td>${label}</td><td>${lines.join('<br/>')}</td></tr>`;
 }
 
 /** The panel's section for the picked building (`Section` of panel.ts): `current` gives it. */
@@ -490,8 +547,8 @@ export const explainSection = (current: () => Picked | undefined): Section => ({
     if (!picked)
       return `<h2>Building</h2>
     <div class="explain"><p class="muted">Click a building in the 3D view.</p></div>`;
-    const { explanation, gers, updated, parts, tile } = picked;
-    const { ref, name, sub, areaM2, scope, source, properties } = explanation;
+    const { explanation, gers, updated, tile } = picked;
+    const { ref, name, sub, areaM2, scope, source = {}, parts, properties } = explanation;
     const fact = (label: string, value: unknown) =>
       value === undefined ? '' : `<tr><td>${label}</td><td>${esc(value)}</td></tr>`;
     const listed = [...patchable, ...mapOnly].flatMap((key) => {
@@ -511,7 +568,7 @@ export const explainSection = (current: () => Picked | undefined): Section => ({
       ${fact('Name', name)}
       ${fact('Ref', ref)}
       ${fact('Overture id', gers)}
-      ${fact('Outline', source && `${sourceText(source)}${updated ? `, last edited ${updated.slice(0, 10)}` : ''}`)}
+      ${fact('Outline', `${sourceText(source)}${updated ? `, last edited ${updated.slice(0, 10)}` : ''}`)}
       ${fact('Kind', sub)}
       ${fact('Footprint', `${Math.round(areaM2)} m²`)}
       ${fact('Region', scope)}
@@ -523,7 +580,7 @@ export const explainSection = (current: () => Picked | undefined): Section => ({
     </table>
     ${[...patches].join('')}
     ${open.length ? `<p class="muted">Stated nowhere, so chosen by the generator: ${open.map(({ label }) => label.toLowerCase()).join(', ')}.</p>` : ''}
-    ${parts ? `<p class="muted">Mapped in ${parts} part${parts > 1 ? 's' : ''}, each drawn with a roof of its own, and a height of its own where it has one. The values here are those of the whole building.</p>` : ''}</div>`;
+    ${parts ? `<p class="muted">Mapped in ${parts.total} part${parts.total > 1 ? 's' : ''} (${parts.ownHeight} with a mapped height or floors). The parts are drawn in place of the building, each with a roof of its own; the values here are the building's, and each says what the parts do with it.</p>` : ''}</div>`;
   },
   on() {},
 });
