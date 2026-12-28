@@ -152,6 +152,10 @@ export const bytesFor = (priority: number) =>
  * in flight at once comes within it on a link of half a megabit a second. */
 export const FETCH_MS = 90_000;
 
+/** Jobs that run beside a near detail while it is built, whatever workers are free. A camera that moves
+ * on then wants many tiles at once, and at Shinjuku each such job holds 400 MB of the heap they share. */
+export const BESIDE_NEAR = 2;
+
 /** Milliseconds until a fetch that failed `failures` times is asked for again. */
 export const retryAfter = (failures: number) => Math.min(120000, 4000 * 2 ** (failures - 1));
 
@@ -531,6 +535,7 @@ export class RequestQueue<T extends TileRequest, W> {
     /** One near detail at a time: while it is built it holds 1 GB and more of the 4 GB of JavaScript
      * heap that the page and all its workers share, and without room there the page's process ends. */
     let near = [...this.busy.values()].some(({ level }) => level === 'N');
+    let others = [...this.busy.values()].filter(({ level }) => level !== 'N').length;
     for (const entry of this.entries.values()) {
       if (!free.length) return;
       const { item } = entry;
@@ -543,6 +548,7 @@ export class RequestQueue<T extends TileRequest, W> {
           missing.every((source) => (this.failed.get(sourceKey(source))?.at ?? 0) <= now);
         continue;
       }
+      if (item.level !== 'N' && near && others >= BESIDE_NEAR) continue;
       if (this.options.mayStart && !this.options.mayStart(item)) continue;
       let worker: W = free[0]!;
       if (item.level === 'N') {
@@ -550,7 +556,7 @@ export class RequestQueue<T extends TileRequest, W> {
         // What the last one left is not collected before that worker needs the room, or is long idle.
         if (this.lastNear !== undefined && free.includes(this.lastNear)) worker = this.lastNear;
         this.lastNear = worker;
-      }
+      } else others++;
       free.splice(free.indexOf(worker), 1);
       entry.job = this.nextId();
       this.busy.set(worker, { id: entry.job, level: item.level, entry });
