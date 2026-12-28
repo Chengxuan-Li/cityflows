@@ -34,7 +34,7 @@ import { paintedCity } from '../../src/render/road-paint';
 import { placeStreetParts, treeContext } from '../../src/render/street';
 import { withoutStructureOutlines } from '../../src/render/structures';
 import { mapPalettes, markingThemes, style } from '../../src/render/style';
-import { placeTreesParts, treeCap, vegetationClearance } from '../../src/render/vegetation';
+import { treeCap, vegetationClearance } from '../../src/render/vegetation';
 import { AirfieldLights3D } from '../../src/render3d/airfield-lights';
 import { buildAllotments } from '../../src/render3d/allotments';
 import { Apron3D } from '../../src/render3d/apron';
@@ -90,7 +90,7 @@ import type { HeightAt } from './ground';
 import { tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, unitToLonLat, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
-import { plantedPastEdge } from './past-edge';
+import { treesToEdge } from './past-edge';
 import {
   boxOf,
   cutObject,
@@ -888,17 +888,10 @@ function* blockParts(
 
   // Trees and street furniture are placed together: a lamp gives way to a tree.
   const needsTrees = wanted.has('trees') || wanted.has('greenery') || wanted.has('decor');
-  const planted = () => {
-    const ours = treeContext(mapped);
-    const { context } = ours;
-    if (!context) return ours;
-    return {
-      ...ours,
-      context: { ...context, features: plantedPastEdge(context.features, toTile, half) },
-    };
-  };
   const placed = needsTrees
-    ? yield* attemptAll('trees: placement', () => placeTreesParts(city, planted()))
+    ? yield* attemptAll('trees: placement', () =>
+        treesToEdge(city, treeContext(mapped), toTile, toOwn, half),
+      )
     : undefined;
   const clearance = stage('trees: placement', () => vegetationClearance(city, source, true));
   const clear = (p: Vec2, radius: number, mappedTree = false) =>

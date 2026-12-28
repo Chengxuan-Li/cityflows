@@ -1,13 +1,13 @@
 // Prototype (not for main): a wood that a tile's edge cuts has trees up to that edge
 // (dev/globe/past-edge.ts).
 import { describe, expect, it } from 'vitest';
-import { plantedPastEdge } from '../../dev/globe/past-edge';
+import { plantedPastEdge, treesToEdge } from '../../dev/globe/past-edge';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { pointInPolygon } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import { compile } from '../../src/network';
 import { coverAxis } from '../../src/render/land-cover';
-import { placeTrees } from '../../src/render/vegetation';
+import { placeTreesParts, treeCap } from '../../src/render/vegetation';
 import type { ContextFeature } from '../../src/schema';
 
 type Area = Extract<ContextFeature, { kind: 'area' }>;
@@ -36,24 +36,33 @@ const shaped = (sub: string, points: [number, number][], ref = 'way/1'): Area =>
   ...area({ sub, ref }),
   rings: [[...points, points[0]!].map(([x, y]) => ({ x, y }))],
 });
-
-const planted = (features: ContextFeature[]) => {
+/** As the near detail plants them (detail.ts), or as the app alone does; those in the tile. */
+const plant = (features: ContextFeature[], toEdge = true) => {
   const city = { ...grid5x5(), context: { features } };
   const result = compile(city);
   if (!result.ok) throw new Error('invalid city');
-  return placeTrees(result.compiled, city).trees.filter(({ pos }) => pos.x <= half);
+  const same = (p: Vec2) => p;
+  const parts = toEdge
+    ? treesToEdge(result.compiled, city, same, same, half)
+    : placeTreesParts(result.compiled, city);
+  for (;;) {
+    const { done, value } = parts.next();
+    if (done)
+      return value.trees.filter(({ pos }) => Math.max(Math.abs(pos.x), Math.abs(pos.y)) <= half);
+  }
 };
 
 describe('a wood cut by the edge of its tile', () => {
+  type Trees = ReturnType<typeof plant>;
   /** Trees a square metre in a strip, metres from the edge. */
-  const density = (trees: ReturnType<typeof planted>, from: number, to: number) =>
+  const density = (trees: Trees, from: number, to: number) =>
     trees.filter(({ pos }) => half - pos.x >= from && half - pos.x < to).length /
     (600 * (to - from));
-  const over = (trees: ReturnType<typeof planted>) =>
+  const over = (trees: Trees) =>
     trees.filter(({ pos, crownM }) => pos.x + crownM / 2 > half).length;
 
   it('has as many trees at the edge as inside, and their crowns reach over it', () => {
-    const trees = planted(grown([area({})]));
+    const trees = plant([area({})]);
     const inside = density(trees, 20, 200);
     for (const strip of [0, 3, 6])
       expect(Math.abs(density(trees, strip, strip + 3) / inside - 1)).toBeLessThan(0.3);
@@ -61,11 +70,35 @@ describe('a wood cut by the edge of its tile', () => {
   });
 
   it('would end there as a wood does, with a bare strip behind a row of shrubs', () => {
-    const trees = planted([area({})]);
+    const trees = plant([area({})], false);
     expect(over(trees)).toBe(0);
     expect(density(trees, 0, 1.5)).toBeLessThan(density(trees, 20, 200) * 0.3);
     expect(density(trees, 2, 4)).toBeGreaterThan(density(trees, 20, 200) * 1.5);
   });
+
+  it('leaves no other wood short where the app stops at its most trees', () => {
+    // The one planted first ends at the edge; the other gets what is left of the most.
+    const woods = [area({}, -half, half, 0, half), area({ ref: 'way/2' }, -900, 900, -half, -10)];
+    const app = plant(woods, false),
+      ours = plant(woods);
+    expect(app).toHaveLength(treeCap);
+    expect(ours).toHaveLength(treeCap);
+    const other = (trees: Trees) => trees.filter(({ pos }) => pos.y < -10).length;
+    expect(other(app)).toBeGreaterThan(5000);
+    // A little more: the app counts the shrubs along the tile's edge too.
+    expect(other(ours) / other(app)).toBeGreaterThan(1);
+    expect(other(ours) / other(app)).toBeLessThan(1.1);
+    // Where one is drawn on past the edge, the trees there stand no closer for it, nor farther.
+    const strip = (from: number, to: number) =>
+      ours.filter(({ pos }) => {
+        const away = half - Math.abs(pos.x);
+        return pos.y > 100 && pos.y < 900 && away >= from && away < to;
+      }).length /
+      (to - from);
+    for (const from of [0, 2, 4, 6])
+      expect(Math.abs(strip(from, from + 2) / strip(20, 200) - 1)).toBeLessThan(0.3);
+    expect(ours).toEqual(plant(woods));
+  }, 60_000);
 });
 
 describe('what grows past the edge', () => {
@@ -101,7 +134,7 @@ describe('what grows past the edge', () => {
         [600, 100],
       ].map(([x, y]) => ({ x, y })),
     );
-    const trees = planted(grown([wood])).filter(({ source }) => source === 'wood');
+    const trees = plant([wood]).filter(({ source }) => source === 'wood');
     expect(trees.length).toBeGreaterThan(500);
     expect(trees.filter(({ pos }) => !pointInPolygon(pos, wood.rings[0]!))).toEqual([]);
   });
