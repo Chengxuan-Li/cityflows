@@ -50,27 +50,34 @@ function remade(
   const made = new BufferGeometry();
   const count = geometry.getAttribute('position').count;
   const place = new Int32Array(count + extra.length).fill(-1);
-  const used: number[] = [];
+  const used = new Uint32Array(count + extra.length);
   const indices = new Uint32Array(index.length);
-  index.forEach((v, i) => {
-    if (place[v]! < 0) place[v] = used.push(v) - 1;
+  let n = 0;
+  for (let i = 0; i < index.length; i++) {
+    const v = index[i]!;
+    if (place[v]! < 0) {
+      used[n] = v;
+      place[v] = n++;
+    }
     indices[i] = place[v]!;
-  });
+  }
   for (const [name, attribute] of Object.entries(geometry.attributes)) {
     const { itemSize, normalized } = attribute as BufferAttribute;
     const old = attribute.array as TypedArray;
-    const array = new (old.constructor as new (n: number) => TypedArray)(used.length * itemSize);
-    used.forEach((v, i) => {
-      for (let k = 0; k < itemSize; k++)
-        if (v < count) array[i * itemSize + k] = old[v * itemSize + k]!;
-        else {
-          const { of, by } = extra[v - count]!;
+    const array = new (old.constructor as new (n: number) => TypedArray)(n * itemSize);
+    for (let i = 0; i < n; i++) {
+      const v = used[i]!;
+      if (v < count)
+        for (let k = 0; k < itemSize; k++) array[i * itemSize + k] = old[v * itemSize + k]!;
+      else {
+        const { of, by } = extra[v - count]!;
+        for (let k = 0; k < itemSize; k++)
           array[i * itemSize + k] = of.reduce(
             (sum, u, j) => sum + by[j]! * old[u * itemSize + k]!,
             0,
           );
-        }
-    });
+      }
+    }
     made.setAttribute(name, new BufferAttribute(array, itemSize, normalized));
   }
   return made.setIndex(new BufferAttribute(indices, 1));
@@ -80,6 +87,19 @@ function remade(
 function trianglesIn(geometry: BufferGeometry, limits: Limits) {
   const { position } = geometry.attributes;
   if (!position?.count) return geometry;
+  // Which sides each corner lies past: most triangles lie wholly in the box, or past one side of it.
+  const past = new Uint8Array(position.count);
+  let any = 0;
+  for (let v = 0; v < past.length; v++) {
+    const x = position.getX(v),
+      y = position.getZ(v);
+    any |= past[v] =
+      Number(x < limits.minX) |
+      (Number(x > limits.maxX) << 1) |
+      (Number(y < limits.minY) << 2) |
+      (Number(y > limits.maxY) << 3);
+  }
+  if (!any) return geometry;
   const list = geometry.index;
   const index: number[] = [];
   const extra: { of: number[]; by: number[] }[] = [];
@@ -91,23 +111,17 @@ function trianglesIn(geometry: BufferGeometry, limits: Limits) {
       ['y', limits.maxY, -1],
     ] as const
   ).filter(([, at]) => Number.isFinite(at));
-  for (let i = 0; i < (list?.count ?? position.count); i += 3) {
-    const of = [0, 1, 2].map((k) => list?.getX(i + k) ?? i + k);
-    const xs = of.map((v) => position.getX(v)),
-      ys = of.map((v) => position.getZ(v));
-    const [minX, minY, maxX, maxY] = [
-      Math.min(...xs),
-      Math.min(...ys),
-      Math.max(...xs),
-      Math.max(...ys),
-    ];
-    // Most lie wholly to one side.
-    if (maxX < limits.minX || minX > limits.maxX || maxY < limits.minY || minY > limits.maxY)
-      continue;
-    if (minX >= limits.minX && maxX <= limits.maxX && minY >= limits.minY && maxY <= limits.maxY) {
-      index.push(...of);
+  const count = list?.count ?? position.count;
+  for (let i = 0; i < count; i += 3) {
+    const a = list ? list.getX(i) : i,
+      b = list ? list.getX(i + 1) : i + 1,
+      c = list ? list.getX(i + 2) : i + 2;
+    if (past[a]! & past[b]! & past[c]!) continue;
+    if (!(past[a]! | past[b]! | past[c]!)) {
+      index.push(a, b, c);
       continue;
     }
+    const of = [a, b, c];
     let ring = of.map((v, k) => ({
       x: position.getX(v),
       y: position.getZ(v),

@@ -79,11 +79,12 @@ export type Limits = ReturnType<typeof boxOf>;
  * side at 60, 120 and 200 m: at 120 the streets of Freiburg, Burkheim and Cusco near the line are the
  * same in both. What counts is where they meet the edge, at which each unit cuts its own: at 120 the
  * centre lines of all 457 that cross the edges of a tile there and in Shinjuku meet to a millimetre.
- * Following those streets to the junctions they end at makes none of them meet better, and the import up
- * to 40 % longer. */
+ * A street on one level needs no more: to follow it to the junctions it ends at makes none of them meet
+ * better, and the import up to 40 % longer. */
 export const MARGIN_M = 120;
-/** And to this far round a tram track that crosses its edge, all along it (`tramBoxes`). */
-const TRAM_M = 20;
+/** And to this far round what crosses its edge and is followed to its ends: a street that climbs
+ * (`climbs`) and a tram track (`tramBoxes`). */
+const FOLLOWED_M = 20;
 /** But no further than this from the middle of the tile: the importer takes 50 square kilometres. */
 const MOST_M = 3500;
 /** An area wider than this both ways, metres, is land: no street is built by it. */
@@ -110,6 +111,11 @@ const isStreet = ({ subtype, class: kind, subclass }: Props) =>
   subtype === 'road' &&
   drivableClass({ tag: { highway: String(kind), service: String(subclass) } } as never) !==
     undefined;
+
+/** Whether some of a segment is on another level than the ground's, or a bridge or a tunnel. */
+const isRaised = ({ level_rules: levels, road_flags: flags }: Props) =>
+  (typeof levels === 'string' && /"value":\s*-?[1-9]/.test(levels)) ||
+  (typeof flags === 'string' && /is_(bridge|tunnel)/.test(flags));
 
 /** Whether a feature is land, which its tile alone draws, cut at its edge: a wood, a park, a lake. The
  * rest (car parks, medians, hedges, signals) can shape a street. */
@@ -148,6 +154,60 @@ export function factsRound(
     infrastructure: layer('infrastructure'),
     landCover: bases[0]!.landCover,
   };
+}
+
+/** The streets that climb, each as the boxes round its edges, from one junction of streets to the next:
+ * where a path meets it, and where one segment goes on as another, it goes on. The app draws a street
+ * in one curve from the level of its one end to that of the other, so its height at an edge hangs on
+ * both, and on the level of the streets they are on. */
+function climbs({ segments, connectors }: Streets): Limits[][] {
+  const joints = new Set(connectors.map(({ geometry }) => String(geometry[0]?.[0])));
+  /** The pieces between two connectors, and by connector those that end there. */
+  const pieces: { line: Unit[]; ends: [string, string]; raised: boolean }[] = [];
+  const at = new Map<string, number[]>();
+  for (const { props, geometry } of segments) {
+    if (!isStreet(props)) continue;
+    const raised = isRaised(props);
+    for (const line of geometry) {
+      let from = 0;
+      for (let i = 1; i < line.length; i++) {
+        if (i < line.length - 1 && !joints.has(String(line[i]))) continue;
+        const ends: [string, string] = [String(line[from]), String(line[i])];
+        for (const end of ends) {
+          const here = at.get(end);
+          if (here) here.push(pieces.length);
+          else at.set(end, [pieces.length]);
+        }
+        pieces.push({ line: line.slice(from, i + 1), ends, raised });
+        from = i;
+      }
+    }
+  }
+  const streets: Limits[][] = [];
+  const seen = new Set<number>();
+  pieces.forEach((_, first) => {
+    if (seen.has(first)) return;
+    seen.add(first);
+    const boxes: Limits[] = [];
+    const open = [first];
+    let climbing = false;
+    for (const n of open) {
+      const { line, ends } = pieces[n]!;
+      for (let i = 1; i < line.length; i++) boxes.push(bboxOf([[line[i - 1]!, line[i]!]]));
+      for (const end of ends) {
+        const here = at.get(end)!;
+        climbing ||= here.some((next) => pieces[next]!.raised);
+        if (here.length !== 2) continue;
+        for (const next of here)
+          if (!seen.has(next)) {
+            seen.add(next);
+            open.push(next);
+          }
+      }
+    }
+    if (climbing) streets.push(boxes);
+  });
+  return streets;
 }
 
 /** The tram tracks the importer makes, each as the boxes round its edges, from where one meets another to
@@ -204,14 +264,15 @@ export interface Region {
   own: Box;
   /** The unit with its margin. */
   near: Box;
-  /** Boxes along the tram tracks that cross its edge and go on past the margin. */
+  /** Boxes along what crosses its edge and is followed past the margin. */
   along: Box[];
   /** The box round them all. */
   read: Box;
 }
 
-/** The ground a unit imports: its own and a margin, and the whole of every tram track that crosses its
- * edge, so that both units give it the same bed. */
+/** The ground a unit imports: its own and a margin, and the whole of every climbing street and
+ * every tram track that crosses its edge, so that both units give the one the same height there, and
+ * the other the same bed. */
 export function regionOf(
   { tile, mPerUnit }: TileFrame,
   facts: Pick<TileFacts, keyof Streets>,
@@ -219,11 +280,11 @@ export function regionOf(
 ): Region {
   const own = boxOfUnit(tile, quarter);
   const near = grown(own, MARGIN_M / mPerUnit);
-  const past = TRAM_M / mPerUnit;
+  const past = FOLLOWED_M / mPerUnit;
   const most = MOST_M / mPerUnit;
   const [cx, cy] = [(tile.x + 0.5) * EXTENT, (tile.y + 0.5) * EXTENT];
   const along: Box[] = [];
-  for (const boxes of tramBoxes(facts.segments, mPerUnit)) {
+  for (const boxes of [...climbs(facts), ...tramBoxes(facts.segments, mPerUnit)]) {
     if (!boxes.some((box) => meets(box, own))) continue;
     for (const { minX, minY, maxX, maxY } of boxes) {
       const box = grown([minX, minY, maxX, maxY], past);
@@ -270,9 +331,9 @@ export function factsOfUnit(
   quarter?: number,
 ): { facts: TileFacts; read: Box } {
   const region = regionOf(frame, facts, quarter);
-  // Past the margin comes only what tells a tram's bed: the streets it lies in and the tracks it meets,
-  // each to its next joint, signs and signals, strips of grass. Car parks and paths are most of the work
-  // of an import.
+  // Past the margin comes only what tells a street's height and a tram's bed: the streets and tracks
+  // they meet, each to its next joint, signs and signals, strips of grass. Car parks and paths are most
+  // of the work of an import.
   const followed = (box: Limits) =>
     meets(box, region.read) && region.along.some((part) => meets(box, part));
   const goesAlong = ({ type, geometry }: RawFeature) =>

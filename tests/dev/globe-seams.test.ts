@@ -24,6 +24,7 @@ import { unpack } from '../../dev/globe/unpack';
 import type { Vec2 } from '../../src/geo/vec2';
 import { importOsmData } from '../../src/importers/osm/index';
 import { compile } from '../../src/network/compile';
+import { gradeProfiles, profileHeightAt, roadStation } from '../../src/network/heights';
 import { drawnRings } from '../../src/render/layers/nodes';
 
 const here = { z: 14, x: 8549, y: 5695 };
@@ -41,7 +42,8 @@ const BUFFER = 64;
 function streetsRound([cx, cy]: Unit) {
   const columns = [-700, -350, -330, 230, 250, 690],
     rows = [-560, -210, 0, 410];
-  const lines: { id: string; points: Unit[]; oneway?: boolean; tram?: boolean }[] = [];
+  const lines: { id: string; points: Unit[]; oneway?: boolean; tram?: boolean; levels?: string }[] =
+    [];
   const nodes = new Map<string, Unit>();
   const node = (x: number, y: number): Unit => {
     const p: Unit = [cx + x, cy + y];
@@ -113,7 +115,7 @@ const source = (id: string) =>
 function streetsOf({ lines, nodes }: Town, tile: TileId) {
   const [west, north, east, south] = boxOfUnit(tile);
   const box = [west - BUFFER, north - BUFFER, east + BUFFER, south + BUFFER];
-  const segments = lines.flatMap(({ id, points, oneway, tram }): RawFeature[] => {
+  const segments = lines.flatMap(({ id, points, oneway, tram, levels }): RawFeature[] => {
     const geometry = pieces(points, box);
     if (!geometry.length) return [];
     const length = (to: number) =>
@@ -130,6 +132,7 @@ function streetsOf({ lines, nodes }: Town, tile: TileId) {
       class: tram ? 'tram' : 'residential',
       connectors: JSON.stringify(connectors),
       sources: source(id),
+      ...(levels && { level_rules: levels }),
       ...(oneway && {
         access_restrictions: '[{"access_type":"denied","when":{"heading":"backward"}}]',
       }),
@@ -359,7 +362,7 @@ describe('a grid of streets over four units', () => {
 
   const ASPHALT = 'acb0b3';
   const [reach, step] = [740, 0.5];
-  /** Every 20 cm round the point where the units meet, whether one unit that holds the whole town
+  /** Every half unit (20 cm) round the point where the units meet, whether one unit that holds the whole town
    * draws asphalt there. */
   const one = covered(
     drawnBy(kinds.quarters.town, here).triangles.get(ASPHALT)!,
@@ -425,6 +428,43 @@ describe('a grid of streets over four units', () => {
       expect(wrong.missing / asphalt, 'missing').toBeLessThan(2e-4);
     });
   }
+});
+
+describe('a street that climbs over the line', () => {
+  it('has one height there on both sides', () => {
+    // From a raised street 400 m west of the line, which the margin of the unit in the east does not
+    // reach, down to the ground 400 m east of it.
+    const at = (x: number, y = -750): Unit => [CORNER[0] + x, CORNER[1] + y];
+    const town = streetsRound(CORNER);
+    const raised = [at(-1000, -850), at(-1000), at(-1000, -650)];
+    town.lines.push({ id: 'w50', points: [at(-1000), at(1000)] });
+    town.lines.push({ id: 'w51', points: raised, levels: '[{"value":1}]' });
+    town.nodes.push(...raised, at(1000));
+    const [west, east] = FOUR.slice(0, 2).map((tile) => {
+      const { city: made, toWorld } = imported(town, { tile });
+      const compiled = compile(made);
+      if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics));
+      const { roads } = gradeProfiles(compiled.compiled);
+      return compiled.compiled.roads.flatMap((road) => {
+        const { reference } = road;
+        const line = reference.map(toWorld);
+        if (Math.abs(line[0]!.y - CORNER[1] + 750) > 5) return [];
+        const next = line.findIndex(
+          (p, k) => k > 0 && line[k - 1]!.x < CORNER[0] !== p.x < CORNER[0],
+        );
+        if (next < 0) return [];
+        const [a, b] = [line[next - 1]!, line[next]!];
+        const t = (CORNER[0] - a.x) / (b.x - a.x);
+        const [p, q] = [reference[next - 1]!, reference[next]!];
+        const crossing = { x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) };
+        return [profileHeightAt(roads[road.idx]!, roadStation(road, crossing))];
+      });
+    });
+    expect(west!.length).toBeGreaterThan(0);
+    expect(west![0]).toBeGreaterThan(0.5);
+    expect(east!.length).toBe(west!.length);
+    west!.forEach((z, i) => expect(east![i]).toBeCloseTo(z, 1));
+  });
 });
 
 describe('a tram track over the line', () => {
