@@ -6,7 +6,8 @@
 // `Scene3D.buildCity` calls them (src/render3d/scene.ts), without what follows the camera or the
 // clock.
 //
-// A tile can also be built in quarters, the nearest first (quarters.ts).
+// A tile is imported with a margin round it (seams.ts) and draws what lies on its own ground, cut at its
+// edge. It can also be built in quarters, the nearest first (quarters.ts).
 import {
   BoxGeometry,
   BufferGeometry,
@@ -91,19 +92,17 @@ import { tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, unitToLonLat, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
 import { treesToEdge } from './past-edge';
+import { cutObject, middleOf, quarterAt } from './quarters';
 import {
+  boundsRound,
   boxOf,
-  cutObject,
-  factsIn,
-  middleOf,
-  quarterAt,
-  readBox,
+  boxOfUnit,
+  factsOfUnit,
+  holds,
+  meets,
   settled,
-  streetShare,
-  trianglesAt,
   type Box,
-  type Limits,
-} from './quarters';
+} from './seams';
 import { withSkirt } from './skirt';
 
 // The scene's origin moves (scene-frame.ts): a tree's leaf colour comes from its place in its tile.
@@ -141,7 +140,8 @@ export interface DetailStats {
   ok: boolean;
   /** Why there is no detail, or what a layer failed with. */
   errors: string[];
-  /** Milliseconds a stage, named `layer: what`. Of quarters, the sum. */
+  /** Milliseconds a stage, named `layer: what`. Of quarters, the sum. No stage counts what another
+   * one within it does, and what is in none is `core: the rest`, so together they are all the work. */
   stages: Record<string, number>;
   sizes: Record<string, LayerSize>;
   totalMs: number;
@@ -169,6 +169,9 @@ export interface DetailPart {
   /** The block it is of, and how many there are: the tile (0 of 1), or a quarter of it (`quarterAt`). */
   block: number;
   blocks: number;
+  /** The second part of its layer, which comes besides the first: of the streets, all but the
+   * carriageway, its paint and the crossings. */
+  rest?: true;
   layer: PackedLayer;
   transfer: Transferable[];
   place: PartPlace;
@@ -180,6 +183,9 @@ export interface DetailPart {
 
 // --- The build ----------------------------------------------------------------------------------
 
+/** Cells of the terrain grid past what it is made for. */
+const GRID_MARGIN = 3;
+
 /** The app's terrain grid over a box of the tile (its cells: west, north, east, south) and a margin,
  * its nodes on a lattice every tile shares (so two tiles agree along their edge), in the frame at
  * `place`. */
@@ -190,7 +196,7 @@ function detailTerrain(
   place: PartPlace,
   [west, north, east, south]: Box,
 ): NonNullable<City['terrain']> {
-  const margin = 3;
+  const margin = GRID_MARGIN;
   const cellU = EXTENT / cells,
     cellM = frame.sideM / cells,
     cols = east - west + 2 * margin + 1,
@@ -229,8 +235,36 @@ function detailTerrain(
   };
 }
 
+/** The next line of a terrain grid past `at`, to one side of it. `groundMesh` keeps to the grid's own
+ * triangles only if its bounds are lines of the grid to the last digit, reckoned back from the place;
+ * any other bound makes it drape each cell anew, many times slower and heavier. */
+function gridLine(at: number, origin: number, cellM: number, count: number, side: 1 | -1) {
+  let n = (side < 0 ? Math.floor : Math.ceil)((at - origin) / cellM) + side;
+  while (n > 0 && n < count - 1 && !Number.isInteger((origin + n * cellM - origin) / cellM))
+    n += side;
+  return origin + Math.min(count - 1, Math.max(0, n)) * cellM;
+}
+
+/** What is drawn of a kerb lies within this of its line, metres. */
+const KERB_M = 10;
 const PIER_COLOUR = 0x95a29c;
 const KERB_COLOUR = 0xc9c9bb;
+
+/** Takes out the places the importer makes of land use for the simulation's demand (buildings.ts), and
+ * the garages it makes up for them. A mapped car park that one of them owns stays, as nobody's. */
+export function dropLandUsePlaces(city: City) {
+  const gone = new Set<string>();
+  for (const { id, provenance } of Object.values(city.places))
+    if (provenance.inferred?.includes('footprintCoverage')) {
+      delete city.places[id];
+      gone.add(id);
+    }
+  for (const facility of Object.values(city.parking ?? {})) {
+    if (facility.placeId === null || !gone.has(facility.placeId)) continue;
+    if (facility.provenance.inferred?.includes('implicitGarage')) delete city.parking![facility.id];
+    else facility.placeId = null;
+  }
+}
 
 type Imported = ReturnType<typeof importOsmData>;
 const problemOf = (result: Imported) =>
@@ -240,17 +274,24 @@ const brief = (result: Imported) => {
   return `${problem?.code}: ${problem?.message.split('\n').slice(0, 2).join(' ').slice(0, 260)}`;
 };
 
+/** The work that is in no stage of its own. */
+const REST = 'core: the rest';
+const staged = ({ stages }: DetailStats) => Object.values(stages).reduce((sum, ms) => sum + ms, 0);
+
 /** The near detail of a tile, a part at a time: yields each layer once it is made, in the order of
  * `detailLayers`, and nothing in between where the caller may pause; returns what was measured. A
  * layer that failed is left out; of a tile in quarters, it fails the whole (`stats.ok`). A part's buffers may be handed over before the next step.
+ * `facts` reach past the tile's edge (seams.ts `factsRound`), as far as they are at hand.
  * `buildings` are the tile's own (assemble.ts), in the tile's frame: they replace what the importer
- * would read, so a sheet's rules decide them here too. */
+ * would read, so a sheet's rules decide them here too. Those `beside` the tile, in the same frame,
+ * are not drawn: the streets' ground is level round them. */
 export function* detailParts(
   frame: TileFrame,
   facts: TileFacts,
   buildings: readonly ContextAreaFeature[],
   heightAt: HeightAt,
   options: DetailOptions,
+  beside: readonly ContextAreaFeature[] = [],
 ): Generator<DetailPart | undefined, DetailStats> {
   const stats: DetailStats = {
     ok: false,
@@ -263,10 +304,18 @@ export function* detailParts(
   const started = performance.now();
   for (const quarter of options.quarters ?? [undefined]) {
     let made = 0;
-    const steps = blockParts(frame, facts, buildings, heightAt, options, quarter, stats);
-    let step = steps.next();
-    for (; !step.done; step = steps.next()) {
-      if (step.value) made++;
+    const steps = blockParts(frame, facts, buildings, heightAt, options, beside, quarter, stats);
+    const next = () => {
+      const from = performance.now(),
+        before = staged(stats);
+      const step = steps.next();
+      stats.stages[REST] =
+        (stats.stages[REST] ?? 0) + performance.now() - from - (staged(stats) - before);
+      return step;
+    };
+    let step = next();
+    for (; !step.done; step = next()) {
+      if (step.value && !step.value.rest) made++;
       yield step.value;
     }
     stats.totalMs = performance.now() - started;
@@ -303,18 +352,25 @@ function* blockParts(
   buildings: readonly ContextAreaFeature[],
   heightAt: HeightAt,
   options: DetailOptions,
+  beside: readonly ContextAreaFeature[],
   quarter: number | undefined,
   stats: DetailStats,
 ): Generator<DetailPart | undefined, boolean> {
   const { stages, errors, counts } = stats;
   const wanted = new Set<string>(options.layers);
   const count = (name: string, n: number) => (counts[name] = (counts[name] ?? 0) + n);
+  /** Milliseconds of the stages that ended within the one that runs. */
+  let within = 0;
   const stage = <T>(name: string, work: () => T): T => {
-    const start = performance.now();
+    const start = performance.now(),
+      outer = within;
+    within = 0;
     try {
       return work();
     } finally {
-      stages[name] = (stages[name] ?? 0) + performance.now() - start;
+      const ms = performance.now() - start;
+      stages[name] = (stages[name] ?? 0) + ms - within;
+      within = outer + ms;
     }
   };
   const failed = (name: string, error: unknown) =>
@@ -341,19 +397,13 @@ function* blockParts(
     }
   }
 
-  // The block. Its edges with the tile's other blocks are where the tile's middle lines are; on the
-  // tile's own edge it draws what the whole tile would.
+  // The block's own ground, and what is read round it.
   const { tile } = frame;
   const [tx, ty] = [tile.x * EXTENT, tile.y * EXTENT];
-  let own: Box = [tx, ty, tx + EXTENT, ty + EXTENT],
-    read = own,
-    near = facts;
-  if (quarter !== undefined) {
-    const [x, y] = [tx + (quarter & 1) * (EXTENT / 2), ty + (quarter >> 1) * (EXTENT / 2)];
-    own = [x, y, x + EXTENT / 2, y + EXTENT / 2];
-    read = readBox(frame, facts, own);
-    near = factsIn(facts, read);
-  }
+  const own = boxOfUnit(tile, quarter);
+  const { facts: near, read } = stage('core: facts with a margin', () =>
+    factsOfUnit(frame, facts, quarter),
+  );
   const cornersOf = ([west, north, east, south]: Box): [number, number][] => {
     const nw = unitToLonLat(west, north),
       se = unitToLonLat(east, south);
@@ -367,7 +417,7 @@ function* blockParts(
 
   // Facts to a city.
   const osm = stage('core: facts as OSM data', () =>
-    tileOsm(frame, near, { landCover: options.landCover }),
+    tileOsm(frame, near, { landCover: options.landCover, box: read }),
   );
   const sum = stats.osm as unknown as Record<string, number> | undefined;
   if (sum) for (const [name, n] of Object.entries(osm.counts)) sum[name]! += n as number;
@@ -375,17 +425,9 @@ function* blockParts(
   yield;
   // The block as a box, not a ring: a ring's import removes the minor streets it cuts back to
   // their junctions (TASK-198), which would leave a gap along every tile's edge.
-  const corners = cornersOf(read);
-  const lons = corners.map((corner) => corner[0]),
-    lats = corners.map((corner) => corner[1]);
   const importOptions = {
     importerVersion: 'globe-prototype',
-    bbox: [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)] as [
-      number,
-      number,
-      number,
-      number,
-    ],
+    bbox: boundsRound(frame, read),
     terrain: false,
     // Only the simulation needs these: bus lines are not drawn, and the city is compiled below.
     busStops: false,
@@ -420,8 +462,7 @@ function* blockParts(
     ...toLocal(frame, [read[0], read[1]]),
     to: toLocal(frame, [read[2], read[3]]),
   };
-  const houses = buildings.filter((feature) => {
-    if (quarter === undefined) return true;
+  const houses = [...buildings, ...beside].filter((feature) => {
     const box = boxOf(feature.rings[0]!);
     return (
       box.maxX >= reach.x && box.minX <= reach.to.x && box.maxY >= reach.y && box.minY <= reach.to.y
@@ -435,7 +476,7 @@ function* blockParts(
       '© OpenStreetMap contributors, Overture Maps Foundation (https://docs.overturemaps.org/attribution)';
     place = {
       ...toLocal(frame, lonLatToUnit(geo.origin.lon, geo.origin.lat)),
-      scale: quarter === undefined ? 1 : frame.scale / geo.scale,
+      scale: frame.scale / geo.scale,
     };
     city.terrain = stage('core: terrain grid', () =>
       detailTerrain(frame, heightAt, options.cells, place, [
@@ -471,6 +512,8 @@ function* blockParts(
     yield;
     if (!imported.ok) return imported;
     const { city } = imported;
+    // They are drawn over street blocks that depend on where the block's edge falls: not alike beside it.
+    dropLandUsePlaces(city);
     furnish(city);
     let compiled = stage('core: network compile', () => compile(city));
     if (!compiled.ok) {
@@ -481,6 +524,18 @@ function* blockParts(
     yield;
     return compiled.ok ? { ...imported, compiled: compiled.compiled } : compiled;
   }
+  /** The land alone, as the importer reads it, in the frame of a city. */
+  const landOf = (data: typeof osm.data, geo: NonNullable<City['geo']>) => {
+    const [west, south, east, north] = geo.bbox;
+    const ring = cornersOf(read).map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
+    const positions = new Map(data.node.map((node) => [node.id, lonLatToLocal(geo, node)]));
+    const bounds = {
+      min: lonLatToLocal(geo, { lon: west, lat: north }),
+      max: lonLatToLocal(geo, { lon: east, lat: south }),
+      ring: [...ring, ring[0]!],
+    };
+    return importContext(data, positions, bounds, [], true);
+  };
   let made = yield* cityOf(osm.data);
   if (!made.ok && problemOf(made)?.code !== 'osm_no_drivable_ways') {
     // The importer was written for OSM extracts and stops on some tiles. Once more without the
@@ -517,9 +572,6 @@ function* blockParts(
       errors.push(`import: ${geo}`);
       return false;
     }
-    const [west, south, east, north] = geo.bbox;
-    const ring = corners.map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
-    const positions = new Map(osm.data.node.map((node) => [node.id, lonLatToLocal(geo, node)]));
     source = {
       schemaVersion: 3,
       version: 0,
@@ -532,19 +584,7 @@ function* blockParts(
       places: {},
       nextId: 1,
       context: {
-        features: stage('core: import', () =>
-          importContext(
-            osm.data,
-            positions,
-            {
-              min: lonLatToLocal(geo, { lon: west, lat: north }),
-              max: lonLatToLocal(geo, { lon: east, lat: south }),
-              ring: [...ring, ring[0]!],
-            },
-            [],
-            true,
-          ),
-        ),
+        features: stage('core: import', () => landOf(osm.data, geo)),
       },
     } as City;
     count('roadless', 1);
@@ -564,37 +604,71 @@ function* blockParts(
   const features = rendered.context?.features ?? [];
   const palette = mapPalettes.light;
 
-  // What of it this block draws.
-  const drawnBuildings = houses.filter(
+  // What of it this block draws. A place in units, of a point of the block's own frame.
+  const toWorld = (p: Vec2) => {
+    const { x, y } = toTile(p);
+    return { x: frame.cx + x / frame.mPerUnit, y: frame.cy + y / frame.mPerUnit };
+  };
+  /** What stands at a place belongs to the one block that holds it. */
+  const inBlock = (p: Vec2) => holds(own, settled(toWorld(p)));
+  const drawnBuildings = buildings.filter(
     (feature) => quarter === undefined || quarterAt(middleOf(feature)) === quarter,
   );
   const refs = new Set(drawnBuildings.map((feature) => feature.ref));
-  /** Without the buildings the tile's other blocks draw. */
+  /** The buildings the block draws, and of what else makes walls (a city wall) what has its middle
+   * in it. */
   const drawnFeatures = <T extends ContextFeature>(list: readonly T[]) =>
-    quarter === undefined
-      ? list
-      : list.filter((f) => !(f.kind === 'area' && f.class === 'building') || refs.has(f.ref));
-  /** Of a point of the tile's frame, and of the block's own. */
-  const inQuarter = (p: Vec2) => quarter === undefined || quarterAt(p) === quarter;
-  const inBlock = (p: Vec2) => inQuarter(settled(toTile(p)));
-  const middle = toOwn({ x: 0, y: 0 });
-  const limits: Limits = {
-    minX: quarter !== undefined && quarter & 1 ? middle.x : -Infinity,
-    minY: quarter !== undefined && quarter >> 1 ? middle.y : -Infinity,
-    maxX: quarter === undefined || quarter & 1 ? Infinity : middle.x,
-    maxY: quarter === undefined || quarter >> 1 ? Infinity : middle.y,
-  };
+    list.filter((f) => {
+      if (f.kind === 'area' && f.class === 'building') return refs.has(f.ref);
+      const { minX, minY, maxX, maxY } = boxOf(
+        f.kind === 'point' ? [f.pos] : f.kind === 'area' ? f.rings[0]! : f.line,
+      );
+      return inBlock({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
+    });
+  const [northWest, southEast] = [
+    toOwn(toLocal(frame, [own[0], own[1]])),
+    toOwn(toLocal(frame, [own[2], own[3]])),
+  ];
+  const limits = boxOf([northWest, southEast]);
+  /** Surfaces end at the block's own edge, whatever is drawn beyond it. */
   const cut = <T extends Object3D>(object: T): T =>
-    quarter === undefined ? object : (cutObject(object, limits, inBlock) as T);
-  const inShare = quarter === undefined ? inBlock : streetShare(city, toTile, inQuarter);
-  const ofStreets = (geometry: BufferGeometry) =>
-    quarter === undefined ? geometry : trianglesAt(geometry, inShare);
+    stage('core: cut at the edge', () => cutObject(object, limits, inBlock) as T);
+  const packing = () => {
+    const packer = new Packer();
+    const add = packer.add.bind(packer);
+    packer.add = (...args) => stage('core: hand-over', () => add(...args));
+    return packer;
+  };
 
   // Roads and heights: one generator in the app, timed between its yields (after the heights; then
   // its last five: junctions, places and signals, context, draped surfaces, markings). The heights
   // need the buildings (a house levels its ground); what follows makes walls and roofs of them,
   // which the streets need not wait for: they are made with their own layer.
-  const early = { ...rendered };
+  // They need the water beside the block as well, which nothing after them sees.
+  const waters = stage('core: water round the block', () => {
+    const { waterRound: water = [] } = near;
+    // Streets and footbridges: `profileBridges` sets both.
+    if (
+      !water.length ||
+      !(city.roads.some(({ grade }) => grade > 0) || city.walk.links.some(({ layer }) => layer > 0))
+    )
+      return [];
+    const none = { segments: [], connectors: [], land: [], landUse: [], infrastructure: [] };
+    const round = tileOsm(
+      frame,
+      { ...none, landCover: [], water },
+      { landCover: false, box: read },
+    );
+    return landOf(round.data, geo);
+  });
+  const known = new Set(waters.map(({ ref }) => ref));
+  const early = {
+    ...rendered,
+    context: {
+      ...rendered.context,
+      features: [...features.filter(({ ref }) => !known.has(ref)), ...waters],
+    },
+  };
   copiedFrom(early, asMapped(rendered));
   const parts = buildGeometryParts(city, early, true, palette);
   const took: number[] = [];
@@ -624,12 +698,6 @@ function* blockParts(
     terrain = heights.terrain;
   const groundAt = (x: number, y: number) => terrain.groundAt(x, y);
 
-  const half = frame.sideM / 2;
-  const inTile = (p: Vec2) => {
-    const { x, y } = toTile(p);
-    return Math.abs(x) <= half && Math.abs(y) <= half && inBlock(p);
-  };
-
   const elements = new Map<Object3D, string>();
   const lambert = (colour: number) => new MeshLambertMaterial({ color: colour, side: DoubleSide });
   const mesh = (shape: BufferGeometry, material: Material, shadow = false) => {
@@ -638,7 +706,11 @@ function* blockParts(
     made.castShadow = shadow;
     return made;
   };
-  const density = attempt('greenery: built density', () => builtDensity(features));
+  // Of the tile's own buildings: it is a picture of the tile's ground.
+  const others = new Set(beside.map(({ ref }) => ref));
+  const density = attempt('greenery: built density', () =>
+    builtDensity(features.filter((f) => !(f.kind === 'area' && others.has(f.ref)))),
+  );
   const texture = density?.texture.image as
     { data: Uint8Array; width: number; height: number } | undefined;
   let sent = 0;
@@ -670,33 +742,22 @@ function* blockParts(
     };
   };
 
-  // Rail and tunnels are made first: they open the ground.
-  const rail = stage('rail: tracks and structures', () => buildRail(city, rendered, heights));
-  openGround(terrain, rail.openedGround);
-  yield;
-  const tunnels = stage('bridges: tunnels', () => buildTunnels(city, heights, rail.heights));
-  const mapped = asMapped(source);
-  const hasRoads = Object.keys(source.roads ?? {}).length > 0;
-  yield;
-
+  // What is driven on is ready, and goes ahead of what takes longer.
   if (wanted.has('streets')) {
-    const packer = new Packer();
+    const packer = packing();
     const asphalt = lambert(style.asphalt);
     asphalt.map = surfaceTexture('asphalt');
-    packer.add('streets', mesh(ofStreets(geometry.surfaces), asphalt));
+    packer.add('streets', cut(mesh(geometry.surfaces, asphalt)));
     const paint = new MeshLambertMaterial({
       color: 0xffffff,
       side: DoubleSide,
       vertexColors: true,
     });
     thinPaint(paint);
-    packer.add('streets', mesh(ofStreets(geometry.markings), paint));
+    packer.add('streets', cut(mesh(geometry.markings, paint)));
     packer.add(
       'streets',
-      mesh(
-        ofStreets(geometry.crossings),
-        lambert(markingThemes[cityMarkingTheme(source)].colors.stop),
-      ),
+      cut(mesh(geometry.crossings, lambert(markingThemes[cityMarkingTheme(source)].colors.stop))),
     );
     const places = mesh(
       geometry.places,
@@ -705,7 +766,23 @@ function* blockParts(
     places.name = 'places';
     setGroundTier(places.material, groundTier.places);
     packer.add('streets', cut(places), undefined, 'place');
-    yield;
+    yield part('streets', packer);
+  }
+
+  // Rail and tunnels are made before the rest: they open the ground.
+  // A track goes on past the edge, maybe to a bridge far off: it is fine only where it rises.
+  const rail = stage('rail: tracks and structures', () =>
+    buildRail(city, rendered, heights, { wholeWhereLevel: true }),
+  );
+  openGround(terrain, rail.openedGround);
+  yield;
+  const tunnels = stage('bridges: tunnels', () => buildTunnels(city, heights, rail.heights));
+  const mapped = asMapped(source);
+  const hasRoads = Object.keys(source.roads ?? {}).length > 0;
+  yield;
+
+  if (wanted.has('streets')) {
+    const packer = packing();
     const walk = yield* attemptAll('streets: footpaths', () =>
       buildWalkParts(city, rendered, heights, tunnels.rings),
     );
@@ -743,12 +820,15 @@ function* blockParts(
       const kerbs = yield* attemptAll('streets: kerbs', () => placeStreetParts(city, mapped, []));
       if (kerbs)
         attempt('streets: kerbs', () => {
-          const shape = ofStreets(buildCurbs(kerbs.curbs, city, heights));
+          const { minX, minY, maxX, maxY } = limits;
+          const round: Box = [minX - KERB_M, minY - KERB_M, maxX + KERB_M, maxY + KERB_M];
+          const near = kerbs.curbs.filter(({ points }) => meets(boxOf(points), round));
+          const shape = buildCurbs(near, city, heights);
           // As `buildStreet` makes them: without the shadows on them.
-          packer.add('streets', new Mesh(shape, lambertOneSided(KERB_COLOUR)));
+          packer.add('streets', cut(new Mesh(shape, lambertOneSided(KERB_COLOUR))));
         });
     }
-    yield part('streets', packer);
+    yield { ...part('streets', packer), rest: true };
   }
 
   // The ground: the terrain mesh cut to the block, with the land cover cut into it.
@@ -756,10 +836,10 @@ function* blockParts(
     const ring = cornersOf(own).map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
     const grid = rendered.terrain!;
     const bounds = {
-      minX: grid.originM.x,
-      minY: grid.originM.y,
-      maxX: grid.originM.x + (grid.cols - 1) * grid.cellM,
-      maxY: grid.originM.y + (grid.rows - 1) * grid.cellM,
+      minX: gridLine(limits.minX, grid.originM.x, grid.cellM, grid.cols, -1),
+      minY: gridLine(limits.minY, grid.originM.y, grid.cellM, grid.rows, -1),
+      maxX: gridLine(limits.maxX, grid.originM.x, grid.cellM, grid.cols, 1),
+      maxY: gridLine(limits.maxY, grid.originM.y, grid.cellM, grid.rows, 1),
     };
     const ground = attempt('ground: mesh, cut to the tile', () =>
       clipGround(groundMesh(terrain, bounds, -0.04), ring),
@@ -779,7 +859,7 @@ function* blockParts(
       material.depthWrite = true;
       const surroundings = mesh(withSkirt(cover.opaque, ring), material);
       surroundings.renderOrder = 3;
-      yield part('ground', new Packer().add('ground', surroundings, undefined, 'surroundings'));
+      yield part('ground', packing().add('ground', surroundings, undefined, 'surroundings'));
     }
   }
 
@@ -790,7 +870,7 @@ function* blockParts(
   const region = roofRegion(source.country, origin);
   const sun = origin.lat < 0 ? -1 : 1;
   if (wanted.has('buildings')) {
-    const packer = new Packer();
+    const packer = packing();
     const context =
       drawnBuildings.length > 0 &&
       attempt('buildings: walls and roofs on graded ground', () => {
@@ -866,7 +946,7 @@ function* blockParts(
         terrain,
       ),
     );
-    const packer = new Packer();
+    const packer = packing();
     if (water && !water.empty) {
       elements.set(water.body, 'surroundings');
       elements.set(water.surface, 'water');
@@ -890,7 +970,7 @@ function* blockParts(
   const needsTrees = wanted.has('trees') || wanted.has('greenery') || wanted.has('decor');
   const placed = needsTrees
     ? yield* attemptAll('trees: placement', () =>
-        treesToEdge(city, treeContext(mapped), toTile, toOwn, half),
+        treesToEdge(city, treeContext(mapped), toTile, toOwn, frame.sideM / 2),
       )
     : undefined;
   const clearance = stage('trees: placement', () => vegetationClearance(city, source, true));
@@ -911,23 +991,26 @@ function* blockParts(
     const kept = placed.trees.filter((t) =>
       clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
     );
+    // The banks get what the block itself leaves of the app's most trees, and are planted in it alone:
+    // those of its margin would take it all in steep country.
+    const planted = placed.trees.filter((t) => t.source !== 'osm' && inBlock(t.pos)).length;
     const banks =
       attempt('trees: placement', () =>
         slopeTrees(
           terrain,
           features,
-          clear,
+          (p, radius) => inBlock(p) && clear(p, radius),
           kept,
-          Math.max(0, treeCap - (placed.trees.length - placed.counts.osm)),
+          Math.max(0, treeCap - planted),
         ),
       ) ?? [];
     // Only the block's own: what stands past its edge is the next one's to plant.
-    trees = kept.concat(banks).filter((tree) => inTile(tree.pos));
+    trees = kept.concat(banks).filter((tree) => inBlock(tree.pos));
     count('trees', trees.length);
     yield;
   }
   if (wanted.has('trees') && placed) {
-    const packer = new Packer();
+    const packer = packing();
     const vegetation = trees.length
       ? attempt('trees: meshes', () =>
           buildVegetation(trees, (p) => terrain.groundAt(p.x, p.y), look),
@@ -946,12 +1029,12 @@ function* blockParts(
   }
 
   if (wanted.has('bridges')) {
-    const packer = new Packer();
+    const packer = packing();
     elements.set(tunnels.group, 'deck');
     elements.set(tunnels.mouths, 'other');
     packer.add('bridges', cut(tunnels.group), elements);
-    packer.add('bridges', mesh(ofStreets(geometry.slabs), lambert(0x899b99), true));
-    const standing = geometry.piers.filter((pier) => quarter === undefined || inShare(pier));
+    packer.add('bridges', cut(mesh(geometry.slabs, lambert(0x899b99), true)));
+    const standing = geometry.piers.filter(inBlock);
     if (standing.length) {
       const transform = new Object3D();
       const piers = new InstancedMesh(
@@ -977,7 +1060,7 @@ function* blockParts(
   }
 
   if (wanted.has('rail')) {
-    const packer = new Packer();
+    const packer = packing();
     elements.set(rail.group, 'rail');
     packer.add('rail', cut(rail.group), elements);
     if (rail.heights) {
@@ -990,7 +1073,7 @@ function* blockParts(
   }
 
   if (wanted.has('greenery')) {
-    const packer = new Packer();
+    const packer = packing();
     const plants = yield* attemptAll('greenery: shrubs, hedges and beds', () =>
       greeneryParts(features, groundAt, centre, extent, season, {
         clear,
@@ -1006,7 +1089,7 @@ function* blockParts(
     }
     const groves = attempt('greenery: groves', () => {
       const grown = groveTrees(features, centre, extent, clear, density?.at, trees).filter((tree) =>
-        inTile(tree.pos),
+        inBlock(tree.pos),
       );
       count('groveTrees', grown.length);
       const vegetation = buildVegetation(grown, (p) => terrain.groundAt(p.x, p.y), look);
@@ -1052,7 +1135,7 @@ function* blockParts(
   }
 
   if (wanted.has('airport')) {
-    const packer = new Packer();
+    const packer = packing();
     for (const { kind, geometry: shape } of geometry.airside ?? []) {
       const material = new MeshLambertMaterial({
         color: 0xffffff,
@@ -1086,7 +1169,7 @@ function* blockParts(
   }
 
   if (wanted.has('decor')) {
-    const packer = new Packer();
+    const packer = packing();
     const furniture =
       placed && hasRoads
         ? yield* attemptAll('decor: lamps and signs, placement', () =>

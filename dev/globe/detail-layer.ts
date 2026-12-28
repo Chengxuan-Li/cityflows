@@ -29,6 +29,8 @@ export interface NearPart {
   readonly name: DetailLayer;
   readonly block: number;
   readonly blocks: number;
+  /** The second part of its layer. */
+  readonly rest?: true;
   /** The job that made it. */
   readonly job: number;
   readonly group: Group;
@@ -77,7 +79,8 @@ function layUnder(ground: Mesh, own: Material, under: boolean) {
   ground.updateMatrixWorld();
 }
 
-const keyOf = ({ name, block, blocks }: NearPart) => `${name} ${block}/${blocks}`;
+const keyOf = ({ name, block, blocks, rest }: NearPart) =>
+  `${name}${rest ? ' (rest)' : ''} ${block}/${blocks}`;
 
 /** The trees are chosen again no sooner than this many times what the last choice took, so that a
  * camera on the move keeps most of its frames free of it. */
@@ -114,7 +117,7 @@ export class DetailLayers {
    * (`discard`). `frame`: the tile's; `eye`: where the camera is, for the trees. */
   make(layer: Layer, message: PartMessage, frame: TileFrame, eye: Eye): NearPart {
     const start = performance.now();
-    const { id, name, block, blocks, place, bytes, density, atMs } = message;
+    const { id, name, block, blocks, rest, place, bytes, density, atMs } = message;
     const unpacked = unpack(message.layer);
     const group = new Group();
     group.position.set(place.x, 0, place.y);
@@ -139,7 +142,7 @@ export class DetailLayers {
     );
     if (trees) group.add(trees.group);
     const part = {
-      ...{ name, block, blocks, job: id, group, unpacked, trees, bytes, density, atMs },
+      ...{ name, block, blocks, rest, job: id, group, unpacked, trees, bytes, density, atMs },
       empty: unpacked.layers.size === 0,
       unpackMs: performance.now() - start,
     };
@@ -267,7 +270,7 @@ export class DetailLayers {
     for (const part of parts) part.group.visible = Boolean(detail?.on) && this.shown.has(part.name);
     const of = (name: DetailLayer) => parts.filter((part) => part.name === name);
     const all = (name: DetailLayer) => {
-      const list = of(name);
+      const list = of(name).filter(({ rest }) => !rest);
       return list.length > 0 && list.length >= list[0]!.blocks;
     };
     const draws = (name: DetailLayer) =>

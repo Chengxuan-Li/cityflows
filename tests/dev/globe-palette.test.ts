@@ -7,7 +7,13 @@ import { boxMesh, heldBoxes } from '../../dev/globe/coarse';
 import { terrainGrid } from '../../dev/globe/ground';
 import { rangeOf } from '../../dev/globe/ids';
 import { buildingMesh, type Packed } from '../../dev/globe/job-build';
-import { EXTENT, tileFrame, type Props, type RawFeature } from '../../dev/globe/overture';
+import {
+  EXTENT,
+  tileFrame,
+  unitToLonLat,
+  type Props,
+  type RawFeature,
+} from '../../dev/globe/overture';
 import { ROWS_ACROSS, rowArray } from '../../dev/globe/layout';
 import type { PlacedPatch } from '../../dev/globe/patches';
 import {
@@ -372,6 +378,46 @@ describe('an edit that only paints', () => {
     const other = patch('house-3', { wallColour: '#112234' });
     expect(paintKey(world, tile, [other])).not.toBe(paintKey(world, tile, [patches[0]!]));
     expect(paintKey(world, tile, [patch('house-3', { height: 20 })])).toBe(paintKey(world, tile));
+  });
+});
+
+describe('the key of the near detail', () => {
+  const span = 360 / 2 ** 14;
+  /** Sheets with a region that lies inside the tile `x` tiles east of `tile`. */
+  const region = (x: number, sheet: Region['sheet'], name = 'r') => {
+    const west = (tile.x + x) * span - 180;
+    const north = unitToLonLat(0, (tile.y + 0.2) * EXTENT).lat,
+      south = unitToLonLat(0, (tile.y + 0.8) * EXTENT).lat;
+    const polygon = [
+      [west + 0.2 * span, south],
+      [west + 0.8 * span, south],
+      [west + 0.8 * span, north],
+      [west + 0.2 * span, north],
+    ] as [number, number][];
+    return nearKey({ world: worldSheet, region: { name, polygon, sheet } }, tile);
+  };
+  const plain = nearKey({ world: worldSheet }, tile);
+
+  it('changes with the shapes of a region that a tile beside it lies in', () => {
+    // The buildings there are read for the margin: a mast near the edge stands on one's roof.
+    for (const x of [-1, 0, 1]) {
+      expect(region(x, { 'height.default': 14 })).not.toBe(plain);
+      expect(region(x, { 'height.default': 14 })).not.toBe(region(x, { 'height.default': 15 }));
+    }
+    for (const x of [-2, 2]) expect(region(x, { 'height.default': 14 })).toBe(plain);
+  });
+
+  it('does not change with its colours, which are drawn there', () => {
+    const colour = { 'roof.colour': { '#2255cc': 1 } };
+    expect(region(0, colour)).not.toBe(plain);
+    expect(region(1, colour)).toBe(plain);
+    expect(region(1, { 'urban.built-missing': 0.4 })).toBe(plain);
+    expect(region(1, { ...colour, 'height.default': 14 })).toBe(
+      region(1, { 'height.default': 14 }),
+    );
+    expect(region(1, { 'height.default': 14 }, 'other name')).toBe(
+      region(1, { 'height.default': 14 }),
+    );
   });
 });
 

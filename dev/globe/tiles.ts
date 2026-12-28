@@ -20,8 +20,10 @@ import type { Eye } from './clumps';
 import {
   EXTENT,
   WORLD,
+  parentsOf,
   tileFrame,
   tileKey,
+  tilesRound,
   unitToLonLat,
   type TileFrame,
   type TileId,
@@ -184,12 +186,21 @@ const coarseSourcesOf = (tile: TileId, level: CoarseLevel): Source[] => {
   ];
 };
 
-/** What a zoom-14 tile's own view and its near detail read. */
-const sourcesOf = (tile: TileId): Source[] => [
-  { theme: 'buildings', tile },
-  { theme: 'base', tile: { z: 13, x: tile.x >> 1, y: tile.y >> 1 } },
-  { theme: 'transportation', tile },
-];
+/** What a zoom-14 tile's own view reads, and its near detail: that of the tiles beside it too, for its
+ * margin. Those are fetched ahead only: the job fails, and is tried again, where one does not come
+ * (job-detail.ts). */
+export const sourcesOf = (tile: TileId, level: Level): Source[] => {
+  const of = (tiles: readonly TileId[]): Source[] => [
+    ...tiles.map((at) => ({ theme: 'buildings', tile: at })),
+    ...parentsOf(tiles).map((at) => ({ theme: 'base', tile: at })),
+    ...tiles.map((at) => ({ theme: 'transportation', tile: at })),
+  ];
+  const own = of([tile]);
+  if (level !== 'N') return own;
+  const has = new Set(own.map(({ theme, tile: at }) => `${theme}/${tileKey(at)}`));
+  const beside = of(tilesRound(tile)).filter((s) => !has.has(`${s.theme}/${tileKey(s.tile)}`));
+  return [...own, ...beside.map((source) => ({ ...source, ahead: true as const }))];
+};
 
 /** The skirts between a coarse tile and the finer ones in it go at least this deep, metres. */
 const LEAST_SKIRT_M = 40;
@@ -282,7 +293,7 @@ export class Tiles {
   private readonly partShows = new WeakMap<NearPart, Ruling & { rules: string }>();
   /** By what the last job of a tile makes it. */
   private readonly sent = new WeakMap<TileSlot, Ruling>();
-  /** `patchesAt`, by tile key, for the patches in force. */
+  /** `patchesAt`, by tile key and what for, for the patches in force. */
   private touching = new Map<string, TilePatches | undefined>();
 
   constructor(
@@ -453,7 +464,7 @@ export class Tiles {
   /** What a tile is made of; nothing if the browser has it stored. */
   private sourcesFor({ tile, level }: TileSlot): Source[] | Promise<Source[]> {
     const sources =
-      zoomOf(level) < 14 ? coarseSourcesOf(tile, level as CoarseLevel) : sourcesOf(tile);
+      zoomOf(level) < 14 ? coarseSourcesOf(tile, level as CoarseLevel) : sourcesOf(tile, level);
     if (!this.settings.useCache) return sources;
     const looked = level === 'L2' && this.facts?.look([...childrenOf(tile), ...roundOf(tile)]);
     return Promise.all([this.isStored(tile, level), looked]).then(([has]) => (has ? [] : sources));
@@ -462,7 +473,7 @@ export class Tiles {
   /** Whether the browser has a tile, all of it: asked by the keys that its job reads. */
   private async isStored(tile: TileId, level: Level) {
     const { sheets } = this,
-      patches = this.patchesAt(tile);
+      patches = this.patchesAt(tile, level);
     const basis = { release: this.settings.release, sheets, patches };
     const keys =
       level === 'N'
@@ -504,7 +515,7 @@ export class Tiles {
   private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
     const { sheets, settings } = this;
     const { tile, level } = slot;
-    const patches = this.patchesAt(tile);
+    const patches = this.patchesAt(tile, level);
     if (level === 'N')
       return {
         type: 'detail',
@@ -843,15 +854,17 @@ export class Tiles {
     const sheets = sheetsAt(this.sheets, level);
     // Of coarse tiles only the boxes have a shape that a patch can change.
     const shaped = zoomOf(level) === 14 || level === 'L2';
-    const patches = shaped ? this.patchesAt(tile)?.patches : undefined;
+    const patches = shaped ? this.patchesAt(tile, level)?.patches : undefined;
     return (level === 'N' ? nearKey : shapeKey)(sheets, tile, patches);
   }
 
-  /** The patches that touch a tile; undefined where there are none. */
-  private patchesAt(tile: TileId) {
-    const key = tileKey(tile);
+  /** The patches that touch a tile, for the near detail those that touch the tiles beside it too
+   * (`PatchSet.round`); undefined where there are none. */
+  private patchesAt(tile: TileId, level?: Level) {
+    const near = level === 'N';
+    const key = tileKey(tile) + (near ? ' near' : '');
     if (!this.touching.has(key)) {
-      const patches = this.patches?.at(tile);
+      const patches = near ? this.patches?.round(tile) : this.patches?.at(tile);
       this.touching.set(key, patches?.hash ? patches : undefined);
     }
     return this.touching.get(key);
@@ -1314,8 +1327,12 @@ export class Tiles {
   }
 
   cache(op: 'clear' | 'stats') {
-    if (op === 'clear') this.facts?.forget();
-    return new Promise<CacheStats>((done) => {
+    return new Promise<CacheStats>((answer) => {
+      const done = (stats: CacheStats) => {
+        // Not before: until then a job may still store what goes with the rest.
+        if (op === 'clear') this.facts?.forget();
+        answer(stats);
+      };
       const id = this.nextCacheAsk++;
       const worker = this.workers[0]!;
       this.cacheAsks.set(id, { worker, op, done });

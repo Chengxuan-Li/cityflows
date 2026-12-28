@@ -117,7 +117,8 @@ describe('two builds of a tile', () => {
     const byBlock = (order: readonly number[]) => {
       const { parts } = nearDetail(here, order);
       expect(parts.map(({ block }) => block)).toEqual(
-        order.flatMap((block) => detailLayers.map(() => block)),
+        // The streets come in two parts.
+        order.flatMap((block) => ['streets', ...detailLayers].map(() => block)),
       );
       return [0, 1, 2, 3].map((block) => parts.filter((part) => part.block === block));
     };

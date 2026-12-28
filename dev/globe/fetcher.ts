@@ -15,6 +15,8 @@ export interface Keeper {
   read(theme: string, tile: TileId): Promise<Kept | undefined> | undefined;
   /** A tile came over the link: its bytes as they came, none if the archive has no such tile. */
   write(theme: string, tile: TileId, packed?: ArrayBuffer): void;
+  /** A tile that is here still is used again: its bytes unpacked, none if the archive has none. */
+  again(theme: string, tile: TileId, data?: ArrayBuffer): void;
 }
 
 /** An archive's file, which notes what came over the link for each signal, until it is asked for. A
@@ -69,6 +71,7 @@ export class Fetcher {
     let held = this.tiles.get(key);
     if (held) {
       this.tiles.delete(key);
+      if (held.done) void held.data.then((data) => this.keeper?.again(theme, tile, data));
     } else {
       held = this.request(key, theme, tile);
       if (this.tiles.size >= this.limit) this.tiles.delete(this.tiles.keys().next().value!);

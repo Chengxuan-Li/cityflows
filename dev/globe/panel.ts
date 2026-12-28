@@ -201,8 +201,8 @@ export const tilesSection = (app: PanelApp): Section => ({
 
 /** What the browser's store did since the page was opened, and what went wrong with it. */
 function storeRows({ tiles, facts }: Report['store']) {
-  const row = (label: string, { read, stored, missed, refused }: StoreCounts) =>
-    `<tr><td>${label}</td><td>${read} read, ${stored} stored, ${missed} not there${refused ? `, <b>${refused} refused</b>` : ''}</td></tr>`;
+  const row = (label: string, { read, stored, missed, refused, skipped }: StoreCounts) =>
+    `<tr><td>${label}</td><td>${read} read, ${stored} stored, ${missed} not there${skipped ? `, ${skipped} drawn incomplete and not stored` : ''}${refused ? `, <b>${refused} refused</b>` : ''}</td></tr>`;
   const causes = [...new Set([...tiles.causes, ...facts.causes])];
   return `${row('Tiles in the cache', tiles)}
       ${row('Building facts in it', facts)}

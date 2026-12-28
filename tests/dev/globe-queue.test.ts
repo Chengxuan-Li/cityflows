@@ -233,6 +233,17 @@ describe('RequestQueue', () => {
     expect(sent).toHaveLength(3);
   });
 
+  it('learns nothing of sizes from a tile that did not come over the link', async () => {
+    const { queue, sent } = rig();
+    const before = queue.estimates.of({ theme: 'buildings', tile: centre });
+    queue.want([ask('L1'), ask('L1', at(1))], view);
+    // The browser had it.
+    await sent[0]!.arrive(0);
+    expect(queue.estimates.of({ theme: 'buildings', tile: centre })).toBe(before);
+    await sent[1]!.arrive(before * 2);
+    expect(queue.estimates.of({ theme: 'buildings', tile: centre })).toBeGreaterThan(before);
+  });
+
   it('drops what is no longer wanted while it waits', async () => {
     const { queue, sent, names } = rig();
     const row = Array.from({ length: 30 }, (_, k) => ask('L1', at(k)));

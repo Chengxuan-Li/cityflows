@@ -82,10 +82,14 @@ export class Queue<W> {
 export interface Source {
   theme: string;
   tile: TileId;
+  /** Fetched before the job, which starts without it where its fetch failed: the job asks for it
+   * itself (`need`), and says what comes of it. */
+  ahead?: true;
 }
 const sourceKey = ({ theme, tile }: Source) => `${theme}/${tileKey(tile)}`;
 
-/** What a fetch gives: the data, nothing where there is none, and the bytes it took on the link. */
+/** What a fetch gives: the data, nothing where there is none, and the bytes it took on the link: none
+ * for what the browser had kept, which tells nothing of the size (`Estimates`). */
 export interface Fetched {
   data?: ArrayBuffer;
   bytes: number;
@@ -364,6 +368,25 @@ export class RequestQueue<T extends TileRequest, W> {
     };
   }
 
+  /** Whether a tile waits for nothing but what is fetched `ahead` for it. */
+  waitsBeside(key: string) {
+    const entry = this.entries.get(key);
+    if (!entry || entry.job !== undefined) return false;
+    const missing = this.missing(entry.item);
+    return missing.length > 0 && missing.every(({ ahead }) => ahead);
+  }
+
+  /** What a tile's job cannot start without yet. A source fetched `ahead` is no longer waited for
+   * once it failed, until it is asked for again. */
+  private missing({ sources }: T) {
+    const now = performance.now();
+    return sources.filter((source) => {
+      const key = sourceKey(source);
+      if (this.loads.get(key)!.state === 'ready') return false;
+      return !source.ahead || (this.failed.get(key)?.at ?? 0) <= now;
+    });
+  }
+
   /** Lists what the entries need, in their order, and lets go of what none needs any more. */
   private relist() {
     const loads = new Map<string, Load>();
@@ -434,7 +457,7 @@ export class RequestQueue<T extends TileRequest, W> {
         if (abort.signal.aborted) return;
         this.landed(load);
         this.failed.delete(key);
-        if (data) this.estimates.seen(load.source, bytes);
+        if (data && bytes) this.estimates.seen(load.source, bytes);
         this.ready(load, data);
       },
       (error: unknown) => {
@@ -493,9 +516,7 @@ export class RequestQueue<T extends TileRequest, W> {
       if (!free.length) return;
       const { item } = entry;
       if (entry.job !== undefined || (coming && item.level === 'N')) continue;
-      const missing = item.sources.filter(
-        (source) => this.loads.get(sourceKey(source))!.state !== 'ready',
-      );
+      const missing = this.missing(item);
       if (missing.length) {
         const now = performance.now();
         coming ||=

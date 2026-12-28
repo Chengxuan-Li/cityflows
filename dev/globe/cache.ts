@@ -2,8 +2,8 @@
 // only. The key names everything the geometry depends on, so a changed rule or a new release is a
 // new key and a revisit of an unchanged tile reads its buffers back.
 //
-// `contentKey` hashes what the tile depends on, `tilePut` and `tileGet` keep it as compact bytes, and
-// `cachePut` and `cacheGet` take any value under any key. The jobs go through stored.ts.
+// `contentKey` hashes what the tile depends on, `tilePut` keeps it as compact bytes, and
+// `cachePut` and `cacheGet` take any value under any key. The jobs go through stored.ts, which reads it.
 import { tileFrame, tileKey, type TileId } from './overture';
 import type { BufferRef, PackedLayer } from './pack';
 import { repeats } from './repeats';
@@ -210,26 +210,6 @@ export async function tilePut(
 ) {
   const bytes = await packTile(tile, value);
   return cachePut(key, bytes, bytes.byteLength, limit, signal);
-}
-
-/** A stored tile, or undefined, and marks it as used. An entry that cannot be read is dropped, so it
- * is made again. */
-export async function tileGet<T extends object>(
-  key: string,
-  signal?: AbortSignal,
-): Promise<T | undefined> {
-  const bytes = await cacheGet<Uint8Array<ArrayBuffer>>(key, signal);
-  if (!bytes) return undefined;
-  try {
-    const tile = await unpackTile<T>(bytes);
-    await touch(key, signal).catch(() => undefined);
-    return tile;
-  } catch (error) {
-    console.warn('globe cache: a damaged entry', error);
-    // A store that refuses (a full disk) keeps the entry; the tile is generated all the same.
-    await cacheDrop(key, signal).catch(() => undefined);
-    return undefined;
-  }
 }
 
 export async function cacheDrop(key: string, signal?: AbortSignal) {

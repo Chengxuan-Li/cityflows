@@ -24,8 +24,8 @@ import {
   cacheStats,
   contentKey,
   packTile,
-  tileGet,
   tilePut,
+  touch,
   transferOf,
   unpackTile,
   type KeyParts,
@@ -37,7 +37,7 @@ import { build, type BuildJob, type Packed } from '../../dev/globe/job-build';
 import { EXTENT, tileFrame } from '../../dev/globe/overture';
 import { Packer, type BufferRef, type PackedLayer } from '../../dev/globe/pack';
 import { worldSheet } from '../../dev/globe/sheets';
-import { storing, viewKey } from '../../dev/globe/stored';
+import { storedTile, storing, viewKey } from '../../dev/globe/stored';
 import { unpack } from '../../dev/globe/unpack';
 import { createRandom } from '../../src/geo/random';
 import { MemoryDb } from './globe-memory-db';
@@ -392,6 +392,8 @@ describe('the key', () => {
 });
 
 describe('the store', () => {
+  /** A stored tile as the jobs read it. */
+  const tileOf = <T extends object>(key: string) => storedTile<T, T>(key, (value) => value);
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 1000 });
     await cacheClear();
@@ -410,9 +412,9 @@ describe('the store', () => {
     const view = ownView();
     await tilePut('a', tile, view);
     expect(await cacheHas('a')).toBe(true);
-    const back = await tileGet<typeof view>('a');
+    const back = await tileOf<typeof view>('a');
     expect(back?.picks).toEqual(view.picks);
-    expect(await tileGet('b')).toBeUndefined();
+    expect(await tileOf('b')).toBeUndefined();
   });
 
   it('lets go of the tile unused for longest', async () => {
@@ -423,7 +425,7 @@ describe('the store', () => {
       later();
     }
     expect((await cacheStats()).tiles).toBe(5);
-    await tileGet('a');
+    await touch('a');
     later();
     await tilePut('f', tile, value, limit);
     // Down to four fifths of the limit: `b` and `c` go, and `a` stays because it was read.
@@ -498,10 +500,10 @@ describe('the store', () => {
     flipped[flipped.length >> 1]! ^= 0x10;
     for (const bad of [flipped, good.slice(0, 1000), new Uint8Array(0), { buildings: 1 }]) {
       await cachePut('a', bad, 1000);
-      expect(await tileGet('a')).toBeUndefined();
+      expect(await tileOf('a')).toBeUndefined();
       expect(await cacheHas('a')).toBe(false);
       await tilePut('a', tile, value);
-      expect(await tileGet('a')).toEqual(value);
+      expect(await tileOf('a')).toEqual(value);
     }
   });
 
@@ -509,12 +511,12 @@ describe('the store', () => {
     await cachePut('a', new Uint8Array([1, 2, 3]), 3);
     memory.refuses = true;
     try {
-      expect(await tileGet('a')).toBeUndefined();
+      expect(await tileOf('a')).toBeUndefined();
       expect(await cacheHas('a')).toBe(true);
     } finally {
       memory.refuses = false;
     }
-    expect(await tileGet('a')).toBeUndefined();
+    expect(await tileOf('a')).toBeUndefined();
     expect(await cacheHas('a')).toBe(false);
   });
 

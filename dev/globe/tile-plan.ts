@@ -155,6 +155,8 @@ export class TilePlan<M, W> {
   private moved = false;
   private again = false;
   private offering = false;
+  /** The near detail that holds back later turns (`offer`), by its key. */
+  private holding: string[] = [];
   private drawing = false;
 
   constructor(
@@ -232,6 +234,7 @@ export class TilePlan<M, W> {
     for (const { join } of joined) join();
     if (this.retryDue(now)) this.again = true;
     const wait = this.moved ? MOVING_MS : RESTING_MS;
+    if (this.holding.some((key) => this.queue.waitsBeside(key))) this.offering = true;
     if (this.view && (this.moved || this.again) && now - this.selectedAt >= wait) this.select(now);
     else if (this.offering) this.offer();
     if (this.drawing) this.show();
@@ -376,16 +379,30 @@ export class TilePlan<M, W> {
     if (!this.view) return;
     const list: Request<M>[] = [];
     const offered = new Set<string>();
-    /** The near detail is to start before a worker is given anything of a later turn. */
-    let nearWaits = false,
-      room = this.settings.select === 'rings' ? Infinity : WINDOW;
+    /** The near detail is to start before a worker is given anything of a later turn: but for one
+     * that waits only for facts from beside its tile, which may not come. */
+    this.holding = [];
+    let room = this.settings.select === 'rings' ? Infinity : WINDOW;
+    // It is drawn over the tile's own view, which a tile out of view has in a later turn.
+    const under = new Set(
+      this.choice.asks
+        .filter(({ turn }) => turn === turns.near)
+        .map(({ tile }) => nameOf({ tile, level: 'L1' })),
+    );
     for (const ask of this.choice.asks) {
       const slot = this.slots.get(nameOf(ask));
       if (!slot || slot.arrived || !this.comes(slot)) continue;
       const known = this.offered.has(slot.name);
-      if (!known && (room <= 0 || (nearWaits && ask.turn > turns.near))) continue;
+      if (
+        !known &&
+        (room <= 0 || (this.holding.length && ask.turn > turns.near && !under.has(slot.name)))
+      )
+        continue;
       room--;
-      if (ask.turn === turns.near && slot.state !== 'building') nearWaits = true;
+      if (ask.turn === turns.near && slot.state !== 'building') {
+        const key = keyOf(slot);
+        if (!this.queue.waitsBeside(key)) this.holding.push(key);
+      }
       if (slot.sources === undefined) this.findSources(slot);
       if (slot.sources === undefined || slot.sources === 'asked') continue;
       offered.add(slot.name);

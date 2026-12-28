@@ -39,7 +39,7 @@ import { paintingOf, repaint } from '../../dev/globe/palette';
 import { patchSet, type PatchFile } from '../../dev/globe/patches';
 import { paintKey, sheetsAt, worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { nearKeys, viewKey, type Basis } from '../../dev/globe/stored';
-import { KNOWN_MOST, keepNearest, Tiles, type Settings } from '../../dev/globe/tiles';
+import { KNOWN_MOST, keepNearest, sourcesOf, Tiles, type Settings } from '../../dev/globe/tiles';
 import { buildWires } from '../../src/render3d/power-wires';
 import { MemoryDb } from './globe-memory-db';
 
@@ -488,7 +488,11 @@ describe('what goes wrong with the browser’s store', () => {
     const hear = (causes: string[]) =>
       (tiles as unknown as { received(worker: unknown, message: unknown): void }).received(
         undefined,
-        { type: 'store', id: 1, news: { stored: 0, read: 1, missed: 2, refused: 1, causes } },
+        {
+          type: 'store',
+          id: 1,
+          news: { stored: 0, read: 1, missed: 2, refused: 1, skipped: 1, causes },
+        },
       );
     const { store } = tiles.report();
     for (const cause of ['the disk is full', 'the disk is full', 'too slow', 'the disk is full'])
@@ -499,9 +503,34 @@ describe('what goes wrong with the browser’s store', () => {
     ]);
     expect(tiles.report().store.tiles).toEqual({
       stored: store.tiles.stored,
-      ...{ read: 4, missed: 8, refused: 4, causes: ['the disk is full', 'too slow'] },
+      ...{ read: 4, missed: 8, refused: 4, skipped: 4, causes: ['the disk is full', 'too slow'] },
     });
     warned.mockRestore();
+  });
+});
+
+describe('Clear', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('has the page forget the kept buildings once the store is empty, and not before', async () => {
+    emptyStore();
+    const tiles = await tilesAt(...FREIBURG, { useCache: true }, 0, [], true);
+    const { facts } = tiles as unknown as { facts: { has(tile: Tile): boolean } };
+    const home = tileOfUnit(...lonLatToUnit(...FREIBURG));
+    await tiles.fetcher.get('buildings', home);
+    await settle(tiles);
+    expect(facts.has(home)).toBe(true);
+    const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
+    const cleared = tiles.cache('clear');
+    const [{ id }] = send.mock.calls.at(-1) as unknown as [{ id: number }];
+    send.mockRestore();
+    expect(facts.has(home)).toBe(true);
+    (tiles as unknown as { received(worker: unknown, message: unknown): void }).received(
+      undefined,
+      { type: 'cache', id, stats: { tiles: 0, bytes: 0 } },
+    );
+    expect(await cleared).toEqual({ tiles: 0, bytes: 0 });
+    expect(facts.has(home)).toBe(false);
   });
 });
 
@@ -715,6 +744,26 @@ describe('a patch that changes a shape', () => {
     expect(back.filter(({ type }) => type === 'build')).toHaveLength(9);
     expect(back.every(({ patches }) => patches === undefined)).toBe(true);
     expect(tiles.report().patches).toBeUndefined();
+  });
+
+  it('has the near detail of a tile two off built again, whose margin it may be in', async () => {
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    const patched = (x: number, set: PatchFile['patches'][number]['set']) => {
+      const file = tall(30);
+      const anchor: [number, number] = [FREIBURG[0] + (x * 360) / 2 ** 14, FREIBURG[1]];
+      return patchSet([{ ...file, patches: [{ ref: REF, anchor, set }] }]);
+    };
+    const { sheets } = tiles;
+    const made = async (patches: ReturnType<typeof patchSet>) =>
+      (await jobsOf(tiles, () => tiles.setSheets(sheets, patches)))
+        .filter(({ type }) => type === 'detail')
+        .map(({ patches }) => patches?.hash);
+    expect(await made(patched(3, { height: 30 }))).toEqual([]);
+    expect(await made(patched(2, { wallColour: '#112233' }))).toEqual([]);
+    const [hash, ...more] = await made(patched(2, { height: 30 }));
+    expect(more).toEqual([]);
+    expect(hash).toMatch(/^[0-9a-f]{8}$/);
+    expect(await made(patchSet([]))).toEqual([undefined]);
   });
 
   it('reaches the coarse tiles that have boxes, and none of those farther out', async () => {
@@ -1088,5 +1137,21 @@ describe('the wires of a power line', () => {
     const other = new Object3D();
     restoreWires(other);
     expect(other.onBeforeRender).toBe(Object3D.prototype.onBeforeRender);
+  });
+});
+
+describe('what the near detail of a tile reads', () => {
+  it('is its own first, and what lies beside it ahead of the job only', () => {
+    // A tile whose neighbours lie in four tiles of the base.
+    const tile = { z: 14, x: 8549, y: 5695 };
+    const near = sourcesOf(tile, 'N');
+    expect(near.slice(0, 3)).toEqual(sourcesOf(tile, 'L1'));
+    expect(near.slice(0, 3).some(({ ahead }) => ahead)).toBe(false);
+    expect(near.slice(3).every(({ ahead }) => ahead)).toBe(true);
+    const count = (name: string) => near.filter(({ theme }) => theme === name).length;
+    expect([count('buildings'), count('base'), count('transportation')]).toEqual([9, 4, 9]);
+    expect(new Set(near.map((s) => `${s.theme} ${s.tile.z}/${s.tile.x}/${s.tile.y}`)).size).toBe(
+      22,
+    );
   });
 });

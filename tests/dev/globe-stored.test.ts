@@ -71,6 +71,16 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
       ),
   };
 });
+vi.mock('../../src/render3d/water', async (original) => {
+  const real = await original<typeof import('../../src/render3d/water')>();
+  return {
+    ...real,
+    buildWater: (...args: Parameters<typeof real.buildWater>) => {
+      if (worker.failing === 'water') throw new Error('no water');
+      return real.buildWater(...args);
+    },
+  };
+});
 const { build } = await import('../../dev/globe/job-build');
 const { coarse } = await import('../../dev/globe/job-coarse');
 const { detail } = await import('../../dev/globe/job-detail');
@@ -326,8 +336,15 @@ describe('a tile’s own view', () => {
   it('is not stored without its roads', async () => {
     worker.failing = 'transportation';
     await visit(own());
+    // The page is told that it is drawn and not stored.
+    expect(takeNews()).toMatchObject({ stored: 0, skipped: 1, refused: 0, causes: [] });
     worker.failing = '';
     expect((await visit(own())).cache).toBe('miss');
+    expect(takeNews()).toMatchObject({ stored: 1, skipped: 0 });
+    // Without the store there is nothing to say.
+    worker.failing = 'transportation';
+    await visit(own({ useCache: false }));
+    expect(takeNews()).toBeUndefined();
   });
   it('is not stored without what the tile beside it has of a building', async () => {
     worker.lacks = true;
@@ -337,11 +354,14 @@ describe('a tile’s own view', () => {
 });
 
 /** Patches on one of the town's houses. */
-const patched = (set: PatchValues, tile: TileId, ref = 'osm:way/200') => {
-  const { lon, lat } = unitToLonLat(here.x * 4096 + 2250, here.y * 4096 + 1716);
+const patched = (set: PatchValues, tile: TileId, ref = 'osm:way/200') =>
+  patchesAt(here, set, ref).at(tile);
+/** A set of one patch, anchored at the house's place in a tile. */
+const patchesAt = (tile: TileId, set: PatchValues, ref = 'osm:way/200') => {
+  const { lon, lat } = unitToLonLat(tile.x * 4096 + 2250, tile.y * 4096 + 1716);
   const header = { id: 'a', licence: 'CC0-1.0', credit: 'A', source: 'B', date: '2026-12-01' };
   const patches = [{ ref, anchor: [lon, lat], set }];
-  return patchSet([readPatchFile(JSON.stringify({ header, patches }))]).at(tile);
+  return patchSet([readPatchFile(JSON.stringify({ header, patches }))]);
 };
 
 describe('a tile with patches', () => {
@@ -465,7 +485,7 @@ describe('the near detail', () => {
   it('is read back on the second visit: every part at once, and nothing is fetched', async () => {
     const first = await run(near());
     expect(first.stats).toMatchObject({ ok: true, cache: 'miss' });
-    expect(first.parts.map(({ name }) => name)).toEqual([...detailLayers]);
+    expect(first.parts.map(({ name }) => name)).toEqual(['streets', ...detailLayers]);
     const second = await run(near()),
       third = await run(near());
     expect(second.read).toEqual([]);
@@ -475,6 +495,29 @@ describe('the near detail', () => {
     expect(furthest(first.parts, second.parts)).toBeLessThan(6e-4);
     expect(third.parts.map(({ layer }) => layer)).toEqual(second.parts.map(({ layer }) => layer));
     for (const { layer } of second.parts) expect(() => unpack(layer)).not.toThrow();
+  });
+
+  it.each([
+    ['of a tile', undefined],
+    ['of quarters', [1, 0, 3, 2]],
+  ])('%s has both parts of its streets, stored or not', async (_, quarters) => {
+    const first = await run(near({ quarters, layers: ['streets', 'ground'] }));
+    const second = await run(near({ quarters, layers: ['streets', 'ground'] }));
+    expect([first.stats.cache, second.stats.cache]).toEqual(['miss', 'hit']);
+    const streets = ({ parts }: { parts: Parts }) =>
+      parts
+        .filter(({ name }) => name === 'streets')
+        .map(({ block, rest, layer }) => ({ block, rest, objects: layer.objects.length }));
+    expect(streets(second)).toEqual(streets(first));
+    expect(streets(second).map(({ block, rest }) => [block, rest])).toEqual(
+      (quarters ?? [0]).flatMap((block) => [
+        [block, undefined],
+        [block, true],
+      ]),
+    );
+    // A quarter may have no kerb or path, but not all of them.
+    for (const part of [undefined, true])
+      expect(streets(second).some(({ rest, objects }) => rest === part && objects > 0)).toBe(true);
   });
 
   it('is kept by quarters where it is built in quarters, and read in the order asked for', async () => {
@@ -519,10 +562,33 @@ describe('the near detail', () => {
     expect((await run(near({ sheets: ground, layers }))).stats.cache).toBe('hit');
   });
 
+  it('is built anew for the shapes of the buildings beside it, not for their colours', async () => {
+    const corner = (x: number, y: number): [number, number] => {
+      const { lon, lat } = unitToLonLat((here.x + x) * 4096, (here.y + y) * 4096);
+      return [lon, lat];
+    };
+    const region = (sheet: Partial<Sheets['world']>): Sheets => ({
+      ...world,
+      region: {
+        ...{ name: 'beside', sheet },
+        polygon: [corner(1.2, 0.2), corner(1.8, 0.2), corner(1.8, 0.8), corner(1.2, 0.8)],
+      },
+    });
+    await run(near());
+    const again = async (more: Partial<DetailJob>) => (await run(near(more))).stats.cache;
+    expect(await again({ sheets: region({ 'roof.colour': { '#2255cc': 1 } }) })).toBe('hit');
+    expect(await again({ sheets: region({ 'height.default': 14 }) })).toBe('miss');
+    // What the page gives a job: the patches of the nine tiles.
+    const round = (set: PatchValues) =>
+      patchesAt({ ...here, x: here.x + 2 }, set, 'osm:way/9').round(here);
+    expect(await again({ patches: round({ roofColour: '#112233' }) })).toBe('hit');
+    expect(await again({ patches: round({ height: 25 }) })).toBe('miss');
+  });
+
   it('is built anew where what is stored of it cannot be used', async () => {
     const { parts } = await run(near());
     const [key] = [...memory.stores.get('index')!.rows.keys()];
-    await cache.tilePut(key!, here, { parts: [{ layer: {}, rest: {} }], stats: { ok: true } });
+    await cache.tilePut(key!, here, { parts: [{ layer: {}, about: {} }], stats: { ok: true } });
     const again = await run(near());
     expect(again.stats).toMatchObject({ ok: true, cache: 'miss' });
     expect(plain(again.parts)).toEqual(plain(parts));
@@ -531,9 +597,21 @@ describe('the near detail', () => {
 
   it('is not stored if a tile beside it could not be read', async () => {
     worker.lacks = true;
-    expect((await run(near())).stats.ok).toBe(true);
+    // It is not made without it either (job-detail.ts).
+    await expect(run(near())).rejects.toThrow('facts of 14/8548/5695');
+    expect(await cache.cacheStats()).toMatchObject({ tiles: 0 });
     worker.lacks = false;
     expect((await run(near())).stats.cache).toBe('miss');
+  });
+
+  it('is not stored without one of its layers, and that is counted', async () => {
+    worker.failing = 'water';
+    const { stats } = await run(near());
+    expect(stats.errors).toHaveLength(1);
+    expect(takeNews()).toMatchObject({ stored: 0, skipped: 1, refused: 0, causes: [] });
+    worker.failing = '';
+    expect((await run(near())).stats.cache).toBe('miss');
+    expect(takeNews()).toMatchObject({ stored: 1, skipped: 0 });
   });
 
   it('is there although it cannot be stored', async () => {
