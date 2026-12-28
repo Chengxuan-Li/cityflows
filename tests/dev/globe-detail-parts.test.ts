@@ -168,6 +168,8 @@ const GROUND_M = 100;
 class FakeWorker {
   static details: { worker: FakeWorker; job: DetailJob }[] = [];
   static cancelled: number[] = [];
+  /** Set: a tile's own view fails. */
+  static fails = false;
   onmessage?: (event: { data: unknown }) => void;
   terminate() {}
   send(data: object) {
@@ -177,7 +179,17 @@ class FakeWorker {
     if (job.type === 'cancel') return void FakeWorker.cancelled.push(job.id);
     if (job.type === 'detail')
       return void FakeWorker.details.push({ worker: this, job: job as unknown as DetailJob });
+    if (job.type === 'coarse') {
+      const ground = groundMesh(tileFrame(job.tile), () => GROUND_M);
+      const stats = { bytes: 1000, errorM: 5 };
+      const data = { type: 'coarse', id: job.id, ground, picks: [], stats };
+      return queueMicrotask(() => this.send(data));
+    }
     if (job.type !== 'build') return;
+    if (FakeWorker.fails) {
+      const data = { type: 'error', id: job.id, message: 'no ground', late: false };
+      return queueMicrotask(() => this.send(data));
+    }
     const box = new BoxGeometry(20, 20, 20).toNonIndexed().attributes;
     const packed = (name: 'position' | 'normal') => ({
       array: box[name]!.array,
@@ -326,6 +338,7 @@ describe('on the page', () => {
   beforeEach(() => {
     FakeWorker.details = [];
     FakeWorker.cancelled = [];
+    FakeWorker.fails = false;
     vi.useFakeTimers();
   });
   afterEach(() => vi.useRealTimers());
@@ -437,6 +450,169 @@ describe('on the page', () => {
     tiles.root.traverse((object) => void names.push(object.name));
     expect(names.filter((name) => name.endsWith(':1'))).toEqual([]);
     expect([...tiles.parts.keys()].filter(({ name }) => name.endsWith(':1'))).toEqual([]);
+  });
+
+  const plain = { names: [], ground: 'whole', buildings: true, trees: true };
+  /** Looks at the middle of the tile to the east, from which the first is still in view. */
+  const toTheEast = (tiles: Tiles) => {
+    const { cx, cy } = tileFrame({ ...here, x: here.x + 1 });
+    const view = seen(...FREIBURG);
+    const camera = { ux: cx, uy: cy + 1500, heightM: 500 };
+    tiles.see({ ...view, camera, target: { ux: cx, uy: cy, heightM: 0 } });
+  };
+  /** The tile as it is drawn in each of some frames. */
+  const oneFrameEach = async (tiles: Tiles, n: number) => {
+    const states: ReturnType<typeof drawn>[] = [];
+    for (let i = 0; i < n; i++) {
+      await frames(tiles, 1);
+      states.push(drawn(tiles));
+    }
+    return states;
+  };
+
+  for (const select of ['rings', 'levels'] as const) {
+    it(`${select}: one stopped halfway gives the tile back its own view, in one frame`, async () => {
+      const tiles = await page({ select });
+      sendPart('streets', 'streets:1');
+      sendPart('buildings', 'buildings:1');
+      await frames(tiles, 4);
+      const before = drawn(tiles);
+      expect(before).toMatchObject({ ground: 'under', buildings: false, trees: true });
+      // Another that waits to join.
+      sendPart('trees', 'trees:1');
+      const { id } = FakeWorker.details[0]!.job;
+      toTheEast(tiles);
+      const states = await oneFrameEach(tiles, 20);
+      expect(FakeWorker.cancelled).toContain(id);
+      const first = states.findIndex(({ names }) => !names.includes('streets:1'));
+      expect(first).toBeGreaterThanOrEqual(0);
+      for (const state of states.slice(first)) expect(state).toEqual(plain);
+      expect(tiles['plan'].slots.has('N 14/8549/5695')).toBe(false);
+      expect(tiles['plan'].slots.get('L1 14/8549/5695')?.state).toBe('complete');
+      expect([...tiles.parts.keys()].filter(({ name }) => name.endsWith(':1'))).toEqual([]);
+    });
+  }
+
+  it('one that is all there stays when the camera goes on to the next tile', async () => {
+    const tiles = await page();
+    for (const name of ORDER as DetailLayer[]) sendPart(name, `${name}:1`);
+    sendEnd();
+    await frames(tiles, 8);
+    toTheEast(tiles);
+    await frames(tiles, 20);
+    expect(drawn(tiles).names).toEqual(ORDER.map((name) => `${name}:1`).sort());
+  });
+
+  /** A near detail that is all there, and new rules for which another is asked. */
+  const madeAgain = async () => {
+    const tiles = await page();
+    for (const name of ORDER as DetailLayer[]) sendPart(name, `${name}:1`);
+    sendEnd();
+    await frames(tiles, 8);
+    tiles.setSheets(nearOnly(14));
+    await frames(tiles, 6);
+    expect(FakeWorker.details).toHaveLength(2);
+    return tiles;
+  };
+
+  it('old near detail with new parts over it goes too, once it is not wanted', async () => {
+    const tiles = await madeAgain();
+    sendPart('streets', 'streets:2');
+    await frames(tiles, 2);
+    expect(drawn(tiles).names).toContain('streets:2');
+    expect(drawn(tiles).names).toContain('ground:1');
+    toTheEast(tiles);
+    await frames(tiles, 20);
+    expect(drawn(tiles)).toEqual(plain);
+    expect(tiles['plan'].slots.has('N 14/8549/5695')).toBe(false);
+  });
+
+  it('old near detail with no new part over it stays whole', async () => {
+    const tiles = await madeAgain();
+    const old = ORDER.map((name) => `${name}:1`).sort();
+    // It waits to join when the camera goes on (rules that are set are looked at in no frame).
+    sendPart('streets', 'streets:2');
+    toTheEast(tiles);
+    tiles.setSheets(nearOnly(14));
+    await frames(tiles, 20);
+    expect(drawn(tiles).names).toEqual(old);
+    expect([...tiles.parts.keys()].filter(({ name }) => name === 'streets:2')).toEqual([]);
+  });
+
+  const failures = {
+    'says so with its last message': () => sendEnd({ ok: false, errors: ['quarter 2: import'] }),
+    'ends with an error': () => {
+      const { worker, job } = FakeWorker.details.at(-1)!;
+      worker.send({ type: 'error', id: job.id, message: 'vegetation', late: false });
+    },
+    'is not heard of again': () => {},
+  };
+  for (const [how, fail] of Object.entries(failures)) {
+    it(`a job that ${how} after some parts leaves nothing of them`, async () => {
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const wait = how === 'is not heard of again' ? STUCK_MS / 100 + 20 : 10;
+      const tiles = await page();
+      sendPart('streets', 'streets:1');
+      sendPart('buildings', 'buildings:1');
+      await frames(tiles, 4);
+      sendPart('water', 'water:1');
+      fail();
+      await frames(tiles, wait);
+      expect(drawn(tiles)).toEqual(plain);
+      expect(reportOf(tiles).detailState).toBe('failed');
+      expect([...tiles.parts.keys()].filter(({ name }) => name.endsWith(':1'))).toEqual([]);
+      expect(tiles.report().levels.find(({ level }) => level === 'N')?.bytes ?? 0).toBe(0);
+      quiet.mockRestore();
+    });
+
+    it(`a job for new rules that ${how} after some parts leaves no mixture`, async () => {
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const wait = how === 'is not heard of again' ? STUCK_MS / 100 + 20 : 10;
+      const tiles = await madeAgain();
+      sendPart('streets', 'streets:2');
+      await frames(tiles, 4);
+      fail();
+      await frames(tiles, wait);
+      expect(drawn(tiles)).toEqual(plain);
+      expect(reportOf(tiles).detailState).toBe('failed');
+      quiet.mockRestore();
+    });
+  }
+
+  it('one that cannot go on, since its tile fails by new rules, goes from the old view', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const tiles = await page();
+    sendPart('streets', 'streets:1');
+    await frames(tiles, 4);
+    FakeWorker.fails = true;
+    tiles.setSheets({ world: { ...worldSheet, 'height.default': 21 } });
+    await frames(tiles, 10);
+    expect(tiles['plan'].slots.get('L1 14/8549/5695')?.state).toBe('failed');
+    expect(drawn(tiles)).toEqual(plain);
+    quiet.mockRestore();
+  });
+
+  it('remembers the larger size of a tile until it is made again', async () => {
+    const tiles = await page();
+    const size = () => tiles['plan'].budget.bytesOf('N 14/8549/5695', 'N');
+    // The first time, not less than what a tile is expected to be.
+    const expected = size();
+    sendPart('streets', 'streets:1', { bytes: 82e6 });
+    expect(size()).toBe(expected);
+    sendPart('ground', 'ground:1', { bytes: 123e6 });
+    sendEnd();
+    expect(size()).toBe(205e6);
+    await frames(tiles, 8);
+    tiles.setSheets(nearOnly(14));
+    await frames(tiles, 6);
+    // What is held counts the old one as well; what is remembered does not.
+    sendPart('streets', 'streets:2', { bytes: 82e6 });
+    expect(size()).toBe(205e6);
+    await frames(tiles, 4);
+    sendPart('ground', 'ground:2', { bytes: 8e6 });
+    expect(size()).toBe(205e6);
+    sendEnd();
+    expect(size()).toBe(90e6);
   });
 
   it('a job that sends parts is not stuck, however long it takes', async () => {

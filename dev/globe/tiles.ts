@@ -504,7 +504,7 @@ export class Tiles {
       discard: () => this.details.discard(layer, part),
     });
     // With what is still drawn of an older one. Last: tiles may go for it, this one too.
-    this.plan.weigh(slot, this.details.bytesOf(layer));
+    this.plan.weigh(slot, this.details.bytesOf(layer), this.details.bytesOf(layer, message.id));
   }
 
   /** The end of a near detail's job. It is complete once all its parts have joined, which come before

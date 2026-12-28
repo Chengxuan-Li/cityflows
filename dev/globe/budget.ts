@@ -110,14 +110,17 @@ export class Budget {
     }
   }
 
-  /** A tile came to hold `bytes` in all, or its bytes changed. Returns the keys to let go of. */
-  hold(key: string, level: Level, bytes: number): string[] {
+  /** A tile came to hold `bytes` in all, or its bytes changed. `soFar`: it is still being made, and
+   * this much of it is here; until it is all there it counts for no less than it did, or than a tile
+   * of its level is expected to. Returns the keys to let go of. */
+  hold(key: string, level: Level, bytes: number, soFar?: number): string[] {
+    const size = soFar === undefined ? bytes : Math.max(soFar, this.bytesOf(key, level));
     this.tiles.delete(key);
     this.tiles.set(key, { level, bytes });
     // What the view comes to is known better now.
-    if (this.sizes.get(key) !== bytes) this.failed = 0;
+    if (this.sizes.get(key) !== size) this.failed = 0;
     this.sizes.delete(key);
-    this.sizes.set(key, bytes);
+    this.sizes.set(key, size);
     if (this.sizes.size > REMEMBERED) this.sizes.delete(this.sizes.keys().next().value!);
     return this.evict();
   }
