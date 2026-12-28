@@ -6,7 +6,7 @@ import { landCoverOf } from '../../src/render/land-cover';
 import type { ContextFeature } from '../../src/schema';
 
 /** So far past the edge the outline goes, metres: more than the widest crown and the shrubs' row. */
-const PAST_M = 12;
+const PAST_M = 8;
 /** An outline's point is on the edge within this, metres: the importer lays the tile out by its own
  * projection. */
 const ON_EDGE_M = 0.5;

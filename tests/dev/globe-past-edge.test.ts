@@ -64,9 +64,9 @@ describe('what grows past the edge', () => {
     const [{ rings }] = grown([area({}, 700, half, 200, half)]) as [Area];
     expect(rings[0]).toEqual([
       { x: 700, y: 200 },
-      { x: 1012, y: 200 },
-      { x: 1012, y: 1012 },
-      { x: 700, y: 1012 },
+      { x: 1008, y: 200 },
+      { x: 1008, y: 1008 },
+      { x: 700, y: 1008 },
       { x: 700, y: 200 },
     ]);
   });
