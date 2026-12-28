@@ -160,10 +160,14 @@ describe('V184 dates', () => {
 });
 
 describe('V163 lit windows', () => {
-  const seeds = Array.from({ length: 400 }, (_, i) => buildingSeed(ring(i * 37, i * 11, 20, 14)));
+  const seeds = Array.from({ length: 400 }, (_, i) =>
+    buildingSeed({ rings: [ring(i * 37, i * 11, 20, 14)] }),
+  );
 
   test('the pattern is a pure function of the building seed, level and column', () => {
-    expect(buildingSeed(ring(5, 5, 20, 14))).toBe(buildingSeed(ring(5, 5, 20, 14)));
+    expect(buildingSeed({ rings: [ring(5, 5, 20, 14)] })).toBe(
+      buildingSeed({ rings: [ring(5, 5, 20, 14)] }),
+    );
     expect(new Set(seeds).size).toBe(seeds.length);
     for (const seed of seeds.slice(0, 20))
       for (let level = 0; level < 6; level++)
@@ -207,7 +211,7 @@ describe('V163 lit windows', () => {
     const facade = new Set<number>(),
       other = new Set<number>();
     for (let i = 0; i < seed.count; i++) (info.getZ(i) > 0 ? facade : other).add(seed.getX(i));
-    expect([...facade]).toEqual([buildingSeed(building.rings[0]!)]);
+    expect([...facade]).toEqual([buildingSeed(building)]);
     expect([...other]).toEqual([0]);
     expect(new Set(context.buildings.getAttribute('windowSeed').array)).toEqual(new Set([0]));
     for (const part of [context.buildings, context.detailedBuildings, context.ground])

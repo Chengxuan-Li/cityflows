@@ -15,13 +15,15 @@ const PINS: Record<string, { xml: string; city: string }> = {
   // exits move both City pins; the XML is unchanged.
   // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings: both City pins move;
   // the XML is unchanged.
+  // TASK-593: context features carry their `ref` (`gen:` for the generator's ids): both City pins move;
+  // the XML is unchanged.
   organic: {
     xml: 'e940215cf81c42e0a95aa6d12681e5ba00d7c240745a8e160799c58e4c6480e7',
-    city: '15e1d192de2625d78066a80544a3f4f8c56288659bdcd92a3dd8bc79762715aa',
+    city: '41dddd40a40524332be0f1bb5d8ad7d4c840d3731d1e05fa330ea95d38e05acb',
   },
   radial: {
     xml: '8bc5c29dd637f691ddabd0c52d853a5615020cbd4d72a62b46f7eb6d7cc22466',
-    city: '997aa9330a02c975b79da6ad5c6a85b13eb48ba372c25819c02834b263416f1c',
+    city: '9f67615eccbcb9b4c73a04830c87060344a5d9ac5150da2c0aed4f81446519ce',
   },
 };
 

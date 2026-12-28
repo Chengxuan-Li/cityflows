@@ -582,7 +582,7 @@ export function garageDoors(
         s.outline.sub,
         s.wallM! - (s.piece.minHeightM ?? 0),
         region,
-        buildingSeed(s.outline.rings[0]!),
+        buildingSeed(s.outline),
         access,
         blocked,
       );

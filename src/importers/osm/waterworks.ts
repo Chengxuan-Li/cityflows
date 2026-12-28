@@ -4,6 +4,7 @@ import type { ContextFeature } from '../../schema';
 import { contains, type Bounds } from './clip';
 import { measurement } from './context';
 import type { OsmData, OsmTags } from './parse';
+import { osmRef } from './ref';
 
 /** Weirs, dams and lock gates across the water (query version 17). */
 export type Barrier = 'weir' | 'dam' | 'lock_gate';
@@ -127,7 +128,13 @@ export function barrierNodes(
       waterways.find((w) => w.nd.includes(node.id));
     const line = way && across(way, way.nd.indexOf(node.id));
     if (line && line.length === 2)
-      out.push({ kind: 'line', class: kind, line, ...barrierDetails(node.tag) });
+      out.push({
+        kind: 'line',
+        class: kind,
+        line,
+        ref: osmRef('node', node.id),
+        ...barrierDetails(node.tag),
+      });
   }
   const gates = [...features, ...out].flatMap((f) =>
     f.kind === 'line' && f.class === 'lock_gate' ? [f.line] : [],
@@ -146,7 +153,14 @@ export function barrierNodes(
       const p = positions.get(way.nd[i]!);
       if (!p || !contains(bounds, p)) continue;
       const line = across(way, i);
-      if (line && line.length === 2) out.push({ kind: 'line', class: 'lock_gate', line });
+      // A gate we infer at the end of a mapped lock: a piece of the lock's way, at that node.
+      if (line && line.length === 2)
+        out.push({
+          kind: 'line',
+          class: 'lock_gate',
+          line,
+          ref: `${osmRef('way', way.id)}#node/${way.nd[i]}`,
+        });
     }
   }
   return out;

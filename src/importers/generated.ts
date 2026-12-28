@@ -18,8 +18,21 @@ export function labelGenerated(
 ): City {
   if (!city.geo) throw new Error('A generated city has a geographic frame');
   const { importerVersion, inferredCount } = city.geo.source;
+  // TASK-593: no feature of a generated town names an OpenStreetMap object.
+  const relabel = <T extends { ref?: string }>(item: T): T =>
+    item.ref?.startsWith('osm:') ? { ...item, ref: `gen:${item.ref.slice(4)}` } : item;
   return {
     ...city,
+    ...(city.context && {
+      context: {
+        ...city.context,
+        features: city.context.features.map((feature) =>
+          feature.kind === 'area' && feature.parts
+            ? { ...relabel(feature), parts: feature.parts.map(relabel) }
+            : relabel(feature),
+        ),
+      },
+    }),
     name: `Generated city ${generator.options.seed}`,
     geo: {
       ...city.geo,

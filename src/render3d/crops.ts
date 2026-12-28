@@ -1,3 +1,4 @@
+import { latticeUnit } from '../geo/seed';
 import {
   BufferGeometry,
   Color,
@@ -151,10 +152,7 @@ export const cropReach: Record<QualityPreset | 'custom', { radiusM: number; budg
   cinematic: { radiusM: 200, budget: 100000 },
 };
 
-const hash2 = (x: number, y: number) => {
-  const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-  return v - Math.floor(v);
-};
+const hash2 = (x: number, y: number) => latticeUnit(x, y);
 
 /** Blades and stalks: finer than a pixel soonest, so lit as the ground and toned toward it. */
 const thin = (shape: Shape) => shape === 'tuft' || shape === 'sprout' || shape === 'stalk';

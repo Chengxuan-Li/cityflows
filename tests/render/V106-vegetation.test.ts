@@ -237,13 +237,14 @@ test.each(tierCities(['grid', 'town', 'munich-donnersberger', 'sindelfingen-a81'
     // Land cover (2026-12-12): Munich's wood is 43 (36 before), all in its three forests, planted by
     // the land cover table's scatter: the same density and sizes, drawn in another order, so other
     // candidates fit these narrow strips. The forests' 40 edge shrubs count apart.
+    // TASK-593: 37 with each forest's own seed (another draw order again, the same density).
     const expected =
       name === 'grid'
         ? { street: 559, wood: 0 }
         : name === 'town'
           ? { street: 7100, wood: 0 }
           : name === 'munich-donnersberger'
-            ? { street: 1309, wood: 43 }
+            ? { street: 1309, wood: 37 }
             : { street: 1844, wood: 32 };
     const start = performance.now();
     const result = placeTrees(compiled(city), treeContext(city));

@@ -17,6 +17,7 @@ import {
   type RoofShape,
 } from '../../schema';
 import { clip, polygonSources } from './buildings';
+import { osmRef } from './ref';
 import { clipPart, contains, type Bounds } from './clip';
 import { seaPolygons } from './coastline';
 import { drivableClass, isJetBridge } from './filter';
@@ -351,6 +352,7 @@ export function importContext(
       kind: 'point',
       class: lamp ? 'street_lamp' : 'tree',
       pos,
+      ref: osmRef('node', node.id),
       ...(heightM !== undefined && { heightM }),
       ...(crownM !== undefined && { crownM }),
       ...(sub && { sub }),
@@ -363,11 +365,12 @@ export function importContext(
     const points = round([...clipped, clipped[0]!]);
     return points.length >= 4 && area(points) >= 4 ? points : undefined;
   };
-  /** Each outer ring of a polygon source with its holes, clipped and rounded. */
-  const areas = (source: ReturnType<typeof polygonSources>[number]) => {
+  /** Each outer ring of a polygon source with its holes, clipped and rounded, and its `ref`
+   * (TASK-593). */
+  const areasOf = (source: ReturnType<typeof polygonSources>[number]) => {
     const projected = source.rings.flatMap(({ role, ids }) => {
       const ring = ids.slice(0, -1).map((id) => positions.get(id));
-      return ring.every((p): p is Vec2 => p !== undefined) ? [{ role, ring }] : [];
+      return ring.every((p): p is Vec2 => p !== undefined) ? [{ role, ring, ids }] : [];
     });
     const outers = projected.filter((r) => r.role === 'outer');
     const innerOwners = projected
@@ -378,18 +381,33 @@ export function importContext(
           .filter((outer) => pointInPolygon(ring[0]!, [...outer.ring, outer.ring[0]!]))
           .sort((a, b) => area(a.ring) - area(b.ring))[0],
       }));
+    // TASK-593: two outer rings that touch may share their lowest node; a ring is named by its
+    // lowest node that no other outer ring of the relation has.
+    const seen = new Set<number>(),
+      shared = new Set<number>();
+    if (outers.length > 1)
+      for (const { ids } of outers)
+        for (const id of new Set(ids)) (seen.has(id) ? shared : seen).add(id);
     return outers.flatMap((shape) => {
       const outer = close(shape.ring);
       if (!outer) return [];
+      const own = shared.size ? shape.ids.filter((id) => !shared.has(id)) : shape.ids;
       const holes = innerOwners
         .filter((inner) => inner.owner === shape)
         .map((inner) => close(inner.ring))
         .filter((ring): ring is Vec2[] => !!ring);
       return area(outer) - holes.reduce((sum, hole) => sum + area(hole), 0) < 4
         ? []
-        : [[outer, ...holes]];
+        : [
+            {
+              rings: [outer, ...holes],
+              ref: osmRef(source.type, source.id, own.length ? own : shape.ids),
+            },
+          ];
     });
   };
+  const areas = (source: ReturnType<typeof polygonSources>[number]) =>
+    areasOf(source).map(({ rings }) => rings);
   const lots: Vec2[][] = [];
   for (const source of polygonSources(data, (tag) => areaClass(tag) !== undefined, {
     ownInners: true,
@@ -399,7 +417,7 @@ export function importContext(
       lots.push(...areas(source).map((rings) => rings[0]!));
       continue;
     }
-    for (const rings of areas(source)) {
+    for (const { rings, ref } of areasOf(source)) {
       const tag = source.tag;
       const kind = areaClass(tag)!;
       // TASK-488: water keeps its `water=*` kind (river, canal, harbour, pond).
@@ -428,6 +446,7 @@ export function importContext(
         kind: 'area',
         class: kind,
         rings,
+        ref,
         ...(sub && { sub }),
         ...(heightM !== undefined && { heightM }),
         ...(levels !== undefined && { levels }),
@@ -482,7 +501,7 @@ export function importContext(
   );
   let orphans = 0;
   for (const source of polygonSources(data, buildingPart))
-    for (const rings of areas(source)) {
+    for (const { rings, ref } of areasOf(source)) {
       const centre = polygonCenter(rings[0]!);
       const owner =
         centre &&
@@ -498,6 +517,7 @@ export function importContext(
       const levels = measurement(tag['building:levels']);
       (owner.feature.parts ??= []).push({
         rings,
+        ref,
         sub: tag['building:part']!,
         ...(heightM !== undefined && { heightM }),
         ...(levels !== undefined && { levels }),
@@ -572,6 +592,7 @@ export function importContext(
               class: 'landuse',
               sub: 'pier',
               rings: [[...ring, ring[0]!]],
+              ref: osmRef('way', way.id),
             });
           continue;
         }
@@ -597,6 +618,7 @@ export function importContext(
               class: 'landuse',
               sub: 'path',
               rings: [[...ring, ring[0]!]],
+              ref: osmRef('way', way.id),
             });
           continue;
         }
@@ -609,6 +631,7 @@ export function importContext(
           kind: 'line',
           class: kind!,
           line,
+          ref: osmRef('way', way.id),
           ...(kind === 'waterway' && { sub: way.tag.waterway, ...navigation(way.tag) }),
           ...(kind === 'tree_row' && way.tag.natural !== 'tree_row' && { sub: 'hedge' }),
           ...(widthM !== undefined && { widthM }),
@@ -640,7 +663,7 @@ export function importContext(
     ...importPower(
       data,
       positions,
-      { snapped, pointAt, areas, buildings, buildingBoxes, measurement },
+      { snapped, pointAt, areas: areasOf, buildings, buildingBoxes, measurement },
       diagnostics,
     ),
   );
@@ -666,6 +689,7 @@ export function importContext(
       kind: 'point',
       class: 'elevator',
       pos,
+      ref: osmRef('node', node.id),
       ...(heightM !== undefined && { heightM }),
       ...(node.tag.level && { sub: node.tag.level }),
     });
@@ -674,9 +698,17 @@ export function importContext(
   // Chimneys, towers, masts, tanks, silos, cooling towers and cranes (structures.ts).
   importStructures(data, features, buildings, buildingBoxes, pointAt, (accepts) =>
     polygonSources(data, accepts).flatMap((source) =>
-      areas(source).map((rings) => ({ tag: source.tag, rings })),
+      areasOf(source).map(({ rings, ref }) => ({ tag: source.tag, rings, ref })),
     ),
   );
+  // TASK-593: a building outline's ref is its own (the boundary checks it): a second outline
+  // with a ref already taken (an object listed twice in a file) goes without.
+  const taken = new Set<string>();
+  for (const feature of features) {
+    if (feature.kind !== 'area' || feature.class !== 'building' || !feature.ref) continue;
+    if (taken.has(feature.ref)) delete feature.ref;
+    else taken.add(feature.ref);
+  }
   for (const [shape, mapped] of mappedShapes)
     diagnostics.push({
       severity: 'warning',
@@ -728,6 +760,7 @@ function gateArches(
     arches.push({
       kind: 'line',
       class: 'city_gate',
+      ref: osmRef('node', node.id),
       line: round([
         { x: p.x - nx * half, y: p.y - ny * half },
         { x: p.x + nx * half, y: p.y + ny * half },

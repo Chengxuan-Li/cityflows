@@ -76,7 +76,7 @@ test.for([
   // TASK-503: rebuilt; lot capacities follow the bays left out where a turning van sweeps them.
   // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
   // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
-  ['london-city-airport', '18af88c4f1eb648ca0b0ec514e507981f373a370f235a5760d207f70ffa97489'],
+  ['london-city-airport', '0bd32759eaba5898943b56ee411b7ea9ff0909852f217ba31c93edaf3b5fb404'],
   // TASK-449/439: rebuilt with the slip-lane placement (Zurich's motorway trunks, Boston r:2840,
   // r:4300, Heathrow r:7529, r:9638) and the guessed widths fitted to the mapped spacing, every lane
   // 2.5 m or more (Zurich r:4129 to r:4132, Boston r:3907, r:3910, Heathrow's r:5070 to r:5079,
@@ -92,14 +92,15 @@ test.for([
   // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
   // TASK-579: rebuilt; the noses of nose-in stands may come near the terminal: 13 E and T gates
   // and their lead-ins larger, nothing else.
-  ['zurich-airport', '5fa98557d1971d7ec6845ec013fa5a0f8a9c208c3002d7fff402a05af4437844'],
+  // TASK-706: rebuilt on the merge of the basis (TASK-593's refs) and Frankfurt's stand rules.
+  ['zurich-airport', '7f0576381730ef103e8f0e7ad64dbd9f346dc44478681dc7ba694bb80842fa5e'],
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
   // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
   // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.
   // TASK-503: rebuilt; lot capacities follow the bays left out where a turning van sweeps them.
   // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
   // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
-  ['boston-logan', 'c56a968a149c3c5203bcfc616e3c75f87f7db59e788559f7a55cf64f8373e886'],
+  ['boston-logan', 'dd6581ae0d3e2f66d429ef771c0eae7ee53ae80fd3e9f1329b0339c9d6582ef9'],
   // TASK-440 phase 2: rebuilt with the gain tapers; pk:11453's entry road r:9814 now starts at full
   // width, so the lot holds 1 bay, not 2.
   // TASK-437 phase 4, on top: rebuilt on the merged code (Rule B moves p:10691's connector and the strips
@@ -114,9 +115,13 @@ test.for([
   // TASK-579: rebuilt; a MARS stand's positions (refs of one base, as 544 and 544R) no longer limit
   // each other's code, and nose-in stands' noses may come near the terminal: stands and their
   // lead-ins larger, nothing else.
-  ['heathrow', 'e9e1726ac8cd38555cccbd7867effc59e2eab9eccfeb70ec2ec2c18b2c822c4f'],
+  // TASK-706: rebuilt on the merge of the basis (TASK-593's refs) and Frankfurt's stand rules.
+  ['heathrow', 'af9999b57bc4f0c95f51ae32ed347912feeaf5833db46303373bf640d1309e14'],
   // Map objects (query 17): the four airports rebuilt; context only (tanks, silos, towers' plain
   // walls, a lock gate, a substation yard); city, places and ids unchanged.
+  // TASK-593: the four airports rebuilt; context only (every feature and building part carries its
+  // `ref`; Boston's three sea areas, closed from coastline ways, have none); with the refs stripped
+  // each city equals the one before.
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);

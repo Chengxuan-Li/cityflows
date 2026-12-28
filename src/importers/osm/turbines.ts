@@ -2,6 +2,7 @@ import { pointInPolygon } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import type { ContextFeature } from '../../schema';
 import type { OsmData, OsmTags } from './parse';
+import { osmRef } from './ref';
 
 /** A horizontal-axis wind turbine: `power=generator` + `generator:source=wind`, not tagged
  * `generator:type=vertical_axis` (small rooftop machines a three-bladed model would misdraw). */
@@ -102,9 +103,9 @@ export function importTurbines(
   place: (p: Vec2 | undefined) => Vec2 | undefined,
 ): ContextFeature[] {
   const features: ContextFeature[] = [];
-  const point = (pos: Vec2, tag: OsmTags): ContextFeature => {
+  const point = (pos: Vec2, tag: OsmTags, ref: string): ContextFeature => {
     const { hubM, rotorM } = turbineSize(tag);
-    return { kind: 'point', class: 'wind_turbine', pos, heightM: hubM, crownM: rotorM };
+    return { kind: 'point', class: 'wind_turbine', pos, ref, heightM: hubM, crownM: rotorM };
   };
   const nodes: Vec2[] = [];
   for (const node of data.node) {
@@ -112,7 +113,7 @@ export function importTurbines(
     const p = positions.get(node.id);
     if (p) nodes.push(p);
     const pos = place(p);
-    if (pos) features.push(point(pos, node.tag));
+    if (pos) features.push(point(pos, node.tag, osmRef('node', node.id)));
   }
   for (const way of data.way) {
     if (!isWindTurbine(way.tag)) continue;
@@ -125,7 +126,7 @@ export function importTurbines(
       x: open.reduce((s, p) => s + p.x, 0) / open.length,
       y: open.reduce((s, p) => s + p.y, 0) / open.length,
     });
-    if (pos) features.push(point(pos, way.tag));
+    if (pos) features.push(point(pos, way.tag, osmRef('way', way.id)));
   }
   return features;
 }

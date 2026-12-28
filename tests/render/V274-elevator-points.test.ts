@@ -65,8 +65,15 @@ test('V274 the importer reads elevator nodes outdoors and in their tower, not in
   // in a 100 m² building, not in a `building=elevator` shaft (TASK-263 draws it), not outside the
   // bounds.
   expect(features.filter((f) => f.kind === 'point')).toEqual([
-    { kind: 'point', class: 'elevator', pos: { x: 5, y: 5 }, heightM: 6, sub: '0;1' },
-    { kind: 'point', class: 'elevator', pos: { x: 41, y: 1 }, sub: '0;2' },
+    {
+      kind: 'point',
+      class: 'elevator',
+      pos: { x: 5, y: 5 },
+      heightM: 6,
+      sub: '0;1',
+      ref: 'osm:node/1',
+    },
+    { kind: 'point', class: 'elevator', pos: { x: 41, y: 1 }, sub: '0;2', ref: 'osm:node/4' },
   ]);
 });
 

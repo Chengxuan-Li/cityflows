@@ -1,3 +1,4 @@
+import { latticeUnit } from '../geo/seed';
 import {
   BufferGeometry,
   Color,
@@ -30,10 +31,10 @@ interface P {
   y: number;
 }
 
-export const hash2 = (x: number, y: number) => {
-  const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-  return v - Math.floor(v);
-};
+/** TASK-593: a lattice hash, no sine. TASK-706: exported, as Frankfurt's tuft tiles place their
+ * tufts with it at bake time and in the view (tiled/layers/vegetation/tufts.ts): both change
+ * together, and tuft tiles baked with the sine hash before need a rebake. */
+export const hash2 = (x: number, y: number) => latticeUnit(x, y);
 /** Smooth value noise, 0 to 1. */
 export function valueNoise(x: number, y: number) {
   const ix = Math.floor(x),

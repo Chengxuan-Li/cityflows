@@ -599,7 +599,7 @@ describe('the review of 2026-12-21', () => {
         );
     expect(water.body.getObjectByName('waterworks')).toBeUndefined();
     expect(h.digest('hex')).toBe(
-      'a4190e37b15791afa56db4bd39c480c12009cf4f198e6ffd44935bbac019254f',
+      '2820544bbd6c5d6de91bb71764e93816dec6a48dc6098b7cbed46b9a2703b7b9',
     );
   });
 });

@@ -65,6 +65,7 @@ test('the Feldberg guyed mast node is a structure point with its kind and height
       pos: { x: 100, y: 100 },
       sub: 'mast:communication:guyed_tube',
       heightM: 116.17,
+      ref: 'osm:node/1',
     },
   ]);
 });
@@ -80,8 +81,21 @@ test('a chimney node in a hall is kept; a bell tower node in a church is the chu
   p.node({ x: 500, y: 500 }, { man_made: 'tower', 'tower:type': 'communication' });
   p.node({ x: 502, y: 500 }, { man_made: 'mast' });
   expect(structures(p.run())).toEqual([
-    { kind: 'point', class: 'structure', pos: { x: 110, y: 100 }, sub: 'chimney', heightM: 40 },
-    { kind: 'point', class: 'structure', pos: { x: 502, y: 500 }, sub: 'mast:other:tube' },
+    {
+      kind: 'point',
+      class: 'structure',
+      pos: { x: 110, y: 100 },
+      sub: 'chimney',
+      heightM: 40,
+      ref: 'osm:node/6',
+    },
+    {
+      kind: 'point',
+      class: 'structure',
+      pos: { x: 502, y: 500 },
+      sub: 'mast:other:tube',
+      ref: 'osm:node/19',
+    },
   ]);
 });
 
@@ -110,6 +124,7 @@ test('a square tank without building is a bare building of its kind', () => {
       rings: [expect.any(Array)],
       sub: 'storage_tank',
       heightM: 12,
+      ref: 'osm:way/5',
     },
     {
       kind: 'area',
@@ -117,6 +132,7 @@ test('a square tank without building is a bare building of its kind', () => {
       rings: [expect.any(Array)],
       sub: 'structure_cooling',
       heightM: 5,
+      ref: 'osm:way/10',
     },
   ]);
 });
@@ -134,7 +150,13 @@ test("an outline wider than a structure is drawn at its kind's size", () => {
   const p = place();
   p.way(p.rect({ x: 100, y: 100 }, 40, 40), { man_made: 'mast' });
   expect(structures(p.run())).toEqual([
-    { kind: 'point', class: 'structure', pos: { x: 100, y: 100 }, sub: 'mast:other:tube' },
+    {
+      kind: 'point',
+      class: 'structure',
+      pos: { x: 100, y: 100 },
+      sub: 'mast:other:tube',
+      ref: 'osm:way/5',
+    },
   ]);
 });
 
@@ -223,6 +245,7 @@ test('a round cooling tower building of 141 m is also a cooling tower', () => {
       sub: 'cooling_tower',
       heightM: 141,
       diameterM: expect.closeTo(100, 0),
+      ref: 'osm:way/76',
     },
   ]);
 });
@@ -255,6 +278,7 @@ test('an outline of a chimney or mast without building is a point at its centre'
       sub: 'chimney',
       heightM: 60,
       diameterM: 4,
+      ref: 'osm:way/5',
     },
     {
       kind: 'point',
@@ -262,6 +286,7 @@ test('an outline of a chimney or mast without building is a point at its centre'
       pos: { x: 200, y: 100 },
       sub: 'mast:other:tube',
       diameterM: 2,
+      ref: 'osm:way/10',
     },
   ]);
 });
