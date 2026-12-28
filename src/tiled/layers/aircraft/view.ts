@@ -112,6 +112,8 @@ function farMarkers() {
 }
 
 const dayTime = (frame: LayerFrame) => frame.dayTimeS ?? null;
+const TAXI = aircraftStates.indexOf('taxi');
+const HOLDING = aircraftStates.indexOf('holding');
 
 /** TASK-594: the aircraft drawn as models this frame, for their labels: where each is drawn
  * (world x, y up, z, over its fuselage) and its words: its flight's callsign and registration
@@ -229,6 +231,20 @@ function create(ctx: LayerViewContext) {
     const w = window as unknown as { cityflowsTiled?: Record<string, unknown> };
     if (w.cityflowsTiled && !w.cityflowsTiled.airport)
       w.cityflowsTiled.airport = () => ({ ...stats });
+    // TASK-594: what the labels read: the airfield's runways and each modelled aircraft's flight.
+    if (w.cityflowsTiled && !w.cityflowsTiled.airportFlights)
+      w.cityflowsTiled.airportFlights = () => ({
+        runways: [...replayRunways.values()],
+        aircraft: modelled.map(({ id, x, y, heading, state, movement, runwayEnd }) => ({
+          id,
+          x,
+          y,
+          heading,
+          state,
+          movement,
+          runwayEnd,
+        })),
+      });
   };
 
   return {
@@ -376,7 +392,12 @@ function create(ctx: LayerViewContext) {
         flight.i !== i ||
         flight.runways !== runways.length
       ) {
-        const movement = movementAt(track.keys, i);
+        // A taxi the hour's file cannot place (taxiing since before it began, and still at its
+        // end) keeps the flight the previous hour's file found for it.
+        const taxiing = track.keys[i]!.state === TAXI || track.keys[i]!.state === HOLDING;
+        const movement =
+          movementAt(track.keys, i) ??
+          (taxiing && flight && flight.keys !== track.keys ? flight.movement : undefined);
         flight = {
           keys: track.keys,
           i,

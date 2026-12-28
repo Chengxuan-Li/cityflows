@@ -95,5 +95,5 @@ test('T594 replay words: FRA aircraft and the A2 trains', () => {
   expect(plainLabel(describedTrain('metro', 'U4', 'Bockenheimer Warte', rm))).toBe(
     '[U4] Bockenheimer Warte',
   );
-  expect(describedTrain('train', 'ICE 42', 'München Hbf', rm).badge.background).toBe('#ec0016');
+  expect(describedTrain('train', 'ICE 42', 'München Hbf', rm).badge!.background).toBe('#ec0016');
 });
