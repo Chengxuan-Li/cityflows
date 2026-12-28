@@ -878,6 +878,18 @@ describe('the quarters of a tile', () => {
     expect(total(four.parts, areaOf) / area).toBeCloseTo(1, 1);
   });
 
+  it('draw the kerbs as the street builder makes them, without shadows on them', () => {
+    for (const { parts } of [whole, quarters]) {
+      const kerbs = parts
+        .filter(({ name }) => name === 'streets')
+        .flatMap(({ layer }) =>
+          layer.objects.filter((o) => layer.materials[o.material]!.colours.color === 0xc9c9bb),
+        );
+      expect(kerbs.length).toBeGreaterThan(0);
+      expect(kerbs.every(({ receive, cast }) => !receive && !cast)).toBe(true);
+    }
+  });
+
   it('draw a street whose middle is on the line between them once', () => {
     const at = (x: number, y: number) => [here.x * EXTENT + x, here.y * EXTENT + y] as Unit;
     const ends = [at(1048, 900), at(3048, 900)];

@@ -741,12 +741,11 @@ function* blockParts(
       // the kerbs do not, so they need not wait for them.
       const kerbs = yield* attemptAll('streets: kerbs', () => placeStreetParts(city, mapped, []));
       if (kerbs)
-        attempt('streets: kerbs', () =>
-          packer.add(
-            'streets',
-            mesh(ofStreets(buildCurbs(kerbs.curbs, city, heights)), lambertOneSided(KERB_COLOUR)),
-          ),
-        );
+        attempt('streets: kerbs', () => {
+          const shape = ofStreets(buildCurbs(kerbs.curbs, city, heights));
+          // As `buildStreet` makes them: without the shadows on them.
+          packer.add('streets', new Mesh(shape, lambertOneSided(KERB_COLOUR)));
+        });
     }
     yield part('streets', packer);
   }
