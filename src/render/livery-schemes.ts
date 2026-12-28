@@ -150,7 +150,7 @@ export const schemes: readonly FlownLivery[] = [
     engines: hull,
     wingtips: 0x25396a,
     fleets: [
-      { types: ['A388', 'B77W', 'A359'], seen: [3, 3, 2, 4] },
+      { types: ['B77W', 'A359'], seen: [3, 3, 2, 4] },
       { types: ['B738'], seen: [0, 0, 0, 2] },
     ],
   },
@@ -408,7 +408,7 @@ export const schemes: readonly FlownLivery[] = [
     stripes: [{ color: 0x9aa2ab, up: [-0.3, -0.24], along: [-0.5, 0.5] }],
     rear: null,
     fin: hull,
-    finBands: [{ color: 0x474e57, from: -1, to: 0.3, lean: 0.5 }],
+    finBands: [{ color: 0x474e57, from: 0, to: 0.3, lean: 0.5 }],
     engines: 0x474e57,
     wingtips: 0x474e57,
     fleets: [{ types: ['C25C', 'PC24', 'GLF6'], seen: [3, 3, 3, 3] }],
