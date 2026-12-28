@@ -9,6 +9,7 @@ import { mapPalettes } from '../../src/render/style';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { assembleBuildings, neighboursNeeded, type Pick, type TileBuildings } from './assemble';
 import { checkpoint } from './cancel';
+import { builtOnUrban } from './coarse';
 import { cacheGet, cacheKey, cachePut, touch } from './cache';
 import {
   groundMesh,
@@ -80,6 +81,8 @@ export interface TileStats {
   bytes: number;
   segments?: number;
   trees?: number;
+  /** Of a zoom-14 tile: coarse.ts `builtOnUrban`. */
+  builtOnUrban?: number;
 }
 
 /** The browser's store is waited for no longer than this, milliseconds. */
@@ -319,6 +322,7 @@ export async function build(job: BuildJob) {
     datasets: assembled.datasets,
     triangles: Math.round((geometry.index?.count ?? geometry.getAttribute('position').count) / 3),
     bytes,
+    builtOnUrban: builtOnUrban(tile, own.buildings, layers),
   };
   const kept = job.useCache ? copyOf(buildings) : undefined;
   const groundKept = job.useCache

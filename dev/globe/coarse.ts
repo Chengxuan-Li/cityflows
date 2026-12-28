@@ -8,7 +8,7 @@
 import { roofRegion } from '../../src/render3d/roof-finish';
 import { buildingPieces, tagTopM } from '../../src/render3d/roofs';
 import type { ContextAreaFeature } from '../../src/schema/city';
-import { GROUND_CELLS, groundMesh, type HeightAt } from './ground';
+import { GROUND_CELLS, groundMesh, type BaseLayers, type HeightAt } from './ground';
 import type { Packed } from './job-build';
 import { assembleBuildings, neighboursNeeded, type TileBuildings } from './assemble';
 import { stepsAt } from './levels';
@@ -28,6 +28,7 @@ import {
   bboxOf,
   tileKey,
   tileOfUnit,
+  unitToLonLat,
   type Props,
   type RawFeature,
   type TileFrame,
@@ -35,7 +36,7 @@ import {
   type Unit,
 } from './overture';
 import type { Level } from './select';
-import type { Sheets } from './sheets';
+import { scopeAt, type Sheets } from './sheets';
 
 export type CoarseLevel = Extract<Level, 'L2' | 'L3' | 'L4' | 'L5'>;
 
@@ -143,7 +144,6 @@ export function decodeCoarse(
     }
     features.push({
       id: String(feature.properties.id ?? feature.id ?? i),
-      ...(feature.id !== undefined && { key: feature.id }),
       type: feature.type,
       props: feature.properties,
       geometry: linesOf(layer, id, feature),
@@ -279,17 +279,19 @@ export function closeSea(water: readonly RawFeature[]): RawFeature[] {
   return [...water, line];
 }
 
-// --- The built-up tint ----------------------------------------------------------------------
+// --- The built-up ground ----------------------------------------------------------------------
 //
-// The ground of a coarse tile goes to the look of its towns by the share their buildings cover. Both
-// come from footprints the job has: those of the zoom-14 tiles in it that are held, which are all
-// there are, and elsewhere the coarse tile's own, of which Overture leaves out the small ones first.
-// How much it leaves out, and what, is counted in the zoom-14 tiles that are held in it and round it.
+// The ground of a coarse tile goes to the look of its towns by the share that is built on. It has two
+// layers. The base is made of the tile's own facts and the sheets alone: the ground its footprints
+// cover, and over its urban land cover, off the water, a share for the buildings that coarse tiles
+// leave out (the sheets' `urban.built-missing`). The refinement puts a measured share in place of that
+// one in the squares whose zoom-14 tile is known (`refined`). The page does it, by numbers of the
+// shader, so nothing that is made or stored for a tile depends on what else is held.
 
 /** Points a pixel's side is sampled at. */
 const SUB = 4;
-/** Pixels along a cell, over which the buildings that a coarse tile leaves out are spread. */
-const CELL_PX = 16;
+/** Squares along a tile's side, each with its own missing share: at L2 a zoom-14 tile each. */
+export const SQUARES = 4;
 
 /** Marks the sample points inside a polygon (even-odd), row by row. */
 function fill(
@@ -327,10 +329,13 @@ function fill(
   }
 }
 
-/** The footprints of a zoom-14 tile that is held. */
-export interface HeldFootprints {
-  tile: TileId;
-  footprints: readonly RawFeature[];
+/** The points of a tile, `side` along it, that lie in the polygons of `features`. */
+function pointsIn(tile: TileId, features: readonly RawFeature[], side: number) {
+  const span = spanOf(tile),
+    points = new Uint8Array(side * side);
+  for (const { type, geometry } of features)
+    if (type === 3) fill(points, side, geometry, tile.x * span, tile.y * span, side / span);
+  return points;
 }
 
 const areaOf = ({ geometry }: RawFeature) => {
@@ -340,142 +345,150 @@ const areaOf = ({ geometry }: RawFeature) => {
       sum += ring[j]![0] * ring[i]![1] - ring[i]![0] * ring[j]![1];
   return Math.abs(sum) / 2;
 };
-const areaOfAll = (features: readonly RawFeature[]) =>
-  features.reduce((sum, feature) => sum + areaOf(feature), 0);
 const standing = (feature: RawFeature) =>
   feature.type === 3 && feature.props.is_underground !== true;
+const isUrban = (feature: RawFeature) => feature.props.subtype === 'urban';
 
-/** The buildings of zoom-14 tiles that the coarse tiles over them leave out, and how much area that
- * is (square units) for each building those have. For each building, not for each square metre of
- * them: coarse tiles keep the large ones, and halls have fewer small ones round them than houses.
- * `coarse`: the footprints of the coarse tiles. With no zoom-14 tile nothing is known of it: none. */
-export function leftOut(
-  held: readonly HeldFootprints[],
-  coarse: readonly RawFeature[],
-): { features: RawFeature[]; each: number } {
-  const kept = new Set(coarse.map(({ key }) => key));
-  const all = held.flatMap(({ footprints }) => footprints.filter(standing));
-  const features = all.filter(({ key }) => !kept.has(key));
-  const known = all.length - features.length;
-  return known ? { features, each: areaOfAll(features) / known } : { features: [], each: 0 };
+type Cover = Pick<BaseLayers, 'landCover' | 'water'>;
+
+/** The base of a coarse tile's built-up ground, which its shader (tile-layer.ts) reads. */
+export interface BuiltGround {
+  tile: TileId;
+  /** Two numbers a pixel of its picture, 0 to 255: how much of it the tile's footprints cover, and how
+   * much is urban land cover off the water. */
+  shares: Uint8Array;
+  /** By square, row by row: how much of its ground is such urban cover, and how much is that and
+   * under the tile's own footprints too. */
+  urban: number[];
+  own: number[];
+  /** By square: the share of the urban cover that is built on and not among the footprints, by the
+   * sheets (`missingAt`). */
+  missing: number[];
+  /** What the towns look like. */
+  town: Town;
 }
 
-/** How built up each pixel of a tile's picture is, 0 to 255: the share its footprints cover. In a
- * zoom-14 tile that is held these are that tile's. Elsewhere they are the coarse tile's own
- * (`footprints`), and for those it leaves out, an area of `each` for every one it has (`leftOut`),
- * the ground round them is more built up on the whole, off the water. */
-export function builtUp(
-  tile: TileId,
-  footprints: readonly RawFeature[],
-  held: readonly HeldFootprints[] = [],
-  each = 0,
-  water: readonly RawFeature[] = [],
-): Uint8Array {
-  const span = spanOf(tile),
-    side = PICTURE_PX * SUB;
-  const shareOf = (features: readonly RawFeature[]) => {
-    const points = new Uint8Array(side * side);
-    for (const feature of features)
-      if (feature.type === 3)
-        fill(points, side, feature.geometry, tile.x * span, tile.y * span, side / span);
-    const share = new Float32Array(PICTURE_PX * PICTURE_PX);
-    for (let r = 0; r < side; r++)
-      for (let c = 0; c < side; c++)
-        share[Math.floor(r / SUB) * PICTURE_PX + Math.floor(c / SUB)]! +=
-          points[r * side + c]! / (SUB * SUB);
-    return share;
-  };
-  const own = shareOf(footprints),
-    fine = shareOf(held.flatMap((child) => child.footprints)),
-    wet = shareOf(water);
-
-  const across = 2 ** (14 - tile.z),
-    childPx = PICTURE_PX / across;
-  const isHeld = new Uint8Array(across * across);
-  for (const { tile: child } of held)
-    isHeld[(child.y - tile.y * across) * across + child.x - tile.x * across] = 1;
-  const cells = PICTURE_PX / CELL_PX,
-    more = new Float32Array(cells * cells),
-    dry = new Float32Array(cells * cells);
-  const cellSpan = span / cells;
-  for (const feature of footprints) {
-    if (!standing(feature)) continue;
-    const box = bboxOf(feature.geometry),
-      c = Math.floor(((box.minX + box.maxX) / 2 - tile.x * span) / cellSpan),
-      r = Math.floor(((box.minY + box.maxY) / 2 - tile.y * span) / cellSpan);
-    if (c >= 0 && r >= 0 && c < cells && r < cells) more[r * cells + c]! += each / cellSpan ** 2;
-  }
-  for (let i = 0; i < own.length; i++) {
-    const cell =
-      Math.floor(i / PICTURE_PX / CELL_PX) * cells + Math.floor((i % PICTURE_PX) / CELL_PX);
-    dry[cell]! += (1 - wet[i]!) / CELL_PX ** 2;
-  }
-  const cellAt = (c: number, r: number) => {
-    const cell = Math.max(0, Math.min(cells - 1, r)) * cells + Math.max(0, Math.min(cells - 1, c));
-    return dry[cell]! > 0 ? more[cell]! / dry[cell]! : 0;
-  };
-  const share = new Uint8Array(own.length);
-  for (let i = 0; i < own.length; i++) {
-    const c = i % PICTURE_PX,
-      r = Math.floor(i / PICTURE_PX);
-    let of = fine[i]!;
-    if (!isHeld[Math.floor(r / childPx) * across + Math.floor(c / childPx)]) {
-      of = own[i]!;
-      if (each) of += (1 - wet[i]!) * betweenPixels(cellAt, CELL_PX, c + 0.5, r + 0.5);
+/** The part of the base that comes from the facts alone. */
+export function sharesOf(tile: TileId, footprints: readonly RawFeature[], base: Cover) {
+  const side = PICTURE_PX * SUB;
+  const covered = pointsIn(tile, footprints.filter(standing), side),
+    town = pointsIn(tile, base.landCover.filter(isUrban), side),
+    wet = pointsIn(tile, base.water, side);
+  const counts = new Uint8Array(PICTURE_PX * PICTURE_PX * 2);
+  const urban = new Array<number>(SQUARES ** 2).fill(0),
+    own = new Array<number>(SQUARES ** 2).fill(0);
+  const square = side / SQUARES;
+  for (let r = 0; r < side; r++)
+    for (let c = 0; c < side; c++) {
+      const i = r * side + c,
+        pixel = (Math.floor(r / SUB) * PICTURE_PX + Math.floor(c / SUB)) * 2,
+        at = Math.floor(r / square) * SQUARES + Math.floor(c / square);
+      counts[pixel]! += covered[i]!;
+      if (!town[i] || wet[i]) continue;
+      counts[pixel + 1]!++;
+      urban[at]!++;
+      own[at]! += covered[i]!;
     }
-    share[i] = Math.round(255 * Math.min(1, of));
-  }
-  return share;
+  const ofSquare = (count: number) => count / square ** 2;
+  return {
+    shares: counts.map((count) => Math.round((255 * count) / SUB ** 2)),
+    urban: urban.map(ofSquare),
+    own: own.map(ofSquare),
+  };
 }
 
-/** Puts the share that is built up into a picture's alpha, 255 for none and 128 for all: the ground
- * is taken to the colour of the town's roofs by it when it is drawn (tile-layer.ts `groundGrade`), so
- * a rule for colours moves it without another picture. The colours stay, those of the roads too:
- * what is darker than the ground round it stays darker. */
-export function shareInAlpha(pixels: Uint8ClampedArray, built: Uint8Array) {
-  for (let i = 0; i < built.length; i++) pixels[i * 4 + 3] = 255 - (127 * built[i]!) / 255;
+/** How much of a zoom-14 tile's ground is urban land cover off the water with a building on it: what
+ * `refined` measures a coarse tile's square by. */
+export function builtOnUrban(tile: TileId, buildings: readonly RawFeature[], base: Cover) {
+  const side = (PICTURE_PX * SUB) / SQUARES;
+  const covered = pointsIn(tile, buildings.filter(standing), side),
+    town = pointsIn(tile, base.landCover.filter(isUrban), side),
+    wet = pointsIn(tile, base.water, side);
+  let count = 0;
+  for (let i = 0; i < covered.length; i++) if (covered[i] && town[i] && !wet[i]) count++;
+  return count / side ** 2;
 }
 
-/** Buildings that speak for a tile's towns. */
-const SAMPLES = 256;
+/** The sheets' `urban.built-missing` in each square of a tile, at its middle. `sheets` as they hold
+ * at the tile's level. */
+export function missingAt(tile: TileId, sheets: Sheets): number[] {
+  const span = spanOf(tile);
+  return Array.from({ length: SQUARES ** 2 }, (_, i) => {
+    const { lon, lat } = unitToLonLat(
+      (tile.x + ((i % SQUARES) + 0.5) / SQUARES) * span,
+      (tile.y + (Math.floor(i / SQUARES) + 0.5) / SQUARES) * span,
+    );
+    return scopeAt(sheets, lon, lat).sheet['urban.built-missing'];
+  });
+}
 
-/** What the towns of a tile look like, by a sample of the buildings that `builtUp` counts: all those
- * of the zoom-14 tiles that are held, elsewhere the tile's own, and for those it leaves out the
- * buildings that are known to be (`missing`). Every so many square metres of footprint one is taken,
- * in the order they come. The sheets give them their colours, so `repaint` moves the town too.
- * Undefined where no building is known. */
+/** A measured share takes the place of the sheets' where the two are at least this far apart: less
+ * than that is not seen (about half a unit of CIELAB). */
+export const REFINE_FROM = 0.02;
+
+/** The missing shares by square, with the measured in place of the sheets' where the square's
+ * zoom-14 tile is known: `measured` has its `builtOnUrban`. It is worked out from the base each time,
+ * so it is the same whatever was known before. */
+export function refined(
+  { urban, own, missing }: Pick<BuiltGround, 'urban' | 'own' | 'missing'>,
+  measured: readonly (number | undefined)[],
+): number[] {
+  return missing.map((share, i) => {
+    const built = measured[i];
+    if (built === undefined || !(urban[i]! > 0)) return share;
+    const found = Math.min(1, Math.max(0, (built - own[i]!) / urban[i]!));
+    return Math.abs(found - share) < REFINE_FROM ? share : found;
+  });
+}
+
+/** Buildings that speak for a tile's towns: as many of its own are taken at most, and where it has
+ * fewer, houses of its region make up the number. */
+const SAMPLES = 256,
+  LEAST = 64;
+
+/** What a house as long and as broad as it is high shows from the side, to its footprint (`sideOf`). */
+export const HOUSE_SIDES = 4 / Math.PI;
+/** Houses as the sheets and the region have them where the map says nothing. Their one measure is
+ * the sheets' height: they are as long and as broad as they are high. The same in every tile of a
+ * region, so that neighbours without buildings agree. */
+function regionHouses({ cx, cy, mPerUnit }: TileFrame, sheets: Sheets, count: number) {
+  const { lon, lat } = unitToLonLat(cx, cy);
+  const side = scopeAt(sheets, lon, lat).sheet['height.default'] / mPerUnit;
+  return Array.from({ length: count }, (_, i): RawFeature => {
+    // Apart from each other, round the tile's middle.
+    const x = cx + ((i % 8) - 4) * 2 * side,
+      y = cy + (Math.floor(i / 8) - 4) * 2 * side;
+    const ring: Unit[] = [
+      [x, y],
+      [x + side, y],
+      [x + side, y + side],
+      [x, y + side],
+    ];
+    return { id: `region-house-${i}`, type: 3, props: {}, geometry: [ring], crosses: false };
+  });
+}
+
+/** What the towns of a tile look like, by its own footprints: every so many square metres of them one
+ * is taken, in the order they come. The sheets give them their colours, so `repaint` moves the town
+ * too. */
 export function townOf(
   frame: TileFrame,
   footprints: readonly RawFeature[],
-  held: readonly HeldFootprints[],
-  missing: ReturnType<typeof leftOut>,
   sheets: Sheets,
   key = '',
-): Town | undefined {
+): Town {
   const { tile } = frame,
     down = 14 - tile.z;
-  const heldKeys = new Set(held.map((child) => tileKey(child.tile)));
-  const homeOf = ({ geometry }: RawFeature) => {
-    const box = bboxOf(geometry);
-    return tileOfUnit((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2);
-  };
   const own = footprints.filter((feature) => {
     if (!standing(feature)) return false;
-    const home = homeOf(feature);
-    return home.x >> down === tile.x && home.y >> down === tile.y && !heldKeys.has(tileKey(home));
+    const box = bboxOf(feature.geometry);
+    const home = tileOfUnit((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2);
+    return home.x >> down === tile.x && home.y >> down === tile.y && areaOf(feature) > 0;
   });
-  const weigh = (features: readonly RawFeature[], times = 1) =>
-    features.map((feature) => ({ feature, area: areaOf(feature) * times }));
-  const filled = areaOfAll(missing.features);
-  const all = [
-    ...weigh(own),
-    ...weigh(held.flatMap((child) => child.footprints.filter(standing))),
-    ...(filled > 0 && own.length
-      ? weigh(missing.features, (missing.each * own.length) / filled)
-      : []),
-  ];
+  const all = [...own, ...regionHouses(frame, sheets, Math.max(0, LEAST - own.length))].map(
+    (feature) => ({ feature, area: areaOf(feature) }),
+  );
   const step = all.reduce((sum, { area }) => sum + area, 0) / SAMPLES;
-  if (!(step > 0)) return undefined;
   const taken = new Map<string, { feature: RawFeature; times: number }>();
   let sum = 0;
   for (const { feature, area } of all) {
@@ -489,7 +502,6 @@ export function townOf(
   }
   const buildings = [...taken.values()].map(({ feature }) => feature);
   const assembled = assembleBuildings(frame, { buildings, parts: [] }, [], sheets);
-  if (!assembled.features.length) return undefined;
   const outlines = new Map<string, number>();
   for (const { gers } of assembled.picks) outlines.set(gers, (outlines.get(gers) ?? 0) + 1);
   const painted = paintedBuildings(frame, assembled);
@@ -497,6 +509,25 @@ export function townOf(
     painting: paintingOf(key, roofRegion(undefined, frame.origin), painted),
     weights: assembled.picks.map(({ gers }) => taken.get(gers)!.times / outlines.get(gers)!),
     sides: assembled.features.map(sideOf),
+  };
+}
+
+/** The base of a tile's built-up ground; nothing where it has neither footprints nor urban cover. */
+export function builtGround(
+  frame: TileFrame,
+  footprints: readonly RawFeature[],
+  base: Cover,
+  sheets: Sheets,
+  key = '',
+): BuiltGround | undefined {
+  const { tile } = frame;
+  const facts = sharesOf(tile, footprints, base);
+  if (!facts.shares.some((share) => share > 0)) return undefined;
+  return {
+    tile,
+    ...facts,
+    missing: missingAt(tile, sheets),
+    town: townOf(frame, footprints, sheets, key),
   };
 }
 

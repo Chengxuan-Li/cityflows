@@ -5,18 +5,20 @@ import {
   BufferGeometry,
   Color,
   ConeGeometry,
+  DataTexture,
   DoubleSide,
   Group,
   IcosahedronGeometry,
   InstancedMesh,
+  LinearFilter,
   LinearMipmapLinearFilter,
   Matrix4,
   Mesh,
   MeshLambertMaterial,
+  RGFormat,
   SRGBColorSpace,
   Texture,
   Vector3,
-  type DataTexture,
   type Material,
   type Object3D,
 } from 'three';
@@ -27,18 +29,12 @@ import { looks, vec, type Element } from '../../src/render3d/style-looks';
 import type { Pick } from './assemble';
 import { cutBoxes, cutGround, type Cut } from './cells';
 import { textureBytes } from './budget';
+import { HOUSE_SIDES, PICTURE_PX, SQUARES, missingAt, refined, type BuiltGround } from './coarse';
 import type { Detail } from './detail-layer';
 import { setIds } from './ids';
 import type { Placement } from './scene-frame';
 import type { Packed, TileStats } from './job-build';
-import {
-  paintedWalls,
-  repaintSteps,
-  rowTexture,
-  townLook,
-  type Painting,
-  type Town,
-} from './palette';
+import { paintedWalls, repaintSteps, rowTexture, townLook, type Painting } from './palette';
 import type { PlacedPatch } from './patches';
 import type { Sheets } from './sheets';
 
@@ -54,21 +50,31 @@ const GROUND_ELEMENT: Element = 'other';
 // style-pass.ts defines in its variants) the paint is taken to the Model city's palette: greens to
 // its lawn, darker where the paint is (woods), blues to its water, and the rest darkened so that
 // open land reads as its stone ground and a carriageway as its asphalt. Snow stays white. In both
-// looks built-up ground goes to the colour of the town's roofs by the share in a coarse picture's
-// alpha (coarse.ts `shareInAlpha`).
+// looks the built-up ground of a coarse tile goes to the look of its towns by the share that is built
+// on (coarse.ts `BuiltGround`).
 const model = looks.model.palette;
 // Towns as they are seen from afar. The roofs take the share the buildings cover. Of the ground
 // between them some lies in the buildings' shadows and some is hidden by their walls: for buildings
 // that stand anywhere, the chance to see past them is exp(-side / tan(angle)), with the walls' side
 // view to the ground's area. The light is the Model look's own (style-looks.ts `modelShade`).
-const globeTown = `
+export const globeTown = `
 uniform vec3 globeRoof, globeWall, globePlainRoof;
 uniform float globeSides;
+uniform sampler2D globeShares;
+uniform float globeMissing[${SQUARES ** 2}];
+/** How much is built on: under the tile's footprints, and what they leave out of its urban ground. */
+vec2 globeBuiltAt(vec2 uv) {
+  vec2 share = texture2D(globeShares, uv).rg;
+  ivec2 square = clamp(ivec2(floor(uv * ${SQUARES}.0)), 0, ${SQUARES - 1});
+  return vec2(share.r, min(1.0 - share.r, share.g * globeMissing[square.y * ${SQUARES} + square.x]));
+}
 #ifdef CF_DRAWN
-vec3 globeTown(vec3 ground, float built) {
+vec3 globeTown(vec3 ground, vec2 parts) {
+  float built = parts.x + parts.y;
   vec3 eye = normalize((styleCamera * vec4(vViewPosition, 0.0)).xyz);
   vec3 sun = normalize((styleCamera * vec4(styleSunView, 0.0)).xyz);
-  float side = built * globeSides;
+  // What a coarse tile leaves out is small: houses.
+  float side = parts.x * globeSides + parts.y * ${HOUSE_SIDES.toFixed(4)};
   float thrown = side * length(sun.xz) / max(sun.y, 0.05) + 1e-4;
   float shadow = 1.0 - exp(-thrown);
   float hidden = 1.0 - exp(-side * length(eye.xz) / max(eye.y, 0.05));
@@ -85,7 +91,11 @@ vec3 globeTown(vec3 ground, float built) {
 #endif
 `;
 const groundGrade = `
-float globeBuilt = clamp((1.0 - diffuseColor.a) * 255.0 / 127.0, 0.0, 1.0);
+#ifdef USE_MAP
+vec2 globeBuilt = globeBuiltAt(vMapUv);
+#else
+vec2 globeBuilt = vec2(0.0);
+#endif
 #ifdef CF_DRAWN
 {
   vec3 c = diffuseColor.rgb;
@@ -96,15 +106,31 @@ float globeBuilt = clamp((1.0 - diffuseColor.a) * 255.0 / 127.0, 0.0, 1.0);
   float grain = cfNoise(at / 28.0) * 0.6 + cfNoise(at / 7.0) * 0.4;
   vec3 plain = c * mix(mix(0.42, 0.57, smoothstep(0.6, 0.75, lum)), 1.0, smoothstep(0.86, 0.92, lum));
   vec3 lawn = ${vec(model.grass)} * pow(lum / 0.67, 1.6) * (0.7 + 0.24 * grain);
-  if (globeBuilt > 0.0) plain = globeTown(plain, globeBuilt);
+  if (globeBuilt.x + globeBuilt.y > 0.0) plain = globeTown(plain, globeBuilt);
   diffuseColor.rgb = mix(mix(plain, lawn, green), ${vec(model.water)}, blue);
 }
 #else
-diffuseColor.rgb = mix(diffuseColor.rgb, globePlainRoof, globeBuilt);
+diffuseColor.rgb = mix(diffuseColor.rgb, globePlainRoof, globeBuilt.x + globeBuilt.y);
 #endif`;
 
-/** What the towns of a tile look like (`townLook`), as the ground's shader reads it. */
+/** Two channels of a byte, with smaller copies. */
+function shareTexture(shares: Uint8Array, side: number) {
+  const texture = new DataTexture(shares as Uint8Array<ArrayBuffer>, side, side, RGFormat);
+  texture.magFilter = LinearFilter;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return texture;
+}
+/** Of a tile whose ground is not built up. */
+const unbuilt = shareTexture(new Uint8Array(2), 1);
+
+/** The built-up ground of a tile, and what its towns look like (`townLook`), as the ground's shader
+ * reads them. */
 interface TownColours {
+  globeShares: { value: Texture };
+  globeMissing: { value: number[] };
   globeRoof: { value: Vector3 };
   globeWall: { value: Vector3 };
   globePlainRoof: { value: Vector3 };
@@ -114,6 +140,8 @@ interface TownColours {
 function groundMaterial() {
   const material = new MeshLambertMaterial({ color: 0xffffff });
   const colours: TownColours = {
+    globeShares: { value: unbuilt },
+    globeMissing: { value: new Array<number>(SQUARES ** 2).fill(0) },
     globeRoof: { value: new Vector3() },
     globeWall: { value: new Vector3() },
     globePlainRoof: { value: new Vector3() },
@@ -136,9 +164,10 @@ export interface Layer {
   /** The colours of `buildings`, and the texture that holds them. */
   painting?: Painting;
   rows?: { value: DataTexture };
-  /** Of a coarse tile with footprints: buildings of its towns, which the built-up ground takes its
-   * look from, and what its shader reads of them. */
-  town?: Town;
+  /** Of a coarse tile: its built-up ground as its own facts have it, what is known of its squares
+   * from finer tiles (`refine`), and what its shader reads. */
+  built?: BuiltGround;
+  measured?: readonly (number | undefined)[];
   townColours?: TownColours;
   ground?: Mesh;
   texture?: Texture;
@@ -162,8 +191,8 @@ export interface TileResult {
     indices: Uint16Array;
   };
   bitmap?: ImageBitmap;
-  /** Of a coarse tile: buildings that its built-up ground takes its look from (coarse.ts `townOf`). */
-  town?: Town;
+  /** Of a coarse tile. */
+  built?: BuiltGround;
   picks?: Pick[];
   stats?: TileStats;
 }
@@ -234,7 +263,8 @@ export class TileLayers {
       const { material, colours } = groundMaterial();
       layer.ground = new Mesh(geometry, material);
       layer.townColours = colours;
-      layer.town = message.town;
+      layer.built = message.built;
+      if (layer.built) colours.globeShares.value = shareTexture(layer.built.shares, PICTURE_PX);
       this.colourTown(layer);
       if (cut) layer.cuts!.push({ mesh: layer.ground, cut: cut.cut });
       // Always drawn, so that its texture reaches the GPU and the picture in memory is let go.
@@ -296,8 +326,10 @@ export class TileLayers {
     patches?: readonly PlacedPatch[],
   ): Generator<void, number> {
     // The buildings last: `paintedBy` tells by them.
-    if (layer.town) {
-      yield* repaintSteps(layer.town.painting, [], sheets, key, patches);
+    const { built } = layer;
+    if (built) {
+      yield* repaintSteps(built.town.painting, [], sheets, key, patches);
+      built.missing = missingAt(built.tile, sheets);
       this.colourTown(layer);
     }
     if (!layer.painting || !layer.rows) return 0;
@@ -307,11 +339,25 @@ export class TileLayers {
   }
 
   /** The `paintKey` a tile is painted by; undefined for one that has nothing to paint. */
-  paintedBy = ({ painting, town }: Layer) => (painting ?? town?.painting)?.key;
+  paintedBy = ({ painting, built }: Layer) => (painting ?? built?.town.painting)?.key;
 
-  private colourTown({ town, townColours }: Layer) {
-    if (!town || !townColours) return;
-    const { roof, wall, plainRoof, sides } = townLook(town);
+  /** Tells a coarse tile what is known of its squares from finer tiles (coarse.ts `refined`); gives
+   * whether its ground is drawn otherwise for it. No job, no texture: a few numbers of its shader. */
+  refine(layer: Layer, measured: readonly (number | undefined)[]) {
+    const { built, townColours } = layer;
+    if (!built || !townColours) return false;
+    layer.measured = measured;
+    const { globeMissing } = townColours,
+      was = globeMissing.value;
+    globeMissing.value = refined(built, measured);
+    return globeMissing.value.some((share, i) => share !== was[i]);
+  }
+
+  private colourTown(layer: Layer) {
+    const { built, townColours, measured = [] } = layer;
+    if (!built || !townColours) return;
+    const { roof, wall, plainRoof, sides } = townLook(built.town);
+    this.refine(layer, measured);
     townColours.globeRoof.value.set(...roof);
     townColours.globeWall.value.set(...wall);
     townColours.globePlainRoof.value.set(...plainRoof);
@@ -405,6 +451,7 @@ export class TileLayers {
     layer.ground?.geometry.dispose();
     (layer.ground?.material as Material | undefined)?.dispose();
     layer.texture?.dispose();
+    if (layer.built) layer.townColours?.globeShares.value.dispose();
     for (const mesh of layer.trees) {
       this.parts.delete(mesh);
       mesh.dispose();

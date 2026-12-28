@@ -8,10 +8,12 @@ import {
   Vector3,
   Vector4,
   type DataTexture,
+  type Material,
   type ShaderMaterial,
   type WebGLRenderer,
 } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { missingAt } from '../../dev/globe/coarse';
 import { detailLayers } from '../../dev/globe/detail';
 import { restoreWires } from '../../dev/globe/detail-layer';
 import { Fetcher } from '../../dev/globe/fetcher';
@@ -46,6 +48,8 @@ class FakeWorker {
   static jobs: string[] = [];
   /** How many buildings a tile has colours for. */
   static buildings = 1;
+  /** Set: how long a tile takes, milliseconds. */
+  static takes?: (tile: Tile) => number;
   /** Set: what is made is kept here, to be sent later. */
   static late?: (() => void)[];
   onmessage?: (event: { data: unknown }) => void;
@@ -65,20 +69,35 @@ class FakeWorker {
     if (job.type === 'coarse') {
       const ground = { positions, normals, uvs, indices };
       const stats = { bytes: 1000, errorM: 5 };
-      const data = { type: 'coarse', id: job.id, ground, picks: [], stats };
-      return queueMicrotask(() => this.onmessage?.({ data }));
+      const data = {
+        type: 'coarse',
+        id: job.id,
+        ground,
+        picks: [],
+        stats,
+        built: {
+          tile: job.tile,
+          shares: new Uint8Array(2 * 256 * 256),
+          urban: new Array<number>(16).fill(0.8),
+          own: new Array<number>(16).fill(0.1),
+          missing: missingAt(job.tile, job.sheets),
+          town: { painting: painting(job.sheets, job.tile), weights: [1], sides: [1] },
+        },
+      };
+      return this.answer(job, data);
     }
     const h = HALF_M,
       y = GROUND_M + 12;
     // Six vertices of the roof, after three of another building.
     const roof = [0, 0, 0, 1, 0, 0, 0, 0, 1, -h, y, -h, -h, y, h, h, y, -h, h, y, -h, -h, y, h, h];
     const position = new Float32Array([...roof, y, h]);
-    const send = (data: unknown) => {
-      const deliver = () => this.onmessage?.({ data });
-      if (FakeWorker.late) FakeWorker.late.push(deliver);
-      else queueMicrotask(deliver);
+    const send = (data: unknown) => this.answer(job, data);
+    const stats = {
+      bytes: 1000,
+      buildings: 2,
+      cache: 'miss',
+      builtOnUrban: 0.1 + ((job.tile.x * 7 + job.tile.y * 3) % 10) / 25,
     };
-    const stats = { bytes: 1000, buildings: 2, cache: 'miss' };
     send({
       type: 'first',
       id: job.id,
@@ -104,6 +123,13 @@ class FakeWorker {
       stats,
     });
     send({ type: 'complete', id: job.id, trees: new Float32Array(0), stats });
+  }
+
+  private answer({ tile }: { tile: Tile }, data: unknown) {
+    const deliver = () => this.onmessage?.({ data });
+    if (FakeWorker.late) FakeWorker.late.push(deliver);
+    else if (FakeWorker.takes) setTimeout(deliver, FakeWorker.takes(tile));
+    else queueMicrotask(deliver);
   }
 
   /** The building once more, as walls and roofs, and a power line. */
@@ -341,9 +367,31 @@ describe('a change of the rules', () => {
   });
 });
 
-describe('a coarse tile', () => {
-  it('is told of the zoom-14 tiles in it and round it that are at hand', async () => {
-    const asked: { level: string; tile: Tile; children: Tile[]; around: Tile[] }[] = [];
+describe('the ground of a coarse tile', () => {
+  /** The missing shares that each coarse tile's shader has, by the tile's name. */
+  const sharesIn = (tiles: Tiles) => {
+    const found: Record<string, number[]> = {};
+    tiles.root.traverse((object) => {
+      const material = (object as Mesh).material as Material | undefined;
+      if (!material || !tiles.parts.has(object)) return;
+      const shader = { vertexShader: '', fragmentShader: '', uniforms: {} };
+      material.onBeforeCompile(shader as never, undefined as never);
+      const { globeMissing } = shader.uniforms as { globeMissing?: { value: number[] } };
+      if (globeMissing) found[object.parent!.position.toArray().join()] = globeMissing.value;
+    });
+    return found;
+  };
+  const SHEETS = worldSheet['urban.built-missing'];
+  /** The tiles round a place, in the order of the times they take. */
+  const arrived = async (takes: (tile: Tile) => number) => {
+    FakeWorker.takes = takes;
+    const tiles = await tilesAt(...FREIBURG, { select: 'levels' }, 1500);
+    FakeWorker.takes = undefined;
+    return tiles;
+  };
+
+  it('is told of the zoom-14 tiles in it that are at hand, for its boxes', async () => {
+    const asked: { level: string; tile: Tile; children: Tile[] }[] = [];
     const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
     const here = vi.spyOn(Fetcher.prototype, 'has').mockReturnValue(true);
     await tilesAt(...FREIBURG, { select: 'levels' }, 1500);
@@ -353,16 +401,51 @@ describe('a coarse tile', () => {
     here.mockRestore();
     const finest = asked.filter(({ level }) => level === 'L2');
     expect(finest.length).toBeGreaterThan(0);
-    for (const { tile, children, around } of finest) {
-      const inside = ({ x, y }: Tile) => x >> 2 === tile.x && y >> 2 === tile.y;
-      expect([children.length, around.length]).toEqual([16, 20]);
-      expect(children.every(inside)).toBe(true);
-      expect(around.some(inside)).toBe(false);
-      for (const { x, y } of around) {
-        expect(Math.abs(x - tile.x * 4 - 1.5)).toBeLessThanOrEqual(2.5);
-        expect(Math.abs(y - tile.y * 4 - 1.5)).toBeLessThanOrEqual(2.5);
-      }
+    for (const { tile, children } of finest) {
+      expect(children).toHaveLength(16);
+      expect(children.every(({ x, y }) => x >> 2 === tile.x && y >> 2 === tile.y)).toBe(true);
     }
+  });
+
+  it('is refined to the same numbers in any order of arrival, and by no job', async () => {
+    const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
+    /** The coarse tiles asked for since the last time: refining asks for none a second time. */
+    const asked = () => {
+      const jobs = send.mock.calls.map(([job]) => job as unknown as { type: string; tile: Tile });
+      send.mockClear();
+      return jobs
+        .filter(({ type }) => type === 'coarse')
+        .map(({ tile: { z, x, y } }) => `${z}/${x}/${y}`);
+    };
+    // The coarse tiles first, then the zoom-14 tiles one after the other.
+    const one = await arrived(({ z, x, y }) => (z < 14 ? 1 : 100 + ((x * 3 + y) % 7) * 40));
+    const first = asked();
+    expect(new Set(first).size).toBe(first.length);
+    const shares = sharesIn(one);
+    const all = Object.values(shares).flat();
+    expect(all.some((share) => share > 0 && share !== SHEETS)).toBe(true);
+    expect(all.filter((share) => share === SHEETS).length).toBeGreaterThan(100);
+    // The other way round.
+    const other = await arrived(({ z, x, y }) => (z < 14 ? 900 : 400 - ((x * 3 + y) % 7) * 40));
+    expect(sharesIn(other)).toEqual(shares);
+    const second = asked();
+    expect(second.length).toBeGreaterThan(0);
+    expect(new Set(second).size).toBe(second.length);
+    send.mockRestore();
+  });
+
+  it('takes a new rule for what is missing without a job, and keeps what is measured', async () => {
+    const tiles = await arrived(() => 1);
+    const before = Object.values(sharesIn(tiles)).flat();
+    FakeWorker.jobs = [];
+    tiles.setSheets({ world: { ...worldSheet, 'urban.built-missing': 0.9 } });
+    await settle(tiles);
+    expect(FakeWorker.jobs).toEqual([]);
+    const after = Object.values(sharesIn(tiles)).flat();
+    before.forEach((share, i) => {
+      if (share !== SHEETS && share > 0) expect(after[i]).toBe(share);
+    });
+    expect(after.filter((share) => share === 0.9).length).toBeGreaterThan(100);
   });
 });
 

@@ -76,7 +76,7 @@ const PAINT_MS = 4;
 
 /** The browser's store is asked whether it has a tile for no longer than this, milliseconds. */
 const STORE_MS = 1000;
-/** A coarse tile is made again for this many more of its children, or of the tiles round it. */
+/** A coarse tile is made again for this many more of its children: its boxes are theirs. */
 const MORE_CHILDREN = 4;
 
 /** The zoom-14 tiles in a coarser one. */
@@ -131,6 +131,9 @@ export class Tiles {
   private readonly arriving = new WeakMap<TileSlot, Layer>();
   /** How many zoom-14 tiles' buildings a coarse tile was made with. */
   private readonly children = new WeakMap<TileSlot, number>();
+  /** What each zoom-14 tile that has joined in this session says of the ground under it
+   * (`TileStats.builtOnUrban`): a fact of the tile, which stays when the tile goes. */
+  private readonly builtOnUrban = new Map<string, number>();
   /** Page clock, by slot name: when its near detail was asked of a worker. */
   private readonly detailAsked = new Map<string, number>();
   /** What a near detail that failed measured before it stopped. */
@@ -194,13 +197,9 @@ export class Tiles {
         worker.postMessage(this.jobOf(slot, id));
       },
       cancel: (worker, id) => worker.postMessage(cancelMessage(id)),
-      better: (slot) => {
-        if (slot.level !== 'L2') return false;
-        const had = this.children.get(slot) ?? 0,
-          now = this.childrenHere(slot.tile).length + this.aroundHere(slot.tile).length;
-        // The first one tells what the tile's own footprints leave out (coarse.ts `leftOut`).
-        return now >= had + (had ? MORE_CHILDREN : 1);
-      },
+      better: (slot) =>
+        slot.level === 'L2' &&
+        this.childrenHere(slot.tile).length >= (this.children.get(slot) ?? 0) + MORE_CHILDREN,
       renew: (worker) => this.renewWorker(worker),
       discard: (slot, layer) => {
         if (slot.level === 'N') return this.details.drop(layer);
@@ -351,22 +350,17 @@ export class Tiles {
     return childrenOf(tile).filter((child) => this.fetcher.has('buildings', child));
   }
 
-  /** Those along its outside, where the coarse tile they are in is at hand as well. */
-  private aroundHere(tile: TileId) {
-    const down = 14 - tile.z,
-      n = 2 ** down,
-      x0 = tile.x * n - 1,
-      y0 = tile.y * n - 1;
-    const edge = [0, n + 1];
-    return Array.from({ length: (n + 2) ** 2 }, (_, i) => [i % (n + 2), Math.floor(i / (n + 2))])
-      .filter(([dx, dy]) => edge.includes(dx!) || edge.includes(dy!))
-      .map(([dx, dy]) => ({ z: 14, x: x0 + dx!, y: y0 + dy! }))
-      .filter(
-        ({ x, y }) =>
-          this.fetcher.has('buildings', { z: 14, x, y }) &&
-          this.fetcher.has('buildings', { z: tile.z, x: x >> down, y: y >> down }),
-      );
+  /** Tells the coarse ground over a zoom-14 tile, or the coarse tile itself, how much is built on in
+   * the tiles that are known (coarse.ts `refined`). */
+  private refine(tile: TileId) {
+    const down = tile.z - zoomOf('L2');
+    const over = { z: tile.z - down, x: tile.x >> down, y: tile.y >> down };
+    const layer = this.plan.slots.get(nameOf({ tile: over, level: 'L2' }))?.made;
+    if (layer) this.layers.refine(layer, this.measuredIn(over));
   }
+
+  private measuredIn = (tile: TileId) =>
+    childrenOf(tile).map((child) => this.builtOnUrban.get(tileKey(child)));
 
   private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
     const { sheets, settings } = this;
@@ -383,10 +377,9 @@ export class Tiles {
         crowns: settings.crowns,
       };
     if (zoomOf(level) < 14) {
-      const children = level === 'L2' ? this.childrenHere(tile) : [],
-        around = level === 'L2' ? this.aroundHere(tile) : [];
-      this.children.set(slot, children.length + around.length);
-      return { type: 'coarse', id, tile, level: level as CoarseLevel, sheets, children, around };
+      const children = level === 'L2' ? this.childrenHere(tile) : [];
+      this.children.set(slot, children.length);
+      return { type: 'coarse', id, tile, level: level as CoarseLevel, sheets, children };
     }
     return {
       type: 'build',
@@ -452,6 +445,10 @@ export class Tiles {
         this.layers.place(layer, this.scene.place(this.frameOf(slot)));
         this.paint(slot, layer);
         this.replace(slot, this.plan.ready(slot, layer, rules), layer);
+        const built = message.stats?.builtOnUrban;
+        if (built === undefined) return;
+        this.builtOnUrban.set(tileKey(slot.tile), built);
+        this.refine(slot.tile);
       },
       discard: () => this.dispose(layer),
     });
@@ -475,6 +472,7 @@ export class Tiles {
         this.layers.place(layer, this.scene.place(frame));
         this.paint(slot, layer);
         this.replace(slot, this.plan.ready(slot, layer, rules), layer);
+        if (slot.level === 'L2') this.refine(slot.tile);
         this.plan.complete(slot, rules);
       },
       discard: () => this.dispose(layer),
@@ -627,7 +625,8 @@ export class Tiles {
   /** New rules: the tiles whose key changed are built again, and what they drew is drawn until
    * then; the others keep their geometry, and are painted anew where their colours changed. Those
    * that have waited for that through more changes come first, or quick edits would leave the last
-   * tiles as they are for good; one that is being painted is finished first, for the same reason. */
+   * tiles as they are for good; one that is being painted is finished first, for the same reason.
+   * Without `patches` those in force stay; an empty set (patches.ts `patchSet`) takes them away. */
   setSheets(sheets: Sheets, patches = this.patches) {
     this.sheets = sheets;
     this.patches = patches;

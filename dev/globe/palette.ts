@@ -393,24 +393,23 @@ export function* repaintSteps(
   }
   const { buildings, region } = painting;
   const texels = bareRows(painting);
-  const resolved: ReturnType<typeof resolvePaint>[] = [];
-  for (const building of buildings) {
+  const resolved: { paint: Paint; now?: ReturnType<typeof paintedAs> }[] = [];
+  let changed = 0;
+  for (const [i, building] of buildings.entries()) {
     const { ref, facts, at } = building;
     // One object's outlines are told apart by a number after its ref (assemble.ts).
     const own = patchesOf.get(ref.replace(/#\d+$/, ''));
-    const made = resolvePaint(facts, ref, scopeAt(sheets, ...at), own);
-    paintBuilding(texels, building, made.paint, region);
-    if (resolved.push(made) % STEP === 0) yield;
-  }
-  let changed = 0;
-  buildings.forEach((building, i) => {
-    const { paint, why } = resolved[i]!;
-    building.paint = paint;
+    const { paint, why } = resolvePaint(facts, ref, scopeAt(sheets, ...at), own);
+    paintBuilding(texels, building, paint, region);
     const pick = picks[i];
-    if (pick?.ref !== building.ref) return;
-    const now = paintedAs(pick, why);
-    if (now.drawn !== pick.drawn) changed++;
-    Object.assign(pick, now);
+    const now = pick?.ref === ref ? paintedAs(pick, why) : undefined;
+    if (now && now.drawn !== pick!.drawn) changed++;
+    if (resolved.push({ paint, ...(now && { now }) }) % STEP === 0) yield;
+  }
+  // All the working out is done: what is left is short however many buildings there are.
+  resolved.forEach(({ paint, now }, i) => {
+    buildings[i]!.paint = paint;
+    if (now) Object.assign(picks[i]!, now);
   });
   painting.key = key;
   // The texture reads these very numbers (`rowTexture`).
@@ -466,7 +465,12 @@ export function townLook({ painting, weights, sides }: Town): TownLook {
   const pieces = buildings.flatMap(({ first, pieces: { length } }, i) =>
     Array.from({ length }, (_, k) => {
       const at = (first + 2 * k) * 4;
-      const [styleX, style, wall] = texels.subarray(at, at + 3) as unknown as Rgb;
+      const [styleX, style, wall, kind] = texels.subarray(at, at + 4) as unknown as number[] as [
+        number,
+        number,
+        number,
+        number,
+      ];
       const [finish, tint, roof] = texels.subarray(at + 4, at + 7) as unknown as Rgb;
       const share = weights[i]! / length;
       const material = Math.floor(style / styleBits.material) % 8;
@@ -476,7 +480,8 @@ export function townLook({ painting, weights, sides }: Town): TownLook {
         roof: finish > 0 ? tint : roof - 1,
         plainRoof: roof - 1,
         wall:
-          material === wallMaterials.glass
+          // As `cfPlainRow` has it.
+          material === wallMaterials.glass || Math.floor(kind + 0.01) === facadeKinds.curtain
             ? paneColour
             : material > 0
               ? hexOfStyle(styleX)

@@ -351,7 +351,10 @@ describe('an edit that only paints', () => {
 
   it('keeps the key of a tile’s shape and changes that of its paint', () => {
     expect(shapeKey(repainted, tile)).toBe(shapeKey(world, tile));
-    expect(shapeKey(world, tile)).toBe(sheetKey(world, tile));
+    // What stands in for buildings that a coarse tile lacks only paints as well.
+    const denser = { world: { ...worldSheet, 'urban.built-missing': 0.4 } };
+    expect(shapeKey(denser, tile)).toBe(shapeKey(world, tile));
+    expect(paintKey(denser, tile)).not.toBe(paintKey(world, tile));
     expect(sheetKey(repainted, tile)).not.toBe(sheetKey(world, tile));
     expect(paintKey(repainted, tile)).not.toBe(paintKey(world, tile));
     const taller = { world: { ...worldSheet, 'height.default': 14 } };

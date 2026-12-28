@@ -18,8 +18,11 @@ import {
 } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Packer } from '../../dev/globe/pack';
-import { paintedWalls, plainRow, rowTexture } from '../../dev/globe/palette';
-import { TileLayers } from '../../dev/globe/tile-layer';
+import { paintedWalls, plainRow, rowTexture, townLook } from '../../dev/globe/palette';
+import { HOUSE_SIDES, refined, sharesOf } from '../../dev/globe/coarse';
+import { WORLD, type RawFeature } from '../../dev/globe/overture';
+import { worldSheet } from '../../dev/globe/sheets';
+import { TileLayers, globeTown } from '../../dev/globe/tile-layer';
 import { unpack } from '../../dev/globe/unpack';
 import {
   nearSamples,
@@ -97,6 +100,9 @@ function readGlsl(source: string, defined: readonly string[] = []) {
     floor: each(Math.floor),
     fract: each((x) => x - Math.floor(x)),
     sin: each(Math.sin),
+    cos: each(Math.cos),
+    acos: each(Math.acos),
+    exp: each(Math.exp),
     pow: each(Math.pow),
     mod: each((x, y) => x - y * Math.floor(x / y)),
     step: each((edge, x) => (x < edge ? 0 : 1)),
@@ -104,6 +110,8 @@ function readGlsl(source: string, defined: readonly string[] = []) {
     mix: each((a, b, t) => a * (1 - t) + b * t),
     smoothstep: each(step01),
     dot: ((a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * b[i]!, 0)) as never,
+    length: ((a: number[]) => Math.hypot(...a)) as never,
+    normalize: ((a: number[]) => a.map((x) => x / Math.hypot(...a))) as never,
   };
 
   type Run<T> = (names: Scope) => T;
@@ -833,12 +841,141 @@ describe('a tile in the scene', () => {
         ['CF_DRAWN'],
       );
       for (const colour of colours) {
-        // Open ground: only a coarse tile's picture says in its alpha that it is built up.
+        // Open ground: a tile's picture says nothing of what is built.
         const scope: Scope = { ...flat, diffuseColor: [...colour, 1] };
         grade(scope);
         const graded = (scope.diffuseColor as number[]).slice(0, 3);
         near(drawn(colour, 0), graded, colour.join(' '));
       }
+    });
+
+    describe('the towns of coarse ground', () => {
+      const code = globeTown.slice(
+        globeTown.indexOf('vec3 globeTown('),
+        globeTown.indexOf('#endif'),
+      );
+      /** The page's sun, and an eye that looks down at 38 degrees. */
+      const light: Scope = {
+        styleCamera: 1,
+        styleSunView: [-0.485, 0.728, -0.485],
+        vViewPosition: [0.27, 0.62, 0.74],
+        styleSkyFill: [1, 1, 1],
+        styleSunColour: [1, 1, 1],
+        styleHdr: 1,
+      };
+
+      it('are lit as the look lights the ground', () => {
+        const lines = /vec3 sky =[\s\S]*?vec3 open = .*/.exec(code)![0];
+        const shade = looks.model.shade!(palette, { ...part, e: 'other' });
+        for (const styleHdr of [0, 1])
+          for (const up of [0.3, 0.728, 0.95]) {
+            const lit: Scope = {
+              ...light,
+              styleHdr,
+              styleSkyFill: [0.7, 0.8, 0.9],
+              styleSunColour: [1, 0.9, 0.8],
+              sun: [Math.sqrt(1 - up * up), up, 0],
+            };
+            readGlsl(lines)(lit);
+            const look: Scope = {
+              ...lit,
+              shade: 1,
+              ndl: up,
+              sw: [0, 1, 0],
+              styleSunUp: 1,
+              styleNight: 0,
+              styleDark: 0,
+              styleOvercast: 0,
+              styleLow: 0,
+              base: [1, 1, 1],
+              col: [0, 0, 0],
+              winCol: [0, 0, 0],
+              pane: 0,
+              litw: 0,
+            };
+            readGlsl(shade.slice(0, shade.indexOf('// Night: the day')))(look);
+            near(lit.open as number[], look.col as number[], `sun ${up}, hdr ${styleHdr}`);
+          }
+        // A wall sees the sky's light half way between the look's below and above.
+        const [, below, above] = /dome \* mix\(([\d.]+), ([\d.]+), skyward\)/.exec(shade)!;
+        const [, half] = /globeWall \* \(([\d.]+) \* sky/.exec(code)!;
+        expect(Number(half)).toBeCloseTo((Number(below) + Number(above)) / 2, 9);
+      });
+
+      it('meet in a faint line where one tile is refined and its neighbour is not', () => {
+        const span = WORLD / 2 ** 12,
+          px = span / 256;
+        const box = (x: number, y: number, side: number, props = {}): RawFeature => {
+          const ring: [number, number][] = [
+            [x, y],
+            [x + side, y],
+            [x + side, y + side],
+            [x, y + side],
+          ];
+          return { id: `${x}/${y}`, type: 3, props, geometry: [ring], crosses: false };
+        };
+        const share = worldSheet['urban.built-missing'];
+        /** The missing shares of a town's tile, the same on both sides of the line. */
+        const missing = (x: number, measured: (own: number) => number | undefined) => {
+          const tile = { z: 12, x, y: 1423 };
+          const at = (c: number, r: number) => [x * span + c * px, tile.y * span + r * px] as const;
+          const halls = [8, 72, 136, 200].map((c) => box(...at(c, 100), 16));
+          const facts = sharesOf(tile, halls, {
+            landCover: [box(...at(0, 0), span, { subtype: 'urban' })],
+            water: [],
+          });
+          const base = { ...facts, missing: new Array<number>(16).fill(share) };
+          return refined(base, base.own.map(measured));
+        };
+        // The reader knows no parameters: they are names of the scope.
+        const globe = readGlsl(code.replace(/globeTown\(.*?\)/, 'globeTown()'));
+        const lab = (colour: number[]) => {
+          const xyz = [
+            [0.4124, 0.3576, 0.1805],
+            [0.2126, 0.7152, 0.0722],
+            [0.0193, 0.1192, 0.9505],
+          ].map(
+            (row, i) =>
+              row.reduce((sum, k, ch) => sum + k * colour[ch]!, 0) / [0.9505, 1, 1.089][i]!,
+          );
+          const [x, y, z] = xyz.map((v) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116));
+          return [116 * y! - 16, 500 * (x! - y!), 200 * (y! - z!)];
+        };
+        const drawn = (amount: number) => {
+          const scope: Scope = {
+            ...light,
+            globeRoof: [0.36, 0.35, 0.32],
+            globeWall: [0.5, 0.46, 0.4],
+            globeSides: 0.35,
+            ground: [0.42, 0.38, 0.33],
+            parts: [0, amount],
+          };
+          return lab((globe(scope).globeTown as () => number[])());
+        };
+        const apart = (one: number, other: number) => {
+          const [a, b] = [drawn(one), drawn(other)];
+          return Math.hypot(...a.map((v, i) => v - b[i]!));
+        };
+        /** West of the line the tile is measured, east of it is not. */
+        const step = (found: number | undefined) => {
+          const west = missing(2136, (own) => (found === undefined ? undefined : own + found))[7]!;
+          const beside = missing(2137, () => undefined)[4]!;
+          expect(beside).toBe(share);
+          return apart(west, beside);
+        };
+        expect(step(undefined)).toBe(0);
+        // The four squares that the sheets' share comes from.
+        const steps = [0.1, 0.161, 0.168, 0.254].map((found) => step(found));
+        expect(steps[1]).toBe(0);
+        expect(steps[2]).toBe(0);
+        // The least built of them is at the edge of what may show; what lies within their standard
+        // deviation, 6.3 %, is below it.
+        expect(Math.max(...steps)).toBeLessThan(3.1);
+        for (const found of [share - 0.063, share + 0.063]) expect(step(found)).toBeLessThan(3);
+        // As it was with nothing in place of what is not known.
+        expect(apart(share, 0)).toBeGreaterThan(5);
+        expect(HOUSE_SIDES).toBeGreaterThan(1);
+      });
     });
 
     const walls = readGlsl(base.building!(palette, { ...part, windowed: true, e: 'building' }));
@@ -895,6 +1032,18 @@ describe('a tile in the scene', () => {
           [b, pane.b],
         ] as const)
           expect(Math.abs(is! / of - 1), name).toBeLessThan(0.1);
+      }
+      // From afar too, where the ground takes the walls' colour (`townLook`).
+      for (const [name, row] of Object.entries(glazed)) {
+        const texels = new Float32Array(16);
+        texels.set([...row, 0, 0, 1, 0], 8);
+        const buildings = [{ first: 2, pieces: [{}] }];
+        const town = { painting: { buildings, texels }, weights: [1], sides: [1] };
+        near(
+          townLook(town as unknown as Parameters<typeof townLook>[0]).wall,
+          pane.toArray(),
+          name,
+        );
       }
       // What it was: the frame between the panes.
       expect(light(drawn(glazed['a glass finish'], false))).toBeLessThan(light(pane.toArray()) / 4);

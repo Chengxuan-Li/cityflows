@@ -31,6 +31,10 @@ export interface Sheet {
   'wall.colour'?: Partial<Record<string, number>>;
   /** The shares of the materials of walls with no mapped one, by OSM's names (`brick`). */
   'wall.material'?: Partial<Record<string, number>>;
+  /** The share of urban land cover, off the water, that is built on and not among the footprints a
+   * coarse tile (L2 to L5) has. The tile does not hold it: this stands in for it where no zoom-14
+   * tile tells (coarse.ts `refined`). It only paints. */
+  'urban.built-missing': number;
 }
 export type Property = keyof Sheet;
 
@@ -42,7 +46,11 @@ export const paintRules = {
 } as const satisfies Partial<Record<keyof PatchValues, Property>>;
 export type PaintValue = keyof typeof paintRules;
 const paintValues = Object.keys(paintRules) as PaintValue[];
-const paints = new Set<string>([...paintValues, ...Object.values(paintRules)]);
+const paints = new Set<string>([
+  ...paintValues,
+  ...Object.values(paintRules),
+  'urban.built-missing' satisfies Property,
+]);
 
 export interface Region {
   name: string;
@@ -59,13 +67,22 @@ export interface Sheets {
 }
 
 /** The world sheet: the heights are those the app's builder uses today (roofs.ts), the roof
- * shares a first guess. */
+ * shares a first guess.
+ *
+ * `urban.built-missing` is an estimate too: the mean of four squares, zoom-14 tiles whose footprints
+ * were counted against those of zoom 12 (Overture 2026-12-16.0). Freiburg 14/8549/5693 10.0 % and
+ * 14/8547/5695 16.1 %, Frankfurt 14/8586/5547 16.8 % and 14/8587/5547 25.4 %: mean 17.1 %, standard
+ * deviation 6.3. The four were picked where the ground looked wrong. All 53 squares of the four zoom-12
+ * tiles round them with a twentieth or more of urban cover have 2.2 to 25.4 %, mean 12.9 %, 13.9 % by
+ * area. No place outside Germany was measured. A built share published with the facts is to take its
+ * place. */
 export const worldSheet: Sheet = {
   'height.default': 10,
   'height.outbuilding': 3,
   'storey.height': 3,
   'roof.shape': { flat: 0.3, gabled: 0.55, hipped: 0.15 },
   'roof.flat-above-m2': 600,
+  'urban.built-missing': 0.17,
 };
 
 const outbuildings = new Set([
