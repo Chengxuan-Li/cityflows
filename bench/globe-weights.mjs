@@ -180,12 +180,11 @@ async function measure(out, query, places) {
         .filter(([name]) => slots.has(name))
         .map(([name, row]) => ({ name, ...row, drawn: drawn.has(name), held: budget.held(name) }));
       const active = {};
-      for (const program of view.renderer.info.programs)
-        if (program.name) {
-          const attributes = Object.keys(program.getAttributes()).sort().join(' ');
-          const key = `${program.name}: ${attributes}`;
-          active[key] = (active[key] ?? 0) + 1;
-        }
+      for (const program of view.renderer.info.programs) {
+        const attributes = Object.keys(program.getAttributes()).sort().join(' ');
+        const key = `${program.type}: ${attributes}`;
+        active[key] = (active[key] ?? 0) + 1;
+      }
       return {
         factor: report.factor,
         levels: report.levels,
