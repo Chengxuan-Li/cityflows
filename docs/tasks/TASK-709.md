@@ -49,10 +49,13 @@ that goes to main).
   (`coarse-ground.test.ts`); the tables and `shrinkGround` are the core's `coarse.ts`.
 - `core-imports.test.ts` (a core test) names the core's files: on Frankfurt's line its own files
   sit beside them in `src/tiled`. It still holds on main, where every file there is the core's.
-- **Left on the main thread**: the terrain heights. The core's `layers/terrain/view.ts`
-  (`createGround`) gunzips and decodes them itself and takes no decoder; passing one is a change
-  to a core file, for a later PR to main (an optional `decode` to `createGround`). A2 reads some
-  8 heights tiles a pose, under 1 ms each (TASK-704's measure).
+- **The terrain heights** (after TASK-704's follow-up, merged): the core's `createGround` takes an
+  optional decoder; the 3D view hands it the page's, so the heights tiles decode in the workers
+  too, with their priority and cancel. The decode stats count them apart (`decode.heights`).
+  Checked on TASK-706's trial root (`a2/r2/709/site-b`, `probe/heights-b.mjs`, `check-b/`): a
+  street pose on the Kaiserstrasse in unit `z11-1073-693` decoded 15 heights tiles, all in the
+  four workers (`inline` 0; 1.8 ms gunzip and 0.2 ms decode a tile there), the pool without
+  errors; the page's one known 404 and no other error.
 
 ## Checked outside the repository
 
