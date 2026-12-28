@@ -1,5 +1,5 @@
 // Prototype (not for main): opens the globe prototype at each place, waits for its tiles and
-// saves a picture and the page's own timings.
+// their near detail, and saves a picture and the page's own timings.
 //   node bench/globe-shots.mjs <out-dir> <query> "name|lon|lat|dist|pitch|bearing[|region|sheet[|split]]" ...
 // `region` is a preset's id (dev/globe/places.ts) and `sheet` the JSON of its rules.
 // Pictures of this worktree: run it through bench/globe-with-server.mjs. By itself it uses the server
@@ -26,6 +26,9 @@ page.on('pageerror', (error) => console.log('page error:', String(error).slice(0
 page.on('console', (message) => {
   if (message.type() === 'error') console.log('console error:', message.text().slice(0, 300));
 });
+/** Waits until the near detail is in as well (or has failed, which the page logs as an error). */
+const settled = () =>
+  page.waitForFunction(() => window.globe.settled(), null, { timeout: 240000, polling: 250 });
 const results = [];
 for (const shot of shots) {
   const [name, lon, lat, dist = '900', pitch = '38', bearing = '20', region, sheet, split] =
@@ -63,6 +66,7 @@ for (const shot of shots) {
       polling: 250,
     },
   );
+  await settled();
   if (sheet) {
     await page.evaluate((rules) => {
       const sheets = window.globe.sheets();
@@ -74,6 +78,7 @@ for (const shot of shots) {
       polling: 250,
     });
     await page.waitForFunction(() => window.globe.idle(), null, { timeout: 240000, polling: 250 });
+    await settled();
     // With `split` the picture keeps the old rules on its left half; without, only the new ones.
     if (!split)
       await page.evaluate(() => {
