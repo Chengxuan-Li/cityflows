@@ -9,8 +9,13 @@ import {
 } from '../../dev/globe/overture';
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
 
+/** The number of the first house of the row (`street`). */
+export const ROW = 800;
 /** Where a building stands in its tile, units, west and north first. */
-const spot = (i: number) => ({ x: 400 + (i % 12) * 270, y: 400 + Math.floor(i / 12) * 270 });
+const spot = (i: number) =>
+  i < ROW
+    ? { x: 400 + (i % 12) * 270, y: 400 + Math.floor(i / 12) * 270 }
+    : { x: 400 + (i - ROW) * 24, y: 3000 };
 
 /** Its facts, by its number: with and without a height, floors, a roof, a colour. */
 const said: Props[] = [
@@ -25,7 +30,7 @@ const said: Props[] = [
 ];
 
 /** `count` buildings that stand apart. Every eighth that is flats is made of two parts, one with floors
- * alone. The building `row` onward are houses that touch, in a row. */
+ * alone. After those come `row` houses that touch, numbered from `ROW`. */
 export function street(tile: TileId, { count = 48, row = 0 } = {}) {
   const box = (x: number, y: number, w: number, h: number) => [
     (
@@ -55,7 +60,7 @@ export function street(tile: TileId, { count = 48, row = 0 } = {}) {
       return feature(`w${100 + i}`, box(x, y, 32 + (i % 5) * 9, 26), said[i % said.length]!);
     }),
     ...Array.from({ length: row }, (_, i) =>
-      feature(`w${900 + i}`, box(400 + i * 24, 3000, 24, 30), {
+      feature(`w${100 + ROW + i}`, box(spot(ROW + i).x, 3000, 24, 30), {
         class: 'house',
         height: 8 + (i % 3),
       }),

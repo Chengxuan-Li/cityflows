@@ -6,7 +6,7 @@ import { checkpoint } from './cancel';
 import { detailParts, type DetailLayer, type DetailPart, type DetailStats } from './detail';
 import { EXTENT, parentsOf, tileFrame, tileKey, tilesRound, type TileId } from './overture';
 import type { TilePatches } from './patches';
-import { nearUses, type NearUses } from './near-rebuild';
+import { nearUses, type NearEdit, type NearUses } from './near-rebuild';
 import { buildingsBeside, factsRound, regionOf, type Box } from './seams';
 import { sheetsAt, type Sheets } from './sheets';
 import { mustHave, nearKeys, skipped, storeTile, storedTile, used } from './stored';
@@ -39,6 +39,8 @@ export interface DetailJob {
   cells: number;
   landCover: boolean;
   crowns: 'model' | 'kit';
+  /** After an edit: these layers and blocks alone (near-rebuild.ts), the rest being as it was. */
+  only?: NearEdit;
   /** In quarters, in this order (`nearestFirst`); without it the tile is built at once. */
   quarters?: readonly number[];
 }
@@ -88,6 +90,9 @@ const keptOf = ({ layer, ...about }: Omit<DetailPart, 'transfer'>): KeptPart => 
   return structuredClone({ layer, offset: { x: x / scale, y: y / scale }, about });
 };
 
+const wants = ({ layers, blocks }: NearEdit, { name, block }: PartMessage) =>
+  layers.includes(name) && blocks.includes(block);
+
 /** Posts a near detail that is stored, all its parts at once. False if not all of it is. */
 async function postStored(job: DetailJob, keys: readonly string[], start: number) {
   const { id, tile } = job;
@@ -109,7 +114,8 @@ async function postStored(job: DetailJob, keys: readonly string[], start: number
   await checkpoint(id);
   const atMs = performance.now() - start;
   for (const unit of job.quarters ?? [0])
-    for (const { message, transfer } of units[unit]!.messages) post({ ...message, atMs }, transfer);
+    for (const { message, transfer } of units[unit]!.messages)
+      if (!job.only || wants(job.only, message)) post({ ...message, atMs }, transfer);
   for (const key of keys) await used(key);
   const none = { stages: {}, totalMs: 0, decodeMs: 0, assembleMs: 0 };
   const stats: DetailTimes = { ...units[0]!.stats, ...none, cache: 'hit', fetchMs: atMs };
@@ -137,12 +143,14 @@ const under = ([west, north, east, south]: Box, z: number): TileId[] => {
 /** Makes a tile's near detail and posts it. */
 export async function detail(job: DetailJob) {
   const start = performance.now();
-  const { tile } = job;
+  const { tile, only } = job;
   const frame = tileFrame(tile);
 
   // The browser's store, first.
-  const keys = job.useCache ? await nearKeys(tile, job, job) : undefined;
-  if (keys && (await postStored(job, keys, start))) return;
+  const found = job.useCache ? await nearKeys(tile, job, job) : undefined;
+  if (found && (await postStored(job, found, start))) return;
+  // It keeps whole near details: not some layers of one.
+  const keys = only ? undefined : found;
   const kept: KeptPart[] = [];
 
   const decodedBefore = decodedMs();
@@ -199,11 +207,11 @@ export async function detail(job: DetailJob) {
     assembled.features,
     heightAt,
     {
-      layers: job.layers,
+      layers: only?.layers ?? job.layers,
       cells: job.cells,
       landCover: job.landCover,
       crowns: job.crowns,
-      quarters: job.quarters,
+      quarters: job.quarters?.filter((quarter) => !only || only.blocks.includes(quarter)),
     },
     beside.features,
   );
@@ -212,6 +220,8 @@ export async function detail(job: DetailJob) {
   for (; !step.done; step = steps.next()) {
     if (step.value) {
       const { transfer, ...part } = step.value;
+      // The page has it, and no edit changes it: it comes with a block's first part, whichever that is.
+      if (only) delete part.density;
       if (keys) kept.push(keptOf(part));
       const message = {
         type: 'part' as const,

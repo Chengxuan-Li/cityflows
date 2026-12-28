@@ -50,7 +50,7 @@ import { paintedAs, resolvePaint, scopeAt, type Paint, type Sheets } from './she
 export const NO_ROW = 0;
 /** The one row of every plinth. */
 export const PLINTH_ROW = 1;
-const FIRST_ROW = 2;
+export const FIRST_ROW = 2;
 
 /** What the colours of a piece depend on, besides what paints it. */
 interface PaintedPiece {

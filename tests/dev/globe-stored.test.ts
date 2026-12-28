@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BuildJob, Packed } from '../../dev/globe/job-build';
 import type { CoarseJob } from '../../dev/globe/job-coarse';
 import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
+import type { RebuildJob, RebuiltMessage } from '../../dev/globe/job-rebuild';
 import type { TileId } from '../../dev/globe/overture';
 import { unitToLonLat } from '../../dev/globe/overture';
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
@@ -83,6 +84,8 @@ vi.mock('../../src/render3d/water', async (original) => {
   };
 });
 const { build } = await import('../../dev/globe/job-build');
+const { rebuild } = await import('../../dev/globe/job-rebuild');
+const { putInPlace, tableFor } = await import('../../dev/globe/replace');
 const { coarse } = await import('../../dev/globe/job-coarse');
 const { detail } = await import('../../dev/globe/job-detail');
 const { detailLayers } = await import('../../dev/globe/detail');
@@ -432,6 +435,55 @@ describe('a tile with patches', () => {
   });
 });
 
+describe('a tile after an edit of a shape', () => {
+  type First = { buildings: Packed; picks: { ref: string }[]; patches: object; uses: Uses };
+  const first = async (more: Partial<BuildJob>) =>
+    (await visit(own(more))).messages[0] as unknown as First;
+  const anew = async (more: Partial<RebuildJob>) => {
+    worker.posted = [];
+    worker.read = [];
+    const job: RebuildJob = {
+      ...{ type: 'rebuild', id: 2, tile: here, detail: 'near', sheets: world, changed: [] },
+      ...more,
+    };
+    await rebuild(job);
+    expect(worker.posted).toHaveLength(1);
+    return worker.posted[0] as unknown as RebuiltMessage;
+  };
+
+  it('has the buildings of it alone made, and is then as one that is built so', async () => {
+    const old = await first({});
+    const patches = patched({ height: 13 }, here);
+    const at = old.picks.findIndex(({ ref }) => ref === 'osm:way/200');
+    const table = tableFor(old.buildings);
+    const made = await anew({ patches, changed: [at], table });
+    expect([...new Set(worker.read)].sort()).toEqual(['buildings', 'heights']);
+    expect(made.picks.map(({ at: place }) => place)).toEqual([at]);
+    const now = await first({ patches, useCache: false });
+    putInPlace(old.buildings, made.replacement!);
+    const bytes = ({ attributes, index, surfaces, painting }: Packed) => ({
+      ...{ attributes, index, surfaces },
+      ...{ texels: painting!.texels, buildings: painting!.buildings },
+    });
+    expect(bytes(old.buildings)).toEqual(bytes(now.buildings));
+    expect(made.picks[0]!.pick).toEqual(now.picks[at]);
+    expect(made).toMatchObject({ patches: now.patches, uses: now.uses });
+  });
+
+  it('has all of them made where the page cannot say where they are', async () => {
+    const now = await first({ sheets: taller });
+    const made = await anew({ sheets: taller, changed: [3] });
+    expect(made.replacement).toBeUndefined();
+    expect(made.buildings).toEqual(now.buildings);
+    expect(made.picks.map(({ pick }) => pick)).toEqual(now.picks);
+  });
+
+  it('is not made by half: the job fails without the tile beside it', async () => {
+    worker.lacks = true;
+    await expect(anew({ changed: [0] })).rejects.toThrow('cut off');
+  });
+});
+
 describe('a coarse tile', () => {
   const boxesOf = ({ messages }: Visit) =>
     (messages[0]!.buildings as Packed | undefined)?.attributes.position!.array.byteLength;
@@ -536,6 +588,26 @@ describe('the near detail', () => {
     // A quarter may have no kerb or path, but not all of them.
     for (const part of [undefined, true])
       expect(streets(second).some(({ rest, objects }) => rest === part && objects > 0)).toBe(true);
+  });
+
+  it('sends some layers of some quarters alone after an edit, stored or not', async () => {
+    const only = { layers: ['buildings' as const], blocks: [1, 2] };
+    const quarters = [1, 0, 3, 2];
+    const named = ({ parts }: { parts: Parts }) =>
+      parts.map(({ name, block }) => `${name} ${block}`);
+    const made = await run(near({ quarters, only }));
+    expect(made.stats).toMatchObject({ ok: true, cache: 'miss' });
+    expect(named(made)).toEqual(['buildings 1', 'buildings 2']);
+    expect(made.parts.some(({ density }) => density)).toBe(false);
+    // Half a near detail is not kept.
+    expect((await cache.cacheStats()).tiles).toBe(0);
+    const whole = await run(near({ quarters }));
+    expect(whole.stats.cache).toBe('miss');
+    const read = await run(near({ quarters, only }));
+    expect(read.stats).toMatchObject({ ok: true, cache: 'hit' });
+    expect(named(read)).toEqual(named(made));
+    expect(read.stats.uses).toEqual(made.stats.uses);
+    expect(plain(read.parts)).toEqual(plain(made.parts));
   });
 
   it('is kept by quarters where it is built in quarters, and read in the order asked for', async () => {
