@@ -143,7 +143,7 @@ export function createTileHandler(post: (message: FromWorker, transfer: Transfer
     const { id, kind, bytes, keepGz } = message;
     running.add(id);
     try {
-      if (!(kind in decoders)) throw new Error(`Unknown tile kind ${String(kind)}`);
+      if (!Object.hasOwn(decoders, kind)) throw new Error(`Unknown tile kind ${String(kind)}`);
       const t0 = now();
       const raw = await gunzip(bytes);
       const t1 = now();

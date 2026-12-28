@@ -240,6 +240,7 @@ describe('T704: the protocol', () => {
       { type: 'decode', id: 4, kind: 'heights', bytes: gz('layer') },
       { type: 'decode', id: 5, kind: 'nonsense' as DecodeKind, bytes: gz('layer') },
       { type: 'decode', id: 6, kind: 'layer', bytes: gzip(Uint8Array.from([0, 1, 2, 3, 4, 5])) },
+      { type: 'decode', id: 7, kind: 'constructor' as DecodeKind, bytes: gz('layer') },
     ]);
     expect(answers.every((a) => a.type === 'error')).toBe(true);
     const messages = Object.fromEntries(
@@ -250,6 +251,7 @@ describe('T704: the protocol', () => {
     expect(messages[4]).toBe('golden 3_4: no heights');
     expect(messages[5]).toBe('Unknown tile kind nonsense');
     expect(messages[6]).toBe('Not a tiled file');
+    expect(messages[7]).toBe('Unknown tile kind constructor');
   });
 });
 
