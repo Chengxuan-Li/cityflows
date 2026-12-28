@@ -1,6 +1,6 @@
 // Prototype (not for main): patch files, what they change in a tile's buildings, and what is
 // reported of the patches that change nothing.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { assembleBuildings, neighboursNeeded, type TileBuildings } from '../../dev/globe/assemble';
 import { terrainGrid } from '../../dev/globe/ground';
 import { buildingMesh } from '../../dev/globe/job-build';
@@ -14,14 +14,16 @@ import {
   type Unit,
 } from '../../dev/globe/overture';
 import {
+  PATCH_FILE_BYTES,
   isLicenceExpression,
   patchSet,
+  patchText,
   readPatchFile,
   wholeReport,
   type PatchValues,
 } from '../../dev/globe/patches';
 import { overviewOf, reportOf } from '../../dev/globe/patch-report';
-import { patchesSection, type PanelApp, type Report } from '../../dev/globe/panel';
+import { creditOf, patchesSection, type PanelApp, type Report } from '../../dev/globe/panel';
 import { drawnAs, resolve, scopeAt, worldSheet } from '../../dev/globe/sheets';
 import { mappedRoofShape } from '../../src/render3d/facade-style';
 import { createTerrain } from '../../src/render3d/terrain';
@@ -145,6 +147,61 @@ describe('a patch file', () => {
     const file = fileOf([patch('osm:way/1', { height: 12, levels: 2.5 })]);
     expect(file.patches).toEqual([]);
     expect(file.rejected).toHaveLength(1);
+  });
+});
+
+describe('the text of a patch file', () => {
+  const most = new Uint8Array(PATCH_FILE_BYTES).fill(32);
+  const over = /refused: it is longer than 4 MB/;
+  /** A response that comes in pieces, and how many of them were asked for. */
+  const inPieces = (pieces: number, headers = {}) => {
+    const asked = { pieces: 0, cancelled: false };
+    const body = new ReadableStream<Uint8Array<ArrayBuffer>>(
+      {
+        pull(to) {
+          if (asked.pieces++ < pieces) to.enqueue(new Uint8Array(1e6).fill(32));
+          else to.close();
+        },
+        cancel: () => void (asked.cancelled = true),
+      },
+      { highWaterMark: 0 },
+    );
+    return { asked, response: new Response(body, { headers }) };
+  };
+
+  it('is that of the file, dropped or fetched', async () => {
+    const text = '{"credit": "Münster"}';
+    expect(await patchText(new Blob([text]))).toBe(text);
+    expect(await patchText(new Response(text))).toBe(text);
+    expect(await patchText(new Response())).toBe('');
+    expect(await patchText(new Blob([most]))).toHaveLength(PATCH_FILE_BYTES);
+    expect(await patchText(inPieces(4).response)).toHaveLength(PATCH_FILE_BYTES);
+  });
+
+  it('is refused if it is too long, before it is all read', async () => {
+    const dropped = new Blob([most, ' ']);
+    const read = vi.spyOn(dropped, 'text');
+    await expect(patchText(dropped)).rejects.toThrow(over);
+    expect(read).not.toHaveBeenCalled();
+    // By its header; and by what came, where there is none or it is wrong.
+    const told = inPieces(9, { 'Content-Length': '9000000' });
+    await expect(patchText(told.response)).rejects.toThrow(over);
+    expect(told.asked).toEqual({ pieces: 0, cancelled: true });
+    for (const headers of [{}, { 'Content-Length': '10' }]) {
+      const { asked, response } = inPieces(9, headers);
+      await expect(patchText(response)).rejects.toThrow(over);
+      expect(asked).toEqual({ pieces: 5, cancelled: true });
+    }
+  });
+
+  it('has its credit cut in the footer', () => {
+    const of = (credit: string, licence = 'CC0-1.0') =>
+      creditOf([
+        { header: { credit, licence } } as unknown as Parameters<typeof creditOf>[0][number],
+      ]);
+    expect(of('A. Mapper')).toBe(' · A. Mapper (CC0-1.0)');
+    expect(of('x'.repeat(120))).toBe(` · ${'x'.repeat(120)} (CC0-1.0)`);
+    expect(of('x'.repeat(9000))).toBe(` · ${'x'.repeat(119)}… (CC0-1.0)`);
   });
 });
 

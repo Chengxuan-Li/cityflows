@@ -12,11 +12,12 @@ import { flightPath } from './flight';
 import { Handover, type GeoPose } from './handover';
 import { shiftPoint } from './scene-frame';
 import { explainSection } from './explain';
-import { patchSet, readPatchFile, type PatchFile } from './patches';
+import { patchSet, patchText, readPatchFile, type PatchFile } from './patches';
 import { regions } from './places';
 import {
   Panel,
   changeSection,
+  creditOf,
   detailSection,
   mb,
   patchesSection,
@@ -223,9 +224,7 @@ function setPatches(files: readonly PatchFile[]) {
   state.patchFiles = set.files;
   state.refusedPatches = [];
   // Whom the files name is said where the map's sources are.
-  document.querySelector('#patch-credit')!.textContent = set.files
-    .map(({ header }) => ` · ${header.credit} (${header.licence})`)
-    .join('');
+  document.querySelector('#patch-credit')!.textContent = creditOf(set.files);
   tiles.clearBefore();
   // The sheets the tiles have: the panel's may hold an edit that is not applied.
   tiles.setSheets(tiles.sheets, set);
@@ -262,7 +261,7 @@ const patchesAt = (url: string) => ({
       signal: AbortSignal.timeout(PATCHES_MS),
     });
     if (!response.ok) throw new Error(`status ${response.status}`);
-    return response.text();
+    return patchText(response);
   },
 });
 
@@ -274,7 +273,10 @@ document.addEventListener('drop', (event) => {
   if (!hasFiles(event)) return;
   event.preventDefault();
   void readPatches(
-    [...event.dataTransfer!.files].map((file) => ({ name: file.name, text: () => file.text() })),
+    [...event.dataTransfer!.files].map((file) => ({
+      name: file.name,
+      text: () => patchText(file),
+    })),
   );
 });
 

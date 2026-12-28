@@ -25,7 +25,6 @@ export interface Section {
 export interface PanelState {
   sheets: Sheets;
   place?: { lon: number; lat: number; name?: string };
-  /** What the building section shows, as HTML. */
   /** The building clicked last, explained. */
   picked?: Picked;
   mode: 'globe' | 'view';
@@ -431,6 +430,14 @@ export const regionSection = (app: PanelApp): Section => ({
     }
   },
 });
+
+/** A credit in the page's footer is cut to so many characters: the panel has all of it. */
+const CREDIT_CHARS = 120;
+const cut = (text: string) =>
+  text.length > CREDIT_CHARS ? `${text.slice(0, CREDIT_CHARS - 1)}…` : text;
+/** Whom the patch files name, for the footer. */
+export const creditOf = (files: readonly PatchFile[]) =>
+  files.map(({ header }) => ` · ${cut(header.credit)} (${cut(header.licence)})`).join('');
 
 /** The patch files: whose they are, and what became of each patch. A file is outside data: all of it is
  * shown as text, and none of it as a link. */
