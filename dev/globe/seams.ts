@@ -85,6 +85,12 @@ export const MARGIN_M = 120;
 /** And to this far round what crosses its edge and is followed to its ends: a street that climbs
  * (`climbs`) and a tram track (`tramBoxes`). */
 const FOLLOWED_M = 20;
+/** A raised street goes on through a junction to the other raised ones there, since the app gives a whole
+ * structure its height at once (src/render3d/heights.ts `bridgeSpans`): but only at junctions this near
+ * the unit, metres. Without a bound the motorways over Shinjuku bring in all of nine tiles, and the
+ * import takes 40 % longer. Two units agree at their edge on a structure whose junctions both reach;
+ * one that branches further off can have a step there. */
+const STRUCTURE_M = 500;
 /** But no further than this from the middle of the tile: the importer takes 50 square kilometres. */
 const MOST_M = 3500;
 /** An area wider than this both ways, metres, is land: no street is built by it. */
@@ -159,9 +165,16 @@ export function factsRound(
 /** The streets that climb, each as the boxes round its edges, from one junction of streets to the next:
  * where a path meets it, and where one segment goes on as another, it goes on. The app draws a street
  * in one curve from the level of its one end to that of the other, so its height at an edge hangs on
- * both, and on the level of the streets they are on. */
-function climbs({ segments, connectors }: Streets): Limits[][] {
+ * both, and on the level of the streets they are on. What is raised goes on past a junction in `reach`
+ * with all that is raised there (`STRUCTURE_M`). */
+function climbs({ segments, connectors }: Streets, reach: Box): Limits[][] {
   const joints = new Set(connectors.map(({ geometry }) => String(geometry[0]?.[0])));
+  const reached = new Set(
+    connectors.flatMap(({ geometry }) => {
+      const p = geometry[0]?.[0];
+      return p && holds(reach, { x: p[0], y: p[1] }) ? [String(p)] : [];
+    }),
+  );
   /** The pieces between two connectors, and by connector those that end there. */
   const pieces: { line: Unit[]; ends: [string, string]; raised: boolean }[] = [];
   const at = new Map<string, number[]>();
@@ -192,17 +205,17 @@ function climbs({ segments, connectors }: Streets): Limits[][] {
     const open = [first];
     let climbing = false;
     for (const n of open) {
-      const { line, ends } = pieces[n]!;
+      const { line, ends, raised } = pieces[n]!;
       for (let i = 1; i < line.length; i++) boxes.push(bboxOf([[line[i - 1]!, line[i]!]]));
       for (const end of ends) {
         const here = at.get(end)!;
         climbing ||= here.some((next) => pieces[next]!.raised);
-        if (here.length !== 2) continue;
-        for (const next of here)
-          if (!seen.has(next)) {
-            seen.add(next);
-            open.push(next);
-          }
+        for (const next of here) {
+          if (seen.has(next)) continue;
+          if (here.length !== 2 && !(reached.has(end) && raised && pieces[next]!.raised)) continue;
+          seen.add(next);
+          open.push(next);
+        }
       }
     }
     if (climbing) streets.push(boxes);
@@ -284,7 +297,8 @@ export function regionOf(
   const most = MOST_M / mPerUnit;
   const [cx, cy] = [(tile.x + 0.5) * EXTENT, (tile.y + 0.5) * EXTENT];
   const along: Box[] = [];
-  for (const boxes of [...climbs(facts), ...tramBoxes(facts.segments, mPerUnit)]) {
+  const reach = grown(own, STRUCTURE_M / mPerUnit);
+  for (const boxes of [...climbs(facts, reach), ...tramBoxes(facts.segments, mPerUnit)]) {
     if (!boxes.some((box) => meets(box, own))) continue;
     for (const { minX, minY, maxX, maxY } of boxes) {
       const box = grown([minX, minY, maxX, maxY], past);
