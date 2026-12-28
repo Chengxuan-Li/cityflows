@@ -298,10 +298,10 @@ export interface Region {
   read: Box;
 }
 
-/** The ground a unit imports: its own and a margin, and past it every climbing street (from the
- * junctions it ends at, and through raised ones within `STRUCTURE_M`) and the whole of every tram track
- * that crosses its edge, so that both units give the one the same height there, and the other the same
- * bed. */
+/** The ground a unit imports: its own and a margin, and past it what crosses its edge of three kinds:
+ * every climbing street and every footbridge (from the junctions it ends at, and through raised ones
+ * within `STRUCTURE_M`), so that both units give it the same height there, and the whole of every tram
+ * track, so that both give it the same bed. */
 export function regionOf(
   { tile, mPerUnit }: TileFrame,
   facts: Pick<TileFacts, keyof Streets>,
@@ -365,9 +365,10 @@ export function factsOfUnit(
   quarter?: number,
 ): { facts: TileFacts; read: Box } {
   const region = regionOf(frame, facts, quarter);
-  // Past the margin comes only what tells a street's height and a tram's bed: the streets and tracks
-  // they meet, each to its next joint, signs and signals, strips of grass. Car parks and paths are most
-  // of the work of an import.
+  // Past the margin comes only what tells the height of a street or a footbridge and a tram's bed: the
+  // streets, footbridges and tracks they meet and the paths that end on a footbridge, each to its next
+  // joint, signs and signals, strips of grass. Car parks and the other paths are most of the work of an
+  // import.
   const followed = (box: Limits) =>
     meets(box, region.read) && region.along.some((part) => meets(box, part));
   const goesAlong = ({ type, geometry }: RawFeature) =>
