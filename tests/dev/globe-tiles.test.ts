@@ -31,8 +31,10 @@ import {
 import { paintingOf, repaint } from '../../dev/globe/palette';
 import { patchSet, type PatchFile } from '../../dev/globe/patches';
 import { paintKey, sheetsAt, worldSheet, type Sheets } from '../../dev/globe/sheets';
+import { nearKeys, viewKey } from '../../dev/globe/stored';
 import { KNOWN_MOST, keepNearest, Tiles, type Settings } from '../../dev/globe/tiles';
 import { buildWires } from '../../src/render3d/power-wires';
+import { MemoryDb } from './globe-memory-db';
 
 type Tile = { z: number; x: number; y: number };
 
@@ -225,7 +227,13 @@ async function settle(tiles: Tiles) {
   }
   expect(tiles.pending()).toEqual({ first: 0, complete: 0 });
 }
-async function tilesAt(lon: number, lat: number, more: Partial<Settings> = {}, southM = 0) {
+async function tilesAt(
+  lon: number,
+  lat: number,
+  more: Partial<Settings> = {},
+  southM = 0,
+  asked: string[] = [],
+) {
   const tiles = new Tiles(
     { world: structuredClone(worldSheet) },
     {
@@ -244,7 +252,10 @@ async function tilesAt(lon: number, lat: number, more: Partial<Settings> = {}, s
     },
     () => new FakeWorker() as unknown as Worker,
   );
-  tiles.fetcher.fetch = () => Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+  tiles.fetcher.fetch = ({ theme, tile: { z, x, y } }) => {
+    asked.push(`${theme} ${z}/${x}/${y}`);
+    return Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+  };
   tiles.enter(lon, lat);
   tiles.see(seen(lon, lat, 500, southM));
   await settle(tiles);
@@ -312,6 +323,51 @@ describe('a click on a building', () => {
       }
     // Into the sky.
     expect(tiles.pick({ x, y: 400, z }, { x: 0, y: 0.6, z: 0.8 })).toBeUndefined();
+  });
+});
+
+describe('a tile that the browser has stored', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is asked of a worker at once, and of the network not at all', async () => {
+    const memory = new MemoryDb();
+    vi.stubGlobal('indexedDB', memory);
+    const settings = { select: 'levels', detail: 1, useCache: true } as const;
+    const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
+    const asked: string[] = [];
+    const first = await tilesAt(...FREIBURG, settings, 0, asked);
+    expect(asked.length).toBeGreaterThan(5);
+    const jobs = send.mock.calls.map(
+      ([job]) =>
+        job as unknown as Parameters<typeof nearKeys>[2] &
+          Parameters<typeof viewKey>[2] & {
+            type: string;
+            tile: Tile;
+            level: 'L2';
+            detail: string;
+            texturePx?: number;
+            useCache: boolean;
+          },
+    );
+    send.mockRestore();
+    expect(new Set(jobs.map(({ type }) => type))).toEqual(new Set(['build', 'coarse', 'detail']));
+    // The keys that the jobs would store by, from what the page tells them.
+    for (const job of jobs) {
+      expect(job.useCache).toBe(true);
+      const { type, tile, texturePx = 256 } = job;
+      const level = type === 'coarse' ? job.level : job.detail === 'near' ? 'L1' : 'L1-plain';
+      const keys =
+        type === 'detail'
+          ? await nearKeys(tile, job, job)
+          : [await viewKey(level, tile, job, texturePx)];
+      for (const key of keys!) memory.stores.get('index')!.rows.set(key!, { key });
+    }
+    const again: string[] = [];
+    const second = await tilesAt(...FREIBURG, settings, 0, again);
+    expect(again).toEqual([]);
+    const names = (tiles: Tiles) =>
+      tiles.report().tiles.map(({ tile, level }) => `${level} ${tile}`);
+    expect(names(second)).toEqual(names(first));
   });
 });
 

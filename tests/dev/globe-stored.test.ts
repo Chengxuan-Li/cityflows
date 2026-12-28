@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BuildJob, Packed } from '../../dev/globe/job-build';
 import type { CoarseJob } from '../../dev/globe/job-coarse';
+import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
 import type { TileId } from '../../dev/globe/overture';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { MemoryDb } from './globe-memory-db';
@@ -19,9 +20,12 @@ const worker = vi.hoisted(() => ({
   posted: [] as { type: string }[],
   failing: '' as string,
   held: false,
+  /** Set: a building reaches into the tile beside it, which cannot be read. */
+  lacks: false,
 }));
 vi.mock('../../dev/globe/worker-data', async (original) => {
   const { town } = await import('./globe-town');
+  const { EXTENT } = await import('../../dev/globe/overture');
   const home = { z: 14, x: 8549, y: 5695 };
   const made = () => town(home);
   const read =
@@ -32,9 +36,23 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
       return Promise.resolve(give(tile));
     };
   const none = { buildings: [], parts: [] };
+  const buildingsOf = ({ x }: TileId) => {
+    if (x !== home.x) return none;
+    const { buildings, parts } = made().own;
+    const last = buildings.at(-1)!;
+    const edge = (home.x + 1) * EXTENT;
+    const geometry = last.geometry.map((ring) =>
+      ring.map(([ux, uy], i): [number, number] => [i % 3 ? edge + 20 : ux, uy]),
+    );
+    const over = { ...last, id: 'gers-over', geometry, crosses: true };
+    return { buildings: worker.lacks ? [...buildings, over] : buildings, parts };
+  };
   return {
     ...(await original<object>()),
-    loadBuildings: read('buildings', ({ x }) => (x === home.x ? made().own : none)),
+    loadBuildings: (job: number, tile: TileId) =>
+      worker.lacks && tile.x !== home.x
+        ? Promise.reject(new Error('cut off'))
+        : read('buildings', buildingsOf)(job, tile),
     loadBase: read('base', () => made().facts),
     loadStreets: read('streets', () => made().facts),
     request: (job: number, theme: string, tile: TileId) => read(theme, () => undefined)(job, tile),
@@ -56,6 +74,9 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
 });
 const { build } = await import('../../dev/globe/job-build');
 const { coarse } = await import('../../dev/globe/job-coarse');
+const { detail } = await import('../../dev/globe/job-detail');
+const { detailLayers } = await import('../../dev/globe/detail');
+const { unpack } = await import('../../dev/globe/unpack');
 const { versions } = await import('../../dev/globe/stored');
 const cache = await import('../../dev/globe/cache');
 
@@ -89,6 +110,7 @@ beforeEach(async () => {
   }));
   worker.failing = '';
   worker.held = false;
+  worker.lacks = false;
   await cache.cacheClear();
 });
 afterEach(() => {
@@ -240,6 +262,11 @@ describe('a tile’s own view', () => {
     worker.failing = '';
     expect((await visit(own())).cache).toBe('miss');
   });
+  it('is not stored without what the tile beside it has of a building', async () => {
+    worker.lacks = true;
+    await visit(own());
+    expect((await visit(own())).cache).toBe('miss');
+  });
 });
 
 describe('a coarse tile', () => {
@@ -270,5 +297,115 @@ describe('a coarse tile', () => {
     const made = await visit(far({ sheets: blue }));
     expect([stored.cache, made.cache]).toEqual(['hit', 'miss']);
     expect(stored.messages).toEqual(made.messages);
+  });
+});
+
+describe('the near detail', () => {
+  const near = (more: Partial<DetailJob> = {}): DetailJob => ({
+    type: 'detail',
+    ...{ id: 1, tile: here, release, sheets: world, useCache: true },
+    layers: [...detailLayers],
+    ...{ cells: 160, landCover: false, crowns: 'kit' },
+    ...more,
+  });
+  const run = async (job: DetailJob) => {
+    worker.read = [];
+    worker.posted = [];
+    await detail(job);
+    const sent = worker.posted as unknown as (PartMessage | DetailMessage)[];
+    return {
+      parts: sent.filter((message) => message.type === 'part'),
+      stats: (sent.at(-1) as DetailMessage).stats,
+      read: worker.read,
+    };
+  };
+  type Parts = Awaited<ReturnType<typeof run>>['parts'];
+  /** All of the parts but their buffers and when they were made. */
+  const plain = (parts: Parts) =>
+    parts.map(({ layer, ...rest }) => ({ ...rest, atMs: 0, layer: { ...layer, buffers: [] } }));
+  /** The furthest that a mesh's corner is from where it was, metres. */
+  const furthest = (was: Parts, is: Parts) => {
+    let most = 0;
+    was.forEach(({ layer }, i) => {
+      for (const { attributes } of layer.geometries) {
+        const at = attributes.position!.array;
+        const [a, b] = [layer, is[i]!.layer].map(
+          ({ buffers }) => new Float32Array(buffers[at.buffer]!, at.offset, at.length),
+        ) as [Float32Array, Float32Array];
+        a.forEach((value, k) => (most = Math.max(most, Math.abs(value - b[k]!))));
+      }
+    });
+    return most;
+  };
+
+  it('is read back on the second visit: every part at once, and nothing is fetched', async () => {
+    const first = await run(near());
+    expect(first.stats).toMatchObject({ ok: true, cache: 'miss' });
+    expect(first.parts.map(({ name }) => name)).toEqual([...detailLayers]);
+    const second = await run(near()),
+      third = await run(near());
+    expect(second.read).toEqual([]);
+    expect(second.stats).toMatchObject({ ok: true, cache: 'hit', counts: first.stats.counts });
+    expect(new Set(second.parts.map(({ atMs }) => atMs)).size).toBe(1);
+    expect(plain(second.parts)).toEqual(plain(first.parts));
+    expect(furthest(first.parts, second.parts)).toBeLessThan(6e-4);
+    expect(third.parts.map(({ layer }) => layer)).toEqual(second.parts.map(({ layer }) => layer));
+    for (const { layer } of second.parts) expect(() => unpack(layer)).not.toThrow();
+  });
+
+  it('is kept by quarters where it is built in quarters, and read in the order asked for', async () => {
+    await run(near());
+    const first = await run(near({ quarters: [2, 0, 3, 1] }));
+    expect(first.stats.cache).toBe('miss');
+    expect((await cache.cacheStats()).tiles).toBe(5);
+    const second = await run(near({ quarters: [1, 3, 0, 2] }));
+    expect(second.stats.cache).toBe('hit');
+    expect([...new Set(second.parts.map(({ block }) => block))]).toEqual([1, 3, 0, 2]);
+    const sorted = (parts: Parts) => [...parts].sort((a, b) => a.block - b.block);
+    expect(plain(sorted(second.parts))).toEqual(plain(sorted(first.parts)));
+    expect(furthest(sorted(first.parts), sorted(second.parts))).toBeLessThan(6e-4);
+    // One quarter gone: the tile is built.
+    const rows = memory.stores.get('index')!.rows;
+    rows.delete([...rows.keys()].at(-1)!);
+    memory.stores.get('tiles')!.rows.delete([...memory.stores.get('tiles')!.rows.keys()].at(-1)!);
+    expect((await run(near({ quarters: [0, 1, 2, 3] }))).stats.cache).toBe('miss');
+  });
+
+  it('is built anew for whatever changes it, its colours too', async () => {
+    await run(near());
+    const others: Partial<DetailJob>[] = [
+      { release: '2027-01-20.0' },
+      { sheets: taller },
+      { sheets: blue },
+      { cells: 80 },
+      { landCover: true },
+      { crowns: 'model' },
+      { layers: ['streets'] },
+    ];
+    for (const other of others) expect((await run(near(other))).stats.cache).toBe('miss');
+    versions.detail = 'next';
+    expect((await run(near())).stats.cache).toBe('miss');
+    versions.detail = '1';
+    // A rule that the coarse ground alone reads is none of its own, nor is the order of the layers.
+    const ground: Sheets = { world: { ...worldSheet, 'urban.built-missing': 0.01 } };
+    const layers = [...detailLayers].reverse();
+    expect((await run(near({ sheets: ground, layers }))).stats.cache).toBe('hit');
+  });
+
+  it('is not stored if a tile beside it could not be read', async () => {
+    worker.lacks = true;
+    expect((await run(near())).stats.ok).toBe(true);
+    worker.lacks = false;
+    expect((await run(near())).stats.cache).toBe('miss');
+  });
+
+  it('is there although it cannot be stored', async () => {
+    const { parts } = await run(near());
+    await cache.cacheClear();
+    memory.refuses = true;
+    const again = await run(near());
+    memory.refuses = false;
+    expect(again.stats).toMatchObject({ ok: true, cache: 'miss' });
+    expect(plain(again.parts)).toEqual(plain(parts));
   });
 });

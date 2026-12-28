@@ -1,10 +1,12 @@
 // Prototype (not for main): the job that makes the near detail of a tile already drawn, and sends
 // each layer of it as soon as it is there.
 import { assembleBuildings, neighboursNeeded, type TileBuildings } from './assemble';
+import { transferOf } from './cache';
 import { checkpoint } from './cancel';
 import { detailParts, type DetailLayer, type DetailPart, type DetailStats } from './detail';
 import { tileFrame, type TileId } from './overture';
 import { sheetsAt, type Sheets } from './sheets';
+import { nearKeys, storeTile, storedTile, used } from './stored';
 import {
   baseFor,
   decodedMs,
@@ -24,6 +26,8 @@ export interface DetailJob {
   id: number;
   tile: TileId;
   sheets: Sheets;
+  release: string;
+  useCache: boolean;
   layers: DetailLayer[];
   cells: number;
   landCover: boolean;
@@ -50,11 +54,49 @@ export interface DetailMessage {
 }
 
 export type DetailTimes = DetailStats & {
-  /** Waiting for the tiles and the heights, and decoding them. */
+  cache: 'hit' | 'miss';
+  /** Waiting for the tiles and the heights (of a stored one: for the store), and decoding them. */
   fetchMs: number;
   decodeMs: number;
   assembleMs: number;
 };
+
+/** A part as the browser keeps it. `offset` tells the store where the layer's frame starts (cache.ts
+ * `packTile`). */
+interface KeptPart extends Pick<DetailPart, 'layer'> {
+  offset: { x: number; y: number };
+  rest: Omit<DetailPart, 'transfer' | 'layer'>;
+}
+/** What is stored of a near detail as one value: all of a tile, or of a quarter. */
+interface Stored {
+  parts: KeptPart[];
+  stats: DetailTimes;
+}
+
+/** Copies a part, since its buffers leave this thread with it. */
+const keptOf = ({ layer, ...rest }: Omit<DetailPart, 'transfer'>): KeptPart => {
+  const { x, y, scale } = rest.place;
+  return structuredClone({ layer, offset: { x: x / scale, y: y / scale }, rest });
+};
+
+/** Posts a near detail that is stored, all its parts at once. False if not all of it is. */
+async function postStored(job: DetailJob, keys: readonly string[], start: number) {
+  const { id, tile } = job;
+  const units = await Promise.all(keys.map((key) => storedTile<Stored>(key)));
+  if (!units.every((unit) => unit !== undefined)) return false;
+  await checkpoint(id);
+  const atMs = performance.now() - start;
+  for (const unit of job.quarters ?? [0])
+    for (const { layer, rest } of units[unit]!.parts) {
+      const message: PartMessage = { type: 'part', id, tile, atMs, ...rest, layer };
+      post(message, transferOf(message));
+    }
+  for (const key of keys) await used(key);
+  const none = { stages: {}, totalMs: 0, decodeMs: 0, assembleMs: 0 };
+  const stats: DetailTimes = { ...units[0]!.stats, ...none, cache: 'hit', fetchMs: atMs };
+  post({ type: 'detail', id, tile, stats } satisfies DetailMessage);
+  return true;
+}
 
 /** The job looks whether it is still wanted (`checkpoint`) after each part, and between two stages
  * once this long has passed since it last did, milliseconds: the app's generators pause more often
@@ -66,6 +108,14 @@ export async function detail(job: DetailJob) {
   const start = performance.now();
   const { tile } = job;
   const frame = tileFrame(tile);
+
+  // The browser's store, first.
+  const keys = job.useCache ? await nearKeys(tile, job, job) : undefined;
+  if (keys && (await postStored(job, keys, start))) return;
+  const kept: KeptPart[] = [];
+  /** False once something of it could not be read: it is drawn, and not stored. */
+  let whole = true;
+
   const parent = { z: 13, x: tile.x >> 1, y: tile.y >> 1 };
   const decodedBefore = decodedMs();
   const [own, base, streets] = await Promise.all([
@@ -77,7 +127,10 @@ export async function detail(job: DetailJob) {
   const neighbours = await Promise.all(
     neighboursNeeded(tile, own).map(([dx, dy]) =>
       loadBuildings(job.id, { z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch(
-        (): TileBuildings => ({ buildings: [], parts: [] }),
+        (): TileBuildings => {
+          whole = false;
+          return { buildings: [], parts: [] };
+        },
       ),
     ),
   );
@@ -115,6 +168,7 @@ export async function detail(job: DetailJob) {
   for (; !step.done; step = steps.next()) {
     if (step.value) {
       const { transfer, ...part } = step.value;
+      if (keys) kept.push(keptOf(part));
       const message = {
         type: 'part' as const,
         id: job.id,
@@ -130,8 +184,15 @@ export async function detail(job: DetailJob) {
     await checkpoint(job.id);
     looked = performance.now();
   }
-  // Here the parts can be stored in the browser, as one value, before the page hears that the tile
-  // is complete. They are gone from this thread by now: what is stored must be kept before `post`.
-  const stats: DetailTimes = { ...step.value, fetchMs, decodeMs, assembleMs };
+  const stats: DetailTimes = { ...step.value, cache: 'miss', fetchMs, decodeMs, assembleMs };
+
+  // Stored before the page hears that the tile is complete, and gives this worker its next job. One
+  // that lacks a layer is not: it may come out whole the next time.
+  if (keys && whole && stats.ok && !stats.errors.length)
+    for (const [unit, key] of keys.entries())
+      await storeTile(key, tile, (): Stored => {
+        return { parts: kept.filter(({ rest }) => rest.block === unit), stats };
+      });
+
   post({ type: 'detail', id: job.id, tile, stats } satisfies DetailMessage);
 }

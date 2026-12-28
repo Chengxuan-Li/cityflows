@@ -14,9 +14,10 @@ import {
   unpackTile,
 } from './cache';
 import { inTime } from './in-time';
+import type { DetailOptions } from './detail';
 import type { TileId } from './overture';
 import { zoomOf, type Level } from './select';
-import { shapeKey, sheetsAt, type Sheets } from './sheets';
+import { nearKey, shapeKey, sheetsAt, type Sheets } from './sheets';
 
 /** The versions of the code that makes a tile, raised by hand when what it makes changes. One that is
  * not raised gives a tile as older code made it. */
@@ -29,6 +30,8 @@ export const versions = {
   view: '1',
   /** Coarse tiles but for their boxes, which are never stored (job-coarse.ts). */
   coarse: '1',
+  /** The near detail (detail.ts, and job-detail.ts with what it reads). */
+  detail: '1',
 };
 
 /** What a tile is made from, besides the options of its job. */
@@ -62,6 +65,42 @@ export function viewKey(
     },
     patches: '',
   });
+}
+
+/** The keys of a tile's near detail: one, or with `quarters` one for each quarter, from 0 to 3 whatever
+ * the order they are built in. Its colours are in its vertices, so all the rules it reads are in them.
+ * Undefined where there can be none. */
+export async function nearKeys(
+  tile: TileId,
+  { release, sheets }: Basis,
+  { layers, cells, landCover, crowns, quarters }: DetailOptions,
+): Promise<string[] | undefined> {
+  const { facts, layout, detail } = versions;
+  const units = quarters ? [0, 1, 2, 3].map((quarter) => `quarter ${quarter}`) : ['tile'];
+  const keys = await Promise.all(
+    units.map((unit) =>
+      contentKey({
+        release,
+        tile,
+        level: 'N',
+        sheets: nearKey(sheetsAt(sheets, 'N'), tile),
+        generators: {
+          facts,
+          layout,
+          detail,
+          heights: HEIGHTS,
+          three: REVISION,
+          unit,
+          layers: [...layers].sort().join(),
+          cells: String(cells),
+          landCover: String(landCover),
+          crowns,
+        },
+        patches: '',
+      }),
+    ),
+  );
+  return keys.every((key) => key !== undefined) ? keys : undefined;
 }
 
 /** The browser's store is waited for no longer than this, milliseconds. */

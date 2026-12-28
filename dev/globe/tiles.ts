@@ -22,7 +22,7 @@ import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
 import { nearKey, paintKey, regionTouches, shapeKey, sheetsAt, type Sheets } from './sheets';
-import { viewKey } from './stored';
+import { nearKeys, viewKey } from './stored';
 import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
 import { TilePlan, type DrawnSlot, type PlanSettings, type Slot } from './tile-plan';
 import { nameOf, ringsApart, type PlanView } from './tile-rule';
@@ -372,14 +372,26 @@ export class Tiles {
   private sourcesFor({ tile, level }: TileSlot): Source[] | Promise<Source[]> {
     const sources =
       zoomOf(level) < 14 ? coarseSourcesOf(tile, level as CoarseLevel) : sourcesOf(tile);
-    if (level === 'N' || !this.settings.useCache) return sources;
+    if (!this.settings.useCache) return sources;
     return this.isStored(tile, level).then((has) => (has ? [] : sources));
   }
 
-  private async isStored(tile: TileId, level: Exclude<Level, 'N'>) {
-    const { release } = this.settings;
-    const key = await viewKey(level, tile, { release, sheets: this.sheets }, texturePx(level));
-    return key !== undefined && inTime((signal) => cacheHas(key, signal), STORE_MS, false);
+  /** Whether the browser has a tile, all of it: asked by the keys that its job reads. */
+  private async isStored(tile: TileId, level: Level) {
+    const basis = { release: this.settings.release, sheets: this.sheets };
+    const keys =
+      level === 'N'
+        ? await nearKeys(tile, basis, this.nearOptions(tile))
+        : [await viewKey(level, tile, basis, texturePx(level))];
+    const has = (key?: string) =>
+      key !== undefined && inTime((signal) => cacheHas(key, signal), STORE_MS, false);
+    return keys !== undefined && (await Promise.all(keys.map(has))).every(Boolean);
+  }
+
+  private nearOptions(tile: TileId) {
+    const { layers, cells, landCover, crowns, block } = this.settings;
+    const quarters = block === 'quarter' && { quarters: nearestFirst(tile, this.target) };
+    return { layers, cells, landCover, crowns, ...quarters };
   }
 
   /** The zoom-14 tiles in one whose buildings are at hand. */
@@ -408,11 +420,9 @@ export class Tiles {
         id,
         tile,
         sheets,
-        layers: settings.layers,
-        cells: settings.cells,
-        landCover: settings.landCover,
-        crowns: settings.crowns,
-        ...(settings.block === 'quarter' && { quarters: nearestFirst(tile, this.target) }),
+        release: settings.release,
+        useCache: settings.useCache,
+        ...this.nearOptions(tile),
       };
     if (zoomOf(level) < 14) {
       const children = level === 'L2' ? this.childrenHere(tile) : [];

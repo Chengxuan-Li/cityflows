@@ -15,6 +15,7 @@ import {
 } from '../../dev/globe/detail';
 import { groundMesh } from '../../dev/globe/ground';
 import { idsOf, rangesOf } from '../../dev/globe/ids';
+import { lightGround } from '../../dev/globe/layout';
 import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
 import { EXTENT, lonLatToUnit, tileFrame, type TileId, type Unit } from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
@@ -118,6 +119,8 @@ describe('the job', () => {
     sheets: { world: worldSheet },
     ...options,
     layers: [...detailLayers],
+    release: 'test',
+    useCache: false,
   });
   beforeEach(() => void (posted.length = 0));
   type Sent = PartMessage | DetailMessage;
@@ -208,7 +211,7 @@ class FakeWorker {
     if (job.type === 'detail')
       return void FakeWorker.details.push({ worker: this, job: job as unknown as DetailJob });
     if (job.type === 'coarse') {
-      const ground = groundMesh(tileFrame(job.tile), () => GROUND_M);
+      const ground = lightGround(groundMesh(tileFrame(job.tile), () => GROUND_M));
       const stats = { bytes: 1000, errorM: 5 };
       const data = { type: 'coarse', id: job.id, ground, picks: [], stats };
       return queueMicrotask(() => this.send(data));
@@ -224,13 +227,13 @@ class FakeWorker {
       itemSize: 3,
       normalized: false,
     });
-    const { positions, normals, uvs, indices } = groundMesh(tileFrame(job.tile), () => GROUND_M);
+    const ground = lightGround(groundMesh(tileFrame(job.tile), () => GROUND_M));
     const stats = { bytes: 1000, buildings: 1, cache: 'miss' };
     queueMicrotask(() => {
       this.send({
         type: 'first',
         id: job.id,
-        ground: { positions, normals, uvs, indices },
+        ground,
         buildings: { attributes: { position: packed('position'), normal: packed('normal') } },
         picks: [],
         stats,
