@@ -29,8 +29,8 @@ import {
 } from './tile-rule';
 
 /** A job whose worker says nothing for this long, while it waits for nothing from the page, is
- * stuck. The near detail of a dense town tile, the longest there is, takes about 10 s, and it says
- * nothing meanwhile; a busy machine can make that three times as long. */
+ * stuck. Each part of a near detail counts as a word. The longest silence is before its first: about
+ * 7 s in a dense town, 25 s in the densest there is; a busy machine can make that twice as long. */
 export const STUCK_MS = 60_000;
 /** Selections are at least this far apart while the camera moves, and while it rests. */
 const MOVING_MS = 100;
@@ -71,6 +71,8 @@ export interface Slot<M> {
   /** What can be drawn, and the rules it was made with. */
   made?: M;
   madeWith?: string;
+  /** Not all of what can be drawn has joined: from the first piece until the last. */
+  partly?: boolean;
   /** Everything a job sends of it is here (or waits to join the scene). */
   arrived: boolean;
   /** What is fetched for it; undefined until that is known. */
@@ -287,6 +289,7 @@ export class TilePlan<M, W> {
       // Its job, if it has one, is cancelled (`offer`). What it made so far is kept only while it is
       // drawn: it will never be complete.
       if (slot.arrived) continue;
+      if (slot.level === 'N') this.takeBack(slot);
       if (slot.made && this.drawn.has(slot.name)) slot.state = 'first';
       else this.drop(slot.name);
     }
@@ -465,6 +468,7 @@ export class TilePlan<M, W> {
     const before = slot.made;
     slot.made = made;
     slot.madeWith = rules;
+    slot.partly = true;
     this.drawing = true;
     if (slot.level === 'L1' && before !== undefined) this.uncover(slot.tile);
     // The rules changed, or its job failed, since it was made: it is to be made again.
@@ -478,7 +482,7 @@ export class TilePlan<M, W> {
   private uncover(tile: TileId) {
     const near = this.slots.get(nameOf({ tile, level: 'N' }));
     if (!near) return;
-    near.made = undefined;
+    Object.assign(near, { made: undefined, partly: false });
     this.budget.release(near.name);
     for (const piece of this.staging.drop(near.name)) piece.discard?.();
     if (near.arrived) Object.assign(near, { arrived: false, state: 'queued' });
@@ -487,6 +491,7 @@ export class TilePlan<M, W> {
 
   /** A tile is all there: called as its last piece joins, with the rules it was asked with. */
   complete(slot: Slot<M>, rules = slot.rules) {
+    slot.partly = false;
     if (rules !== slot.rules) return;
     slot.state = 'complete';
     slot.completeAt = performance.now();
@@ -496,15 +501,35 @@ export class TilePlan<M, W> {
     this.again = true;
   }
 
+  /** The job of a near detail stopped, or failed. What it made is half of a picture: some layers
+   * near, the ground lowered under them, the rest the tile's own or of older rules. So that all goes
+   * and the tile is drawn without it. What is there of an older job alone is whole, and stays. */
+  private takeBack(slot: Slot<M>) {
+    for (const piece of this.staging.drop(slot.name)) piece.discard?.();
+    if (!slot.partly) return;
+    if (slot.made !== undefined) this.host.discard(slot, slot.made);
+    Object.assign(slot, { made: undefined, madeWith: undefined, partly: false });
+    this.budget.release(slot.name);
+    this.drawing = true;
+  }
+
+  /** After a failure of a tile at a level: its near detail is not to stay as it is, half made. If it
+   * was the tile under it that failed, the near detail cannot go on. */
+  private failedAt({ tile, level }: Slot<M>) {
+    const near = this.slots.get(nameOf({ tile, level: 'N' }));
+    if (near && !near.arrived && (level === 'N' || level === 'L1')) this.takeBack(near);
+  }
+
   /** What came of a tile cannot be used: it is made once more. */
   redo(slot: Slot<M>) {
     Object.assign(slot, { arrived: false, state: 'queued' });
     this.offering = true;
   }
 
-  /** A tile holds `bytes` in all. */
-  weigh(slot: Slot<M>, bytes: number) {
-    for (const name of this.budget.hold(slot.name, slot.level, bytes)) this.drop(name);
+  /** A tile holds `bytes` in all. `soFar`: more of it is to come, and this much of what it will be
+   * is here (the rest of `bytes` is what it was). */
+  weigh(slot: Slot<M>, bytes: number, soFar?: number) {
+    for (const name of this.budget.hold(slot.name, slot.level, bytes, soFar)) this.drop(name);
   }
 
   /** A job failed: the tile is asked for again after a pause, the near detail not at all (the same
@@ -516,6 +541,7 @@ export class TilePlan<M, W> {
     const at = final ? Infinity : performance.now() + retryAfter(n);
     this.failures.set(key, { n, at, reason });
     Object.assign(slot, { arrived: false, state: 'failed', sources: undefined });
+    this.failedAt(slot);
     this.host.failed(slot.name, reason);
   }
 
@@ -552,7 +578,10 @@ export class TilePlan<M, W> {
       const slot = this.finish(worker, job.id);
       const reason = `stopped: no answer for ${STUCK_MS / 1000} s`;
       this.failures.set(job.key, { n: 1, at: Infinity, reason, stuck: true });
-      if (slot) Object.assign(slot, { arrived: false, state: 'failed' });
+      if (slot) {
+        Object.assign(slot, { arrived: false, state: 'failed' });
+        this.failedAt(slot);
+      }
       this.host.failed(job.key.split('|')[0]!, reason);
       this.pump();
     }

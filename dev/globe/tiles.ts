@@ -7,17 +7,17 @@ import { textureBytes } from './budget';
 import { cacheHas, cacheKey } from './cache';
 import { cancelMessage } from './cancel';
 import { coarseLevels, type CoarseLevel } from './coarse';
-import type { Density, DetailLayer } from './detail';
-import { DetailLayers } from './detail-layer';
+import type { DetailLayer } from './detail';
+import { DetailLayers, type NearPart } from './detail-layer';
 import { Fetcher } from './fetcher';
 import type { BuildJob } from './job-build';
 import type { CoarseJob, CoarseStats } from './job-coarse';
-import type { DetailJob, DetailTimes } from './job-detail';
+import type { DetailJob, DetailMessage, DetailTimes, PartMessage } from './job-detail';
 import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
 import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
-import type { PackedLayer } from './pack';
 import type { PatchSet } from './patches';
+import { nearestFirst } from './quarters';
 import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
@@ -40,6 +40,9 @@ export interface Settings extends PlanSettings {
   landCover: boolean;
   /** The model city's lobed crowns, or the plain kits'. */
   crowns: 'model' | 'kit';
+  /** What the near detail of a tile is built in: all of it at once (`tile`, also without this), or
+   * its four quarters one after the other, the nearest first. */
+  block?: 'tile' | 'quarter';
 }
 
 type TileSlot = Slot<Layer>;
@@ -50,14 +53,17 @@ type Message =
   | { type: 'cancelled' | 'cache'; id: number }
   | { type: 'error'; id: number; message: string; late: boolean }
   | (TileResult & { type: 'first' | 'complete' | 'coarse'; id: number; trees?: Float32Array })
-  | {
-      type: 'detail';
-      id: number;
-      layer?: PackedLayer;
-      offset: { x: number; y: number };
-      density?: Density;
-      stats: DetailTimes;
-    };
+  | PartMessage
+  | DetailMessage;
+
+/** What came of a near detail so far: from which job, for which view of the tile it is over, and
+ * whether a part found that view gone. */
+interface Arrival {
+  job: number;
+  layer?: Layer;
+  lost: boolean;
+  drawn: boolean;
+}
 
 const texturePx = (level: Level) => (level === 'L1' ? 2048 : level === 'L1-plain' ? 1024 : 256);
 /** The levels whose tiles have ground, the finest first. */
@@ -129,6 +135,8 @@ export class Tiles {
   private readonly frames = new WeakMap<TileSlot, TileFrame>();
   /** The first view a job sent, for what it sends after it. */
   private readonly arriving = new WeakMap<TileSlot, Layer>();
+  /** The parts a near detail's job has sent. */
+  private readonly nearing = new WeakMap<TileSlot, Arrival>();
   /** How many zoom-14 tiles' buildings a coarse tile was made with. */
   private readonly children = new WeakMap<TileSlot, number>();
   /** What each zoom-14 tile that has joined in this session says of the ground under it
@@ -375,6 +383,7 @@ export class Tiles {
         cells: settings.cells,
         landCover: settings.landCover,
         crowns: settings.crowns,
+        ...(settings.block === 'quarter' && { quarters: nearestFirst(tile, this.target) }),
       };
     if (zoomOf(level) < 14) {
       const children = level === 'L2' ? this.childrenHere(tile) : [];
@@ -402,18 +411,18 @@ export class Tiles {
       this.cacheAsks.delete(message.id);
       return;
     }
-    const slot =
-      message.type === 'first'
-        ? this.plan.current(message.id)
-        : this.plan.finish(worker, message.id);
+    // More of the same job is to come.
+    const more = message.type === 'first' || message.type === 'part';
+    const slot = more ? this.plan.current(message.id) : this.plan.finish(worker, message.id);
     if (slot) this.take(slot, message);
     // A tile that is no longer wanted: its result is not used.
     else if ('bitmap' in message) message.bitmap?.close();
-    if (message.type !== 'first') this.plan.pump();
+    if (!more) this.plan.pump();
   }
 
   private take(slot: TileSlot, message: Exclude<Message, NeedMessage>) {
     if (message.type === 'error') this.plan.fail(slot, message.message, message.late);
+    else if (message.type === 'part') this.takePart(slot, message);
     else if (message.type === 'detail') this.takeDetail(slot, message);
     else if (message.type === 'first') this.takeFirst(slot, message);
     else if (message.type === 'complete') this.takeRest(slot, message);
@@ -507,47 +516,67 @@ export class Tiles {
     this.plan.weigh(slot, this.layers.bytesOf(stats, texturePx(slot.level), trees));
   }
 
-  /** The near detail, over the tile it belongs to: a layer a frame. */
-  private takeDetail(slot: TileSlot, message: Extract<Message, { type: 'detail' }>) {
-    const { layer: packed, offset, density, stats } = message;
-    if (!packed) {
+  /** The tile's own view a near detail is drawn over, if it is as the rules now have it. */
+  private under(slot: TileSlot) {
+    const under = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'L1' }));
+    return under?.madeWith === under?.rules ? under?.made : undefined;
+  }
+
+  private arrivalOf(slot: TileSlot, job: number) {
+    let arrival = this.nearing.get(slot);
+    if (arrival?.job !== job) {
+      arrival = { job, layer: this.under(slot), lost: false, drawn: false };
+      this.nearing.set(slot, arrival);
+    }
+    // That view may have been made again since the first part: what joined it went with it.
+    if (!arrival.layer || arrival.layer !== this.under(slot)) arrival.lost = true;
+    return arrival;
+  }
+
+  /** A layer of the near detail, over the tile it belongs to. */
+  private takePart(slot: TileSlot, message: PartMessage) {
+    const arrival = this.arrivalOf(slot, message.id);
+    const { layer, lost } = arrival;
+    if (!layer || lost) return;
+    const { rules } = slot;
+    const asked = this.detailAsked.get(slot.name) ?? performance.now();
+    const part = this.details.make(layer, message);
+    this.plan.stage(slot, {
+      geometry: part.bytes,
+      textures: 0,
+      join: () => {
+        if (!arrival.drawn) this.plan.ready(slot, layer, rules);
+        arrival.drawn = true;
+        this.details.join(layer, part, asked);
+      },
+      discard: () => this.details.discard(layer, part),
+    });
+    // With what is still drawn of an older one. Last: tiles may go for it, this one too.
+    this.plan.weigh(slot, this.details.bytesOf(layer), this.details.bytesOf(layer, message.id));
+  }
+
+  /** The end of a near detail's job. It is complete once all its parts have joined, which come before
+   * this in the same line. */
+  private takeDetail(slot: TileSlot, { id, stats }: DetailMessage) {
+    if (!stats.ok) {
       this.detailStats.set(slot.name, stats);
       return this.plan.fail(slot, stats.errors.join('; ') || 'no detail for this tile');
     }
-    const under = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'L1' }));
-    if (!under?.made || under.madeWith !== under.rules) return this.plan.redo(slot);
+    const arrival = this.arrivalOf(slot, id);
+    const { layer, lost } = arrival;
+    if (!layer || lost) return this.plan.redo(slot);
     const { rules } = slot;
-    const layer = under.made;
     const asked = this.detailAsked.get(slot.name) ?? performance.now();
-    const names = this.details.attach(layer, packed, offset, stats, density, asked);
-    // New rules may bring another while the layers of this one wait to join.
-    const { detail } = layer;
-    if (!names.length) {
-      this.plan.ready(slot, layer, rules);
-      this.plan.complete(slot, rules);
-    }
-    let bytes = 0;
-    names.forEach((name, i) => {
-      const geometry = stats.sizes[name]?.bytes ?? 0;
-      bytes += geometry;
-      this.plan.stage(slot, {
-        geometry,
-        textures: 0,
-        join: () => {
-          if (layer.detail !== detail) return;
-          if (i === 0) this.plan.ready(slot, layer, rules);
-          this.details.join(layer, name);
-          if (i === names.length - 1) this.plan.complete(slot, rules);
-        },
-        // Once the first has joined, the plan lets go of the whole itself.
-        ...(i === 0 && {
-          discard: () => {
-            if (layer.detail === detail) this.details.drop(layer);
-          },
-        }),
-      });
+    this.plan.stage(slot, {
+      geometry: 0,
+      textures: 0,
+      join: () => {
+        if (!arrival.drawn) this.plan.ready(slot, layer, rules);
+        this.details.finish(layer, id, stats, asked);
+        this.plan.complete(slot, rules);
+      },
     });
-    this.plan.weigh(slot, bytes);
+    this.plan.weigh(slot, this.details.bytesOf(layer, id));
   }
 
   /** A tile's new view takes the place of the one it had. */
@@ -868,7 +897,12 @@ export class Tiles {
           error: this.plan.failureOf(slot),
           detailState: near && (done ? 'done' : near.state === 'first' ? 'building' : near.state),
           detailStats: made?.detail?.stats ?? this.detailStats.get(`N ${tileKey(tile)}`),
-          detailUnpackMs: made?.detail?.unpackMs,
+          /** What is in of it, in the order it joined: when each part was made in its job, and when it
+           * was drawn after the near detail was asked for. */
+          detailParts: made?.detail && [...made.detail.parts.values()].map(partReport),
+          detailUnpackMs:
+            made?.detail &&
+            [...made.detail.parts.values()].reduce((sum, { unpackMs }) => sum + unpackMs, 0),
           detailDoneMs: made?.detail?.doneMs,
           detailError: near && this.plan.failureOf(near),
         },
@@ -932,6 +966,15 @@ export class Tiles {
     });
   }
 }
+
+const partReport = ({ name, block, blocks, bytes, atMs, shownMs }: NearPart) => ({
+  name,
+  block,
+  blocks,
+  bytes,
+  atMs,
+  shownMs,
+});
 
 interface CacheStats {
   tiles: number;

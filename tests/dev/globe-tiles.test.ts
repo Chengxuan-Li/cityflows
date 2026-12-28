@@ -14,7 +14,7 @@ import {
 } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SHARE_PX, missingAt } from '../../dev/globe/coarse';
-import { detailLayers } from '../../dev/globe/detail';
+import { detailLayers, type DetailLayer } from '../../dev/globe/detail';
 import { restoreWires } from '../../dev/globe/detail-layer';
 import { Fetcher } from '../../dev/globe/fetcher';
 import { groundMesh } from '../../dev/globe/ground';
@@ -134,6 +134,16 @@ class FakeWorker {
 
   /** The building once more, as walls and roofs, and a power line. */
   private detail(id: number) {
+    const send = (data: unknown) => queueMicrotask(() => this.onmessage?.({ data }));
+    const sendPart = (name: DetailLayer, packer: Packer) => {
+      const { layer, transfer } = packer.done();
+      send({
+        type: 'part',
+        ...{ id, name, block: 0, blocks: 1, bytes: 1000, atMs: 1 },
+        layer: structuredClone(layer, { transfer: transfer as ArrayBuffer[] }),
+        place: { x: 0, y: 0, scale: 1 },
+      });
+    };
     const packer = new Packer();
     const part = (name: string, ref: string, start: number) => {
       const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
@@ -144,16 +154,9 @@ class FakeWorker {
     part('walls', REF, 0);
     part('roofs', REF, 12);
     part('others', 'way/1', 0);
-    packer.add('decor', wires());
-    const { layer, transfer } = packer.done();
-    const data = {
-      type: 'detail',
-      id,
-      layer: structuredClone(layer, { transfer: transfer as ArrayBuffer[] }),
-      offset: { x: 0, y: 0 },
-      stats: { errors: [], sizes: { buildings: { bytes: 1000 }, decor: { bytes: 1000 } } },
-    };
-    queueMicrotask(() => this.onmessage?.({ data }));
+    sendPart('buildings', packer);
+    sendPart('decor', new Packer().add('decor', wires()));
+    send({ type: 'detail', id, stats: { ok: true, errors: [], sizes: {} } });
   }
 }
 

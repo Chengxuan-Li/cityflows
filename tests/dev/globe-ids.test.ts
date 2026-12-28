@@ -204,7 +204,9 @@ describe('the buildings of the near detail', () => {
     slope,
     { layers: ['buildings'], cells: 164, landCover: false, crowns: 'kit' },
   );
-  const sent = structuredClone(made.layer!, { transfer: made.transfer as ArrayBuffer[] });
+  const [part] = made.parts;
+  const offset = part!.place;
+  const sent = structuredClone(part!.layer, { transfer: part!.transfer as ArrayBuffer[] });
   const group = unpack(sent).layers.get('buildings')!;
   const meshes: (Mesh | InstancedMesh)[] = [];
   group.traverse((object) => {
@@ -238,10 +240,10 @@ describe('the buildings of the near detail', () => {
         for (let i = start; i < start + count; i++) {
           if (instanced(mesh)) at.fromArray(mesh.instanceMatrix.array, i * 16 + 12);
           else at.fromBufferAttribute(mesh.geometry.getAttribute('position'), i);
-          expect(at.x + made.offset.x).toBeGreaterThan(b[0] - 2.5);
-          expect(at.x + made.offset.x).toBeLessThan(b[2] + 2.5);
-          expect(at.z + made.offset.y).toBeGreaterThan(b[1] - 2.5);
-          expect(at.z + made.offset.y).toBeLessThan(b[3] + 2.5);
+          expect(at.x + offset.x).toBeGreaterThan(b[0] - 2.5);
+          expect(at.x + offset.x).toBeLessThan(b[2] + 2.5);
+          expect(at.z + offset.y).toBeGreaterThan(b[1] - 2.5);
+          expect(at.z + offset.y).toBeLessThan(b[3] + 2.5);
         }
       }
   });
@@ -252,7 +254,7 @@ describe('the buildings of the near detail', () => {
     for (const ref of refs) {
       const middle = middleOf(ref);
       const ray = new Raycaster(
-        new Vector3(middle.x - made.offset.x + 0.3, 1000, middle.y - made.offset.y + 0.2),
+        new Vector3(middle.x - offset.x + 0.3, 1000, middle.y - offset.y + 0.2),
         down,
       );
       const hits = ray.intersectObjects(meshes);
