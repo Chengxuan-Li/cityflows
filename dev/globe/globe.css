@@ -82,7 +82,8 @@ body[data-mode='globe'] #map::after {
 }
 #panel .explain td:last-child {
   text-align: left;
-  word-break: break-all;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 #panel .row {
   display: flex;
@@ -105,6 +106,9 @@ body[data-mode='globe'] #map::after {
   color: #777;
   margin: 4px 0;
 }
+#panel .listed {
+  overflow-wrap: anywhere;
+}
 .result {
   background: #fff3e8;
   border: 1px solid #f0cfae;
@@ -113,6 +117,9 @@ body[data-mode='globe'] #map::after {
 }
 .mapped {
   color: #1f6f3a;
+}
+.patch {
+  color: #1f4f9a;
 }
 .rule {
   color: #9a5a00;

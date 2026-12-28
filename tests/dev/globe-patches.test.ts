@@ -1,6 +1,6 @@
 // Prototype (not for main): patch files, what they change in a tile's buildings, and what is
 // reported of the patches that change nothing.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { assembleBuildings, neighboursNeeded, type TileBuildings } from '../../dev/globe/assemble';
 import { terrainGrid } from '../../dev/globe/ground';
 import { buildingMesh } from '../../dev/globe/job-build';
@@ -14,12 +14,16 @@ import {
   type Unit,
 } from '../../dev/globe/overture';
 import {
+  PATCH_FILE_BYTES,
   isLicenceExpression,
   patchSet,
+  patchText,
   readPatchFile,
   wholeReport,
   type PatchValues,
 } from '../../dev/globe/patches';
+import { overviewOf, reportOf } from '../../dev/globe/patch-report';
+import { creditOf, patchesSection, type PanelApp, type Report } from '../../dev/globe/panel';
 import { drawnAs, resolve, scopeAt, worldSheet } from '../../dev/globe/sheets';
 import { mappedRoofShape } from '../../src/render3d/facade-style';
 import { createTerrain } from '../../src/render3d/terrain';
@@ -143,6 +147,61 @@ describe('a patch file', () => {
     const file = fileOf([patch('osm:way/1', { height: 12, levels: 2.5 })]);
     expect(file.patches).toEqual([]);
     expect(file.rejected).toHaveLength(1);
+  });
+});
+
+describe('the text of a patch file', () => {
+  const most = new Uint8Array(PATCH_FILE_BYTES).fill(32);
+  const over = /refused: it is longer than 4 MB/;
+  /** A response that comes in pieces, and how many of them were asked for. */
+  const inPieces = (pieces: number, headers = {}) => {
+    const asked = { pieces: 0, cancelled: false };
+    const body = new ReadableStream<Uint8Array<ArrayBuffer>>(
+      {
+        pull(to) {
+          if (asked.pieces++ < pieces) to.enqueue(new Uint8Array(1e6).fill(32));
+          else to.close();
+        },
+        cancel: () => void (asked.cancelled = true),
+      },
+      { highWaterMark: 0 },
+    );
+    return { asked, response: new Response(body, { headers }) };
+  };
+
+  it('is that of the file, dropped or fetched', async () => {
+    const text = '{"credit": "Münster"}';
+    expect(await patchText(new Blob([text]))).toBe(text);
+    expect(await patchText(new Response(text))).toBe(text);
+    expect(await patchText(new Response())).toBe('');
+    expect(await patchText(new Blob([most]))).toHaveLength(PATCH_FILE_BYTES);
+    expect(await patchText(inPieces(4).response)).toHaveLength(PATCH_FILE_BYTES);
+  });
+
+  it('is refused if it is too long, before it is all read', async () => {
+    const dropped = new Blob([most, ' ']);
+    const read = vi.spyOn(dropped, 'text');
+    await expect(patchText(dropped)).rejects.toThrow(over);
+    expect(read).not.toHaveBeenCalled();
+    // By its header; and by what came, where there is none or it is wrong.
+    const told = inPieces(9, { 'Content-Length': '9000000' });
+    await expect(patchText(told.response)).rejects.toThrow(over);
+    expect(told.asked).toEqual({ pieces: 0, cancelled: true });
+    for (const headers of [{}, { 'Content-Length': '10' }]) {
+      const { asked, response } = inPieces(9, headers);
+      await expect(patchText(response)).rejects.toThrow(over);
+      expect(asked).toEqual({ pieces: 5, cancelled: true });
+    }
+  });
+
+  it('has its credit cut in the footer', () => {
+    const of = (credit: string, licence = 'CC0-1.0') =>
+      creditOf([
+        { header: { credit, licence } } as unknown as Parameters<typeof creditOf>[0][number],
+      ]);
+    expect(of('A. Mapper')).toBe(' · A. Mapper (CC0-1.0)');
+    expect(of('x'.repeat(120))).toBe(` · ${'x'.repeat(120)} (CC0-1.0)`);
+    expect(of('x'.repeat(9000))).toBe(` · ${'x'.repeat(119)}… (CC0-1.0)`);
   });
 });
 
@@ -547,5 +606,104 @@ describe('a tile with patches', () => {
         'wallMaterial',
       ]);
     });
+  });
+});
+
+describe('the report of all tiles', () => {
+  const around = [-1, 0, 1].flatMap((dy) =>
+    [-1, 0, 1].map((dx): TileId => ({ z: 14, x: here.x + dx, y: here.y + dy })),
+  );
+  const same = (a: TileId, b: TileId) => a.x === b.x && a.y === b.y;
+  /** What the tiles say of patches: `here` has building 1, and the tile east of it building 6. */
+  const overview = (patches: unknown[], tiles: TileId[]) => {
+    const set = patchSet([fileOf(patches)]);
+    const held = (tile: TileId) =>
+      same(tile, here)
+        ? tileOf(building(1, [100, 100, 100, 60]))
+        : same(tile, east)
+          ? tileOf(building(6, [300, 100, 120, 60], {}, east))
+          : tileOf();
+    const reports = tiles.map(
+      (tile) =>
+        assembleBuildings(tileFrame(tile), held(tile), [], sheets, set.at(tile).patches).patches,
+    );
+    return overviewOf(set, reports, (tile) => tiles.some((t) => same(t, tile)));
+  };
+  // Its building is in the tile east of its anchor.
+  const missing = patch('osm:way/6', { height: 14 }, at(EXTENT - 20, 130));
+
+  it('calls a patch without a building provisional until the tiles round its anchor are built', () => {
+    expect(overview([missing], [])).toMatchObject({ applied: [], unmatched: [], waiting: 1 });
+    expect(overview([missing], [here])).toMatchObject({
+      applied: [],
+      unmatched: [{ ref: 'osm:way/6', provisional: true }],
+      waiting: 0,
+    });
+    // It was in the tile next door.
+    expect(overview([missing], [here, east])).toMatchObject({
+      applied: [{ ref: 'osm:way/6' }],
+      unmatched: [],
+      waiting: 0,
+    });
+    const none = patch('osm:way/77', { height: 14 });
+    expect(overview([none], around.slice(1)).unmatched[0]).toMatchObject({ provisional: true });
+    expect(overview([none], around).unmatched).toMatchObject([
+      { ref: 'osm:way/77', provisional: false, nearest: { ref: 'osm:way/1' } },
+    ]);
+  });
+
+  it('is the same of a tile that was only painted anew', () => {
+    const frame = tileFrame(here);
+    const own: TileBuildings = {
+      buildings: [
+        building(1, [100, 100, 100, 60], { height: 9 }),
+        building(2, [400, 100, 100, 60], { height: 9 }),
+      ],
+      parts: [
+        building(11, [100, 100, 40, 60], { height: 20, building_id: 'gers-1' }),
+        building(12, [140, 100, 30, 60], { building_id: 'gers-1' }),
+      ],
+    };
+    const paint: PatchValues = { roofColour: '#112233' };
+    const set = patchSet([
+      fileOf([
+        patch('osm:way/1', paint),
+        patch('osm:way/2', paint, at(450, 130)),
+        patch('osm:way/77', paint, at(560, 130)),
+        patch('osm:way/78', paint, at(60, 130, east)),
+      ]),
+    ]).at(here);
+    const { picks } = assembleBuildings(frame, own, [], sheets);
+    const { patches } = assembleBuildings(frame, own, [], sheets, set.patches);
+    expect(patches.applied).toHaveLength(2);
+    expect(patches.unmatched).toHaveLength(1);
+    expect(reportOf(frame, picks, set)).toEqual({ hash: set.hash, ...patches });
+  });
+
+  const panel = (patches: unknown[], tiles: TileId[], refused: string[] = []) => {
+    const patchFiles = patches.length
+      ? [fileOf(patches, { credit: '<img src=x onerror="alert(1)">', source: 'https://a.example' })]
+      : [];
+    const app = { state: { patchFiles, refusedPatches: refused } } as unknown as PanelApp;
+    return patchesSection(app).html({
+      patches: patches.length ? overview(patches, tiles) : undefined,
+    } as Report);
+  };
+  it('is in the panel, with what may still change', () => {
+    expect(panel([missing], [here])).toMatch(/osm:way\/6: provisional/);
+    expect(panel([patch('osm:way/77', { height: 14 })], around)).toMatch(
+      /osm:way\/77: no building with this ref at its anchor; the nearest is osm:way\/1/,
+    );
+    expect(panel([missing, { ref: 'way/<b>' }], [here])).toMatch(
+      /1 not valid.*Entry 2, way\/&lt;b&gt;/s,
+    );
+  });
+  it('shows what a file says as text, and no link', () => {
+    const html = panel([missing], [here], ['<b>.json: Patch file refused']);
+    expect(html).toContain('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;');
+    expect(html).toContain('&lt;b&gt;.json: Patch file refused');
+    expect(html).not.toMatch(/<img|<a |href|<b>\.json/);
+    expect(html).toContain('https://a.example');
+    expect(panel([], [])).toMatch(/Drop a patch file/);
   });
 });

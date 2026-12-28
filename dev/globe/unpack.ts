@@ -125,7 +125,7 @@ export function unpack(packed: PackedLayer): Unpacked {
       texture = new DataArrayTexture(view(t.data!) as Uint8Array, t.width, t.height, t.depth);
     else texture = new DataTexture(view(t.data!) as Uint8Array, t.width, t.height);
     Object.assign(texture, t.set);
-    // A bitmap is the right way up already.
+    // pack.ts turned the picture, if it is to be turned: three.js does not turn a bitmap.
     if (t.kind === 'bitmap') texture.flipY = false;
     texture.repeat.set(...t.repeat);
     texture.offset.set(...t.offset);

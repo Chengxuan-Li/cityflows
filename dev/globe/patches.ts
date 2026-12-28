@@ -208,6 +208,34 @@ const reasonOf = (error: z.ZodError) =>
     .map(({ path, message }) => (path.length ? `${path.join('.')}: ${message}` : message))
     .join('; ');
 
+/** A patch file is at most this long, bytes. */
+export const PATCH_FILE_BYTES = 4e6;
+const refuseLength = () => {
+  throw new Error(`Patch file refused: it is longer than ${PATCH_FILE_BYTES / 1e6} MB`);
+};
+
+/** The text of a patch file that was dropped or fetched. Throws if it is too long: before it is read
+ * where its length is known, and as soon as too much has come where it is not. */
+export async function patchText(from: Blob | Response): Promise<string> {
+  if (from instanceof Blob) return from.size > PATCH_FILE_BYTES ? refuseLength() : from.text();
+  if (Number(from.headers.get('Content-Length')) > PATCH_FILE_BYTES) {
+    await from.body?.cancel();
+    refuseLength();
+  }
+  const reader = from.body?.getReader();
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  for (let got = await reader?.read(); got?.value; got = await reader!.read()) {
+    length += got.value.byteLength;
+    if (length > PATCH_FILE_BYTES) {
+      await reader!.cancel();
+      refuseLength();
+    }
+    parts.push(got.value);
+  }
+  return new Blob(parts).text();
+}
+
 /** Reads a patch file. Throws where the file as a whole is refused: no JSON, or a header that
  * lacks its licence or another field. A patch that is not valid is rejected on its own. */
 export function readPatchFile(content: string): PatchFile {

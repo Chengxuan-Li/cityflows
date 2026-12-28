@@ -12,14 +12,16 @@ import { Globe } from './globe';
 import { Flight } from './flight';
 import { Handover } from './handover';
 import { shiftPoint } from './scene-frame';
+import { explainSection } from './explain';
+import { patchSet, patchText, readPatchFile, type PatchFile } from './patches';
 import { regions } from './places';
 import {
   Panel,
-  buildingSection,
   changeSection,
+  creditOf,
   detailSection,
-  esc,
   mb,
+  patchesSection,
   placeSection,
   regionSection,
   rulesSection,
@@ -57,10 +59,11 @@ const settings = {
 
 const state: PanelState = {
   sheets: { world: structuredClone(worldSheet) },
-  explained: '',
   mode: 'globe',
   editing: 'world',
   cacheText: '',
+  patchFiles: [],
+  refusedPatches: [],
 };
 const tiles = new Tiles(state.sheets, settings);
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
@@ -103,7 +106,7 @@ const opening = () => ({
 function enter(lon: number, lat: number, name?: string) {
   endFlight();
   state.place = { lon, lat, name };
-  state.explained = '';
+  state.picked = undefined;
   marker.visible = false;
   tiles.clearBefore();
   tiles.enter(lon, lat);
@@ -126,7 +129,7 @@ const handover = new Handover({
         const { lon, lat } = view.at();
         state.place = { lon, lat };
       }
-      state.explained = '';
+      state.picked = undefined;
       marker.visible = false;
     }
     show(mode);
@@ -205,6 +208,70 @@ async function refreshCache() {
   render();
 }
 
+// --- Patch files (patches.ts) ---
+
+/** Puts patch files in the place of those in force. */
+function setPatches(files: readonly PatchFile[]) {
+  const set = patchSet(files);
+  state.patchFiles = set.files;
+  state.refusedPatches = [];
+  // Whom the files name is said where the map's sources are.
+  document.querySelector('#patch-credit')!.textContent = creditOf(set.files);
+  tiles.clearBefore();
+  // The sheets the tiles have: the panel's may hold an edit that is not applied.
+  tiles.setSheets(tiles.sheets, set);
+  render();
+}
+
+/** Reads patch files and adds them to those in force. One that is refused changes nothing, and the
+ * panel says why. */
+async function readPatches(sources: readonly { name: string; text(): Promise<string> }[]) {
+  const refused: string[] = [];
+  const read = await Promise.all(
+    sources.map(async ({ name, text }) => {
+      try {
+        return [readPatchFile(await text())];
+      } catch (error) {
+        refused.push(`${name.slice(0, 80)}: ${(error as Error).message}`);
+        return [];
+      }
+    }),
+  );
+  const files = read.flat();
+  if (files.length) setPatches([...state.patchFiles, ...files]);
+  state.refusedPatches = refused;
+  render();
+}
+
+/** A patch file is waited for no longer than this, milliseconds. */
+const PATCHES_MS = 10_000;
+const patchesAt = (url: string) => ({
+  name: url,
+  text: async () => {
+    const response = await fetch(url, {
+      credentials: 'omit',
+      signal: AbortSignal.timeout(PATCHES_MS),
+    });
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    return patchText(response);
+  },
+});
+
+const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
+document.addEventListener('dragover', (event) => {
+  if (hasFiles(event)) event.preventDefault();
+});
+document.addEventListener('drop', (event) => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  void readPatches(
+    [...event.dataTransfer!.files].map((file) => ({
+      name: file.name,
+      text: () => patchText(file),
+    })),
+  );
+});
+
 /** Moves the cut between before and after. */
 function setSplit(share: number) {
   view.split = share;
@@ -227,6 +294,7 @@ const app: PanelApp = {
   apply,
   setRegion,
   refreshCache,
+  setPatches,
   setSplit,
 };
 // The panel, top to bottom.
@@ -238,10 +306,13 @@ const panel = new Panel(document.querySelector<HTMLElement>('#panel')!, [
   rulesSection(app),
   changeSection(app),
   regionSection(app),
-  buildingSection(app),
+  patchesSection(app),
+  explainSection(() => state.picked),
 ]);
 
 function render() {
+  // A new rule or patch shows in the explanation when it shows in the building.
+  if (state.picked) state.picked = tiles.explain(state.picked.explanation.ref) ?? state.picked;
   panel.render(tiles.report());
   divider.hidden = !(state.mode === 'view' && tiles.hasBefore && view.split > 0);
   divider.style.left = `${view.split * canvas.clientWidth}px`;
@@ -255,34 +326,10 @@ canvas.addEventListener('pointerup', (event) => {
   const ray = view.ray(event.clientX, event.clientY);
   const found = tiles.pick(ray.origin, ray.direction);
   if (!found) {
-    state.explained = '';
+    state.picked = undefined;
     marker.visible = false;
   } else {
-    const { pick, tile } = found;
-    const fact = (label: string, value: unknown) =>
-      value === undefined ? '' : `<tr><td>${label}</td><td>${esc(value)}</td></tr>`;
-    const why = (label: string, w: (typeof pick.why)['height']) =>
-      `<tr><td>${label}</td><td><b>${esc(w.value)}</b><br/><span class="${w.source}">${
-        w.source === 'mapped'
-          ? 'mapped'
-          : `estimated by the rule <code>${esc(w.rule)}</code>${w.scope ? ` of the sheet “${esc(w.scope)}”` : ''}`
-      }</span></td></tr>`;
-    state.explained = `
-      <table>
-        ${fact('Name', pick.name)}
-        <tr><td>Ref</td><td><code>${esc(pick.ref)}</code></td></tr>
-        <tr><td>Overture id</td><td><code>${esc(pick.gers)}</code></td></tr>
-        ${fact('Source', `${pick.dataset}${pick.updated ? `, object last edited ${pick.updated.slice(0, 10)}` : ''}`)}
-        ${fact('Kind', pick.facts.sub)}
-        ${fact('Mapped floors', pick.facts.levels)}
-        ${fact('Mapped roof height', pick.facts.roofHeightM)}
-        ${fact('Mapped colour', pick.facts.colour)}
-        ${fact('Parts', pick.parts || undefined)}
-        ${why('Height', pick.why.height)}
-        ${why('Roof', pick.why.roof)}
-        ${fact('Scope', pick.scope ?? 'world')}
-        ${fact('Drawn by tile', `${tile.z}/${tile.x}/${tile.y}`)}
-      </table>`;
+    state.picked = tiles.explain(found.ref);
     marker.position.set(found.at.x, found.at.y, found.at.z);
     marker.scale.setScalar(Math.max(0.6, view.pose().distance / 500));
     marker.visible = true;
@@ -311,6 +358,12 @@ const api = {
   /** The side the page shows. */
   mode: () => state.mode,
   report: () => tiles.report(),
+  /** Why a building that is drawn looks as it does, by its ref: data that JSON can hold. With
+   * `rebuilding` while it is still drawn by the rules and patches before the last change. */
+  explain: (ref: string) => {
+    const { explanation, rebuilding } = tiles.explain(ref) ?? {};
+    return explanation && { ...explanation, ...(rebuilding && { rebuilding }) };
+  },
   enter,
   flyTo,
   show,
@@ -344,6 +397,8 @@ if (regionParam) {
   globe.showRegion(state.sheets.region?.polygon);
   if (state.sheets.region) state.editing = 'region';
 }
+// The tiles are asked for once the patches are here, or every patched one would be built twice.
+if (params.has('patches')) await readPatches(params.getAll('patches').map(patchesAt));
 if (params.has('lat') && params.has('lon'))
   enter(number('lon', 0), number('lat', 0), params.get('name') ?? undefined);
 else show('globe');

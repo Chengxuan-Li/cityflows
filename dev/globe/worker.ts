@@ -4,6 +4,7 @@
 import { cancelJob, cancelledMessage, isCancelled, jobEnded, jobStarted } from './cancel';
 import { GROUND_CELLS } from './ground';
 import { jobs } from './jobs';
+import { storing, takeNews, type StoreMessage } from './stored';
 import { NetworkFailure, answered, post, type HaveMessage } from './worker-data';
 
 export type { BuildJob, Packed, TileStats } from './job-build';
@@ -19,6 +20,7 @@ self.onmessage = async (event: MessageEvent) => {
   if (message.type === 'cancel') return cancelJob(message.id);
   jobStarted(message.id);
   try {
+    await storing();
     const job = jobs[message.type];
     if (!job) throw new Error(`unknown job: ${message.type}`);
     await job(message as never);
@@ -33,6 +35,8 @@ self.onmessage = async (event: MessageEvent) => {
     }
   } finally {
     jobEnded(message.id);
+    const news = takeNews();
+    if (news) post({ type: 'store', id: message.id, news } satisfies StoreMessage);
   }
 };
 

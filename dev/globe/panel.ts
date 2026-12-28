@@ -2,7 +2,11 @@
 // its own HTML from the tiles' report and answers the events of its own controls. main.ts lists
 // them in order and keeps the state they share.
 import { detailLayers, type DetailLayer } from './detail';
+import { esc } from './esc';
+import type { Picked } from './explain';
 import type { Globe } from './globe';
+import type { PatchFile } from './patches';
+import type { StoreCounts } from './stored';
 import { places, regions } from './places';
 import { roofChoices, worldSheet, type Region, type Sheet, type Sheets } from './sheets';
 import type { Settings, Tiles } from './tiles';
@@ -21,12 +25,15 @@ export interface Section {
 export interface PanelState {
   sheets: Sheets;
   place?: { lon: number; lat: number; name?: string };
-  /** What the building section shows, as HTML. */
-  explained: string;
+  /** The building clicked last, explained. */
+  picked?: Picked;
   mode: 'globe' | 'view';
   /** Which sheet the controls edit. */
   editing: 'region' | 'world';
   cacheText: string;
+  /** The patch files in force, and why others were not taken. */
+  patchFiles: readonly PatchFile[];
+  refusedPatches: readonly string[];
 }
 
 /** What main.ts lends the sections. */
@@ -44,6 +51,8 @@ export interface PanelApp {
   apply(): void;
   setRegion(region: Region | undefined): void;
   refreshCache(): Promise<void>;
+  /** Puts patch files in the place of those in force; none takes them all away. */
+  setPatches(files: readonly PatchFile[]): void;
   /** Moves the cut between before and after. */
   setSplit(share: number): void;
 }
@@ -68,11 +77,6 @@ export class Panel {
 export const fmt = (ms: number | undefined) =>
   ms === undefined ? '…' : `${(ms / 1000).toFixed(2)} s`;
 export const mb = (bytes: number) => `${(bytes / 1e6).toFixed(0)} MB`;
-export const esc = (text: unknown) =>
-  String(text).replace(
-    /[&<>"]/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!,
-  );
 
 type Control = HTMLInputElement | HTMLSelectElement;
 /** The control an event came from, and the `data-do` that names what it does. */
@@ -186,6 +190,7 @@ export const tilesSection = (app: PanelApp): Section => ({
       ${programRows(report.programs)}
       ${treeRows(report.tiles)}
       <tr><td>Cache</td><td>${cacheText || '…'} <button data-do="clear">Clear</button></td></tr>
+      ${storeRows(report.store)}
     </table>`;
   },
   on(event) {
@@ -193,6 +198,16 @@ export const tilesSection = (app: PanelApp): Section => ({
       void app.tiles.cache('clear').then(app.refreshCache);
   },
 });
+
+/** What the browser's store did since the page was opened, and what went wrong with it. */
+function storeRows({ tiles, facts }: Report['store']) {
+  const row = (label: string, { read, stored, missed, refused }: StoreCounts) =>
+    `<tr><td>${label}</td><td>${read} read, ${stored} stored, ${missed} not there${refused ? `, <b>${refused} refused</b>` : ''}</td></tr>`;
+  const causes = [...new Set([...tiles.causes, ...facts.causes])];
+  return `${row('Tiles in the cache', tiles)}
+      ${row('Building facts in it', facts)}
+      ${causes.map((cause) => `<tr><td>Cache trouble</td><td>${esc(cause)}</td></tr>`).join('')}`;
+}
 
 const levelNames: Record<string, string> = {
   N: 'Near detail',
@@ -446,13 +461,71 @@ export const regionSection = (app: PanelApp): Section => ({
   },
 });
 
-/** The building clicked last: its facts, and where its height and roof came from (main.ts). */
-export const buildingSection = (app: PanelApp): Section => ({
-  id: 'building',
-  html() {
-    const { explained } = app.state;
-    return `<h2>Building</h2>
-    <div class="explain">${explained || '<p class="muted">Click a building in the 3D view.</p>'}</div>`;
+/** A credit in the page's footer is cut to so many characters: the panel has all of it. */
+const CREDIT_CHARS = 120;
+const cut = (text: string) =>
+  text.length > CREDIT_CHARS ? `${text.slice(0, CREDIT_CHARS - 1)}…` : text;
+/** Whom the patch files name, for the footer. */
+export const creditOf = (files: readonly PatchFile[]) =>
+  files.map(({ header }) => ` · ${cut(header.credit)} (${cut(header.licence)})`).join('');
+
+/** The patch files: whose they are, and what became of each patch. A file is outside data: all of it is
+ * shown as text, and none of it as a link. */
+export const patchesSection = (app: PanelApp): Section => ({
+  id: 'patches',
+  html({ patches: found }) {
+    const { patchFiles, refusedPatches } = app.state;
+    const refused = refusedPatches.map((why) => `<p class="result">${esc(why)}</p>`).join('');
+    if (!patchFiles.length)
+      return `<h2>Patches</h2>${refused}
+    <p class="muted">Drop a patch file on the page to correct single buildings.</p>`;
+    const files = patchFiles
+      .map(({ header, patches, rejected }) => {
+        const { id, credit, licence, source, date } = header;
+        const left = rejected.map(
+          ({ index, ref, reason }) => `Entry ${index + 1}${ref ? `, ${ref}` : ''}: ${reason}`,
+        );
+        return `<p><b>${esc(id)}</b>: ${patches.length} patches<br/>
+      <span class="muted">${esc(`${credit}, ${licence}. ${source}, ${date}.`)}</span></p>
+      ${listOf(`${left.length} not valid, and not used`, left)}`;
+      })
+      .join('');
+    if (!found) return `<h2>Patches</h2>${refused}${files}`;
+    const at = (ref: string, file: string) => (patchFiles.length > 1 ? `${ref} (${file})` : ref);
+    const parted = found.applied.flatMap(({ ref, file, parts }) =>
+      parts
+        ? [
+            `${at(ref, file)}: mapped in ${parts.total} parts, ${parts.ownHeight} with a height of their own, which it does not change`,
+          ]
+        : [],
+    );
+    const missed = found.unmatched.map(({ ref, file, reason, nearest, provisional }) => {
+      if (reason === 'too-large')
+        return `${at(ref, file)}: the building is too large, and may be patched in part only`;
+      const near = nearest ? `; the nearest is ${nearest.ref}, ${nearest.distanceM} m away` : '';
+      return provisional
+        ? `${at(ref, file)}: provisional, not found so far; the tiles round it are not all built`
+        : `${at(ref, file)}: no building with this ref at its anchor${near}`;
+    });
+    return `<h2>Patches</h2>${refused}${files}
+    <table>
+      <tr><td>Applied</td><td>${found.applied.length}</td></tr>
+      <tr><td>Without a building, or not whole</td><td>${found.unmatched.length}</td></tr>
+      <tr><td>In tiles not built yet</td><td>${found.waiting}</td></tr>
+    </table>
+    ${listOf('', missed)}${listOf(`${parted.length} on buildings with parts`, parted)}
+    <p class="row"><button data-do="nopatches">Remove patches</button></p>`;
   },
-  on() {},
+  on(event) {
+    if (event.type === 'click' && controlOf(event).action === 'nopatches') app.setPatches([]);
+  },
 });
+
+/** So many lines of a list are shown. */
+const LINES = 12;
+/** Lines under a heading; nothing where there are none. */
+function listOf(heading: string, lines: readonly string[]) {
+  if (!lines.length) return '';
+  const more = lines.length > LINES ? `<br/>and ${lines.length - LINES} more` : '';
+  return `<p class="muted listed">${heading ? `${esc(heading)}:<br/>` : ''}${lines.slice(0, LINES).map(esc).join('<br/>')}${more}</p>`;
+}

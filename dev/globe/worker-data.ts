@@ -124,9 +124,6 @@ export const loadBuildings = (job: number, tile: TileId) =>
     });
   });
 
-/** A zoom-14 tile's buildings if this worker has them, without asking for them. */
-export const heldBuildings = (tile: TileId) => buildingTiles.held(tileKey(tile));
-
 type Base = BaseLayers & { boxes: Map<RawFeature, ReturnType<typeof bboxOf>> };
 const baseTiles = remembered<Base>(6);
 export const loadBase = (job: number, tile: TileId) =>

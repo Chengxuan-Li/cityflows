@@ -5,15 +5,33 @@ import { FetchSource, PMTiles, type RangeResponse } from 'pmtiles';
 import { tileKey, type TileId } from './overture';
 import type { Fetched, Source } from './queue';
 
-/** An archive's file, which notes what came over the link for each signal. A tile is read with the
- * signal of its request, a directory with one of the library's own. */
+/** A tile that was kept: without data the archive has none. */
+export interface Kept {
+  data?: ArrayBuffer;
+}
+/** Keeps tiles from one visit to the next (facts.ts). */
+export interface Keeper {
+  /** What is kept of a tile; undefined at once, or in the end, if nothing is. */
+  read(theme: string, tile: TileId): Promise<Kept | undefined> | undefined;
+  /** A tile came over the link: its bytes as they came, none if the archive has no such tile. */
+  write(theme: string, tile: TileId, packed?: ArrayBuffer): void;
+}
+
+/** An archive's file, which notes what came over the link for each signal, until it is asked for. A
+ * tile is read with the signal of its request, a directory with one of the library's own. */
 class Metered extends FetchSource {
-  readonly packed = new WeakMap<AbortSignal, number>();
+  private readonly packed = new WeakMap<AbortSignal, ArrayBuffer>();
 
   override async getBytes(offset: number, length: number, signal?: AbortSignal, etag?: string) {
     const got: RangeResponse = await super.getBytes(offset, length, signal, etag);
-    if (signal) this.packed.set(signal, got.data.byteLength);
+    if (signal) this.packed.set(signal, got.data);
     return got;
+  }
+
+  take(signal: AbortSignal) {
+    const packed = this.packed.get(signal);
+    this.packed.delete(signal);
+    return packed;
   }
 }
 
@@ -39,6 +57,7 @@ export class Fetcher {
   constructor(
     readonly release: string,
     private readonly limit = 160,
+    private readonly keeper?: Keeper,
   ) {}
 
   /** A tile of an archive; nothing where the archive has none. With a signal, the caller can give
@@ -95,14 +114,26 @@ export class Fetcher {
     }
     const { file, tiles } = archive;
     const abort = new AbortController();
-    this.requests++;
-    this.inFlight++;
-    const data = tiles.getZxy(tile.z, tile.x, tile.y, abort.signal).then(
+    const answered = () => void this.inFlight--;
+    const ask = async () => {
+      abort.signal.throwIfAborted();
+      this.requests++;
+      this.inFlight++;
+      const asked = tiles.getZxy(tile.z, tile.x, tile.y, abort.signal);
+      asked.then(answered, answered);
+      const got = await asked;
+      const packed = file.take(abort.signal);
+      held.packed = packed?.byteLength ?? 0;
+      if (got?.data) this.bytes += got.data.byteLength;
+      if (packed || !got) this.keeper?.write(theme, tile, packed);
+      return got?.data;
+    };
+    const kept = this.keeper?.read(theme, tile);
+    const came = kept ? kept.then((found) => (found ? found.data : ask())) : ask();
+    const data = came.then(
       (got) => {
         held.done = true;
-        held.packed = file.packed.get(abort.signal) ?? 0;
-        if (got?.data) this.bytes += got.data.byteLength;
-        return got?.data;
+        return got;
       },
       (error: Error) => {
         if (this.tiles.get(key) === held) this.tiles.delete(key);
@@ -119,8 +150,6 @@ export class Fetcher {
       },
     );
     const held: Held = { data, abort, askers: 0, done: false, packed: 0 };
-    const answered = () => void this.inFlight--;
-    data.then(answered, answered);
     return held;
   }
 
