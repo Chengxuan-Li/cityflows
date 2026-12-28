@@ -1,0 +1,149 @@
+// Prototype (not for main): where a tile's edge cuts a wood, the wood goes on. The app plants an area
+// up to its outline as to a wood's real margin: no crown reaches over it, and a row of shrubs stands
+// behind it. Along the edge of a tile that shows as a thin dark line through the wood.
+import type { Vec2 } from '../../src/geo/vec2';
+import type { CompiledCity } from '../../src/network';
+import type { CStrip } from '../../src/network/types';
+import { landCoverOf } from '../../src/render/land-cover';
+import type { CityGeometry } from '../../src/render/types';
+import { placeTreesParts } from '../../src/render/vegetation';
+import type { ContextFeature } from '../../src/schema';
+
+/** So far past the edge the outline goes, metres: more than the widest crown and the shrubs' row. */
+const PAST_M = 8;
+/** An outline's point is on the edge within this, metres: the importer lays the tile out by its own
+ * projection. */
+const ON_EDGE_M = 0.5;
+/** The bands in which nothing is planted go so far past the edge, metres. */
+const BAND_M = 50;
+
+const plus = (p: Vec2, q: Vec2): Vec2 => ({ x: p.x + q.x, y: p.y + q.y });
+const rectangle = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [
+  { x: x0, y: y0 },
+  { x: x1, y: y0 },
+  { x: x1, y: y1 },
+  { x: x0, y: y1 },
+  { x: x0, y: y0 },
+];
+const areaOf = (ring: readonly Vec2[]) =>
+  Math.abs(ring.slice(1).reduce((sum, q, i) => sum + ring[i]!.x * q.y - ring[i]!.y * q.x, 0) / 2);
+
+/** A closed ring whose sides on the tile's edge lie `PAST_M` past it; the same ring if it has none.
+ * What it has inside the tile stays where it is: a side's ends are kept, and joined to the new side. */
+function ringPastEdge(ring: Vec2[], toTile: (p: Vec2) => Vec2, half: number): Vec2[] {
+  const points = ring.slice(0, -1);
+  const past = (value: number) =>
+    Math.abs(value) > half - ON_EDGE_M ? Math.sign(value) * PAST_M : 0;
+  const on = points.map((p) => {
+    const { x, y } = toTile(p);
+    return { x: past(x), y: past(y) };
+  });
+  /** How far the side from a point to the next one goes out, if it is on the edge. */
+  const sides = on.map((a, i): Vec2 | undefined => {
+    const b = on[(i + 1) % on.length]!;
+    if (a.x && a.x === b.x) return { x: a.x, y: 0 };
+    return a.y && a.y === b.y ? { x: 0, y: a.y } : undefined;
+  });
+  if (!sides.some(Boolean)) return ring;
+  const grown = points.flatMap((p, i) => {
+    const before = sides.at(i - 1),
+      after = sides[i];
+    if (!before || !after) return [before && plus(p, before), p, after && plus(p, after)];
+    // Along one side, or round the tile's corner.
+    const straight = before.x === after.x && before.y === after.y;
+    return [plus(p, straight ? after : plus(before, after))];
+  });
+  const kept = grown.filter((p) => p !== undefined);
+  return [...kept, kept[0]!];
+}
+
+/** The features with each planted area that ends at the tile's edge drawn on past it, for the app to
+ * plant without a margin there. Rows are left as they are: they go by the outline, as those that are
+ * drawn on the ground do. `half`: of the tile's side, in the frame that `toTile` leads to, whose
+ * directions are the features' own. `closed`: nothing can stand past the edge (`closedPastEdge`). */
+export function plantedPastEdge(
+  features: readonly ContextFeature[],
+  toTile: (p: Vec2) => Vec2,
+  half: number,
+  closed = false,
+): ContextFeature[] {
+  return features.map((feature) => {
+    // An allotment site's plots are laid out within its outline.
+    if (feature.kind !== 'area' || feature.sub === 'allotments') return feature;
+    const type = landCoverOf(feature)?.type;
+    if ((!type?.cover && !type?.edge) || type.cover?.kind === 'rows') return feature;
+    const outline = feature.rings[0]!;
+    const ring = ringPastEdge(outline, toTile, half);
+    if (ring === outline) return feature;
+    const rings = [ring, ...feature.rings.slice(1)];
+    if (closed) {
+      // An area gets its trees by its size, and all of them come to stand inside the tile: a hole as
+      // large as what was added, far from all of it, keeps their number.
+      const side = Math.sqrt(Math.max(0, areaOf(ring) - areaOf(outline)));
+      const far = Math.max(...ring.map(({ x }) => x)) + BAND_M;
+      const { y } = ring[0]!;
+      rings.push(rectangle(far, y, far + side, y + side));
+    }
+    const grown = { ...feature, rings };
+    // What grows on a field goes by its outline.
+    return landCoverOf(grown)?.type === type ? grown : feature;
+  });
+}
+
+/** The city with bands round the tile in which the app plants nothing, for the placement of trees
+ * alone. They are kerbside parking to it: no tree of its own stands there, but a crown may hang over
+ * it and a mapped tree may stand in it. */
+function closedPastEdge(city: CompiledCity, toOwn: (p: Vec2) => Vec2, half: number): CompiledCity {
+  const to = half + BAND_M;
+  const band = (...box: [number, number, number, number]) =>
+    // Of a strip the placement reads the outline and nothing else.
+    ({ polygon: rectangle(...box).map(toOwn) }) as CStrip;
+  const bands = [
+    band(-to, -to, -half, to),
+    band(half, -to, to, to),
+    band(-half, -to, half, -half),
+    band(-half, half, half, to),
+  ];
+  return { ...city, strips: [...(city.strips ?? []), ...bands] };
+}
+
+/** The app's trees (`placeTreesParts`) up to the tile's edge, as if the woods went on past it. Some
+ * stand past it: the caller leaves them out, since they are the neighbour's to plant. The app stops at
+ * its most trees, and these count: where it does stop, it plants once more with nothing past the edge
+ * but what stood there the first time, as mapped trees, which do not count. So the last woods are not
+ * left short, and those at the edge stand no closer than elsewhere. */
+export function* treesToEdge(
+  city: CompiledCity,
+  source: CityGeometry,
+  toTile: (p: Vec2) => Vec2,
+  toOwn: (p: Vec2) => Vec2,
+  half: number,
+) {
+  const { context } = source;
+  if (!context) return yield* placeTreesParts(city, source);
+  const planted = (features: ContextFeature[]) => ({
+    ...source,
+    context: { ...context, features },
+  });
+  const first = yield* placeTreesParts(
+    city,
+    planted(plantedPastEdge(context.features, toTile, half)),
+  );
+  const past = first.trees.filter(({ source, pos }) => {
+    const { x, y } = toTile(pos);
+    return source !== 'osm' && Math.max(Math.abs(x), Math.abs(y)) > half;
+  });
+  if (!first.capped || !past.length) return first;
+  const beyond = past.map(({ pos, heightM, crownM, leafType }): ContextFeature => ({
+    kind: 'point',
+    class: 'tree',
+    sub: leafType,
+    pos,
+    heightM,
+    crownM,
+  }));
+  return yield* placeTreesParts(
+    closedPastEdge(city, toOwn, half),
+    planted([...plantedPastEdge(context.features, toTile, half, true), ...beyond]),
+  );
+}

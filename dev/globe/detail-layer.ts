@@ -16,6 +16,10 @@ import {
 import { groundTier, setGroundTier } from '../../src/render3d/ground-depth';
 import type { Element } from '../../src/render3d/style-looks';
 import { detailLayers, type Density, type DetailLayer } from './detail';
+import { NearTrees } from './near-trees';
+import { extentOf, type Eye } from './clumps';
+import type { TileFrame } from './overture';
+import type { Programs } from './programs';
 import type { Layer } from './tile-layer';
 import { unpack, type Unpacked } from './unpack';
 import type { DetailTimes, PartMessage } from './job-detail';
@@ -29,6 +33,8 @@ export interface NearPart {
   readonly job: number;
   readonly group: Group;
   readonly unpacked: Unpacked;
+  /** Its trees, by their distance. */
+  readonly trees?: NearTrees;
   /** Without anything in it: the tile has nothing of this layer. */
   readonly empty: boolean;
   readonly bytes: number;
@@ -62,15 +68,20 @@ const nothingYet = (): Detail => ({ parts: new Map(), waiting: new Set(), on: tr
  * It is also the last in the order of the ground's layers (ground-depth.ts): from afar the near ground
  * is pushed back in depth by more than this. */
 const UNDER_M = 0.6;
-function layUnder(ground: Mesh, under: boolean) {
-  const material = ground.material as Material;
-  if (under) setGroundTier(material, groundTier.base + 1);
-  else material.polygonOffset = false;
+function layUnder(ground: Mesh, own: Material, under: boolean) {
+  // Its own material, and a stand-in while that draws it.
+  for (const material of new Set([own, ground.material as Material]))
+    if (under) setGroundTier(material, groundTier.base + 1);
+    else material.polygonOffset = false;
   ground.position.y = under ? -UNDER_M : 0;
   ground.updateMatrixWorld();
 }
 
 const keyOf = ({ name, block, blocks }: NearPart) => `${name} ${block}/${blocks}`;
+
+/** The trees are chosen again no sooner than this many times what the last choice took, so that a
+ * camera on the move keeps most of its frames free of it. */
+const TREES_REST = 10;
 
 /** A mesh's `onBeforeRender` is code, and does not come out of the worker. The power lines' wires
  * (power-wires.ts) take the size of the picture that is being drawn from theirs, and without it each
@@ -89,13 +100,19 @@ export class DetailLayers {
   /** The built density under the detail tiles, one grid for the style pass's lawns. */
   density?: { texture: DataTexture; rect: [number, number, number, number] };
   private densityDirty = false;
+  /** When the trees of a tile may next be chosen, on the page's clock. */
+  private treesFrom = 0;
 
-  /** `parts` is told what each object is drawn as (tiles.ts). */
-  constructor(private readonly parts: Map<Object3D, Element>) {}
+  /** `parts` is told what each object is drawn as (tiles.ts). `programs`: those that a part waits for
+   * before it joins the scene, where it does. */
+  constructor(
+    private readonly parts: Map<Object3D, Element>,
+    private readonly programs: () => Programs | undefined = () => undefined,
+  ) {}
 
   /** A part from a worker as objects. Nothing of it shows yet: it is to `join`, or be let go of
-   * (`discard`). */
-  make(layer: Layer, message: PartMessage): NearPart {
+   * (`discard`). `frame`: the tile's; `eye`: where the camera is, for the trees. */
+  make(layer: Layer, message: PartMessage, frame: TileFrame, eye: Eye): NearPart {
     const start = performance.now();
     const { id, name, block, blocks, place, bytes, density, atMs } = message;
     const unpacked = unpack(message.layer);
@@ -106,8 +123,23 @@ export class DetailLayers {
       objects.traverse(restoreWires);
       group.add(objects);
     }
+    for (const [object, element] of unpacked.elements) this.parts.set(object, element);
+    // Its own metres are the tile's but for `place.scale`.
+    const { mPerUnit } = frame;
+    const trees = NearTrees.from(
+      group,
+      {
+        frame: { ...frame, mPerUnit: mPerUnit / place.scale },
+        offset: { x: place.x / place.scale, y: place.y / place.scale },
+        own: extentOf(frame, block, blocks),
+      },
+      eye,
+      this.parts,
+      this.programs(),
+    );
+    if (trees) group.add(trees.group);
     const part = {
-      ...{ name, block, blocks, job: id, group, unpacked, bytes, density, atMs },
+      ...{ name, block, blocks, job: id, group, unpacked, trees, bytes, density, atMs },
       empty: unpacked.layers.size === 0,
       unpackMs: performance.now() - start,
     };
@@ -120,8 +152,7 @@ export class DetailLayers {
    * near detail goes, and what the tile drew itself is hidden (`apply`). Until here both are as they
    * were, so nothing is ever bare. `asked`: when the near detail was, on the page's clock.
    *
-   * To have its shaders compiled and its buffers on the GPU first, wait for `part.group` before this
-   * is called: it needs no other object of the scene. */
+   * The caller waits for the shader programs of `part.group` first (tiles.ts `stage`). */
   join(layer: Layer, part: NearPart, asked: number) {
     const { detail } = layer;
     if (!detail?.waiting.delete(part)) return;
@@ -129,7 +160,6 @@ export class DetailLayers {
       if (key === keyOf(part) || (old.name === part.name && old.blocks !== part.blocks))
         this.release(detail, key);
     detail.parts.set(keyOf(part), part);
-    for (const [object, element] of part.unpacked.elements) this.parts.set(object, element);
     layer.group.add(part.group);
     part.group.updateMatrixWorld(true);
     part.shownMs = performance.now() - asked;
@@ -140,6 +170,15 @@ export class DetailLayers {
   /** A part that was made and is not to join after all. */
   discard(layer: Layer, part: NearPart) {
     layer.detail?.waiting.delete(part);
+    this.letGo(part);
+  }
+
+  private letGo(part: NearPart) {
+    // Its own materials are back in place then, to be let go of.
+    this.programs()?.forget(part.group);
+    part.trees?.dispose();
+    for (const object of part.unpacked.elements.keys()) this.parts.delete(object);
+    part.group.removeFromParent();
     part.unpacked.dispose();
   }
 
@@ -165,10 +204,44 @@ export class DetailLayers {
   private release(detail: Detail, key: string) {
     const part = detail.parts.get(key)!;
     detail.parts.delete(key);
-    for (const object of part.unpacked.elements.keys()) this.parts.delete(object);
-    part.group.removeFromParent();
-    part.unpacked.dispose();
+    this.letGo(part);
     if (part.density) this.densityDirty = true;
+  }
+
+  /** The trees that are drawn. */
+  private *treesOf(layers: readonly Layer[]) {
+    for (const { detail } of layers)
+      if (detail?.on)
+        for (const { trees, group } of detail.parts.values())
+          if (trees && group.visible) yield trees;
+  }
+
+  /** Has the trees follow the camera: called once a frame. One part's are chosen again in a frame,
+   * those first for which the camera moved most. */
+  followTrees(layers: readonly Layer[], eye: Eye, now: number, changed: () => void) {
+    if (now < this.treesFrom) return;
+    let most = 0,
+      next: NearTrees | undefined;
+    for (const trees of this.treesOf(layers)) {
+      const moved = trees.due(eye);
+      if (moved > most) [most, next] = [moved, trees];
+    }
+    if (!next) return;
+    const start = performance.now();
+    next.follow(eye, changed);
+    this.treesFrom = now + TREES_REST * (performance.now() - start);
+  }
+
+  /** How many trees are drawn as model crowns and low crowns, the clumps and the trees `gathered` in
+   * them, and the parts of which the trees are to change (`due`). */
+  treesDrawn(layers: readonly Layer[], eye: Eye) {
+    const sum = { 'model-crown': 0, 'low-crown': 0, clump: 0, gathered: 0, due: 0 };
+    for (const trees of this.treesOf(layers)) {
+      for (const step of ['model-crown', 'low-crown', 'clump', 'gathered'] as const)
+        sum[step] += trees.counts[step];
+      if (trees.changing || trees.due(eye)) sum.due++;
+    }
+    return sum;
   }
 
   /** Draws a tile with its near detail or without it. */
@@ -203,7 +276,8 @@ export class DetailLayers {
     if (layer.ground) {
       const whole = Boolean(detail?.stats);
       layer.ground.visible = !(replaced('ground') && (whole || all('water')));
-      layUnder(layer.ground, !whole && (draws('streets') || draws('ground')));
+      const own = this.programs()?.materialOf(layer.ground) ?? (layer.ground.material as Material);
+      layUnder(layer.ground, own, !whole && (draws('streets') || draws('ground')));
     }
     if (layer.buildings) layer.buildings.visible = !replaced('buildings');
     for (const mesh of layer.trees) mesh.visible = !replaced('trees');
