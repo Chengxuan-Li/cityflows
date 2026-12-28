@@ -1,0 +1,617 @@
+// Prototype (not for main): the order of work, its fetches, retries and cancelling
+// (dev/globe/queue.ts, cancel.ts), and the reader of the archives under it (fetcher.ts).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  JobCancelled,
+  cancelJob,
+  cancelMessage,
+  checkpoint,
+  isCancelled,
+  jobEnded,
+} from '../../dev/globe/cancel';
+import { Fetcher } from '../../dev/globe/fetcher';
+import { EXTENT, tileKey, type TileId } from '../../dev/globe/overture';
+import {
+  Estimates,
+  MAX_FETCHES,
+  Queue,
+  RequestQueue,
+  Unwanted,
+  bytesFor,
+  priorityOf,
+  rank,
+  retryAfter,
+  workOf,
+  type Fetched,
+  type Source,
+  type TileRequest,
+  type Waiting,
+} from '../../dev/globe/queue';
+import type { Level } from '../../dev/globe/select';
+
+const centre: TileId = { z: 14, x: 8549, y: 5695 };
+const at = (dx: number, dy = 0): TileId => ({ z: 14, x: centre.x + dx, y: centre.y + dy });
+
+describe('the order the page uses today', () => {
+  const slot = (tile: TileId, rest: Partial<Waiting> = {}): Waiting => ({
+    tile,
+    detail: 'near',
+    state: 'queued',
+    ...rest,
+  });
+
+  it('ranks by rings from the centre, a plain tile ten rings later', () => {
+    expect(rank(slot(centre), centre)).toBe(0);
+    expect(rank(slot(at(-2, 1)), centre)).toBe(2);
+    expect(rank(slot(at(1, 1), { detail: 'far' }), centre)).toBe(11);
+  });
+
+  it('gives the queued builds in order, and near detail only when none waits', () => {
+    const far = slot(at(1), { detail: 'far' }),
+      near = slot(at(2)),
+      first = slot(centre),
+      building = slot(at(0, 1), { state: 'building' }),
+      done = slot(at(0, 2), { state: 'complete', layer: {} });
+    const wanted = vi.fn(() => [done]);
+    expect(workOf([far, near, building, first, done], centre, wanted)).toEqual([
+      { type: 'build', slot: first },
+      { type: 'build', slot: near },
+      { type: 'build', slot: far },
+    ]);
+    expect(wanted).not.toHaveBeenCalled();
+    expect(workOf([building, done], centre, wanted)).toEqual([{ type: 'detail', slot: done }]);
+  });
+
+  it('gives near detail only to complete tiles that have none, nor are at it', () => {
+    const complete = (layer?: Waiting['layer']) => slot(centre, { state: 'complete', layer });
+    const open = complete({}),
+      again = complete({ detailState: 'queued' });
+    const slots = [
+      slot(centre, { state: 'first', layer: {} }),
+      complete(),
+      complete({ detail: {} }),
+      complete({ detailState: 'building' }),
+      complete({ detailState: 'failed' }),
+      open,
+      again,
+    ];
+    expect(workOf([], centre, () => slots).map((work) => work.slot)).toEqual([open, again]);
+  });
+
+  it('hands work to free workers, and frees a worker only for the job it is on', () => {
+    const queue = new Queue<string>();
+    queue.workers.push('a', 'b');
+    const started: string[] = [];
+    const start = (worker: string, id: number, work: string) =>
+      started.push(`${worker}${id}${work}`);
+    queue.pump(['x', 'y', 'z'], start);
+    expect(started).toEqual(['a1x', 'b2y']);
+    queue.done('a', 2);
+    queue.pump(['z'], start);
+    expect(started).toHaveLength(2);
+    queue.done('b', 2);
+    queue.pump(['z'], start);
+    expect(started[2]).toBe('b3z');
+    expect(queue.nextId()).toBe(4);
+  });
+});
+
+const view = { ux: (centre.x + 0.5) * EXTENT, uy: (centre.y + 0.5) * EXTENT, heightM: 0 };
+const ask = (
+  level: Level,
+  tile: TileId = centre,
+  rest: Partial<TileRequest> = {},
+): TileRequest => ({
+  key: `${level}/${tileKey(tile)}`,
+  level,
+  tile,
+  sources: [{ theme: level === 'N' ? 'near' : 'buildings', tile }],
+  ...rest,
+});
+
+interface Sent {
+  name: string;
+  signal: AbortSignal;
+  arrive(bytes?: number): Promise<void>;
+  fail(error?: Error): Promise<void>;
+}
+
+/** A queue whose fetches are settled by hand, and which takes no notice of an abort, as the worst
+ * of fetches would. */
+function rig(options: { workers?: string[]; cached?: (source: Source) => boolean } = {}) {
+  const sent: Sent[] = [];
+  const started: { worker: string; id: number; key: string }[] = [];
+  const cancelled: { worker: string; id: number }[] = [];
+  const queue = new RequestQueue<TileRequest, string>({
+    workers: options.workers ?? [],
+    cached: options.cached,
+    fetch: (source, signal) =>
+      new Promise<Fetched>((resolve, reject) => {
+        const settled = () => vi.advanceTimersByTimeAsync(0).then(() => undefined);
+        sent.push({
+          name: `${source.theme}/${tileKey(source.tile)}`,
+          signal,
+          arrive: (bytes = 1000) => {
+            resolve({ data: new ArrayBuffer(8), bytes });
+            return settled();
+          },
+          fail: (error = new Error('connection reset')) => {
+            reject(error);
+            return settled();
+          },
+        });
+      }),
+    start: (worker, id, item) => started.push({ worker, id, key: item.key }),
+    cancel: (worker, id) => cancelled.push({ worker, id }),
+  });
+  const names = () => sent.map((s) => s.name);
+  return { queue, sent, started, cancelled, names };
+}
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+describe('priority', () => {
+  it('is the distance less the camera height, with handicaps by level and out of view', () => {
+    expect(priorityOf('L1', true, 1500, 400)).toBe(1100);
+    expect(priorityOf('L1', true, 300, 400)).toBe(0);
+    expect(priorityOf('L1', false, 1500, 400) - priorityOf('L1', true, 1500, 400)).toBe(2000);
+    // Half the world away and out of view, a coarse tile still goes before the nearest L1.
+    for (const level of ['L2', 'L3', 'L4', 'L5'] as const)
+      expect(priorityOf(level, false, 2e7, 0)).toBeLessThan(priorityOf('L1', true, 0, 0));
+    expect(priorityOf('L1', false, 20000, 0)).toBeLessThan(priorityOf('L1-plain', true, 0, 0));
+    expect(priorityOf('L1-plain', false, 20000, 0)).toBeLessThan(priorityOf('N', true, 0, 0));
+  });
+
+  it('lets fewer bytes be in flight the later the class', () => {
+    expect(bytesFor(priorityOf('L4', true, 9e5, 0))).toBe(4e6);
+    expect([0, 1500, 9000].map(bytesFor)).toEqual([4e6, 2.5e6, 1.5e6]);
+  });
+});
+
+describe('RequestQueue', () => {
+  it('serves a mixed set coarse first, then L1 by distance and view, then N', async () => {
+    const { queue, sent, names } = rig();
+    queue.want(
+      [
+        ask('N'),
+        ask('L1', at(2)),
+        ask('L1', at(1), { inView: false }),
+        ask('L1'),
+        ask('L3', { z: 10, x: centre.x >> 4, y: centre.y >> 4 }),
+        ask('L1-plain', at(0, 1)),
+      ],
+      view,
+    );
+    for (let k = 0; k < sent.length; k++) await sent[k]!.arrive();
+    expect(names()).toEqual([
+      `buildings/10/${centre.x >> 4}/${centre.y >> 4}`,
+      `buildings/${tileKey(centre)}`,
+      `buildings/${tileKey(at(2))}`,
+      `buildings/${tileKey(at(1))}`,
+      `buildings/${tileKey(at(0, 1))}`,
+      `near/${tileKey(centre)}`,
+    ]);
+  });
+
+  it('measures across the antimeridian', () => {
+    const { queue, names } = rig();
+    const west = { z: 14, x: 2 ** 14 - 1, y: 5000 },
+      east = { z: 14, x: 3, y: 5000 };
+    queue.want([ask('L1', east), ask('L1', west)], { ux: 100, uy: 5000.5 * EXTENT, heightM: 0 });
+    expect(names()[0]).toBe(`buildings/${tileKey(west)}`);
+  });
+
+  it('keeps at most 8 fetches in flight, and ranks what waits again', async () => {
+    const { queue, sent, names } = rig();
+    const row = Array.from({ length: 12 }, (_, k) => ask('L1', at(k)));
+    const small = row.map((r) => ({ ...r, sources: [{ theme: 'small', tile: r.tile }] }));
+    for (let k = 0; k < 60; k++) queue.estimates.seen({ theme: 'small', tile: centre }, 1);
+    queue.want(small, view);
+    expect(sent).toHaveLength(MAX_FETCHES);
+    // The camera goes to the far end of the row: what waits there goes next.
+    queue.want(small, { ...view, ux: view.ux + 11 * EXTENT });
+    await sent[3]!.arrive();
+    expect(names()[8]).toBe(`small/${tileKey(at(11))}`);
+    expect(queue.stats().loading).toBe(MAX_FETCHES);
+  });
+
+  it('holds the bytes in flight to the cap of the best that waits', async () => {
+    const { queue, sent } = rig();
+    const big = (k: number) => ask('L1', at(k), { sources: [{ theme: 'big', tile: at(k) }] });
+    for (let k = 0; k < 60; k++) queue.estimates.seen({ theme: 'big', tile: centre }, 1.6e6);
+    queue.want([0, 1, 2, 3, 4].map(big), view);
+    // Two of 1.6 MB fit under 4 MB while the best that waits is near; the third would pass it.
+    expect(sent).toHaveLength(2);
+    expect(queue.stats().loadingBytes).toBeLessThanOrEqual(4e6);
+    // The next is over 1 km away: 2.5 MB, which one more beside the one in flight would pass.
+    await sent[0]!.arrive(1.6e6);
+    expect(sent).toHaveLength(2);
+    // One larger than any cap still goes when nothing else is in flight.
+    await sent[1]!.arrive(1.6e6);
+    expect(sent).toHaveLength(3);
+  });
+
+  it('drops what is no longer wanted while it waits', async () => {
+    const { queue, sent, names } = rig();
+    const row = Array.from({ length: 30 }, (_, k) => ask('L1', at(k)));
+    queue.want(row, view);
+    const before = sent.length;
+    queue.want(row.slice(0, before), view);
+    for (const fetch of sent.slice()) await fetch.arrive();
+    expect(names()).toHaveLength(before);
+  });
+
+  it('aborts the fetch of a dropped tile and ignores its late result', async () => {
+    const { queue, sent, started } = rig({ workers: ['a'] });
+    queue.want([ask('L1')], view);
+    queue.want([], view);
+    expect(sent[0]!.signal.aborted).toBe(true);
+    expect(queue.stats()).toMatchObject({ loading: 0, loadingBytes: 0 });
+    // Wanted again: a fetch of its own, and only that one counts.
+    queue.want([ask('L1')], view);
+    expect(sent).toHaveLength(2);
+    await sent[0]!.arrive();
+    expect(started).toEqual([]);
+    expect(queue.stats().loading).toBe(1);
+    await sent[1]!.arrive();
+    expect(started).toHaveLength(1);
+  });
+
+  it('does not count an aborted fetch as a failure', async () => {
+    const { queue, sent } = rig();
+    queue.want([ask('L1')], view);
+    queue.want([], view);
+    await sent[0]!.fail(new DOMException('aborted', 'AbortError'));
+    queue.want([ask('L1')], view);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('fetches what two tiles share once, and aborts it when neither is wanted', () => {
+    const { queue, sent } = rig();
+    const base: Source = { theme: 'base', tile: { z: 13, x: 4274, y: 2847 } };
+    const a = ask('L1', centre, { sources: [base] }),
+      b = ask('L1', at(1), { sources: [base] });
+    queue.want([a, b], view);
+    expect(sent).toHaveLength(1);
+    queue.want([b], view);
+    expect(sent[0]!.signal.aborted).toBe(false);
+    queue.want([], view);
+    expect(sent[0]!.signal.aborted).toBe(true);
+  });
+
+  it('starts a source at hand without taking a place in flight', () => {
+    const { queue, sent } = rig({ cached: (source) => source.theme === 'held' });
+    const held = Array.from({ length: 12 }, (_, k) =>
+      ask('L1', at(k), { sources: [{ theme: 'held', tile: at(k) }] }),
+    );
+    queue.want(held, view);
+    expect(sent).toHaveLength(12);
+    expect(queue.stats().loading).toBe(0);
+  });
+
+  it('asks again after 4 s, doubling to 2 min', async () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 20].map(retryAfter)).toEqual([
+      4000, 8000, 16000, 32000, 64000, 120000, 120000, 120000,
+    ]);
+    const { queue, sent } = rig();
+    queue.want([ask('L1')], view);
+    await sent[0]!.fail();
+    await vi.advanceTimersByTimeAsync(3900);
+    expect(sent).toHaveLength(1);
+    // Dropped and wanted again, it still waits out its pause.
+    queue.want([], view);
+    queue.want([ask('L1')], view);
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sent).toHaveLength(2);
+    await sent[1]!.fail();
+    await vi.advanceTimersByTimeAsync(7900);
+    expect(sent).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sent).toHaveLength(3);
+    // One that came through starts from 4 s again.
+    await sent[2]!.arrive();
+    queue.want([], view);
+    queue.want([ask('L1')], view);
+    await sent[3]!.fail();
+    await vi.advanceTimersByTimeAsync(4100);
+    expect(sent).toHaveLength(5);
+  });
+
+  it('takes a 404 as final, and builds the tile without it', async () => {
+    const { queue, sent, started } = rig({ workers: ['a'] });
+    queue.want([ask('L1')], view);
+    await sent[0]!.fail(Object.assign(new Error('404'), { permanent: true }));
+    expect(started).toHaveLength(1);
+    queue.want([], view);
+    await vi.advanceTimersByTimeAsync(600000);
+    queue.want([ask('L1')], view);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('hands a tile to a worker once all its sources are in, the best first', async () => {
+    const { queue, sent, started } = rig({ workers: ['a'] });
+    const two = ask('L1', centre, {
+      sources: [
+        { theme: 'buildings', tile: centre },
+        { theme: 'transportation', tile: centre },
+      ],
+    });
+    queue.want([two, ask('L1', at(1)), ask('L1', at(2))], view);
+    await sent[0]!.arrive();
+    expect(started).toEqual([]);
+    await sent[1]!.arrive();
+    expect(started.map((s) => s.key)).toEqual([two.key]);
+    await sent[3]!.arrive();
+    await sent[2]!.arrive();
+    expect(started).toHaveLength(1);
+    expect(queue.current(started[0]!.id)).toBe(two);
+    expect(queue.finish('a', started[0]!.id)).toBe(two);
+    queue.pump();
+    expect(started[1]!.key).toBe(ask('L1', at(1)).key);
+  });
+
+  it('does not give a worker to near detail while a tile is still on its way', async () => {
+    const { queue, sent, started } = rig({ workers: ['a', 'b'] });
+    const near = ask('N', centre, { sources: [] });
+    queue.want([near, ask('L1')], view);
+    expect(started).toEqual([]);
+    // One that waits out a pause does not hold it back.
+    await sent[0]!.fail();
+    expect(started.map((s) => s.key)).toEqual([near.key]);
+  });
+
+  it('waits for what the caller says a job needs first', () => {
+    let drawn = false;
+    const started: string[] = [];
+    const queue = new RequestQueue<TileRequest, string>({
+      workers: ['a'],
+      fetch: () => Promise.reject(new Error('not asked')),
+      start: (_worker, _id, item) => started.push(item.key),
+      cancel: () => undefined,
+      mayStart: (item) => item.level !== 'N' || drawn,
+    });
+    queue.want([ask('N', centre, { sources: [] })], view);
+    expect(started).toEqual([]);
+    drawn = true;
+    queue.pump();
+    expect(started).toHaveLength(1);
+  });
+
+  it('cancels the job of a dropped tile, discards its result and keeps its worker until then', () => {
+    const { queue, started, cancelled } = rig({ workers: ['a'] });
+    const first = ask('L1', centre, { sources: [] }),
+      second = ask('L1', at(1), { sources: [] });
+    queue.want([first], view);
+    const { id } = started[0]!;
+    queue.want([second], view);
+    expect(cancelled).toEqual([{ worker: 'a', id }]);
+    expect(queue.current(id)).toBeUndefined();
+    expect(started).toHaveLength(1);
+    expect(queue.finish('a', id)).toBeUndefined();
+    queue.pump();
+    expect(started[1]).toMatchObject({ worker: 'a', key: second.key });
+    // The same job is not finished twice, nor does an old id free the worker.
+    expect(queue.finish('a', id)).toBeUndefined();
+    expect(queue.stats().jobs).toBe(1);
+  });
+
+  it('builds a tile again under another key, as after a rule change', () => {
+    const { queue, started, cancelled } = rig({ workers: ['a', 'b'] });
+    queue.want([ask('L1', centre, { key: 'old rules', sources: [] })], view);
+    queue.want([ask('L1', centre, { key: 'new rules', sources: [] })], view);
+    expect(cancelled).toHaveLength(1);
+    expect(started.map((s) => s.key)).toEqual(['old rules', 'new rules']);
+  });
+
+  it('serves what a running job asks for, with the place of its tile', async () => {
+    const { queue, sent, names, started } = rig({ workers: ['a'] });
+    const own = ask('L1');
+    queue.want([own], view);
+    await sent[0]!.arrive();
+    // What the tile was fetched with is at hand.
+    await expect(queue.need('a', own.sources[0]!)).resolves.toBeInstanceOf(ArrayBuffer);
+    const neighbour: Source = { theme: 'buildings', tile: at(-1) };
+    const answer = queue.need('a', neighbour);
+    expect(names()[1]).toBe(`buildings/${tileKey(at(-1))}`);
+    await sent[1]!.arrive();
+    await expect(answer).resolves.toBeInstanceOf(ArrayBuffer);
+    expect(queue.finish('a', started[0]!.id)).toBe(own);
+  });
+
+  it('refuses what a cancelled job asks for, and aborts what it waited for', async () => {
+    const { queue, sent } = rig({ workers: ['a'] });
+    queue.want([ask('L1', centre, { sources: [] })], view);
+    const neighbour: Source = { theme: 'buildings', tile: at(-1) };
+    const answer = queue.need('a', neighbour);
+    const refused = expect(answer).rejects.toBeInstanceOf(Unwanted);
+    queue.want([], view);
+    await refused;
+    expect(sent[0]!.signal.aborted).toBe(true);
+    await expect(queue.need('a', neighbour)).rejects.toBeInstanceOf(Unwanted);
+  });
+
+  it('refuses a cancelled job even where another tile wants the same source', async () => {
+    const { queue, sent } = rig({ workers: ['a'] });
+    const shared: Source = { theme: 'buildings', tile: at(1) };
+    queue.want([ask('L1', centre, { sources: [] })], view);
+    const refused = expect(queue.need('a', shared)).rejects.toBeInstanceOf(Unwanted);
+    queue.want([ask('L1', at(1))], view);
+    await refused;
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.signal.aborted).toBe(false);
+  });
+});
+
+describe('Estimates', () => {
+  it('starts from the table and moves towards what is seen', () => {
+    const estimates = new Estimates();
+    const base: Source = { theme: 'base', tile: { z: 6, x: 33, y: 21 } };
+    const table = estimates.of(base);
+    expect(table).toBeGreaterThan(1e6);
+    estimates.seen(base, table * 2);
+    const once = estimates.of(base);
+    expect(once).toBeGreaterThan(table);
+    expect(once).toBeLessThan(table * 2);
+    for (let k = 0; k < 40; k++) estimates.seen(base, table * 2);
+    expect(estimates.of(base) / table).toBeCloseTo(2, 3);
+    // Another zoom of the same theme keeps its own.
+    expect(estimates.of({ theme: 'base', tile: { z: 12, x: 0, y: 0 } })).toBeLessThan(2e5);
+    expect(estimates.of({ theme: 'unheard of', tile: centre })).toBeGreaterThan(0);
+  });
+});
+
+describe('the cancel signal in a worker', () => {
+  it('lets waiting messages in, then ends a cancelled job', async () => {
+    vi.useRealTimers();
+    await expect(checkpoint(7)).resolves.toBeUndefined();
+    // The message lands while the job is between two stages.
+    const next = checkpoint(7);
+    cancelJob(cancelMessage(7).id);
+    await expect(next).rejects.toBeInstanceOf(JobCancelled);
+    expect(isCancelled(7)).toBe(true);
+    expect(isCancelled(8)).toBe(false);
+    jobEnded(7);
+    expect(isCancelled(7)).toBe(false);
+  });
+});
+
+/** An archive of one tile, 0/0/0, as pmtiles reads it: a header, a root directory, the tile. */
+function archive() {
+  const directory = [1, 0, 1, 5, 1]; // one entry: id 0, run 1, length 5, offset 0
+  const bytes = new Uint8Array(16384);
+  const header = new DataView(bytes.buffer);
+  header.setUint16(0, 0x4d50, true);
+  header.setUint8(7, 3);
+  const long = (offset: number, value: number) => header.setBigUint64(offset, BigInt(value), true);
+  long(8, 127); // the root directory
+  long(16, directory.length);
+  long(56, 1000); // the tiles
+  long(64, 5);
+  header.setUint8(97, 1); // nothing compressed
+  header.setUint8(98, 1);
+  bytes.set(directory, 127);
+  bytes.set([1, 2, 3, 4, 5], 1000);
+  return bytes;
+}
+
+describe('Fetcher', () => {
+  const tile: TileId = { z: 0, x: 0, y: 0 };
+  let calls: { range: string; signal?: AbortSignal }[];
+  /** What the host does with the next requests; served when it runs out. */
+  let faults: ('fail' | 'missing' | 'hang')[];
+
+  beforeEach(() => {
+    vi.useRealTimers();
+    calls = [];
+    faults = [];
+    const file = archive();
+    vi.stubGlobal('fetch', (_url: string, init?: RequestInit) => {
+      const range = new Headers(init?.headers).get('range') ?? '';
+      const signal = init?.signal ?? undefined;
+      calls.push({ range, signal });
+      const fault = faults.shift();
+      if (fault === 'fail') return Promise.reject(new TypeError('Failed to fetch'));
+      if (fault === 'missing') return Promise.resolve(new Response('', { status: 404 }));
+      if (fault === 'hang')
+        return new Promise((_resolve, reject) =>
+          signal!.addEventListener('abort', () => reject(signal!.reason as Error)),
+        );
+      const [from, to] = /(\d+)-(\d+)/.exec(range)!.slice(1).map(Number);
+      const part = file.slice(from, to! + 1);
+      return Promise.resolve(
+        new Response(part, { status: 206, headers: { 'Content-Length': `${part.length}` } }),
+      );
+    });
+  });
+  afterEach(() => void vi.unstubAllGlobals());
+
+  /** A reader that has opened its archive, so that the next request is a tile's. */
+  async function opened() {
+    const fetcher = new Fetcher('test');
+    await fetcher.get('base', { z: 0, x: 0, y: 0 });
+    // Forget the tile but not the archive.
+    (fetcher as unknown as { tiles: Map<string, unknown> }).tiles.clear();
+    calls.length = 0;
+    return fetcher;
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  it('reads a tile once for callers without a signal, as before', async () => {
+    const fetcher = new Fetcher('test');
+    const [a, b] = [fetcher.get('base', tile), fetcher.get('base', tile)];
+    expect(a).toBe(b);
+    expect([...new Uint8Array((await a)!)]).toEqual([1, 2, 3, 4, 5]);
+    expect(fetcher).toMatchObject({ requests: 1, bytes: 5 });
+    expect(fetcher.has('base', tile)).toBe(true);
+    expect(fetcher.has('buildings', tile)).toBe(false);
+  });
+
+  it('gives the bytes that came over the link', async () => {
+    const fetched = await new Fetcher('test').fetch(
+      { theme: 'base', tile },
+      new AbortController().signal,
+    );
+    expect(fetched.bytes).toBe(5);
+    expect(fetched.data!.byteLength).toBe(5);
+  });
+
+  it('aborts the request on the network, and reads the tile afresh when asked again', async () => {
+    const fetcher = await opened();
+    faults = ['hang'];
+    const abort = new AbortController();
+    const got = fetcher.get('base', tile, abort.signal);
+    await settle();
+    expect(calls).toHaveLength(1);
+    abort.abort();
+    await expect(got).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls[0]!.signal!.aborted).toBe(true);
+    expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
+  });
+
+  it('goes on while another caller still wants the tile', async () => {
+    const fetcher = await opened();
+    faults = ['hang'];
+    const [one, two] = [new AbortController(), new AbortController()];
+    const first = fetcher.get('base', tile, one.signal),
+      second = fetcher.get('base', tile, two.signal);
+    await settle();
+    one.abort();
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls[0]!.signal!.aborted).toBe(false);
+    two.abort();
+    await expect(second).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls[0]!.signal!.aborted).toBe(true);
+  });
+
+  it('is not aborted under a caller without a signal', async () => {
+    const fetcher = await opened();
+    const abort = new AbortController();
+    const plain = fetcher.get('base', tile);
+    const other = fetcher.get('base', tile, abort.signal);
+    abort.abort();
+    await expect(other).rejects.toMatchObject({ name: 'AbortError' });
+    expect((await plain)!.byteLength).toBe(5);
+  });
+
+  it('opens an archive again after its opening failed', async () => {
+    const fetcher = new Fetcher('test');
+    faults = ['fail'];
+    await expect(fetcher.get('base', tile)).rejects.toThrow('Failed to fetch');
+    expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
+  });
+
+  it('marks a 404 as final, and no other failure', async () => {
+    const fetcher = new Fetcher('test');
+    faults = ['missing'];
+    await expect(fetcher.get('base', tile)).rejects.toMatchObject({ permanent: true });
+    faults = ['fail'];
+    const failure = await new Fetcher('test').get('base', tile).catch((e: unknown) => e);
+    expect(failure).not.toHaveProperty('permanent');
+  });
+
+  it('gives nothing for a tile the archive does not hold', async () => {
+    await expect(new Fetcher('test').get('base', { z: 3, x: 1, y: 1 })).resolves.toBeUndefined();
+  });
+});

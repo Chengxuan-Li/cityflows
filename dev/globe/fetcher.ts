@@ -1,12 +1,35 @@
 // Prototype (not for main): one reader for Overture's archives, on the main thread. Every worker
 // asks here, so an archive's directories and a tile several neighbours need are fetched once, and
 // the tiles of a new place are asked for at once, before any worker is free to build them.
-import { PMTiles } from 'pmtiles';
+import { FetchSource, PMTiles, type RangeResponse } from 'pmtiles';
 import { tileKey, type TileId } from './overture';
+import type { Fetched, Source } from './queue';
+
+/** An archive's file, which notes what came over the link for each signal. A tile is read with the
+ * signal of its request, a directory with one of the library's own. */
+class Metered extends FetchSource {
+  readonly packed = new WeakMap<AbortSignal, number>();
+
+  override async getBytes(offset: number, length: number, signal?: AbortSignal, etag?: string) {
+    const got: RangeResponse = await super.getBytes(offset, length, signal, etag);
+    if (signal) this.packed.set(signal, got.data.byteLength);
+    return got;
+  }
+}
+
+interface Held {
+  data: Promise<ArrayBuffer | undefined>;
+  abort: AbortController;
+  /** Callers that may still give up; without end once one asked without a signal. */
+  askers: number;
+  done: boolean;
+  /** Bytes over the link. */
+  packed: number;
+}
 
 export class Fetcher {
-  private readonly archives = new Map<string, PMTiles>();
-  private readonly tiles = new Map<string, Promise<ArrayBuffer | undefined>>();
+  private readonly archives = new Map<string, { file: Metered; tiles: PMTiles }>();
+  private readonly tiles = new Map<string, Held>();
   /** Requests sent, and bytes received unpacked. */
   requests = 0;
   bytes = 0;
@@ -16,37 +39,98 @@ export class Fetcher {
     private readonly limit = 160,
   ) {}
 
-  get(theme: string, tile: TileId): Promise<ArrayBuffer | undefined> {
+  /** A tile of an archive; nothing where the archive has none. With a signal, the caller can give
+   * up: the request itself is aborted once every caller has. A failure that asking again cannot
+   * mend (a 404) carries `permanent: true`. */
+  get(theme: string, tile: TileId, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
+    if (signal?.aborted) return Promise.reject(signal.reason as Error);
     const key = `${theme}/${tileKey(tile)}`;
-    let found = this.tiles.get(key);
-    if (found) {
+    let held = this.tiles.get(key);
+    if (held) {
       this.tiles.delete(key);
     } else {
-      let archive = this.archives.get(theme);
-      if (!archive) {
-        archive = new PMTiles(`https://tiles.overturemaps.org/${this.release}/${theme}.pmtiles`);
-        this.archives.set(theme, archive);
-      }
-      this.requests++;
-      found = archive.getZxy(tile.z, tile.x, tile.y).then((got) => {
-        if (got?.data) this.bytes += got.data.byteLength;
-        return got?.data;
-      });
-      found.catch(() => this.tiles.delete(key));
+      held = this.request(key, theme, tile);
       if (this.tiles.size >= this.limit) this.tiles.delete(this.tiles.keys().next().value!);
     }
-    this.tiles.set(key, found);
-    return found;
+    this.tiles.set(key, held);
+    if (!signal) {
+      held.askers = Infinity;
+      return held.data;
+    }
+    return this.withSignal(key, held, signal);
+  }
+
+  /** The same for the queue (queue.ts), with the bytes that came over the link. */
+  async fetch({ theme, tile }: Source, signal: AbortSignal): Promise<Fetched> {
+    const asked = this.get(theme, tile, signal);
+    const held = this.tiles.get(`${theme}/${tileKey(tile)}`);
+    return { data: await asked, bytes: held?.packed ?? 0 };
+  }
+
+  /** Whether a tile is here, so that `get` needs no request. */
+  has(theme: string, tile: TileId) {
+    return this.tiles.get(`${theme}/${tileKey(tile)}`)?.done ?? false;
   }
 
   /** Everything a z14 tile's first view and completion read, asked for now. */
-  prefetch(tile: TileId) {
-    void this.get('buildings', tile).catch(() => undefined);
-    void this.get('base', { z: 13, x: tile.x >> 1, y: tile.y >> 1 }).catch(() => undefined);
-    void this.get('transportation', tile).catch(() => undefined);
+  prefetch(tile: TileId, signal?: AbortSignal) {
+    const parent = { z: 13, x: tile.x >> 1, y: tile.y >> 1 };
+    void this.get('buildings', tile, signal).catch(() => undefined);
+    void this.get('base', parent, signal).catch(() => undefined);
+    void this.get('transportation', tile, signal).catch(() => undefined);
     // The height tile, into the browser's HTTP cache, where the worker's own request finds it.
-    void fetch(`https://tiles.mapterhorn.com/12/${tile.x >> 2}/${tile.y >> 2}.webp`).catch(
-      () => undefined,
+    void fetch(`https://tiles.mapterhorn.com/12/${tile.x >> 2}/${tile.y >> 2}.webp`, {
+      signal,
+    }).catch(() => undefined);
+  }
+
+  private request(key: string, theme: string, tile: TileId): Held {
+    let archive = this.archives.get(theme);
+    if (!archive) {
+      const file = new Metered(`https://tiles.overturemaps.org/${this.release}/${theme}.pmtiles`);
+      archive = { file, tiles: new PMTiles(file) };
+      this.archives.set(theme, archive);
+    }
+    const { file, tiles } = archive;
+    const abort = new AbortController();
+    this.requests++;
+    const data = tiles.getZxy(tile.z, tile.x, tile.y, abort.signal).then(
+      (got) => {
+        held.done = true;
+        held.packed = file.packed.get(abort.signal) ?? 0;
+        if (got?.data) this.bytes += got.data.byteLength;
+        return got?.data;
+      },
+      (error: Error) => {
+        if (this.tiles.get(key) === held) this.tiles.delete(key);
+        if (!abort.signal.aborted) {
+          // The library keeps a header or a directory that failed to load, and gives the same
+          // failure for ever: the archive is opened again.
+          if (this.archives.get(theme) === archive) this.archives.delete(theme);
+          if (/^Bad response code: 404/.test(error.message))
+            Object.assign(error, { permanent: true });
+        }
+        throw error;
+      },
     );
+    const held: Held = { data, abort, askers: 0, done: false, packed: 0 };
+    data.catch(() => undefined);
+    return held;
+  }
+
+  private withSignal(key: string, held: Held, signal: AbortSignal) {
+    held.askers++;
+    return new Promise<ArrayBuffer | undefined>((resolve, reject) => {
+      const giveUp = () => {
+        reject(signal.reason as Error);
+        if (--held.askers > 0 || held.done) return;
+        if (this.tiles.get(key) === held) this.tiles.delete(key);
+        held.abort.abort();
+      };
+      signal.addEventListener('abort', giveUp, { once: true });
+      void held.data
+        .then(resolve, reject)
+        .finally(() => signal.removeEventListener('abort', giveUp));
+    });
   }
 }
