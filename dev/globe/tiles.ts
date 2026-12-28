@@ -17,7 +17,7 @@ import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
 import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
 import type { PatchSet } from './patches';
-import type { Programs } from './programs';
+import { NEAR_WAIT_MS, type Programs } from './programs';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
@@ -160,7 +160,7 @@ export class Tiles {
    * is entered; without them nothing waits. */
   programs?: Programs;
   private readonly layers = new TileLayers(this.parts, () => this.programs);
-  private readonly details = new DetailLayers(this.parts);
+  private readonly details = new DetailLayers(this.parts, () => this.programs);
   /** What of a tile waits for its programs, in the order it came (`stage`). */
   private readonly lines = new WeakMap<TileSlot, object[]>();
   /** Something joined the scene in this frame. */
@@ -493,7 +493,7 @@ export class Tiles {
     slot: TileSlot,
     piece: { geometry: number; textures: number; join: () => void; discard?: () => void },
     objects: readonly Object3D[] = [],
-    { over }: { over?: Layer } = {},
+    { over, waitMs }: { over?: Layer; waitMs?: number } = {},
   ) {
     const { programs } = this;
     const gone = () => over !== undefined && this.under(slot, false) !== over;
@@ -510,7 +510,7 @@ export class Tiles {
     let ready = !programs || !objects.length;
     if (ready && !line.length) return this.plan.stage(slot, whole);
     if (!ready)
-      void Promise.all(objects.map((object) => programs!.whenReady(object))).then(
+      void Promise.all(objects.map((object) => programs!.whenReady(object, waitMs))).then(
         () => (ready = true),
         (error: unknown) => {
           console.error('shader programs', slot.name, error);
@@ -663,8 +663,8 @@ export class Tiles {
         },
         discard: () => this.details.discard(layer, part),
       },
-      [],
-      { over: layer },
+      [part.group],
+      { over: layer, waitMs: NEAR_WAIT_MS },
     );
     // With what is still drawn of an older one. Last: tiles may go for it, this one too.
     this.plan.weigh(slot, this.details.bytesOf(layer), this.details.bytesOf(layer, message.id));

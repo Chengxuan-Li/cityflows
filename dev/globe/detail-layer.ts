@@ -16,6 +16,7 @@ import {
 import { groundTier, setGroundTier } from '../../src/render3d/ground-depth';
 import type { Element } from '../../src/render3d/style-looks';
 import { detailLayers, type Density, type DetailLayer } from './detail';
+import type { Programs } from './programs';
 import type { Layer } from './tile-layer';
 import { unpack, type Unpacked } from './unpack';
 import type { DetailTimes, PartMessage } from './job-detail';
@@ -62,10 +63,11 @@ const nothingYet = (): Detail => ({ parts: new Map(), waiting: new Set(), on: tr
  * It is also the last in the order of the ground's layers (ground-depth.ts): from afar the near ground
  * is pushed back in depth by more than this. */
 const UNDER_M = 0.6;
-function layUnder(ground: Mesh, under: boolean) {
-  const material = ground.material as Material;
-  if (under) setGroundTier(material, groundTier.base + 1);
-  else material.polygonOffset = false;
+function layUnder(ground: Mesh, own: Material, under: boolean) {
+  // Its own material, and a stand-in while that draws it.
+  for (const material of new Set([own, ground.material as Material]))
+    if (under) setGroundTier(material, groundTier.base + 1);
+    else material.polygonOffset = false;
   ground.position.y = under ? -UNDER_M : 0;
   ground.updateMatrixWorld();
 }
@@ -90,8 +92,12 @@ export class DetailLayers {
   density?: { texture: DataTexture; rect: [number, number, number, number] };
   private densityDirty = false;
 
-  /** `parts` is told what each object is drawn as (tiles.ts). */
-  constructor(private readonly parts: Map<Object3D, Element>) {}
+  /** `parts` is told what each object is drawn as (tiles.ts). `programs`: those that a part waits for
+   * before it joins the scene, where it does. */
+  constructor(
+    private readonly parts: Map<Object3D, Element>,
+    private readonly programs: () => Programs | undefined = () => undefined,
+  ) {}
 
   /** A part from a worker as objects. Nothing of it shows yet: it is to `join`, or be let go of
    * (`discard`). */
@@ -111,6 +117,7 @@ export class DetailLayers {
       empty: unpacked.layers.size === 0,
       unpackMs: performance.now() - start,
     };
+    for (const [object, element] of unpacked.elements) this.parts.set(object, element);
     layer.detail ??= nothingYet();
     layer.detail.waiting.add(part);
     return part;
@@ -120,8 +127,7 @@ export class DetailLayers {
    * near detail goes, and what the tile drew itself is hidden (`apply`). Until here both are as they
    * were, so nothing is ever bare. `asked`: when the near detail was, on the page's clock.
    *
-   * To have its shaders compiled and its buffers on the GPU first, wait for `part.group` before this
-   * is called: it needs no other object of the scene. */
+   * The caller waits for the shader programs of `part.group` first (tiles.ts `stage`). */
   join(layer: Layer, part: NearPart, asked: number) {
     const { detail } = layer;
     if (!detail?.waiting.delete(part)) return;
@@ -129,7 +135,6 @@ export class DetailLayers {
       if (key === keyOf(part) || (old.name === part.name && old.blocks !== part.blocks))
         this.release(detail, key);
     detail.parts.set(keyOf(part), part);
-    for (const [object, element] of part.unpacked.elements) this.parts.set(object, element);
     layer.group.add(part.group);
     part.group.updateMatrixWorld(true);
     part.shownMs = performance.now() - asked;
@@ -140,6 +145,14 @@ export class DetailLayers {
   /** A part that was made and is not to join after all. */
   discard(layer: Layer, part: NearPart) {
     layer.detail?.waiting.delete(part);
+    this.letGo(part);
+  }
+
+  private letGo(part: NearPart) {
+    // Its own materials are back in place then, to be let go of.
+    this.programs()?.forget(part.group);
+    for (const object of part.unpacked.elements.keys()) this.parts.delete(object);
+    part.group.removeFromParent();
     part.unpacked.dispose();
   }
 
@@ -165,9 +178,7 @@ export class DetailLayers {
   private release(detail: Detail, key: string) {
     const part = detail.parts.get(key)!;
     detail.parts.delete(key);
-    for (const object of part.unpacked.elements.keys()) this.parts.delete(object);
-    part.group.removeFromParent();
-    part.unpacked.dispose();
+    this.letGo(part);
     if (part.density) this.densityDirty = true;
   }
 
@@ -203,7 +214,8 @@ export class DetailLayers {
     if (layer.ground) {
       const whole = Boolean(detail?.stats);
       layer.ground.visible = !(replaced('ground') && (whole || all('water')));
-      layUnder(layer.ground, !whole && (draws('streets') || draws('ground')));
+      const own = this.programs()?.materialOf(layer.ground) ?? (layer.ground.material as Material);
+      layUnder(layer.ground, own, !whole && (draws('streets') || draws('ground')));
     }
     if (layer.buildings) layer.buildings.visible = !replaced('buildings');
     for (const mesh of layer.trees) mesh.visible = !replaced('trees');

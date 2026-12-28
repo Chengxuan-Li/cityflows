@@ -3,6 +3,10 @@
 import type { Material, Object3D } from 'three';
 import { WAIT_MS, type Joined, type Sample, type Warm } from './warm';
 
+/** A part of the near detail waits this long for its programs before stand-ins draw it, milliseconds:
+ * longer than a tile, whose own view is drawn meanwhile and shows more than the stand-ins would. */
+export const NEAR_WAIT_MS = 10_000;
+
 /** What the tiles need to know of the programs. */
 export interface Programs {
   /** Resolves when an object, with all under it, may join the scene (warm.ts `whenReady`). */

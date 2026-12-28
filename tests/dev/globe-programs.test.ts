@@ -9,11 +9,12 @@ import type { DetailJob, PartMessage } from '../../dev/globe/job-detail';
 import { lightGround } from '../../dev/globe/layout';
 import { lonLatToUnit, tileFrame, type TileId } from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
-import { LookPrograms } from '../../dev/globe/programs';
+import { LookPrograms, NEAR_WAIT_MS } from '../../dev/globe/programs';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { TileLayers } from '../../dev/globe/tile-layer';
 import { Tiles, type Settings } from '../../dev/globe/tiles';
 import { WAIT_MS, Warm, tileSamples, type Sample } from '../../dev/globe/warm';
+import { buildingMaterial } from '../../src/render3d/context';
 import type { Element } from '../../src/render3d/style-looks';
 
 const FREIBURG = [7.8522, 47.9959] as const;
@@ -80,6 +81,18 @@ function sendPart(name: DetailLayer, object?: Object3D, element?: Element) {
     atMs: 5,
   } satisfies PartMessage);
 }
+const nearWalls = () => {
+  const walls = buildingMaterial();
+  const mesh = new Mesh(new BoxGeometry(), walls);
+  mesh.name = 'near walls';
+  mesh.castShadow = true;
+  return mesh;
+};
+const sendEnd = () => {
+  const { worker, job } = FakeWorker.details.at(-1)!;
+  const stats = { ok: true, errors: [], sizes: {}, stages: {}, counts: {}, totalMs: 1 };
+  worker.send({ type: 'detail', id: job.id, stats });
+};
 
 /** A compiler that is held back for the kinds a test names: it gives their promises out open. */
 class Compiler {
@@ -163,6 +176,13 @@ async function enter(tiles: Tiles) {
   await frames(tiles);
 }
 const layerOf = (tiles: Tiles) => tiles['plan'].slots.get(`L1 ${here}`)?.made;
+/** The names of the near detail's objects that are drawn. */
+const near = (tiles: Tiles) => {
+  const names: string[] = [];
+  tiles.root.traverseVisible((o) => void ((o as Mesh).isMesh && o.name && names.push(o.name)));
+  return names.sort();
+};
+
 beforeEach(() => {
   FakeWorker.details = [];
   vi.useFakeTimers();
@@ -269,7 +289,7 @@ describe('a tile whose programs are not ready', () => {
     said.mockRestore();
   });
 
-  it('gives its picture to its own ground under a stand-in', async () => {
+  it('gives its picture and the order of its ground to its own ground under a stand-in', async () => {
     const compiler = new Compiler();
     compiler.holds = (name) => name === 'model other';
     const { tiles, programs } = open(compiler);
@@ -279,8 +299,96 @@ describe('a tile whose programs are not ready', () => {
     const own = programs.materialOf(ground!) as MeshLambertMaterial;
     expect(ground!.material).not.toBe(own);
     expect(own.map).toBe(texture);
+    expect(FakeWorker.details).toHaveLength(1);
+    sendPart('streets', undefined, 'road');
+    await frames(tiles, 4);
+    // The near streets lie on it: it is the last in depth, whichever draws it.
+    for (const material of [own, ground!.material as MeshLambertMaterial])
+      expect(material.polygonOffset).toBe(true);
     await compiler.release();
     expect(ground!.material).toBe(own);
+  });
+});
+
+describe('a part of the near detail whose programs are not ready', () => {
+  it('is not drawn, and what it is to replace still is; those after it wait too', async () => {
+    const compiler = new Compiler();
+    const { tiles } = open(compiler);
+    await enter(tiles);
+    const layer = layerOf(tiles)!;
+    compiler.holds = (name) => name === 'model building';
+    sendPart('buildings', nearWalls(), 'building');
+    sendPart('trees');
+    sendEnd();
+    await frames(tiles, WAIT_MS / 100 + 10);
+    expect(near(tiles)).toEqual([]);
+    expect([layer.buildings!.visible, layer.trees[0]!.visible]).toEqual([true, true]);
+    expect(tiles.report().detailPending).toBe(1);
+    await compiler.release();
+    await frames(tiles, 4);
+    expect(near(tiles)).toEqual(['near walls', 'trees:1']);
+    expect([layer.buildings!.visible, layer.trees[0]!.visible]).toEqual([false, false]);
+    expect(tiles.report().detailPending).toBe(0);
+  });
+
+  it('waits longer than a tile does, since the tile is drawn meanwhile, but not for ever', async () => {
+    const compiler = new Compiler();
+    const { tiles } = open(compiler);
+    await enter(tiles);
+    compiler.holds = (name) => name === 'model building';
+    sendPart('buildings', nearWalls(), 'building');
+    expect(NEAR_WAIT_MS).toBeGreaterThan(2 * WAIT_MS);
+    await frames(tiles, NEAR_WAIT_MS / 100 - 5);
+    expect(near(tiles)).toEqual([]);
+    await frames(tiles, 10);
+    expect(near(tiles)).toEqual(['near walls']);
+    expect(layerOf(tiles)!.buildings!.visible).toBe(false);
+  });
+
+  it('is let go of when the view it was made for is replaced while it waits', async () => {
+    const compiler = new Compiler();
+    const { tiles, programs } = open(compiler);
+    await enter(tiles);
+    const old = layerOf(tiles)!;
+    compiler.holds = (name) => name === 'model building';
+    // That view alone is made again, and stands in line before the near walls come.
+    tiles['plan'].redo(tiles['plan'].slots.get(`L1 ${here}`)!);
+    tiles['plan'].reconsider();
+    tiles.tick(performance.now());
+    await vi.advanceTimersByTimeAsync(0);
+    sendPart('buildings', nearWalls(), 'building');
+    sendEnd();
+    const [walls] = [...tiles.parts.keys()].filter(({ name }) => name === 'near walls');
+    await frames(tiles, 10);
+    expect(layerOf(tiles)).not.toBe(old);
+    expect(tiles.parts.has(walls!)).toBe(false);
+    expect(programs.report().waiting).toBe(0);
+    await compiler.release();
+    await frames(tiles, 4);
+    expect(near(tiles)).toEqual([]);
+    // It is asked for again, for the new view.
+    expect(FakeWorker.details).toHaveLength(2);
+    sendPart('buildings', nearWalls(), 'building');
+    sendEnd();
+    await frames(tiles, 4);
+    expect(near(tiles)).toEqual(['near walls']);
+    expect(layerOf(tiles)!.buildings!.visible).toBe(false);
+  });
+
+  it('goes with its tile while it waits', async () => {
+    const compiler = new Compiler();
+    const { tiles, programs } = open(compiler);
+    await enter(tiles);
+    compiler.holds = () => true;
+    sendPart('buildings', nearWalls(), 'building');
+    expect([...tiles.parts.keys()].some(({ name }) => name === 'near walls')).toBe(true);
+    await frames(tiles, 2);
+    tiles.setDetail(0);
+    expect([...tiles.parts.keys()].some(({ name }) => name === 'near walls')).toBe(false);
+    expect(programs.report().waiting).toBe(0);
+    await compiler.release();
+    await frames(tiles, 4);
+    expect(near(tiles)).toEqual([]);
   });
 });
 
