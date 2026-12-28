@@ -38,6 +38,7 @@ import {
   type Part,
   type Stage,
 } from '../../dev/globe/warm';
+import { buildWires } from '../../src/render3d/power-wires';
 import { buildingMaterial } from '../../src/render3d/context';
 import { packStyleX, styleBits, wallMaterials } from '../../src/render3d/facade-style';
 import { grassUniforms } from '../../src/render3d/grass';
@@ -1168,6 +1169,14 @@ describe('a tile in the scene', () => {
     expect(
       [...keys].filter((name) => /^shader:\w+ colour blended no-fog$/.test(name)),
     ).toHaveLength(1);
+  });
+
+  it('knows the kind of the wires of a power line', () => {
+    const { mesh } = buildWires([]);
+    const keys = nearSamples().map(({ object, element }) =>
+      programKey(object, (object as Mesh<BufferGeometry, Material>).material, element),
+    );
+    expect(keys).toContain(programKey(mesh, mesh.material, 'furniture'));
   });
 
   it('tells when the browser cannot say what is ready', () => {

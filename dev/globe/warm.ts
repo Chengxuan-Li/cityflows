@@ -46,6 +46,7 @@ import { grassUniforms } from '../../src/render3d/grass';
 import { COVER_SURFACE, coverUniforms } from '../../src/render3d/land-cover';
 import { thinPaint } from '../../src/render3d/markings';
 import { element as elementIds, looks, vec, type Element } from '../../src/render3d/style-looks';
+import { buildWires } from '../../src/render3d/power-wires';
 import { elementOf, type StylePass } from '../../src/render3d/style-pass';
 import { buildWaterworks } from '../../src/render3d/waterworks';
 import type { ContextFeature } from '../../src/schema';
@@ -1019,6 +1020,8 @@ export function nearSamples(): Sample[] {
   };
   const works = buildWaterworks([weir], () => 0, mapPalettes.light);
   if (works) add(works.group, 'deck');
+  // The wires of a power line, by a shader of their own.
+  add(buildWires([]).mesh, 'furniture');
   // Round and conical trees, in leaf and bare.
   for (const bare of [false, true]) {
     const trees = new Group();
