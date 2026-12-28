@@ -172,8 +172,8 @@ runs each:
   this branch's code), 1600 × 900, 08:00, labels on; the median frame interval of two runs each:
   - Frankfurt Hbf, 1.5 px/m, about 8 labels: before 28.7 and 26.6 ms, after 26.6 and 28.1 ms.
   - FRA's aprons, 0.8 px/m, about 11 two-line labels: before 24.3 and 23.7 ms, after 24.5 and
-    24.5 ms. One frame of 0.2 s in every FRA run, before as after, comes with the airport's hour
-    file; none other took over 50 ms, and no two labels overlapped.
+    24.5 ms. One frame of about 0.2 s came in every FRA run, before as after (not the labels);
+    none other took over 50 ms, and no two labels overlapped.
 
 ## Not done
 
