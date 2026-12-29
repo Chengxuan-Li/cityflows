@@ -23,6 +23,7 @@ import type { cityHeights } from '../../../render3d/heights';
 import { buildStreet } from '../../../render3d/street';
 import { buildWalkSignals } from '../../../render3d/walkers';
 import { groundFootprint } from '../../../render3d/water';
+import { kerbBanks } from '../../snow-banks';
 import { toBufferGeometry } from '../../three-adapter';
 import { wetLamps } from '../../wet-lamps';
 import type { LayerTile, LayerView, LayerViewModule, StyleRole } from '../types';
@@ -274,6 +275,9 @@ const streetView: LayerViewModule = {
         }
         // The curbs: drawn as walks (style-pass.ts `elementOf`: the kerb's colour).
         if (tile.meshes.curbs) objects.push(tag(placedMesh(tile, 'curbs', p.curbs), 'walk'));
+        // TASK-716: the snow banks along them (snow-banks.ts), hidden and empty until snow lies.
+        const banks = kerbBanks.add(tile.meshes.curbs, tile.origin);
+        if (banks) objects.push(banks);
 
         // Traffic signals and walk signals (scene.ts: no part, 'other'); posts, arms and boxes
         // cast shadows.
@@ -317,6 +321,8 @@ const streetView: LayerViewModule = {
           if (protos) (protos.lampHeads.material as MeshLambertMaterial).emissiveIntensity = level;
           for (const lit of lamps) lit.setLevel(level, true);
         }
+        // TASK-716: the kerb banks round the target, at the weather's amount.
+        kerbBanks.frame(frame.target);
         simS = frame.simTimeS;
         const now = timeS();
         // The lamps change at whole seconds at the soonest (amber is 3 s): four looks a second.
