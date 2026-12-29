@@ -17,6 +17,8 @@ import {
   type PanelState,
   type Report,
 } from '../../dev/globe/panel';
+import mainText from '../../dev/globe/main.ts?raw';
+import * as sections from '../../dev/globe/panel';
 import { FakeElement, parseHtml } from './globe-dom';
 
 const app = (state: Partial<PanelState> = {}) =>
@@ -130,6 +132,17 @@ describe('a source that does not answer', () => {
     expect(said).not.toContain('archive');
     expect(said).toContain('tiles.overturemaps.org');
     expect(said).toContain('14:03:00');
+  });
+});
+
+describe('the panel of the page', () => {
+  it('has every section there is, and what does not come before what is drawn', () => {
+    const list = /new Panel\([^[]*\[([\s\S]*?)\n\]/.exec(mainText)![1]!;
+    const shown = [...list.matchAll(/(\w+Section)\(/g)].map(([, name]) => name!);
+    const all = Object.keys(sections).filter((name) => name.endsWith('Section'));
+    expect(shown).toEqual(expect.arrayContaining(all));
+    expect(shown.indexOf('goneSection')).toBeLessThan(shown.indexOf('awaySection'));
+    expect(shown.indexOf('awaySection')).toBeLessThan(shown.indexOf('tilesSection'));
   });
 });
 
