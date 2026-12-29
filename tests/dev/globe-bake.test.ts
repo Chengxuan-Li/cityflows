@@ -448,11 +448,12 @@ describe('a height tile', () => {
     body[0] = 0x2f;
     all.forEach((bit, i) => (body[1 + (i >> 3)]! |= bit << (i & 7)));
     const text = (of: string) => [...of].map((c) => c.charCodeAt(0));
-    const size = [body.length, 0, 0, 0];
-    return new Uint8Array([
-      ...[...text('RIFF'), 0, 0, 0, 0, ...text('WEBP'), ...before],
-      ...[...text('VP8L'), ...size, ...body],
-    ]);
+    const sizeOf = (n: number) => [0, 8, 16, 24].map((by) => (n >> by) & 255);
+    const chunks = [
+      ...[...text('WEBP'), ...before, ...text('VP8L'), ...sizeOf(body.length), ...body],
+      ...(body.length % 2 ? [0] : []),
+    ];
+    return new Uint8Array([...text('RIFF'), ...sizeOf(chunks.length), ...chunks]);
   };
 
   it('is found after another chunk, whose size may be odd', () => {
@@ -481,6 +482,72 @@ describe('a height tile', () => {
     expect(() => readWebp(written([side(4), side(4), [0, 4], green, green, [0, 40]]))).toThrow(
       'twice',
     );
+  });
+
+  it('is refused if it says what no picture may, though its bits can be read', () => {
+    type Field = [value: number, count: number];
+    const [size, plainBits]: Field[] = [
+      [3, 14],
+      [0, 4],
+    ];
+    const one = (symbol: number): Field[] => [
+      [0b101, 3],
+      [symbol, 8],
+    ];
+    const rest = [one(0), one(0), one(255), one(0)].flat();
+    const head: Field[] = [size!, size!, plainBits!, [0, 1]];
+    const picture =
+      (...fields: Field[]) =>
+      () =>
+        readWebp(written(fields));
+    /** A code whose lengths are told by a code of their own: `told`, three bits each, in the order of
+     * the form (17, 18, 0, 1, 2, 3, ...). */
+    const long = (told: number[], ...after: Field[]): Field[] => [
+      [0, 1],
+      [told.length - 4, 4],
+      ...told.map((length): Field => [length, 3]),
+      ...after,
+    ];
+    // It is read if nothing is wrong with it: 4 by 4 pixels, no cache, one set of codes.
+    expect(picture(...head, [0, 2], ...one(9), ...rest)().pixels[1]).toBe(9);
+    // The version, after the bit for alpha.
+    expect(picture(size!, size!, [0b0010, 4], [0, 3], ...one(9), ...rest)).toThrow('version');
+    // A cache of no bits, and of twelve.
+    for (const cache of [0, 12])
+      expect(picture(...head, [1, 1], [cache, 4], [0, 1], ...one(9), ...rest)).toThrow('cache');
+    // A distance of 40 has no meaning.
+    const { length } = rest;
+    expect(picture(...head, [0, 2], ...one(9), ...rest.slice(0, length - 2), ...one(40))).toThrow(
+      'alphabet',
+    );
+    // Lengths of 1 and 2 bits alone: one code in four is nobody's. Then three of one bit.
+    expect(picture(...head, [0, 2], ...long([0, 0, 0, 1, 2]))).toThrow('complete');
+    expect(picture(...head, [0, 2], ...long([0, 0, 1, 1, 1]))).toThrow('complete');
+    // 138 zeros three times are more than the 280 symbols: 18 is told by the bit 1, 0 by the bit 0.
+    const zeros: Field = [0b11111111, 8];
+    expect(picture(...head, [0, 2], ...long([0, 1, 1, 0], [0, 1], zeros, zeros, zeros))).toThrow(
+      'alphabet',
+    );
+    // 2 + 1023 lengths of 280.
+    expect(picture(...head, [0, 2], ...long([0, 1, 1, 0], [1, 1], [4, 3], [1023, 10]))).toThrow(
+      'alphabet',
+    );
+  });
+
+  it('is refused if bytes are left over, or missing by what the file says', () => {
+    const file = plain(4, 4, [1, 2, 3]);
+    readWebp(file);
+    expect(() => readWebp(new Uint8Array([...file, 1, 2]))).toThrow('left over');
+    const more = file.slice();
+    more[4]! += 2;
+    expect(() => readWebp(more)).toThrow('cut off');
+    // Eight bits more than its pixels take.
+    const five = [2, 1, 3, 255, 0].flatMap((symbol): [number, number][] => [
+      [0b101, 3],
+      [symbol, 8],
+    ]);
+    const long = written([[3, 14], [3, 14], [0, 7], ...five, [0, 16]]);
+    expect(() => readWebp(long)).toThrow('left over');
   });
 
   /** A picture of one colour. */
