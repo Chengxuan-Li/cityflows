@@ -1,40 +1,33 @@
 // Prototype (not for main): what a street pack is: the hosted half of the near detail of one zoom-14
 // tile, a few files and a manifest, baked in node by the code that the page runs. A pack is a cache and
 // never the source: the page builds a tile itself where there is none, or where it refuses the one there
-// is. Here is the manifest, why a pack is refused, the hash of the outlines that its ground was cut round,
-// and which edits it outlives. pack-source.ts fetches it. No DOM, no network.
+// is. Nothing in it is made of a building: all that reads one is built by the page. Here is the manifest,
+// why a pack is refused, and which edits it outlives. pack-file.ts writes and reads its files, and
+// pack-source.ts fetches them. No DOM, no network.
 import { z } from 'zod';
-import type { Pick as Picked } from './assemble';
 import type { HeightSource, Sources } from './bake';
 import type { DetailOptions } from './detail';
 import { isLaneRule, type LaneRule, type LaneStreet } from './lanes';
-import { tileKey, type TileFrame, type TileId } from './overture';
-import { changedBy, drawnBy } from './rebuild';
+import { FORM as SUMMARY_FORM } from './near-summary';
+import { tileKey, type TileId } from './overture';
 import type { Box, Region } from './seams';
-import { lanesAt, sheetsAt, worldSheet, type Ruling, type Sheet, type Sheets } from './sheets';
+import { lanesAt, sheetsAt, worldSheet, type Sheet, type Sheets } from './sheets';
 
 // --- What it holds ---
 
-/** The files of a pack, in the order they are fetched. `decor`: lamps, signs and signals. `summary`: what
- * the builders of buildings read, who have neither the imported city nor the compiled network. */
-export const packFiles = [
-  'streets',
-  'ground',
-  'summary',
-  'rail',
-  'bridges',
-  'footbridges',
-  'water',
-  'trees',
-  'greenery',
-  'decor',
-  'airport',
-] as const;
+/** The version of the baker: of bake.ts, webp.ts, pack-file.ts and bench/globe-bake.mjs. Raised by hand when
+ * what they write changes, as those of stored.ts are; a tile of another one is made again. */
+export const BAKER = '3';
+
+/** The files of a pack, in the order they are fetched. `bridges`: tunnels, slabs and piers, the first part
+ * of that layer; its footbridges are not hosted. `summary`: what the page's builders read of the rest, who
+ * have neither the imported city nor the compiled network. */
+export const packFiles = ['streets', 'ground', 'summary', 'rail', 'bridges'] as const;
 export type PackFileName = (typeof packFiles)[number];
 
-/** How the files are written. The versions are raised by hand when the bytes of one change: `linked` with
- * linked.ts, `summary` with what writes the summary. Places are whole steps: the tile's side by
- * 2^`tileBits`, and `heightStep` metres (linked.ts `Fineness`). */
+/** How the files are written. `linked`: the files of meshes, raised by hand with any change of pack-file.ts
+ * or linked.ts that changes their bytes. `summary`: near-summary.ts `FORM`. Places are whole steps: the
+ * tile's side by 2^`tileBits`, and `heightStep` metres (linked.ts `Fineness`). */
 export interface PackForm {
   linked: string;
   summary: string;
@@ -43,7 +36,7 @@ export interface PackForm {
 }
 export const packForm: PackForm = {
   linked: '1',
-  summary: '1',
+  summary: String(SUMMARY_FORM),
   tileBits: 21,
   heightStep: 1 / 1024,
 };
@@ -54,8 +47,9 @@ export interface FileRecord {
   bytes: number;
   /** Of its bytes as they are served, in hex. */
   sha256: string;
-  /** `linked`: its meshes as linked.ts has them. `packed`: as cache.ts `packTile` makes them. */
-  form: 'linked' | 'packed';
+  /** `linked`: a layer (pack-file.ts `layerFile`), its meshes as linked.ts has them where they bear it.
+   * `summary`: near-summary.ts `summaryBytes`, gzipped. */
+  form: 'linked' | 'summary';
   /** Where what is in this file came from. */
   sources: Sources;
   /** Pictures that are not in it, since node draws none (bake.ts `LayerRecord`). */
@@ -73,28 +67,24 @@ export interface PackManifest {
   release: string;
   /** stored.ts `generatorsOf('N')`. */
   versions: Record<string, string>;
-  /** bake.ts `BAKER`. */
+  /** `BAKER`. */
   baker: string;
   form: PackForm;
   /** `worldHash` of the world sheet that it was baked by. */
   world: string;
   heights: HeightSource;
   options: PackOptions & { unit: 'tile' };
-  /** As `DetailStats` (detail.ts) has these. */
+  /** As `DetailStats` (detail.ts) has these. Its times are not here: two bakes give the same manifest. */
   counts: Record<string, number>;
   ok: boolean;
   errors: string[];
   lasting?: number;
-  stages: Record<string, number>;
   /** The streets that a rule gave their lanes. */
   lanes: LaneStreet[];
-  /** `outlinesHash` of the buildings that were read, those beside the tile too. */
-  outlines: string;
-  /** The ground that was read, and which of it (seams.ts): they say which buildings beside the tile count. */
+  /** The ground that was read, and which of it (seams.ts): they say which buildings beside the tile count for
+   * what the page builds. The summary has them too. */
   read: Box;
   region: Region;
-  /** The refs of the buildings whose height, floors or roof a hosted part reads. */
-  readsHeights: string[];
   /** Every file by its name, and null where the layer is empty and there is none. */
   layers: Record<Exclude<PackFileName, 'summary'>, FileRecord | null> & { summary: FileRecord };
 }
@@ -130,11 +120,9 @@ export async function worldHash(sheet: Sheet = worldSheet) {
  * `option`: it was built by other options;
  * `heights`: its heights are from another source, or synthetic;
  * `lanes`: the page's sheets give one of its streets other lanes;
- * `outlines`: it was cut round other buildings;
  * `damaged`: a file is not what the manifest says, or cannot be read, or the manifest cannot be or tells of
  * an error that may not be there the next time. */
-export type RefusalReason =
-  'release' | 'version' | 'option' | 'heights' | 'lanes' | 'outlines' | 'damaged';
+export type RefusalReason = 'release' | 'version' | 'option' | 'heights' | 'lanes' | 'damaged';
 export interface Refusal {
   reason: RefusalReason;
   /** What differs, for whoever looks into it. */
@@ -156,7 +144,6 @@ const text = z.string().min(1);
 const hash = z.string().regex(/^[\da-f]{64}$/);
 const count = z.int().nonnegative();
 const box = z.tuple([z.number(), z.number(), z.number(), z.number()]);
-const numbers = z.record(z.string(), z.number());
 
 /** What says whether the rest can be read at all: a pack of an older baker may be of another shape. */
 const headSchema = z.looseObject({
@@ -176,7 +163,7 @@ const fileSchema = z.looseObject({
   file: z.string().regex(/^\w[\w.-]*$/),
   bytes: count,
   sha256: hash,
-  form: z.enum(['linked', 'packed']),
+  form: z.enum(['linked', 'summary']),
   sources: z.looseObject({
     data: z.array(
       z.looseObject({
@@ -201,11 +188,10 @@ const manifestSchema: z.ZodType<PackManifest> = headSchema.extend({
     landCover: z.boolean(),
     crowns: z.enum(['model', 'kit']),
   }),
-  counts: numbers,
+  counts: z.record(z.string(), z.number()),
   ok: z.boolean(),
   errors: z.array(z.string()),
   lasting: count.optional(),
-  stages: numbers,
   lanes: z.array(
     z.looseObject({
       ref: text,
@@ -216,14 +202,10 @@ const manifestSchema: z.ZodType<PackManifest> = headSchema.extend({
       lanes: count,
     }),
   ),
-  outlines: hash,
   read: box,
   region: z.looseObject({ own: box, near: box, along: z.array(box), read: box }),
-  readsHeights: z.array(text),
   layers: z.looseObject({
     ...{ streets: layer, ground: layer, summary: fileSchema, rail: layer, bridges: layer },
-    ...{ footbridges: layer, water: layer, trees: layer, greenery: layer },
-    ...{ decor: layer, airport: layer },
   }),
 });
 
@@ -253,8 +235,8 @@ const refused = (reason: RefusalReason, detail: string): Read => ({ refusal: { r
 const unread = ({ issues: [issue] }: z.ZodError) =>
   refused('damaged', `the manifest cannot be read: ${issue!.path.join('.')}: ${issue!.message}`);
 
-/** Reads a manifest, and looks whether its pack is one that the page would have built: all but the outlines
- * and the files, which are not there yet. The reasons are looked for in the order of `RefusalReason`, as far as
+/** Reads a manifest, and looks whether its pack is one that the page would have built: all but the files,
+ * which are not there yet. The reasons are looked for in the order of `RefusalReason`, as far as
  * the manifest can be read, and the first is told: one of an older baker, of another shape, is of another
  * version and not damaged. */
 export function readManifest(content: string, tile: TileId, page: PageBasis): Read {
@@ -300,86 +282,12 @@ export function readManifest(content: string, tile: TileId, page: PageBasis): Re
   return { manifest };
 }
 
-// --- The outlines ---
-
-/** One outer ring of a building and its holes. A building that has several outer rings, or that is told in
- * pieces, has as many of these. */
-export interface Outline {
-  /** As overture.ts `refOf`. A number after it (`#1`, assemble.ts) is not looked at. The ground does not depend
-   * on it. It does say which roof a rule draws for an outline and which of them gets the building's parts:
-   * where two tiles number one object's outlines differently, a hosted footbridge could end at another roof
-   * with the hash the same. That is very rare, and left. */
-  ref: string;
-  /** The outer ring first, then the holes: x and y in turn, in whole world units (overture.ts `WORLD`), as the
-   * tiles give them. */
-  rings: readonly ArrayLike<number>[];
-}
-
-/** The ref of the object an outline is of: its outlines are numbered in the order they were joined in. */
-const objectOf = (ref: string) => ref.replace(/#\d+$/, '');
-
-/** A ring from its least corner on, by x and then by y, without a last corner that is the first again. Of
- * several such corners, that from which on the ring is least. */
-function fromLeast(ring: ArrayLike<number>): number[] {
-  const corners = Array.from(ring);
-  if (!corners.every(Number.isInteger))
-    throw new Error('an outline has a number that is not whole');
-  const last = corners.length - 2;
-  if (last > 0 && corners[0] === corners[last] && corners[1] === corners[last + 1])
-    corners.length = last;
-  const { length } = corners;
-  const before = (a: number, b: number) => {
-    for (let i = 0; i < length; i++) {
-      const by = corners[(a + i) % length]! - corners[(b + i) % length]!;
-      if (by) return by < 0;
-    }
-    return false;
-  };
-  let least = 0;
-  for (let at = 2; at < length; at += 2) if (before(at, least)) least = at;
-  return [...corners.slice(least), ...corners.slice(0, least)];
-}
-
-/** Names the buildings that a hosted ground is cut round: a SHA-256, the same for the same outlines whatever
- * the order of the tiles they came from. It is of a text: `outlines 1`, and a line for each outline, sorted
- * by their UTF-16 units. A line is the JSON of `[ref, outer ring, hole, ...]`, a ring that of its numbers
- * (`fromLeast`), the holes sorted as the lines are. The way round a ring is told counts. It throws for a
- * number that is not whole: places in metres have passed through functions that engines round differently. */
-export async function outlinesHash(outlines: readonly Outline[]) {
-  const lines = outlines.map(({ ref, rings }) => {
-    const [outer = '[]', ...holes] = rings.map((ring) => JSON.stringify(fromLeast(ring)));
-    return `[${[JSON.stringify(objectOf(ref)), outer, ...holes.sort()].join()}]`;
-  });
-  return sha256(new TextEncoder().encode(['outlines 1', ...lines.sort()].join('\n')));
-}
-
 // --- Edits ---
 
-/** What every pack is baked by (bake.ts): the world's rules, no region's and no patch. Those of a pack that
- * `readManifest` took are the page's (`PackManifest.world`). */
-export const packRuling: Ruling = { sheets: { world: worldSheet } };
-
-/** Why a tile may not use its pack under some rules and patches: they give one of its streets other `lanes`,
- * or a building whose height a hosted part reads another height, floors or roof (`heights`). Undefined if
- * it may, as by every other edit. They are held against what the pack was baked by, not against the edit
- * before: an edit that is taken back gives the pack back.
- *
- * `buildings`: the tile's own and those beside it (`Beside`, near-rebuild.ts), as they are resolved from. One
- * that the pack names and that is not among them counts as changed. `now`: as `nearUses` takes it, with the
- * patches of `PatchSet.round`. */
-export function spoiledBy(
-  frame: TileFrame,
-  { lanes, readsHeights }: Pick<PackManifest, 'lanes' | 'readsHeights'>,
-  buildings: readonly Pick<Picked, 'ref' | 'box' | 'facts' | 'areaM2' | 'partFloors'>[],
-  now: Ruling,
-  baked: Ruling = packRuling,
-): 'lanes' | 'heights' | undefined {
-  if (otherLanes(lanes, now.sheets)) return 'lanes';
-  const refs = new Set(readsHeights.map(objectOf));
-  const read = buildings.filter(({ ref }) => refs.has(objectOf(ref)));
-  if (new Set(read.map(({ ref }) => objectOf(ref))).size < refs.size) return 'heights';
-  const [was, is] = [baked, { ...now, sheets: sheetsAt(now.sheets, 'N') }].map((ruling) =>
-    drawnBy(frame, read, ruling),
-  );
-  return changedBy(was!, is!).length ? 'heights' : undefined;
-}
+/** Why a tile may not use its pack under some sheets: they give one of its streets other `lanes` than it was
+ * built with. Undefined if it may, as by every other edit: nothing in a pack is made of a building. An edit
+ * that is taken back gives the pack back. */
+export const spoiledBy = (
+  { lanes }: Pick<PackManifest, 'lanes'>,
+  sheets: Sheets,
+): 'lanes' | undefined => (otherLanes(lanes, sheets) ? 'lanes' : undefined);

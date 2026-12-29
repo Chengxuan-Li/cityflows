@@ -4,7 +4,6 @@
 import { PbfWriter } from 'pbf';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  BAKER,
   bakeAll,
   bakeTile,
   heightFile,
@@ -30,6 +29,7 @@ import { detailLayers } from '../../dev/globe/detail';
 import mainText from '../../dev/globe/main.ts?raw';
 import { EXTENT, tileKey, type RawFeature, type TileId } from '../../dev/globe/overture';
 import { nearKey, sheetsAt, worldSheet } from '../../dev/globe/sheets';
+import { BAKER } from '../../dev/globe/street-pack';
 import { readWebp } from '../../dev/globe/webp';
 import { town } from './globe-town';
 

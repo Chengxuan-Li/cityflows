@@ -20,16 +20,13 @@ import { WORLD, tileKey, type TileId } from './overture';
 import { retryAfter } from './queue';
 import { nearKey, sheetsAt, worldSheet, type Sheets } from './sheets';
 import { generatorsOf } from './stored';
+import { BAKER, sha256 } from './street-pack';
 import { readWebp } from './webp';
 import { answered, forgetTiles, type NeedMessage } from './worker-data';
 
 export { Fetcher } from './fetcher';
 export { HEIGHTS } from './cache';
 export { OutOfTime } from './queue';
-
-/** The version of the baker: of this file, webp.ts and bench/globe-bake.mjs. Raised by hand when what they
- * write changes, as those of stored.ts are; a tile of another one is made again. */
-export const BAKER = '2';
 
 /** What the page builds where its address says nothing else (main.ts). */
 export const pageRelease = '2026-12-16.0';
@@ -435,11 +432,6 @@ async function asWorker<T>(stand: Record<string, unknown>, work: () => Promise<T
   }
 }
 
-const hex = async (bytes: Uint8Array<ArrayBuffer>) =>
-  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) =>
-    byte.toString(16).padStart(2, '0'),
-  ).join('');
-
 /** A layer's file, unpacked (`readBaked`). */
 export interface BakedLayer {
   parts: KeptPart[];
@@ -465,7 +457,7 @@ async function packLayer(tile: TileId, parts: KeptPart[]) {
     triangles: sum(sizes.map(({ triangles }) => triangles)),
     rawBytes: sum(parts.flatMap(({ layer }) => layer.buffers.map((buffer) => buffer.byteLength))),
     packedBytes: bytes.byteLength,
-    sha256: await hex(bytes),
+    sha256: await sha256(bytes),
     pictures,
     bytes,
   };

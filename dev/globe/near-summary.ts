@@ -112,7 +112,7 @@ export function terrainOf({ box, heights, more, ...grid }: Ground): Terrain {
 // same number.
 
 /** Raised by hand with any change of what follows. */
-const FORM = 1;
+export const FORM = 1;
 const MAGIC = 0x5241454e;
 const columnsOf = { f64: Float64Array, u32: Uint32Array };
 type Column = Float64Array | Uint32Array;

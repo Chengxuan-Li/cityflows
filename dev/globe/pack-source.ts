@@ -48,17 +48,14 @@ export interface Whole {
   manifest: PackManifest;
   files: Partial<Record<PackFileName, Bytes>>;
 }
-/** A pack whose manifest is the page's; its files are under way. That says nothing of heights: a rule or a
- * patch may give a building that the pack reads (`readsHeights`) another height, floors or roof. The caller
- * asks street-pack.ts `spoiledBy` before it uses the pack, and at each edit. */
+/** A pack whose manifest is the page's; its files are under way. An edit made since may still spoil it: the
+ * caller asks street-pack.ts `spoiledBy` at each. */
 export interface Opened {
   state: 'open';
   manifest: PackManifest;
-  /** The pack, once its files are here and `outlines` are known and are those it was cut round: the hash
-   * (street-pack.ts `outlinesHash`) of what the page has. What speaks against it is told as soon as it is
-   * known, also while the other of the two is awaited. It fails with the abort, at once and whatever else is
-   * known by then, and if `outlines` do: the files are not fetched further then. */
-  whole(outlines: string | Promise<string>): Promise<Whole | Refused | Away>;
+  /** The pack, once its files are here, or what is wrong with it as soon as that is known. It fails with the
+   * abort, at once and whatever else is known by then. */
+  whole(): Promise<Whole | Refused | Away>;
 }
 export type PackAnswer = Opened | Refused | None | Away;
 
@@ -67,7 +64,8 @@ export type FileCheck = (name: PackFileName, bytes: Bytes) => void | Promise<voi
 
 export interface PackSourceOptions {
   fetch?: typeof fetch;
-  /** What more is asked of a file than its size and its hash: of the `summary`, that it can be read. */
+  /** What more is asked of a file than its size and its hash, which are looked at first: of the `summary`,
+   * that it can be read (pack-file.ts `checkFile`). */
   check?: FileCheck;
 }
 
@@ -81,12 +79,6 @@ interface Rest {
   until: number;
 }
 const noRest = (): Rest => ({ failures: 0, why: '', until: 0 });
-
-/** A pack on its way: what ends the fetching of its files, and what spoke against it first. */
-interface Course {
-  stop: AbortController;
-  wrong?: Refused | Away;
-}
 
 const messageOf = (error: unknown) => String((error as Error | undefined)?.message ?? error);
 const refused = (reason: RefusalReason, detail: string): Refused => ({
@@ -137,8 +129,8 @@ export class PackSource {
 
   /** Asks for the pack of a tile. The signal ends all that comes of it, the files too; without one they are
    * fetched to the end, whether anybody waits for them or not. It fails with the abort and with nothing
-   * else. A page in quarters has no packs, and nothing is asked for. That a tile has no pack, or a damaged one, or one cut round other buildings, is kept for the
-   * visit: a page has one release, whose outlines no edit changes. */
+   * else. A page in quarters has no packs, and nothing is asked for. That a tile has no pack, or a damaged
+   * one, is kept for the visit. */
   async open(tile: TileId, page: PageBasis, signal?: AbortSignal): Promise<PackAnswer> {
     signal?.throwIfAborted();
     if (page.options.unit !== 'tile')
@@ -172,67 +164,39 @@ export class PackSource {
   }
 
   private opened(tile: TileId, manifest: PackManifest, signal?: AbortSignal): Opened {
-    const course: Course = { stop: new AbortController() };
-    const files = this.filesOf(tile, manifest, course, signal);
+    const files = this.filesOf(tile, manifest, signal);
     // Nobody may ever ask what became of them.
     files.catch(() => undefined);
-    const fits = async (outlines: string | Promise<string>) => {
-      let page: string;
-      try {
-        page = await outlines;
-      } catch (error) {
-        // The files fail with it too, so that it is this that is told.
-        course.stop.abort(error);
-        throw error;
-      }
-      if (page === manifest.outlines) return undefined;
-      const detail = `the pack has ${manifest.outlines}, the page ${page}`;
-      course.wrong ??= this.settle(tile, refused('outlines', detail));
-      course.stop.abort();
-      return course.wrong;
-    };
-    return {
-      state: 'open',
-      manifest,
-      whole: (outlines) => {
-        const other = fits(outlines);
-        // The first that speaks against the pack decides; for it, both must.
-        const first = Promise.race([
-          other.then((refusal) => refusal ?? files),
-          files.then(async (got) => (got.state === 'whole' ? ((await other) ?? got) : got)),
-        ]);
-        return unlessAborted(first, signal);
-      },
-    };
+    return { state: 'open', manifest, whole: () => unlessAborted(files, signal) };
   }
 
-  /** The files of a pack, or what is wrong with it (`Course.wrong`): of the files, the first that is not as
-   * it should be says so, and the others are not waited for. */
+  /** The files of a pack, or what is wrong with it: the first that is not as it should be says so, and the
+   * others are not waited for. */
   private async filesOf(
     tile: TileId,
     manifest: PackManifest,
-    course: Course,
     signal?: AbortSignal,
   ): Promise<Whole | Refused | Away> {
-    const { stop } = course;
+    const stop = new AbortController();
     const both = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
-    const files: Whole['files'] = {};
+    const files: Whole['files'] = {},
+      wrong: (Refused | Away)[] = [];
     const fetched = packFiles.map(async (name) => {
       const record = manifest.layers[name];
       if (!record) return;
       const got = await this.inTurn(both, () => this.file(tile, name, record, both));
       if (got instanceof Uint8Array) files[name] = got;
       else {
-        course.wrong ??= got.state === 'refused' ? this.settle(tile, got) : got;
+        wrong.push(got.state === 'refused' ? this.settle(tile, got) : got);
         stop.abort();
       }
     });
     try {
       await Promise.all(fetched);
     } catch (error) {
-      if (!course.wrong) throw error;
+      if (!wrong.length) throw error;
     }
-    if (course.wrong) return course.wrong;
+    if (wrong[0]) return wrong[0];
     this.answered(tile);
     return { state: 'whole', manifest, files };
   }
