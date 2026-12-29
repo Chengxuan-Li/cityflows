@@ -6,6 +6,7 @@ import type { Vec2 } from '../../src/geo/vec2';
 import type { WalkGraph } from '../../src/network/walk';
 import { createTerrain, type Terrain } from '../../src/render3d/terrain';
 import type { City, ContextFeature } from '../../src/schema/city';
+import { FORM } from './near-form';
 import type { Box, Region } from './units';
 
 /** Of a block, in its own frame but for the region. */
@@ -52,6 +53,12 @@ export interface CutSummary extends Summary {
 
 /** The nodes that a grid may have: some twenty times those of the largest that was met. */
 const MOST_NODES = 2 ** 22;
+/** The bytes that a header may have: some thirty times those of the largest that was met (32 kB). */
+const MOST_HEADER = 2 ** 20;
+/** What may be said of a kind of land, in fields: 16 times what was met, and more than schema/city.ts has for
+ * a feature. Each feature of the kind has a copy, and takes five bytes of the header or more (`null,`): at
+ * most some 13 fields are made for each byte of it. */
+const MOST_SAID = 64;
 
 function must(holds: boolean, what: string): asserts holds {
   if (!holds) throw new Error(`not a summary of a near detail: ${what}`);
@@ -111,8 +118,7 @@ export function terrainOf({ box, heights, more, ...grid }: Ground): Terrain {
 // the buildings come out the same to the byte. Doubles in the header go through JSON, which gives back the
 // same number.
 
-/** Raised by hand with any change of what follows. */
-const FORM = 1;
+// FORM (near-form.ts) is raised by hand with any change of what follows.
 const MAGIC = 0x5241454e;
 const columnsOf = { f64: Float64Array, u32: Uint32Array };
 type Column = Float64Array | Uint32Array;
@@ -233,6 +239,10 @@ function headerOf(bytes: Uint8Array): Header {
   );
   must(walks!.every(Number.isFinite), 'its paths');
   must(
+    said!.every((about) => !!about && Object.keys(about).length <= MOST_SAID),
+    'its land',
+  );
+  must(
     refs!.every((ref) => ref === null || isName(ref)),
     'its land',
   );
@@ -251,6 +261,7 @@ export function readSummary(bytes: Uint8Array): CutSummary {
   const [magic, form, size] = new Uint32Array(bytes.slice(0, 16).buffer);
   must(magic === MAGIC, 'other bytes');
   must(form === FORM, `form ${form}, and this code reads ${FORM}`);
+  must(size! <= MOST_HEADER, `its header is of ${size} bytes`);
   let at = 16 + padded(size!);
   must(at <= bytes.length, 'cut off');
   const header = headerOf(bytes.subarray(16, 16 + size!));

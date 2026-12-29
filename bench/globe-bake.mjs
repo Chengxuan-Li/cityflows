@@ -4,6 +4,7 @@
 // for example
 //   node bench/globe-bake.mjs C:/bakes 14/8549/5695 --jobs 2
 // Options:
+//   --packs            writes street packs instead (dev/globe/street-pack.ts), see below
 //   --from <file>      reads tiles from a file too: one at the start of each line, `#` for a remark
 //   --jobs <n>         tiles at a time (1)
 //   --heap <MB>        the heap limit of the process that makes a tile (4096, as a page has)
@@ -23,6 +24,11 @@
 // tile is made in a process of its own, so that its memory is told apart, and one that runs out of it ends
 // nothing else. Only the first process reads the network. The exit code is 1 if a tile failed or lacks a
 // layer, also one that was left as it was.
+// With `--packs` a tile's files are in <out-dir>/14/x/y: what a page may fetch in place of building it, and
+// the same files, byte for byte, for the same tile and commit, whenever and in whatever folder they are baked.
+// On another machine they hold the same, but the compressed bytes may still differ between builds of zlib.
+// A tile that lacks something gets no pack: its line says what, and it is made again the next time. What it
+// took is in its line alone.
 import { execFileSync, fork } from 'node:child_process';
 import {
   existsSync,
@@ -35,7 +41,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative, resolve, isAbsolute } from 'node:path';
+import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { GCProfiler, getHeapStatistics } from 'node:v8';
@@ -55,8 +61,10 @@ function writeWhole(path, bytes) {
 // --- The process that makes one tile ---
 
 async function child() {
-  const { bundle, tile, options, dir } = await new Promise((done) => process.once('message', done));
-  const { bakeTile } = await import(pathToFileURL(bundle).href);
+  const { bundle, tile, options, dir, packs } = await new Promise((done) =>
+    process.once('message', done),
+  );
+  const { bakePack, bakeTile } = await import(pathToFileURL(bundle).href);
   // The first process went away: nobody waits for this tile.
   process.on('disconnect', () => process.exit(1));
   const asked = new Map();
@@ -87,7 +95,7 @@ async function child() {
   profiler.start();
   const outcome = {};
   try {
-    outcome.made = await bakeTile(tile, options, reads, (file, bytes) =>
+    outcome.made = await (packs ? bakePack : bakeTile)(tile, options, reads, (file, bytes) =>
       writeWhole(join(dir, file), bytes),
     );
   } catch (error) {
@@ -240,7 +248,7 @@ function reader(
 }
 
 /** Makes one tile in a process of its own. */
-function bakeApart({ bundle, tile, options, dir, heapMb, minutes, read }) {
+function bakeApart({ bundle, tile, options, dir, packs, heapMb, minutes, read }) {
   return new Promise((done) => {
     const made = fork(script, ['--child'], {
       execArgv: [`--max-old-space-size=${heapMb}`],
@@ -280,7 +288,7 @@ function bakeApart({ bundle, tile, options, dir, heapMb, minutes, read }) {
           : `the process ended with ${signal ?? `code ${code}`}`;
       done(outcome ?? { error });
     });
-    send({ bundle, tile, options, dir });
+    send({ bundle, tile, options, dir, packs });
   });
 }
 
@@ -317,10 +325,27 @@ function lineOf({ tile, state, made, error, memory, commit, clean }, skipped, he
   ].join(', ');
 }
 
+const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
+function packLineOf({ tile, state, skipped, why, manifest, outcome }) {
+  if (state === 'failed') return `${tile}  failed: ${why.join(', ')}`;
+  const { made, memory } = outcome ?? {};
+  const files = Object.entries(manifest?.layers ?? {});
+  return [
+    `${tile}  ${skipped ? 'is there' : seconds(made.ms.whole)}`,
+    ...(manifest ? [] : ['no pack']),
+    ...(made ? [`${seconds(made.ms.build)} of it the build`] : []),
+    ...files.map(([name, record]) => `${name} ${record ? `${record.bytes} B` : 'empty'}`),
+    ...(memory ? [`heap ${mb(memory.peakHeap)} MB`] : []),
+    ...why,
+    ...(made?.warnings ?? []),
+  ].join(', ');
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
+      packs: { type: 'boolean', default: false },
       from: { type: 'string' },
       jobs: { type: 'string', default: '1' },
       heap: { type: 'string', default: '4096' },
@@ -344,6 +369,9 @@ async function main() {
   });
   if (!['mapterhorn', 'synthetic'].includes(values.heights))
     throw new Error('--heights is mapterhorn or synthetic');
+  const { packs } = values;
+  if (packs && (values.layers !== undefined || values['leave-incomplete']))
+    throw new Error('a pack has all its layers, or there is none');
   for (const dir of [out, values.store]) {
     const from = relative(root, resolve(dir));
     if (!from.startsWith('..') && !isAbsolute(from))
@@ -372,7 +400,10 @@ async function main() {
     heapLimitMb: heapMb,
   };
   const read = reader(baker, options.release, resolve(values.store), requests);
-  const dirOf = ({ z, x, y }) => join(resolve(out), `${z}-${x}-${y}`);
+  const dirOf = (tile) =>
+    packs
+      ? dirname(join(resolve(out), baker.packPath(tile)))
+      : join(resolve(out), `${tile.z}-${tile.x}-${tile.y}`);
   const manifestOf = (tile) => join(dirOf(tile), 'manifest.json');
   /** Takes away what an earlier bake left of a tile: the manifest first, since it vouches for the rest. */
   const empty = (tile) => {
@@ -384,32 +415,47 @@ async function main() {
 
   for (const line of baker.sourceLines(baker.sourcesOf(options))) console.log(line);
   let n = 0;
-  const counts = await baker.bakeAll(
-    tiles,
-    options,
-    maker,
-    {
-      found: (tile) => {
-        if (!existsSync(manifestOf(tile))) return undefined;
-        const manifest = JSON.parse(readFileSync(manifestOf(tile), 'utf8'));
-        const sizeOf = (file) => statSync(join(dirOf(tile), file), { throwIfNoEntry: false })?.size;
-        return baker.hasItsFiles(manifest, sizeOf) ? manifest : undefined;
-      },
-      bake: async (tile) => {
-        const dir = dirOf(tile);
-        mkdirSync(dir, { recursive: true });
-        empty(tile);
-        return bakeApart({ bundle, tile, options, dir, heapMb, minutes, read });
-      },
-      keep: (tile, manifest) => {
-        if (manifest.state === 'failed') empty(tile);
-        writeWhole(manifestOf(tile), textOf(manifest));
-      },
-      tell: (manifest, skipped) =>
-        console.log(`${++n}/${tiles.length}  ${lineOf(manifest, skipped, maker.commit)}`),
-    },
-    { jobs, leaveIncomplete: values['leave-incomplete'] },
-  );
+  const say = (line) => console.log(`${++n}/${tiles.length}  ${line}`);
+  const found = (tile) => {
+    if (!existsSync(manifestOf(tile))) return undefined;
+    const manifest = JSON.parse(readFileSync(manifestOf(tile), 'utf8'));
+    const sizeOf = (file) => statSync(join(dirOf(tile), file), { throwIfNoEntry: false })?.size;
+    return (packs ? baker.hasPackFiles : baker.hasItsFiles)(manifest, sizeOf)
+      ? manifest
+      : undefined;
+  };
+  const bake = async (tile) => {
+    const dir = dirOf(tile);
+    mkdirSync(dir, { recursive: true });
+    empty(tile);
+    return bakeApart({ bundle, tile, options, dir, packs, heapMb, minutes, read });
+  };
+  const counts = packs
+    ? await baker.bakePacks(
+        tiles,
+        options,
+        maker,
+        {
+          ...{ found, bake },
+          keep: (tile, text) => writeWhole(manifestOf(tile), text),
+          tell: (news) => say(packLineOf(news)),
+        },
+        { jobs },
+      )
+    : await baker.bakeAll(
+        tiles,
+        options,
+        maker,
+        {
+          ...{ found, bake },
+          keep: (tile, manifest) => {
+            if (manifest.state === 'failed') empty(tile);
+            writeWhole(manifestOf(tile), textOf(manifest));
+          },
+          tell: (manifest, skipped) => say(lineOf(manifest, skipped, maker.commit)),
+        },
+        { jobs, leaveIncomplete: values['leave-incomplete'] },
+      );
   const { made, incomplete, failed, skipped } = counts;
   console.log(
     `${made} made, ${incomplete} incomplete, ${failed} failed; ${skipped} of them were there`,

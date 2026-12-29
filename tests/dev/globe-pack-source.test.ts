@@ -13,7 +13,6 @@ import {
 import { retryAfter } from '../../dev/globe/queue';
 import { worldSheet } from '../../dev/globe/sheets';
 import {
-  outlinesHash,
   packFiles,
   packForm,
   packPath,
@@ -36,7 +35,6 @@ const page: PageBasis = {
   sheets: { world: worldSheet },
   world: await worldHash(),
 };
-const outlines = await outlinesHash([{ ref: 'osm:way/1', rings: [[0, 0, 9, 0, 9, 9]] }]);
 
 const contentOf = (name: string) => new TextEncoder().encode(`the ${name} of a tile`);
 async function packOf(tile: TileId, change: object = {}) {
@@ -49,7 +47,7 @@ async function packOf(tile: TileId, change: object = {}) {
           name,
           {
             ...{ file: `${name}.pack`, bytes: bytes.length, sha256: await sha256(bytes) },
-            ...{ form: 'packed', sources: { data: [], note: 'a test' } },
+            ...{ form: 'linked', sources: { data: [], note: 'a test' } },
           },
         ] as const;
       }),
@@ -59,7 +57,7 @@ async function packOf(tile: TileId, change: object = {}) {
     ...{ tile: tileKey(tile), release: page.release, versions: page.versions, baker: '2' },
     world: page.world,
     ...{ form: packForm, heights: 'mapterhorn', options: { ...page.options, unit: 'tile' } },
-    ...{ counts: {}, ok: true, errors: [], stages: {}, outlines, readsHeights: [] },
+    ...{ counts: {}, ok: true, errors: [] },
     lanes: [
       {
         ...{ ref: 'osm:way/7', class: 'primary', at: [7.85, 48], oneWay: true },
@@ -67,7 +65,7 @@ async function packOf(tile: TileId, change: object = {}) {
       },
     ],
     ...{ read: box, region: { own: box, near: box, along: [], read: box } },
-    layers: { ...layers, airport: null },
+    layers: { ...layers, rail: null },
   };
   return { ...manifest, ...change };
 }
@@ -92,7 +90,7 @@ function serverOf(does: Record<string, Does> = {}) {
     async put(tile: TileId, change?: object) {
       server.does[packPath(tile)] = JSON.stringify(await packOf(tile, change));
       for (const name of packFiles)
-        if (name !== 'airport') server.does[packPath(tile, `${name}.pack`)] = contentOf(name);
+        if (name !== 'rail') server.does[packPath(tile, `${name}.pack`)] = contentOf(name);
     },
     get: (url: string, { signal }: RequestInit) =>
       new Promise<Response>((resolve, reject) => {
@@ -141,8 +139,8 @@ const sourceOf = ({ get }: Server, check?: FileCheck) =>
   new PackSource(`${base}/`, { fetch: get as typeof fetch, check });
 
 /** What becomes of a pack in the end. */
-async function take(answer: PackAnswer, by: string | Promise<string> = outlines) {
-  return answer.state === 'open' ? answer.whole(by) : answer;
+async function take(answer: PackAnswer) {
+  return answer.state === 'open' ? answer.whole() : answer;
 }
 const opened = (answer: PackAnswer): Opened => {
   if (answer.state !== 'open') throw new Error(`it is ${JSON.stringify(answer)}`);
@@ -173,30 +171,15 @@ describe('a pack that is the page’s', () => {
     const source = sourceOf(server);
     const pack = opened(await until(source.open(here, page)));
     expect(pack.manifest.tile).toBe('14/8549/5695');
-    const got = await until(pack.whole(outlines));
+    const got = await until(pack.whole());
     if (got.state !== 'whole') throw new Error(got.state);
     expect(Object.keys(got.files).sort()).toEqual(
-      packFiles.filter((name) => name !== 'airport').sort(),
+      packFiles.filter((name) => name !== 'rail').sort(),
     );
     for (const [name, bytes] of Object.entries(got.files)) expect(bytes).toEqual(contentOf(name));
     expect(server.asked[0]).toBe('manifest.json');
     expect(server.asked).toHaveLength(packFiles.length);
     expect(server.most).toBe(MAX_FILES);
-  });
-
-  it('is fetched while the page still looks for its buildings, and waits for their outlines', async () => {
-    const server = serverOf();
-    await server.put(here);
-    const pack = opened(await until(sourceOf(server).open(here, page)));
-    let tell!: (hash: string) => void;
-    let state = '';
-    const whole = pack.whole(new Promise((resolve) => (tell = resolve)));
-    void whole.then((got) => (state = got.state));
-    await until(vi.waitFor(() => expect(server.asked).toHaveLength(packFiles.length)));
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(state).toBe('');
-    tell(outlines);
-    expect((await until(whole)).state).toBe('whole');
   });
 
   it('has its files no more than a few at a time, those of other tiles with them', async () => {
@@ -238,22 +221,6 @@ describe('a pack that is refused', () => {
     expect((await until(source.open(here, page))).state).toBe('open');
   });
 
-  it('for the outlines, as soon as the page has them: what is still to come is not fetched', async () => {
-    const server = serverOf();
-    await server.put(here);
-    server.does[file('streets')] = 'hang';
-    const source = sourceOf(server);
-    const answer = await until(source.open(here, page));
-    const got = await until(take(answer, 'c'.repeat(64)), 1000);
-    expect(got).toMatchObject({ state: 'refused', reason: 'outlines' });
-    await vi.advanceTimersByTimeAsync(10);
-    expect(server.under).toBe(0);
-    // They are the same for the whole visit.
-    const asked = server.asked.length;
-    expect(await source.open(here, page)).toEqual(got);
-    expect(server.asked).toHaveLength(asked);
-  });
-
   it.each<[string, Does]>([
     ['cut', contentOf('ground').slice(0, -3)],
     ['longer', new TextEncoder().encode('the ground of a tile, and more')],
@@ -261,14 +228,14 @@ describe('a pack that is refused', () => {
     ['empty', new Uint8Array(0)],
     ['not there', 404],
     ['taken away', 410],
-  ])('for a file that is %s, before the outlines are known, and for the visit', async (_, does) => {
+  ])('for a file that is %s, and for the visit', async (_, does) => {
     const server = serverOf();
     await server.put(here);
     await server.put(beside);
     server.does[file('ground')] = does;
     const source = sourceOf(server);
     const answer = await until(source.open(here, page));
-    const got = await until(take(answer, new Promise(() => undefined)));
+    const got = await until(take(answer));
     expect(got).toMatchObject({ state: 'refused', reason: 'damaged' });
     expect((got as { detail: string }).detail).toContain('ground');
     const asked = server.asked.length;
@@ -276,6 +243,32 @@ describe('a pack that is refused', () => {
     expect(server.asked).toHaveLength(asked);
     // It says nothing of the host.
     expect((await until(source.open(beside, page).then(take))).state).toBe('whole');
+  });
+
+  it('for the first thing that is wrong alone: after a host that is away it is asked again', async () => {
+    const server = serverOf();
+    await server.put(here);
+    const other = new TextEncoder().encode('the grounD of a tile');
+    server.does[file('streets')] = 'stall';
+    server.does[file('ground')] = other;
+    const source = sourceOf(server);
+    // The changed file is hashed until after the host has fallen silent in the middle of another.
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const spy = vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (name, bytes) => {
+      if ((bytes as Uint8Array).length === other.length)
+        await new Promise((resolve) => setTimeout(resolve, QUIET_MS + 1000));
+      return digest(name, bytes);
+    });
+    try {
+      const got = await until(source.open(here, page).then(take));
+      expect(got).toMatchObject({ state: 'away', againMs: 4000 });
+    } finally {
+      spy.mockRestore();
+    }
+    await vi.advanceTimersByTimeAsync(4000);
+    await server.put(here);
+    // The tile was not put down as damaged for the visit.
+    expect((await until(source.open(here, page).then(take))).state).toBe('whole');
   });
 
   it('for a file that is as it was written and still cannot be read', async () => {
@@ -420,7 +413,7 @@ describe('a host that is away', () => {
     const server = serverOf();
     await server.put(here);
     await server.put(beside);
-    server.does[file('rail')] = 403;
+    server.does[file('bridges')] = 403;
     const source = sourceOf(server);
     const got = await until(source.open(here, page).then(take));
     expect(got).toMatchObject({ state: 'away', againMs: 4000 });
@@ -446,7 +439,7 @@ describe('a host that is away', () => {
     async (does) => {
       const server = serverOf();
       await server.put(here);
-      server.does[file('rail')] = does;
+      server.does[file('bridges')] = does;
       const source = sourceOf(server);
       const got = await until(source.open(here, page).then(take));
       expect(got).toMatchObject({ state: 'away', againMs: retryAfter(1) });
@@ -499,52 +492,32 @@ describe('an abort', () => {
 
   it('ends the files, those that wait for their turn too, and leaves the turns to others', async () => {
     const server = serverOf();
-    await server.put(here);
-    await server.put(beside);
-    for (const name of packFiles) server.does[file(name)] = 'hang';
+    const other = { ...here, x: 8551 };
+    for (const tile of [here, beside, other]) await server.put(tile);
+    for (const tile of [here, beside])
+      for (const name of packFiles) server.does[packPath(tile, `${name}.pack`)] = 'hang';
     const source = sourceOf(server);
     const giveUp = new AbortController();
-    const pack = opened(await until(source.open(here, page, giveUp.signal)));
-    const whole = pack.whole(outlines);
+    const wholes = [];
+    for (const tile of [here, beside])
+      wholes.push(opened(await until(source.open(tile, page, giveUp.signal))).whole());
     await vi.advanceTimersByTimeAsync(10);
     expect(server.under).toBe(MAX_FILES);
     giveUp.abort(reason);
-    await expect(whole).rejects.toBe(reason);
+    for (const whole of wholes) await expect(whole).rejects.toBe(reason);
     expect(server.under).toBe(0);
-    expect(server.asked).toHaveLength(1 + MAX_FILES);
-    expect((await until(source.open(beside, page).then(take))).state).toBe('whole');
+    expect(server.asked).toHaveLength(2 + MAX_FILES);
+    expect((await until(source.open(other, page).then(take))).state).toBe('whole');
   });
 
-  /** A pack whose files are all here, while the page still looks for its outlines. */
-  const filesHere = async (signal: AbortSignal) => {
+  it('is told, and no pack, though the files are here', async () => {
     const server = serverOf();
     await server.put(here);
-    const pack = opened(await until(sourceOf(server).open(here, page, signal)));
-    await until(vi.waitFor(() => expect(server.asked).toHaveLength(packFiles.length)));
-    await until(vi.waitFor(() => expect(server.under).toBe(0)));
-    for (let i = 0; i < 20; i++) await new Promise((turn) => setImmediate(turn));
-    return pack;
-  };
-
-  it('ends the wait for the outlines, though the files are here', async () => {
     const giveUp = new AbortController();
-    const pack = await filesHere(giveUp.signal);
-    const whole = pack.whole(new Promise(() => undefined));
+    const pack = opened(await until(sourceOf(server).open(here, page, giveUp.signal)));
+    expect((await until(pack.whole())).state).toBe('whole');
     giveUp.abort(reason);
-    await expect(whole).rejects.toBe(reason);
-  });
-
-  it('is told, and no pack, whenever the outlines come, fit or fail', async () => {
-    const giveUp = new AbortController();
-    const pack = await filesHere(giveUp.signal);
-    let tell!: (hash: string) => void;
-    const late = pack.whole(new Promise((resolve) => (tell = resolve)));
-    giveUp.abort(reason);
-    tell(outlines);
-    await expect(late).rejects.toBe(reason);
-    await expect(pack.whole(outlines)).rejects.toBe(reason);
-    await expect(pack.whole('c'.repeat(64))).rejects.toBe(reason);
-    await expect(pack.whole(Promise.reject(new Error('cancelled')))).rejects.toBe(reason);
+    await expect(pack.whole()).rejects.toBe(reason);
   });
 
   it('while a file is looked at does not make the pack a damaged one', async () => {
@@ -560,24 +533,6 @@ describe('an abort', () => {
     });
     const whole = source.open(here, page, giveUp.signal).then(take);
     await expect(until(whole)).rejects.toBe(reason);
-    expect((await until(source.open(here, page).then(take))).state).toBe('whole');
-  });
-
-  it('is what a failure of the outlines comes to for the files: it is told, and they end', async () => {
-    const server = serverOf();
-    await server.put(here);
-    for (const name of packFiles) server.does[file(name)] = 'hang';
-    const source = sourceOf(server);
-    const pack = opened(await until(source.open(here, page)));
-    await vi.advanceTimersByTimeAsync(10);
-    expect(server.under).toBe(MAX_FILES);
-    const failure = new Error('no buildings');
-    await expect(pack.whole(Promise.reject(failure))).rejects.toBe(failure);
-    await vi.advanceTimersByTimeAsync(10);
-    expect(server.under).toBe(0);
-    expect(server.asked).toHaveLength(1 + MAX_FILES);
-    // It says nothing of the pack or its host.
-    await server.put(here);
     expect((await until(source.open(here, page).then(take))).state).toBe('whole');
   });
 
