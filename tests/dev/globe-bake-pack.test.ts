@@ -19,7 +19,7 @@ import {
 } from '../../dev/globe/bake';
 import { packTile } from '../../dev/globe/cache';
 import type { KeptPart } from '../../dev/globe/job-detail';
-import { tileKey, type TileId } from '../../dev/globe/overture';
+import { EXTENT, tileKey, type TileId, type Unit } from '../../dev/globe/overture';
 import { checkFile, readLayer, readSummaryFile } from '../../dev/globe/pack-file';
 import { PackSource } from '../../dev/globe/pack-source';
 import { worldSheet } from '../../dev/globe/sheets';
@@ -197,6 +197,31 @@ describe('a baked pack', () => {
     expect(layers).toMatchObject({ streets: null, rail: null, bridges: null });
     expect(layers.ground).not.toBeNull();
     expect(files.size).toBe(3);
+  });
+
+  it('has no footbridge, and is there where that is all there is of bridges', async () => {
+    given.clear();
+    const reads = (tile: TileId) => {
+      const made = town(tile);
+      const at = (x: number, y: number): Unit => [tile.x * EXTENT + x, tile.y * EXTENT + y];
+      made.facts.segments.push({
+        ...{ id: 'gers-w910', type: 2, crosses: false },
+        geometry: [[at(2100, 1716), at(2340, 1716)]],
+        props: {
+          ...{ subtype: 'road', class: 'footway', connectors: '[]' },
+          sources: made.facts.segments[0]!.props.sources!.toString().replace('w1@', 'w910@'),
+          road_flags: JSON.stringify([{ values: ['is_bridge'] }]),
+          level_rules: JSON.stringify([{ value: 1 }]),
+        },
+      });
+      return townReads(tile, made);
+    };
+    const { manifest, run } = folder(reads);
+    expect(await run(here)).toEqual(all);
+    const { layers, counts } = manifest(here)!;
+    expect(counts.footbridges).toBe(1);
+    expect(given.get('bridges')?.filter(({ about }) => about.rest) ?? []).toEqual([]);
+    expect(layers.bridges).toBeNull();
   });
 
   it('is there without the car parks that the importer stops on each time', async () => {

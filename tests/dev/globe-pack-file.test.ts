@@ -119,6 +119,10 @@ describe.each(names)('the file of a layer: %s', (name) => {
         const form = mesh && linked(mesh, { fine, octBits: 10, bendDeg: 0.5 });
         if (!form) return expect(arraysOf(layer, i)).toEqual(arraysOf(stored.parts[n]!.layer, i));
         taken++;
+        // Whole numbers that stand for the length 1, which nothing but this flag says.
+        const { attributes } = layer.geometries[layer.objects[i]!.geometry]!;
+        for (const [name, { array, normalized }] of Object.entries(attributes))
+          expect(normalized, name).toBe(array.type === 'Int16Array');
         const { position, normal, uv, rest, index } = fromLinked(form);
         expect(arraysOf(layer, i)).toEqual({
           ...{ position, index, ...rest, ...(normal && { normal }), ...(uv && { uv }) },
@@ -160,7 +164,7 @@ it('puts the ground of two tiles at the same places along their edge', async () 
   const one = await atEdge(west, made.layers.ground, 1);
   const other = await atEdge(east, beside.layers.ground, -1);
   // The edge itself is a step of the grid: what is left is the rounding of 32 bits.
-  expect(Math.max(one.off, other.off)).toBeLessThan(2e-4);
+  expect(Math.max(one.off, other.off)).toBeLessThan(5e-5);
   const common = [...one.found].filter((place) => other.found.has(place));
   expect(common.length).toBeGreaterThan(60);
 });
