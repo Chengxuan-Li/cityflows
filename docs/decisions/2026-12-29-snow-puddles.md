@@ -111,6 +111,7 @@ which nothing in this change can do). The largest step is after rain at night in
 +1.3 ms median and +0.1 ms p95 (GPU +0.6 ms); every other pair is within +0.7 ms median and
 +0.4 ms p95. GPU memory added: the copy, 3.6 MB at this size; the banks, 28 bytes a mound
 (83,000 to 152,000 mounds built round the probes' poses: 2.3 to 4.3 MB) and a 1 KB dome a street
-tile. The banks' building took 180 to 430 ms of main thread a session, in steps of at most 5 to
-7 ms (the 2 ms budget is checked between 600-triangle chunks; the longest step is a tile's last,
-which makes its arrays). Pictures: `a2/r2/716/shots/before/` against `a2/r2/716/shots/after/`.
+tile. The banks' building took 170 to 430 ms of main thread a session, spread over frames; the
+longest single frame's share measured 5 to 11 ms (the budget, 2 ms, is checked between
+600-triangle chunks, and a tile's arrays are made in a frame of their own; what makes the longest
+step longer was not found). Pictures: `a2/r2/716/shots/before/` against `a2/r2/716/shots/after/`.
