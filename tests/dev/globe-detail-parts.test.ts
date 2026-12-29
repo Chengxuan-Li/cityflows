@@ -32,6 +32,7 @@ import {
   lonLatToUnit,
   tileFrame,
   tileKey,
+  toLocal,
   type TileId,
   type Unit,
 } from '../../dev/globe/overture';
@@ -42,6 +43,7 @@ import { worldSheet, type Sheets } from '../../dev/globe/sheets';
 import type { Layer } from '../../dev/globe/tile-layer';
 import { STUCK_MS } from '../../dev/globe/tile-plan';
 import { Tiles, type Settings } from '../../dev/globe/tiles';
+import { boxOf } from '../../dev/globe/units';
 import { unpack } from '../../dev/globe/unpack';
 import type { Element } from '../../src/render3d/style-looks';
 import { town } from './globe-town';
@@ -188,15 +190,86 @@ describe('the parts of a tile’s near detail', () => {
 });
 
 describe('what is to be hosted', () => {
+  /** The town with all that once gave way to a house, and a house there: a track that rises to a bridge and
+   * one that goes down into a tunnel, streets that do the same, a kerb, a footpath and a school's ground. */
+  const builtUp = (tile: TileId) => {
+    const { frame, facts, heightAt } = townAt(tile);
+    const { own } = town(tile);
+    const at = (x: number, y: number) => [tile.x * EXTENT + x, tile.y * EXTENT + y] as Unit;
+    const box = (x: number, y: number, w: number, h: number) => [
+      ...[at(x, y), at(x + w, y)],
+      ...[at(x + w, y + h), at(x, y + h)],
+    ];
+    const said = (record: string) => ({
+      sources: JSON.stringify([
+        { property: '', dataset: 'OpenStreetMap', record_id: `${record}@1` },
+      ]),
+    });
+    const between = [0.45, 0.55];
+    /** From side to side of the tile, its middle over or under the street that crosses there. */
+    const across = (n: number, y: number, props: object, flag?: string) => {
+      const ends = [at(-60, y), at(4150, y)];
+      const flags = JSON.stringify([{ values: [flag], between }]);
+      const level = flag === 'is_bridge' ? 1 : -1;
+      facts.segments.push({
+        ...{ id: `gers-w80${n}`, type: 2, crosses: false, geometry: [ends] },
+        props: {
+          ...{ ...props, ...said(`w80${n}`) },
+          connectors: JSON.stringify(
+            ends.map((_, i) => ({ connector_id: `gers-n80${n}${i}`, at: i })),
+          ),
+          ...(flag && {
+            [(props as { subtype: string }).subtype === 'rail' ? 'rail_flags' : 'road_flags']:
+              flags,
+            level_rules: JSON.stringify([{ value: level, between }]),
+          }),
+        },
+      });
+      for (const [i, end] of ends.entries())
+        facts.connectors.push({
+          ...{ id: `gers-n80${n}${i}`, type: 1, crosses: false, geometry: [[end]] },
+          props: said(`n80${n}${i}`),
+        });
+    };
+    const track = { subtype: 'rail', class: 'standard_gauge' },
+      street = { subtype: 'road', class: 'residential' };
+    across(0, 600, track, 'is_bridge');
+    across(1, 1000, track, 'is_tunnel');
+    across(2, 3600, street, 'is_tunnel');
+    across(3, 3900, street, 'is_bridge');
+    across(4, 2450, { subtype: 'road', class: 'footway' });
+    // A school's ground.
+    facts.landUse.push({
+      ...{ id: 'gers-w805', type: 3, crosses: false, geometry: [box(900, 3000, 500, 400)] },
+      props: { ...said('w805'), class: 'school', source_tags: '{"amenity":"school"}' },
+    });
+    const places = [
+      // Beside the tracks where their slopes have room, and beside the streets' ramp and bridge.
+      ...[box(1520, 612, 90, 40), box(1520, 1012, 90, 40)],
+      ...[box(1740, 3614, 90, 40), box(1740, 3914, 90, 40)],
+      // Over the kerb and the pavement, on the footpath, and on the school's ground.
+      ...[box(1200, 2006, 90, 40), box(1200, 2440, 90, 40), box(1100, 3100, 90, 40)],
+    ];
+    for (const [i, ring] of places.entries())
+      own.buildings.push({
+        ...own.buildings[0]!,
+        id: `gers-w81${i}`,
+        geometry: [ring],
+        props: { ...own.buildings[0]!.props, ...said(`w81${i}`) },
+      });
+    const { features } = assembleBuildings(frame, own, [], { world: worldSheet });
+    return { frame, facts, features, heightAt };
+  };
+
   it('is the same to the byte wherever the buildings stand, and without any', () => {
-    const { frame, facts, features, heightAt } = townAt(here);
+    const { frame, facts, features, heightAt } = builtUp(here);
     // Across the streets, and on the slope of the ground.
     const moved = features.map((house, i) => ({
       ...house,
       rings: house.rings.map((ring) => ring.map(({ x, y }) => ({ x: x + 40 + i, y: y - 25 }))),
     }));
-    const drawn = (buildings: typeof features) => {
-      const { parts, stats } = buildDetail(frame, facts, buildings, heightAt, options);
+    const drawn = (buildings: typeof features, height = heightAt) => {
+      const { parts, stats } = buildDetail(frame, facts, buildings, height, options);
       expect(stats.errors).toEqual([]);
       return new Map(
         parts.map((part) => [
@@ -209,13 +282,20 @@ describe('what is to be hosted', () => {
         ]),
       );
     };
-    const [as, none, other] = [features, [], moved].map(drawn);
-    for (const name of ['streets', 'streets rest', 'ground', 'bridges', 'rail']) {
-      expect(as!.get(name)!.length).toBeGreaterThan(100);
-      expect(none!.get(name) === as!.get(name), name).toBe(true);
-      expect(other!.get(name) === as!.get(name), name).toBe(true);
-    }
+    const [as, none, other] = [features, [], moved].map((houses) => drawn(houses));
+    const hosted = ['streets', 'streets rest', 'ground', 'bridges', 'rail'];
+    const unlike = (a = as!, b = as!) => hosted.filter((name) => a.get(name) !== b.get(name));
+    expect([unlike(none), unlike(other)]).toEqual([[], []]);
     expect(other!.get('buildings')).not.toBe(as!.get('buildings'));
+    // (All of these but the bridges once read the houses.)
+    // Each of them has something at the houses: ground that is higher there changes it.
+    const boxes = features.map(({ rings }) => boxOf(rings[0]!));
+    const risen = (ux: number, uy: number) => {
+      const { x, y } = toLocal(frame, [ux, uy]);
+      const under = boxes.some((b) => x > b.minX && x < b.maxX && y > b.minY && y < b.maxY);
+      return heightAt(ux, uy) + Number(under);
+    };
+    expect(unlike(drawn(features, risen))).toEqual(hosted);
   });
 });
 
