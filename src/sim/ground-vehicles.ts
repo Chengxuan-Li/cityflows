@@ -847,8 +847,10 @@ export interface GroundVehicleMetrics {
   queueRetries: number;
   /** TASK-591 (`stuckLeaveS`): vehicles that left the simulation after standing still that long. */
   stuckLeft: number;
-  /** TASK-715 (`passHeld`): vehicles that turned round from an aircraft holding them. */
+  /** TASK-715 (`passHeld`): vehicles that turned round from an aircraft holding them, and that
+   * stayed at their base (not yet off it; the visit is sent again). */
   turnedBack: number;
+  stayedIn: number;
   /** Dropped visits by cause: no room at the stand for the position (`no-room`), no way to the
    * stand (`no-way`), or the cause that stopped the vehicle getting there. */
   droppedBy: Record<string, number>;
@@ -1005,6 +1007,7 @@ export function createGroundVehicles(
     queueRetries: 0,
     stuckLeft: 0,
     turnedBack: 0,
+    stayedIn: 0,
     droppedBy: {} as Record<string, number>,
     missingTugsBy: {} as Record<string, number>,
     lateTugsBy: {} as Record<string, number>,
@@ -1646,7 +1649,11 @@ export function createGroundVehicles(
           const entry = inbound(turn, way, candidate);
           if (entry.lengthM >= limitM) continue;
           canReach = true;
-          if (placed || startClear(entry, visit.kind, visit.carts)) {
+          // TASK-715 (`passHeld`): nor from a base whose way out an aircraft holds.
+          if (
+            placed ||
+            (startClear(entry, visit.kind, visit.carts) && !(passHeld && startHeld(entry)))
+          ) {
             path = entry;
             break;
           }
@@ -1667,6 +1674,23 @@ export function createGroundVehicles(
         }
       }
     }
+  }
+
+  /** TASK-715 (`passHeld`): whether an aircraft holds the first 25 m of a path: space it may
+   * sweep soon, or a zone there it closes. */
+  function startHeld(path: Path) {
+    const reachM = Math.min(25, path.lengthM);
+    for (let d = 0; d <= reachM; d += 2) {
+      const p = pointAtDistance(path.points, path.cumulative, d);
+      const heading = headingAtDistance(
+        path.points,
+        path.cumulative,
+        Math.min(d, path.lengthM - 1e-3),
+      );
+      const box = { ...p, heading, lengthM: 6, widthM: 3 };
+      if (space.some((b) => b.soon && boxesOverlap(box, b.box))) return true;
+    }
+    return path.zones.some((z) => z.fromM < reachM && zoneClosed(z, path));
   }
 
   /** Room for a vehicle (with its carts behind) at the start of a path, 1 m all round. */
@@ -2617,10 +2641,20 @@ export function createGroundVehicles(
         travelCause(queueHead(vehicle)) === 'aircraft-hold'
       ) {
         if (turnBack(vehicle)) continue;
+        // One that has not left its base stays there: its visit is sent again.
+        if (vehicle.phase === 'in' && vehicle.s < 1 && vehicle.visit) {
+          vehicle.visit.state = 'planned';
+          counts.stayedIn++;
+          remove(vehicle);
+          continue;
+        }
         vehicle.turnedBack++;
       }
       // TASK-591: stuck (a hold no rule orders, as a junction's in a jam): it leaves.
-      if (vehicle.stoppedS > 0 && waited > stuckLeaveS) {
+      // TASK-715 (`passHeld`): not one still at the position it is to leave, waiting there.
+      const atPosition =
+        passHeld && vehicle.phase === 'out' && vehicle.s < 1 && vehicle.detachedS === -Infinity;
+      if (vehicle.stoppedS > 0 && waited > stuckLeaveS && !atPosition) {
         counts.stuckLeft++;
         withdraw(vehicle);
         continue;
