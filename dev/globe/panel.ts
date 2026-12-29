@@ -79,6 +79,8 @@ export class Panel {
   ) {
     for (const type of ['change', 'input', 'click'])
       element.addEventListener(type, (event) => {
+        // A control may stand elsewhere now than was written last.
+        this.html = '';
         for (const section of sections) section.on(event);
       });
   }
@@ -496,7 +498,10 @@ export const changeSection = (app: PanelApp): Section => ({
   },
   on(event) {
     const { target, action } = controlOf(event);
-    if (event.type === 'input' && action === 'split') app.setSplit(Number(target.value));
+    if (event.type !== 'input' || action !== 'split') return;
+    // It moves without a render, and the next one compares with what is written here (morph.ts).
+    target.setAttribute('value', target.value);
+    app.setSplit(Number(target.value));
   },
 });
 

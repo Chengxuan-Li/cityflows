@@ -170,6 +170,25 @@ describe('the panel while tiles arrive', () => {
     expect(tree(shown.root)).toEqual(tree(anew.root));
   });
 
+  it('puts the slider back to where the picture is cut', () => {
+    const { app, lent, find, fire, come } = page();
+    lent.setSplit.mockImplementation((share: number) => (app.view.split = share));
+    come({ lastChange: change });
+    const split = find('do', 'split');
+    // After each drag the picture is cut in the middle again; the second time the panel says all else as before.
+    for (const next of [
+      { ...change, buildings: 4 },
+      { ...change, buildings: 4 },
+    ]) {
+      split.value = '0.8';
+      fire('input', split);
+      expect(app.view.split).toBe(0.8);
+      app.view.split = 0.5;
+      come({ lastChange: next });
+      expect(split.value).toBe('0.5');
+    }
+  });
+
   it('shows what a control was set to by something else', () => {
     const { app, find, render, root } = page();
     const box = find('rule', 'height.default');

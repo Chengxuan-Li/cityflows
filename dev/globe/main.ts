@@ -258,6 +258,8 @@ function setPatches(files: readonly PatchFile[]) {
   tiles.clearBefore();
   // The sheets the tiles have, without a preview's: the panel's may hold an edit that is not applied.
   tiles.setSheets(tools.base().sheets, set);
+  // As `apply`: the 3D view does not come back cut in two.
+  if (state.mode === 'globe') view.split = 0;
   render();
 }
 
