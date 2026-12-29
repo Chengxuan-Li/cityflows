@@ -113,6 +113,7 @@ class LabelHub {
     const placed = this.labels.update(
       { camera, width: canvas.clientWidth, height: canvas.clientHeight },
       frame.nowMs,
+      !!frame.placeLabels,
     );
     if (placed) this.placeMs = Math.round((performance.now() - t0) * 10) / 10;
   }
@@ -173,6 +174,9 @@ class LabelHub {
 }
 
 const hubs = new WeakMap<Scene, { hub: LabelHub; users: number }>();
+
+/** TASK-711: the labels drawn in `scene` (for the vehicle labels' overlap rule), if any. */
+export const sceneLabels = (scene: Scene): Labels3D | undefined => hubs.get(scene)?.hub.labels;
 
 function hubFor(ctx: LayerViewContext) {
   let entry = hubs.get(ctx.scene);

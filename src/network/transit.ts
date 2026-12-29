@@ -362,6 +362,7 @@ export function compileTransit(
       id: spec.id,
       name: spec.name,
       mode: spec.mode,
+      ...(spec.color === undefined ? {} : { color: spec.color }),
       vehicleType: index.vehicleType.get(spec.vehicleType) ?? -1,
       depot: spec.depot === undefined ? -1 : (index.depot.get(spec.depot) ?? -1),
       patterns: [],

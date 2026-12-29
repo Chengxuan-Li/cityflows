@@ -1,4 +1,5 @@
 import { createRandom } from '../geo/random';
+import { flightIdentity } from '../demand/flight-identity';
 import { markRings, type AircraftDebug, type WaitLink } from './debug-snapshot';
 import {
   boxOf,
@@ -377,6 +378,9 @@ export interface AircraftPoseSnapshot {
   runwayEnd: string | null;
   /** Airside edges ahead of it on its current and planned legs. */
   route: number[];
+  /** TASK-711: the flight it is on: its arrival (approach, landing, taxi to its stand) or its
+   * departure (at the stand, pushback, taxi out, take-off and climb); absent while towed. */
+  movement?: 'arrival' | 'departure';
 }
 
 /** TASK-300: the runway configuration: the ends open for arrivals and departures and, during a
@@ -985,13 +989,6 @@ export function createAircraftFleet(
    * operations set them or as the latest requests name them; the airfield lights follow them. */
   const arrivalEnd = new Int8Array(graph.runways.length).fill(-1);
   const departureEnd = new Int8Array(graph.runways.length).fill(-1);
-  const prefix = graph.icao?.startsWith('EG')
-    ? 'G-'
-    : graph.icao?.startsWith('LS')
-      ? 'HB-'
-      : graph.icao?.startsWith('K')
-        ? 'N'
-        : '';
   let nowS = 0;
   /** The time of the previous step. */
   let lastStepS = 0;
@@ -1024,11 +1021,13 @@ export function createAircraftFleet(
   const radius = (craft: Craft) => fixedWing(craft).minTurnRadiusM;
   const isRunwayNode = (node: number) => node >= 0 && graph.nodes[node]!.runways.length > 0;
 
-  function registration(id: number) {
+  /** TASK-711: a registration of the airline the aircraft is given (`flightIdentity`), in its
+   * country's series, with four letters drawn for it. */
+  function registration(id: number, typeId: string) {
     const letters = Array.from({ length: 4 }, (_, i) =>
       String.fromCharCode(65 + Math.floor(random.derive(id * 4 + i).next() * 26)),
     ).join('');
-    return prefix === 'N' ? `N${100 + id}${letters.slice(0, 2)}` : `${prefix}${letters}`;
+    return flightIdentity({ icao: graph.icao, id, typeId, letters }).registration;
   }
 
   function newCraft(typeId: string): Craft | string {
@@ -1041,7 +1040,7 @@ export function createAircraftFleet(
       type,
       code: code ? aircraftCodes.indexOf(code) : -1,
       lengthM: type.lengthM,
-      registration: registration(id),
+      registration: registration(id, type.id),
       stand: -1,
       helipad: -1,
       runway: -1,
@@ -7182,6 +7181,28 @@ export function createAircraftFleet(
     return { aircraft, waits: markRings(waits) };
   }
 
+  /** TASK-711: the flight an aircraft is on (`AircraftPoseSnapshot.movement`). */
+  function movementOf(craft: Craft, state: AircraftState): { movement?: 'arrival' | 'departure' } {
+    if (state === 'tow' || craft.towing) return {};
+    if (craft.mode === 'parked' || craft.mode === 'waiting') return { movement: 'departure' };
+    if (craft.mode === 'air') {
+      const kind = craft.air!.kind;
+      if (kind === 'takeoff') return { movement: 'departure' };
+      if (kind !== 'helicopter') return { movement: 'arrival' };
+      return {
+        movement:
+          state === 'vertical-climb' || state === 'helicopter-climb' ? 'departure' : 'arrival',
+      };
+    }
+    const leg = craft.leg;
+    if (!leg) return {};
+    if (leg.mode === 'pushback') return { movement: 'departure' };
+    const departing =
+      leg.gates.some((g) => g.vacateM === Infinity) || craft.next.some((n) => n.kind === 'takeoff');
+    if (departing) return { movement: 'departure' };
+    return craft.next.some((n) => n.kind === 'park') ? { movement: 'arrival' } : {};
+  }
+
   function snapshot(): AircraftPoseSnapshot[] {
     const result: AircraftPoseSnapshot[] = [];
     for (const craft of crafts) {
@@ -7261,6 +7282,7 @@ export function createAircraftFleet(
             ? graph.runways[craft.runway]!.ends[craft.end]!.designator
             : null,
         route,
+        ...movementOf(craft, state),
       });
     }
     return result;

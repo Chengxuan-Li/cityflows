@@ -96,6 +96,8 @@ const light = [
   'T556-genlab',
   // TASK-564: the Generation lab's Reference mode: a reference area and the fingerprint.
   'T564-genlab-reference',
+  // TASK-710: a car followed by the camera in 2D and the grid's small 3D view.
+  'T710-follow-vehicle',
 ];
 const group =
   process.env.CITYFLOWS_E2E_GROUP ??

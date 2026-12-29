@@ -22,6 +22,7 @@ import { style } from '../../../render/style';
 import { LiveTiles } from '../levels';
 import type { LayerTile, LayerViewModule } from '../types';
 import { AIRFIELD, slotAt, taxiwaysOf, type AirfieldExtra, type AirfieldRunway } from './tile';
+import { replayRunways } from '../aircraft/flight-words';
 
 /**
  * TASK-589 (docs/decisions/2026-12-26-airfield-far.md): the `airfield` layer drawn at every level
@@ -528,6 +529,20 @@ export const airfieldView: LayerViewModule = {
             'airfield-taxiways',
           );
         ribbon(runwayGeometry(extra.runways ?? []), runwayMaterial, 'airfield-runways');
+        // TASK-711: each runway's centreline in world metres, for the aircraft labels' runway.
+        for (const rw of extra.runways ?? []) {
+          const n = rw.points.length;
+          if (n < 6) continue;
+          const runway = {
+            ax: tile.origin.x + rw.points[0]!,
+            ay: tile.origin.z + rw.points[2]!,
+            bx: tile.origin.x + rw.points[n - 3]!,
+            by: tile.origin.z + rw.points[n - 1]!,
+            widthM: rw.widthM,
+            ends: [rw.ends[0].designator, rw.ends[1].designator] as [string, string],
+          };
+          replayRunways.set(`${rw.ref}|${Math.round(runway.ax)}|${Math.round(runway.ay)}`, runway);
+        }
         const set = tile.instances.lights;
         let lights: ReturnType<typeof lightGlows> | null = null;
         const slots = Math.max(1, extra.slots?.length ?? 1);

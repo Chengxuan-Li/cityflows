@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Scene3D } from '../render3d/scene';
 import { CalloutLayer } from './callouts';
+import { VehicleLabelChips } from './vehicle-labels';
 import { ParkingChips } from './parking-chips';
 import { modelOverlays } from '../render/overlays';
 import type { VisualSettings } from '../render/lighting';
@@ -10,6 +11,7 @@ import type { Vec2 } from '../geo/vec2';
 import { boundsOf, type Bounds } from '../render/camera';
 import { MotionClock } from '../render/motion-clock';
 import { labelLayersOf } from '../render/labels';
+import { shownVehicleLabels, VehicleLabelLayout } from '../render/vehicle-labels';
 import { createScene } from '../render/scene';
 import { mapPalettes, style, placeHue } from '../render/style';
 import type { ParkedCarsSnapshot, Pick, Scene, VehicleSnapshot } from '../render/types';
@@ -17,7 +19,16 @@ import type { Route } from '../routing';
 import type { LaneId } from '../schema';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
 import { vehicleCullMarginM } from '../render/vehicle-pose';
-import { useAppStore, type Session } from './store';
+import { followedOf, useAppStore, type Session } from './store';
+import {
+  followSnapM,
+  glideLeft,
+  sameFollow,
+  type FollowPose,
+  type FollowTarget,
+} from '../render/follow';
+import { plannedTrains } from '../network/trams';
+import { describeFollowed, followEndWords, plainLabel } from '../render/vehicle-describe';
 import { view3D } from './view3d';
 import { createDrawRoadTool } from './tools/draw-road';
 import { createAirsideTool } from './tools/airside';
@@ -262,6 +273,8 @@ function bindPointer(
   /** Traffic cells, the demo camera: a vehicle drawn on the overlay only (a puppet) under the
    *  pointer, picked before the scene's. */
   overlayPick: (screen: Vec2) => Pick | null = () => null,
+  /** TASK-710: a drag began to pan the map. */
+  onPan: () => void = () => {},
 ) {
   const { getState } = useAppStore;
   const { camera } = scene;
@@ -333,6 +346,7 @@ function bindPointer(
       const dx = event.clientX - drag.x;
       const dy = event.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+      if (!drag.moved) onPan();
       camera.pan(dx, dy);
       const elapsed = Math.max(8, event.timeStamp - drag.time);
       vx = 0.4 * vx + (0.6 * dx) / elapsed;
@@ -480,6 +494,7 @@ export function MapView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvas3DRef = useRef<HTMLCanvasElement>(null);
   const calloutsRef = useRef<HTMLDivElement>(null);
+  const vehicleLabelsRef = useRef<HTMLDivElement>(null);
   const parkingRef = useRef<HTMLDivElement>(null);
   const building3DRef = useRef<HTMLParagraphElement>(null);
   const detail3DRef = useRef<HTMLDivElement>(null);
@@ -509,6 +524,11 @@ export function MapView() {
     // Plan v2 step 5: the 3D view's callouts; a click flies the camera to the place.
     const callouts = new CalloutLayer(calloutsRef.current!, (centre) => three?.flyTo(centre));
     const parkingChips = new ParkingChips(parkingRef.current!);
+    // TASK-711: the moving vehicles' labels, laid out on each frame drawn, in 2D and 3D.
+    const vehicleLabels = new VehicleLabelChips(vehicleLabelsRef.current!);
+    const vehicleLayout = new VehicleLabelLayout();
+    let vehicleLabelsIn: '2d' | '3d' | null = null;
+    let vehicleLabelMs = 0;
 
     async function mount() {
       // Strict Mode can dispose the first effect before the renderer is initialized.
@@ -685,6 +705,12 @@ export function MapView() {
           active3D ? three!.worldToScreen(point) : view.camera.worldToScreen(point);
         window.cityflows.vehicleToScreen = (id) => three?.vehicleToScreen(id) ?? null;
         window.cityflows.aircraftToScreen = (id) => three?.aircraftToScreen(id) ?? null;
+        window.cityflows.followedToScreen = () =>
+          !followDrawn
+            ? null
+            : active3D
+              ? three!.spotToScreen({ x: followDrawn.x, y: followDrawn.y, h: followDrawn.heightM })
+              : view.camera.worldToScreen(followDrawn);
         window.cityflows.capture3D = () => three!.captureFrames();
         window.cityflows.view3D = () => three?.getView() ?? null;
         window.cityflows.memory3D = () => three?.memoryStats() ?? null;
@@ -1158,6 +1184,93 @@ export function MapView() {
           { minX: x - hw, minY: y - hh, maxX: x + hw, maxY: y + hh },
           { minX: 0, minY: 0, maxX: w, maxY: h },
         );
+      }
+
+      /** TASK-710: the 2D map's follow: the glide's lag (null before its first frame). */
+      let following2D: { target: FollowTarget; lag: Vec2 | null; lastMs: number } | null = null;
+      /** The followed vehicle as the last frame drew it. */
+      let followDrawn: FollowPose | null = null;
+      /** Pans the 2D map to keep `target` in the middle of the part the panels leave visible, at
+       * its place in this frame (after `animateVehicles`), gliding there first. */
+      function follow2D(target: FollowTarget, now: number): FollowPose | null {
+        if (!following2D || !sameFollow(following2D.target, target))
+          following2D = { target, lag: null, lastMs: now };
+        const pose = view.followPose(target);
+        if (!pose) return null;
+        const dtS = Math.min(0.1, (now - following2D.lastMs) / 1000);
+        following2D.lastMs = now;
+        const { minX, minY, maxX, maxY } = visibleArea(canvas, getState().sheetHeight);
+        const middle = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+        const centre = view.camera.screenToWorld(middle);
+        let lag = following2D.lag;
+        if (!lag) lag = { x: centre.x - pose.x, y: centre.y - pose.y };
+        else {
+          const left = glideLeft(dtS);
+          lag =
+            Math.hypot(lag.x, lag.y) * left < followSnapM
+              ? { x: 0, y: 0 }
+              : {
+                  x: lag.x * left,
+                  y: lag.y * left,
+                };
+        }
+        following2D.lag = lag;
+        const zoom = view.camera.zoom;
+        const dx = (centre.x - pose.x - lag.x) * zoom,
+          dy = (centre.y - pose.y - lag.y) * zoom;
+        if (Math.hypot(dx, dy) > 1e-3) view.camera.pan(dx, dy);
+        return pose;
+      }
+      /** The followed vehicle's name and speed for the panel, a few times a second, and the end of
+       * the follow once the run no longer has it (checked against each new snapshot while the view
+       * does not draw it). */
+      let followShown = { at: -Infinity, speedMps: NaN, name: '' };
+      let followChecked: VehicleSnapshot | null = null;
+      function followCheck(
+        session: Session,
+        target: FollowTarget,
+        pose: FollowPose | null,
+        now: number,
+      ) {
+        if (pose && now - followShown.at >= 250) {
+          // TASK-711: in its label's words (render/vehicle-describe.ts).
+          const words = describeFollowed(target, session.loadedCompiled, session.project.city, {
+            detail: getState().vehicle,
+            snapshot: latestSnapshot,
+          });
+          followShown = { at: now, speedMps: pose.speedMps, name: words.name };
+          const was = getState().followWords;
+          if (!was || plainLabel(was) !== plainLabel(words) || was.more !== words.more)
+            setState({ followWords: words });
+          if (
+            Math.abs((getState().followSpeed ?? NaN) - pose.speedMps) > 0.05 ||
+            getState().followSpeed === null
+          )
+            setState({ followSpeed: pose.speedMps });
+        }
+        const snapshot = latestSnapshot;
+        if (pose || !snapshot || snapshot === followChecked) return;
+        followChecked = snapshot;
+        const rail = session.loadedCompiled.rail;
+        const present =
+          target.kind === 'vehicle'
+            ? snapshot.id.subarray(0, snapshot.count).includes(target.id)
+            : target.kind === 'aircraft'
+              ? !!snapshot.aircraft?.some((a) => a.id === target.id)
+              : !!(
+                  snapshot.rail?.trains ?? (rail ? plannedTrains(rail, snapshot.timeS).poses() : [])
+                ).some((t) => t.id === target.id);
+        if (present) return;
+        const name =
+          followShown.name ||
+          describeFollowed(target, session.loadedCompiled, session.project.city).name;
+        const end = (state?: string | null) => {
+          if (sameFollow(followedOf(getState()), target))
+            getState().stopFollow(followEndWords(name, target, state));
+        };
+        if (target.kind === 'vehicle')
+          void session.engine.inspect(target.id).then((detail) => end(detail?.state));
+        else end();
       }
 
       function frame(now: number) {
@@ -1775,15 +1888,9 @@ export function MapView() {
             : Number.isFinite(snapshotTime)
               ? snapshotTime
               : (run?.timeS ?? 0);
-        // TASK-301: the camera follows the selected aircraft (in 2D, within the map).
-        const { followAircraft } = getState();
-        const followed =
-          followAircraft !== null &&
-          selection?.kind === 'aircraft' &&
-          selection.id === followAircraft
-            ? followAircraft
-            : null;
-        if (shown3D) three!.follow(followed);
+        // TASK-710 (TASK-301): the camera follows the selected vehicle.
+        const followed = followedOf(getState());
+        if (shown3D) three!.follow(followed, getState().followChase);
         const playing = run?.status === 'playing';
         if (shown3D || !active3D) debug.prepare(view, three, active3D);
         if (active3D) {
@@ -1792,18 +1899,14 @@ export function MapView() {
             detailShownMs = now;
             showBuildProgress(!build3D && !building ? three!.buildProgress() : undefined);
           }
-        } else {
-          view.animateVehicles(snapshotAgeS, playing, motionTimeS);
-          if (followed !== null) {
-            const pose = view.aircraftPosition(followed);
-            if (pose) {
-              const at = view.camera.worldToScreen(pose);
-              const dx = canvas.clientWidth / 2 - at.x,
-                dy = canvas.clientHeight / 2 - at.y;
-              if (Math.hypot(dx, dy) > 0.5) view.camera.pan(dx, dy);
-            }
-          }
-        }
+        } else view.animateVehicles(snapshotAgeS, playing, motionTimeS);
+        if (followed && (shown3D || !active3D)) {
+          if (shown3D) following2D = null;
+          const pose = shown3D ? three!.followPose : follow2D(followed, now);
+          followDrawn = pose;
+          if (shown3D && three!.takeFollowLeft()) getState().stopFollow();
+          else followCheck(session, followed, pose, now);
+        } else following2D = followDrawn = null;
         // Plan v2 step 5: the callouts follow their places with the camera just drawn.
         if (shown3D)
           callouts.update(three!.callouts, three!.calloutVersion, (spot) =>
@@ -1816,6 +1919,30 @@ export function MapView() {
             three!.spotToScreen(spot),
           );
         else parkingChips.clear();
+        // TASK-711: the vehicle labels on the frame just drawn, clear of the names placed for it.
+        const labelKinds = shownVehicleLabels(getState().layers);
+        const labelView = shown3D ? '3d' : !active3D ? '2d' : null;
+        if (labelView !== vehicleLabelsIn || !labelKinds.size) vehicleLayout.clear();
+        vehicleLabelsIn = labelView;
+        const labelsStart = performance.now();
+        if (labelKinds.size && labelView)
+          vehicleLabels.update(
+            vehicleLayout.place(
+              labelView === '3d'
+                ? three!.vehicleLabelAnchors(labelKinds, now)
+                : view.vehicleLabelAnchors(labelKinds),
+              labelView === '3d' ? three!.vehicleLabelObstacles() : view.vehicleLabelObstacles(),
+              { width: canvas.clientWidth, height: canvas.clientHeight },
+              now,
+              labelView === '3d' && three!.cameraHeld,
+            ),
+          );
+        else vehicleLabels.clear();
+        // Test builds: the labels' own work a frame, a moving mean in milliseconds.
+        if (import.meta.env.MODE === 'test') {
+          vehicleLabelMs += (performance.now() - labelsStart - vehicleLabelMs) * 0.05;
+          vehicleLabelsRef.current!.dataset.ms = vehicleLabelMs.toFixed(3);
+        }
         // TASK-523: about twelve snapshots a second at most. The worker answers between steps
         // now, and each answer takes its time from the stepping; the motion in between is
         // carried on at the speed the snapshots show.
@@ -1865,6 +1992,10 @@ export function MapView() {
         },
         () => tools[getState().tool],
         (screen) => debug.overlayPick(screen, active3D),
+        // TASK-710: a pan takes the map from the followed vehicle.
+        () => {
+          if (followedOf(getState())) getState().stopFollow();
+        },
       );
       const unsubscribe = useAppStore.subscribe((state, previous) => {
         if (
@@ -1966,6 +2097,7 @@ export function MapView() {
       />
       <div ref={parkingRef} className="map-parking-chips" hidden={mode !== '3d'} />
       <div ref={calloutsRef} className="map-callouts" hidden={mode !== '3d'} />
+      <div ref={vehicleLabelsRef} className="map-vehicle-labels" />
       <p ref={building3DRef} className="building-3d" role="status" hidden>
         Building the 3D view…
       </p>

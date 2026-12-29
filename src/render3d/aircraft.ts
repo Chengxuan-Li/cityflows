@@ -34,6 +34,7 @@ import { aircraftLivery, type AircraftLivery } from '../render/aircraft-livery';
 import { AircraftPoseTrack, pushbackDrawbarM } from '../render/aircraft-pose';
 import { aircraftFlash, aircraftLights, type AircraftLightState } from '../render/airfield-lights';
 import type { AircraftPose, Pick } from '../render/types';
+import type { FollowPose } from '../render/follow';
 import { AircraftBatches, batchedLayer, type BatchedPart } from './aircraft-batches';
 import {
   batchAircraftMesh,
@@ -630,6 +631,15 @@ export class Aircraft3D {
   /** Where an aircraft is drawn now, or null. */
   positionOf(id: number) {
     return this.models.get(id)?.mesh.root.position ?? null;
+  }
+
+  /** TASK-710: where aircraft `id` is drawn, its heading and speed; null when it is not. */
+  poseOf(id: number): FollowPose | null {
+    const model = this.models.get(id);
+    if (!model) return null;
+    const { x, y: heightM, z: y } = model.mesh.root.position;
+    const { heading, speedMps } = model.track.pose;
+    return { x, y, heightM, heading, speedMps };
   }
 
   /** Whether anything moves or flashes, so the scene keeps drawing frames. */

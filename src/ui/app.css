@@ -3424,6 +3424,76 @@ a.menu-item:hover {
   text-transform: uppercase;
 }
 
+/* TASK-710: what the camera follows, over the map's top, with Chase (3D) and Stop. */
+.map-follow {
+  position: absolute;
+  top: var(--inset);
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 2 * var(--inset));
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-text-primary);
+  background: var(--ui-scrim);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.map-follow .follow-what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* TASK-711: the followed vehicle in its label's words: a train's line badge as the label's
+   (`.map-vehicle-badge`), an aircraft's registration and what it does quieter after its callsign. */
+.map-follow .follow-badge {
+  display: inline-block;
+  box-sizing: border-box;
+  margin-right: 6px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font: 700 11px/14px var(--font-mono);
+  vertical-align: 1px;
+}
+
+.map-follow .follow-aside,
+.map-follow .follow-detail {
+  color: var(--ui-text-secondary);
+}
+
+.map-follow .follow-aside {
+  font-family: var(--font-mono);
+}
+
+/* A narrow map keeps the callsign and what the aircraft does; its registration goes. */
+@media (max-width: 600px) {
+  .map-follow .follow-aside {
+    display: none;
+  }
+}
+
+.map-follow .follow-speed {
+  color: var(--ui-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-follow .map-button {
+  min-height: 24px;
+  padding: 0 10px;
+  font: 600 10.5px var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.map-follow .map-button[aria-pressed='true'] {
+  color: var(--ui-on-accent);
+  background: var(--ui-accent);
+}
+
 /* Plan v2 step 5: the 3D view's callouts, map chips held over their places on thin leaders. The
    layer passes the pointer through to the map; only the chips take it. Sizes are set by
    src/render/callout-layout.ts, so its boxes and these chips agree. */
@@ -3432,6 +3502,106 @@ a.menu-item:hover {
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+}
+
+/* TASK-711: labels on the moving vehicles (src/ui/vehicle-labels.ts), held over each on a
+   leader like the callouts: a train's line badge in the line's own colours and its destination,
+   or an aircraft's callsign and registration over what it does. They fade in and never take the
+   pointer. */
+.map-vehicle-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.map-vehicle-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+  animation: map-vehicle-label-in 160ms ease-out;
+}
+
+.map-vehicle-label[hidden],
+.map-vehicle-label [hidden] {
+  display: none;
+}
+
+@keyframes map-vehicle-label-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-vehicle-label {
+    animation: none;
+  }
+}
+
+.map-vehicle-leader {
+  position: absolute;
+  left: -0.5px;
+  width: 1px;
+  background: var(--ui-text-secondary);
+}
+
+.map-vehicle-chip {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 3px;
+  color: var(--ui-text-primary);
+  background: var(--ui-scrim);
+  font: 600 10px/16px var(--font-mono);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.map-vehicle-chip.two-lines {
+  line-height: 13px;
+}
+
+.map-vehicle-line {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+/* A line's badge: a rounded box in the line's colours (set on the element), 14 px high. */
+.map-vehicle-badge {
+  flex: none;
+  box-sizing: border-box;
+  height: 14px;
+  margin-right: 4px;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-weight: 700;
+  line-height: 12px;
+}
+
+.map-vehicle-text,
+.map-vehicle-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-vehicle-aside {
+  flex: none;
+  margin-left: 6.2px;
+  color: var(--ui-text-secondary);
+  font-weight: 500;
+}
+
+.map-vehicle-detail {
+  color: var(--ui-text-secondary);
+  font-weight: 500;
 }
 
 /* Plan v2 step 7: the parking overlay's TAKEN/TOTAL chips, centred on their garages and lots. */

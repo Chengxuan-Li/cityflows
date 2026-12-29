@@ -22,6 +22,7 @@ import {
 } from '../network/trains';
 import type { DrivingSide } from '../schema/city';
 import type { cityHeights } from './heights';
+import type { FollowPose } from '../render/follow';
 import { railElevation } from './rail';
 import type { TrackRise } from './track-rise';
 import {
@@ -91,6 +92,8 @@ export class Trains3D {
   private levelOf: Uint8Array[] = [];
   private levelAt = new Uint16Array(0);
   private picked: TrainPose[] = [];
+  /** TASK-711: each drawn train's middle car, at its roof: where its label hangs. */
+  readonly anchors: { pose: TrainPose; x: number; y: number; h: number }[] = [];
   /** Per train, its cars' levels; dropped when the train is gone. */
   private readonly levels = new Map<string, { generation: number; levels: Uint8Array }>();
   private generation = 0;
@@ -201,6 +204,7 @@ export class Trains3D {
     this.generation++;
     this.count = 0;
     this.picked.length = 0;
+    this.anchors.length = 0;
     for (const m of this.variants) m.total = 0;
     for (const train of trains) {
       const route = this.timetable.routes[train.route]!,
@@ -233,6 +237,7 @@ export class Trains3D {
         this.levels.set(train.id, entry);
       }
       entry.generation = this.generation;
+      const drawnFrom = this.count;
       for (let k = 0; k < train.cars.length; k++) {
         const car = train.cars[k]!;
         // TASK-132: only a tunnel hides a train; covered track stays at grade inside its building.
@@ -286,6 +291,16 @@ export class Trains3D {
         this.levelAt[i] = travel;
         this.picked.push(train);
         meshes.total++;
+      }
+      if (this.count > drawnFrom) {
+        const m = this.matrices,
+          i = 16 * ((drawnFrom + this.count - 1) >> 1);
+        this.anchors.push({
+          pose: train,
+          x: m[i + 12]!,
+          y: m[i + 14]!,
+          h: m[i + 13]! + meshes.formation.variant.heightM,
+        });
       }
     }
     this.levelOf.length = this.count;
@@ -388,6 +403,33 @@ export class Trains3D {
         material.needsUpdate = true;
       }
     this.lights.value = level;
+  }
+
+  /** TASK-710: where train `id` is drawn: the middle of its drawn cars (x east, height, y
+   * south), its heading and speed; null while none of its cars is drawn. */
+  poseOf(id: string): FollowPose | null {
+    let n = 0,
+      x = 0,
+      h = 0,
+      y = 0,
+      train: TrainPose | undefined;
+    for (let i = 0; i < this.count; i++) {
+      if (this.picked[i]!.id !== id) continue;
+      train = this.picked[i]!;
+      x += this.matrices[16 * i + 12]!;
+      h += this.matrices[16 * i + 13]!;
+      y += this.matrices[16 * i + 14]!;
+      n++;
+    }
+    return train
+      ? {
+          x: x / n,
+          y: y / n,
+          heightM: h / n,
+          heading: train.cars[0]!.heading,
+          speedMps: train.speedMps,
+        }
+      : null;
   }
 
   pick(index: number) {

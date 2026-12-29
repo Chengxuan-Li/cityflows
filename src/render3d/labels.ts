@@ -46,7 +46,8 @@ import { gradeAt, heightAt, type cityHeights } from './heights';
 import { buildingHeights, buildingPieces } from './roofs';
 import { elevatorLandings, elevatorPoints, elevatorTopM, isElevator } from './elevators';
 import { buildingBase } from './footing';
-import { MapIcons } from './map-icons';
+import { calloutRules } from '../render/callout-layout';
+import { iconRules, MapIcons } from './map-icons';
 import { calloutSubjects, placeCallouts, type Callout3D, type CalloutSubject } from './callouts';
 
 /**
@@ -1837,6 +1838,58 @@ export class Labels3D {
   /** The callouts placed for the camera they were placed for. */
   get callouts(): readonly Callout3D[] {
     return this.placedCallouts;
+  }
+
+  /** TASK-711: whether the camera is held (`setInteracting`). */
+  get held() {
+    return this.interacting;
+  }
+
+  /** TASK-711: whether the buildings or the road decks hide a point from the projector's eye. */
+  hides(p: Projector, x: number, y: number, h: number) {
+    return (
+      (this.buildingsShown && this.buildings.blocked(p.eye, x, y, h)) ||
+      this.decks.blocked(p.eye, x, y, h)
+    );
+  }
+
+  /** TASK-711: what the vehicle labels keep clear of, on screen for the camera in `view`: the
+   * icons, the callouts and the names that rank above them (stations, places and the major
+   * streets' names; minor streets and landforms may lie under a vehicle's label). Each was placed
+   * for the camera it settled at and is moved with its anchor since. */
+  obstacles(view: LabelView): Occupancy {
+    const occupied = new Occupancy();
+    const p = new Projector(view);
+    if (this.group.visible) {
+      const pad = iconRules.paddingPx;
+      for (const { anchor, width, height } of this.icons.placed)
+        if (p.project(anchor.x, anchor.y, anchor.h))
+          occupied.add([
+            p.sx - width / 2 - pad,
+            p.sy - height / 2 - pad,
+            p.sx + width / 2 + pad,
+            p.sy + height / 2 + pad,
+          ]);
+    }
+    const pad = calloutRules.paddingPx;
+    for (const { anchor, dx, dy, width, height } of this.placedCallouts) {
+      if (!p.project(anchor.x, anchor.y, anchor.h)) continue;
+      const left = p.sx + dx,
+        top = p.sy + dy;
+      occupied.add([left - pad, top - pad, left + width + pad, top + height + pad]);
+      occupied.add([p.sx - 1, top + height, p.sx + 1, p.sy]);
+    }
+    if (this.visible && this.group.visible)
+      for (const { label, anchor, offsets } of this.placed) {
+        const c = label.candidate;
+        if (c.style === 'minor' || c.kind === 'landform' || !label.glyphs.length) continue;
+        if (!p.project(anchor.x, anchor.y, anchor.h)) continue;
+        const dx = p.sx - (label.glyphs[0]!.x - offsets[0]!.x),
+          dy = p.sy - (label.glyphs[0]!.y - offsets[0]!.y);
+        const { minX, minY, maxX, maxY } = label.bounds;
+        occupied.add([minX + dx, minY + dy, maxX + dx, maxY + dy]);
+      }
+    return occupied;
   }
 
   /** The labels placed for the current camera (for tests). */

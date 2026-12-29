@@ -2,14 +2,18 @@ import { useMemo } from 'react';
 import { placeTrees } from '../render/vegetation';
 import { treeContext } from '../render/street';
 import type { LayerVisibility } from '../render/types';
+import { trainLabelKinds } from '../render/vehicle-describe';
+import { vehicleLabelLayers } from '../render/vehicle-labels';
 import { useAppStore } from './store';
 import { useVisual } from './lighting-store';
 import { PanelDisclosure } from './controls';
-import { featureEnabled } from './features';
+import { featureEnabled, tiledRegion } from './features';
 
 type Layer = keyof LayerVisibility;
 
-const lower = (text: string) => text[0]!.toLowerCase() + text.slice(1);
+/** Sentence case within a list; a name such as "S-Bahn" keeps its capital. */
+const lower = (text: string) =>
+  /[a-z]/.test(text[1] ?? '') ? text[0]!.toLowerCase() + text.slice(1) : text;
 
 const labels: Partial<Record<Layer, string>> = {
   basemap: 'Basemap',
@@ -20,6 +24,11 @@ const labels: Partial<Record<Layer, string>> = {
   stopNames: 'Stops',
   stationNames: 'Stations',
   callouts: 'Callouts',
+  trainLabels: 'Trains',
+  sbahnLabels: 'S-Bahn',
+  metroLabels: 'Metro',
+  tramLabels: 'Trams',
+  aircraftLabels: 'Aircraft',
   boundary: 'Boundary',
   lineOverlay: 'Bus lines',
   speedOverlay: 'Road speeds',
@@ -72,6 +81,12 @@ const groups: { key: string; title: string; layers: Layer[] }[] = [
     title: 'Labels',
     layers: ['roadNames', 'placeNames', 'stopNames', 'stationNames', 'callouts', 'boundary'],
   },
+  // TASK-711: labels on the moving trains and aircraft, a switch a kind, off by default.
+  {
+    key: 'vehicleLabels',
+    title: 'Vehicle labels',
+    layers: ['trainLabels', 'sbahnLabels', 'metroLabels', 'tramLabels', 'aircraftLabels'],
+  },
   // Plan v2 step 7: the 3D view's overlays, off by default; road speeds, parking and building use
   // draw on the white model.
   {
@@ -94,6 +109,8 @@ const groups: { key: string; title: string; layers: Layer[] }[] = [
     ],
   },
 ];
+
+const vehicleLabelLayerKeys = new Set<Layer>(Object.values(vehicleLabelLayers));
 
 /** Which layers this city and view offer. */
 function useAvailable(): (layer: Layer) => boolean {
@@ -123,6 +140,12 @@ function useAvailable(): (layer: Layer) => boolean {
     ),
   );
   const hasBusLines = session?.compiled.transit?.lines.some(({ mode }) => mode === 'bus');
+  const trainKinds = useMemo(
+    () => trainLabelKinds(session?.compiled.rail, session?.compiled.transit),
+    [session],
+  );
+  // TASK-711: a tiled region (no project) shows its trains' and aircraft's labels alone.
+  if (tiledRegion) return (key) => vehicleLabelLayerKeys.has(key);
   return (key) =>
     (key !== 'basemap' || Boolean(city?.geo)) &&
     (key !== 'context' || Boolean(city?.context)) &&
@@ -132,6 +155,11 @@ function useAvailable(): (layer: Layer) => boolean {
       Object.keys(city?.rail?.tramStops ?? {}).length > 0 ||
       (view3d && Boolean(session?.compiled.transit?.stops.length))) &&
     (key !== 'callouts' || Boolean(view3d)) &&
+    (key !== 'trainLabels' || trainKinds.has('train')) &&
+    (key !== 'sbahnLabels' || trainKinds.has('sbahn')) &&
+    (key !== 'metroLabels' || trainKinds.has('metro')) &&
+    (key !== 'tramLabels' || trainKinds.has('tram')) &&
+    (key !== 'aircraftLabels' || Boolean(session?.compiled.airside)) &&
     (key !== 'lineOverlay' || Boolean(view3d && hasBusLines)) &&
     (key !== 'speedOverlay' || Boolean(view3d)) &&
     (key !== 'parkingOverlay' || Boolean(view3d && session?.compiled.parking.length)) &&
@@ -191,7 +219,8 @@ export function ShowPage() {
       {groups.map(({ key, title, layers: all }) => {
         const shown = all.filter(available);
         // See below ground stays reachable in 3D when a city has no transit layer.
-        const extra = view3d && (key === 'transit' || (key === 'nature' && hasBuildings));
+        const extra =
+          !tiledRegion && view3d && (key === 'transit' || (key === 'nature' && hasBuildings));
         if (!shown.length && !extra) return null;
         const on = shown.filter((layer) => layers[layer]).length;
         return (
@@ -261,7 +290,9 @@ export function ShowPage() {
           </PanelDisclosure>
         );
       })}
-      <p className="panel-hint">Road speeds, queues and parking occupancy are in Data.</p>
+      {!tiledRegion && (
+        <p className="panel-hint">Road speeds, queues and parking occupancy are in Data.</p>
+      )}
     </section>
   );
 }

@@ -6,6 +6,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { TrainPose, TrainStatus } from '../network/trains';
 import type { AircraftVisualPose } from '../sim/aircraft-motion';
 import type { GroundVehiclePose } from '../sim/ground-vehicles';
+import type { FollowPose, FollowTarget } from './follow';
 
 export interface RoadDifference {
   id: string;
@@ -73,6 +74,8 @@ export interface AircraftPose {
   runwayEnd: string | null;
   /** Airside edges ahead on its legs. */
   route: number[];
+  /** TASK-711: the flight it is on (`sim/aircraft.ts` `AircraftPoseSnapshot.movement`). */
+  movement?: 'arrival' | 'departure';
 }
 
 /** TASK-170: the signals as the run drives them: each node's phase (-1 without a signal) and
@@ -142,6 +145,13 @@ export interface LayerVisibility {
   stationNames: boolean;
   /** 3D only: callouts for landmarks and key places, and the dashed edge of the imported area. */
   callouts: boolean;
+  /** TASK-711: labels on moving vehicles, one switch a kind (src/render/vehicle-labels.ts), off by
+   * default. */
+  trainLabels: boolean;
+  sbahnLabels: boolean;
+  metroLabels: boolean;
+  tramLabels: boolean;
+  aircraftLabels: boolean;
   boundary: boolean;
   /** 3D only, off by default (src/render/overlays.ts): bus lines, road speeds, parking, building
    * use and the airport's refs. */
@@ -189,6 +199,11 @@ export const defaultLayers: LayerVisibility = {
   stopNames: true,
   stationNames: true,
   callouts: true,
+  trainLabels: false,
+  sbahnLabels: false,
+  metroLabels: false,
+  tramLabels: false,
+  aircraftLabels: false,
   boundary: true,
   lineOverlay: false,
   speedOverlay: false,
@@ -226,7 +241,9 @@ export const defaultLayers: LayerVisibility = {
 };
 
 export interface Scene {
-  aircraftPosition(id: number): Vec2 | undefined;
+  /** TASK-710: where a vehicle is drawn in this frame (after `animateVehicles`); null while it
+   * is not drawn. */
+  followPose(target: FollowTarget): FollowPose | null;
   readonly ready: Promise<void>;
   readonly camera: Camera;
   setActive(active: boolean): void;

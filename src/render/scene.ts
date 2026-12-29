@@ -42,7 +42,15 @@ import { AirfieldLights2D } from './layers/airfield-lights';
 import { boxOf, type Box } from '../geo/polyline';
 import { drawStations } from './layers/stations';
 import { createLabelLayer } from './layers/labels';
-import { labelCandidates, labelLayersOf } from './labels';
+import { labelCandidates, labelLayersOf, Occupancy } from './labels';
+import {
+  airportWords,
+  describeAircraft,
+  describeTrain,
+  type VehicleLabelKind,
+} from './vehicle-describe';
+import type { VehicleAnchor } from './vehicle-labels';
+import { trackGrade } from '../network/rail';
 import { drawTramStops } from './layers/tram-stops';
 import { drawBusLines, noBusLines } from './layers/bus-lines';
 import { drawBusStops } from './layers/bus-stops';
@@ -90,7 +98,8 @@ import {
 import { drawSigns } from './layers/signs';
 import { DeckCoverage, deckCover, DeckGhosts, drawGradeShadows } from './layers/shadows';
 import { Tiles } from './layers/tiles';
-import { createVehicleLayer, Vehicles } from './layers/vehicles';
+import { createVehicleLayer, offView, Vehicles } from './layers/vehicles';
+import { carried } from './follow';
 import { ParkedCars } from './layers/parked-cars';
 import { stripTicks } from './strip-geometry';
 import { createPicker, pickParking, pickVehicle } from './picking';
@@ -286,6 +295,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   debugProjector(): DebugProjector;
   /** TASK-400: the last frame's draw calls and triangles, and the GPU's textures and buffers. */
   debugStats(): { calls: number; triangles: number; textures: number; buffers: number };
+  /** TASK-711: the trains and aircraft drawn whose kind is in `kinds`, on screen, with their
+   *  words and the map's metres per pixel. */
+  vehicleLabelAnchors(kinds: ReadonlySet<VehicleLabelKind>): VehicleAnchor[];
+  /** TASK-711: what the vehicle labels keep clear of: the names shown that rank above them. */
+  vehicleLabelObstacles(): Occupancy;
 } {
   const app = new Application();
   const demand = new FrameDemand();
@@ -440,6 +454,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let city: CompiledCity | undefined;
   let trainPoses: TrainPose[] = [];
   let trainTimeS = 0;
+  /** TASK-710: the moment `trainPoses` are of (a snapshot's or `trainTimeS`), and the shown one. */
+  let trainPosesS = 0;
+  let shownS = 0;
   let statefulTrains = false;
   let trainsVisible = true;
   let stations: ReturnType<typeof drawStations> | undefined;
@@ -517,6 +534,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     const controlled = vehicles.snapshot?.rail;
     trainPoses =
       controlled?.trains ?? (city?.rail ? plannedTrains(city.rail, trainTimeS).poses() : []);
+    trainPosesS = controlled?.trains ? vehicles.snapshot!.timeS : trainTimeS;
     redrawTrains();
   };
   const redrawTrains = () => {
@@ -1870,7 +1888,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (!city) return;
       // Playing, the next frame places the trains at the shown moment (TASK-523: behind this
       // snapshot), not here.
-      if (!(playbackSpeed > 0)) trainTimeS = snapshot.timeS;
+      if (!(playbackSpeed > 0)) trainTimeS = shownS = snapshot.timeS;
       // Paused (a step, a seek), the cars are drawn where the snapshot has them: no frame moves
       // them on from where they were.
       vehicles.update(snapshot, playbackSpeed > 0);
@@ -1933,6 +1951,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       }
       aircraftPlaying = playing;
       vehicleAgeS = elapsedS;
+      shownS = playing && motionTimeS !== undefined ? motionTimeS : trainPosesS;
       if (vehicles.snapshot?.count) invalidate();
       // Road vehicles at the shown moment (TASK-523: behind the newest snapshot while playing).
       const shown = vehicles.snapshot;
@@ -1965,8 +1984,90 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       for (const ghost of ghosts) ghost.sync();
       updateVehicleRing();
     },
-    aircraftPosition(id) {
-      return aircraftTracks.get(id)?.pose;
+    followPose(target) {
+      if (target.kind === 'aircraft') {
+        const pose = aircraftTracks.get(target.id)?.pose;
+        return pose
+          ? { x: pose.x, y: pose.y, heightM: 0, heading: pose.heading, speedMps: pose.speedMps }
+          : null;
+      }
+      if (target.kind === 'train') {
+        const pose = trainPoses.find((p) => p.id === target.id);
+        return pose
+          ? carried(
+              {
+                ...pose.centre,
+                heightM: 0,
+                heading: pose.cars[0]?.heading ?? 0,
+                speedMps: pose.speedMps,
+              },
+              shownS - trainPosesS,
+            )
+          : null;
+      }
+      const snapshot = vehicles.snapshot;
+      const i = snapshot ? snapshot.id.subarray(0, snapshot.count).indexOf(target.id) : -1;
+      if (i < 0) return null;
+      // A car the frame did not pose (far outside the view) is where its snapshot has it.
+      const drawn = i < vehicles.x.length && vehicles.x[i] !== offView;
+      return {
+        x: drawn ? vehicles.x[i]! : snapshot!.x[i]!,
+        y: drawn ? vehicles.y[i]! : snapshot!.y[i]!,
+        heightM: 0,
+        heading: snapshot!.heading[i]!,
+        speedMps: snapshot!.speed[i]!,
+      };
+    },
+    vehicleLabelAnchors(kinds) {
+      const result: VehicleAnchor[] = [];
+      const mpp = 1 / camera.zoom;
+      const rail = city?.rail;
+      if (rail && layerVisibility.rail)
+        for (const pose of trainPoses) {
+          const words = describeTrain(rail, city!.transit, pose);
+          if (!kinds.has(words.kind)) continue;
+          // The middle car of those drawn: tunnels and roofs hide trains in 2D (layers/trains.ts).
+          const cars = pose.cars.filter((car) => {
+            const track = rail.tracks[car.track];
+            return track && trackGrade(track) !== 'tunnel' && trackGrade(track) !== 'covered';
+          });
+          const car = cars[(cars.length - 1) >> 1];
+          if (!car) continue;
+          const at = camera.worldToScreen(car);
+          result.push({ ...words, key: `train:${pose.id}`, ...at, mpp });
+        }
+      if (kinds.has('aircraft'))
+        for (const { pose } of aircraftTracks.values()) {
+          const { x, y } = pose.visual;
+          // As drawn: within the airside's bounds (layers/aircraft.ts).
+          if (
+            airsideBounds &&
+            (x < airsideBounds.minX ||
+              x > airsideBounds.maxX ||
+              y < airsideBounds.minY ||
+              y > airsideBounds.maxY)
+          )
+            continue;
+          const at = camera.worldToScreen(pose.visual);
+          const words = describeAircraft(pose, airportWords(city?.airside));
+          result.push({ ...words, key: `aircraft:${pose.id}`, ...at, mpp });
+        }
+      return result;
+    },
+    vehicleLabelObstacles() {
+      const occupied = new Occupancy();
+      for (const { candidate, bounds } of labels.visibleLabels) {
+        if (candidate.style === 'minor' || candidate.kind === 'landform') continue;
+        const a = camera.worldToScreen({ x: bounds.minX, y: bounds.minY }),
+          b = camera.worldToScreen({ x: bounds.maxX, y: bounds.maxY });
+        occupied.add([
+          Math.min(a.x, b.x),
+          Math.min(a.y, b.y),
+          Math.max(a.x, b.x),
+          Math.max(a.y, b.y),
+        ]);
+      }
+      return occupied;
     },
     setSelection(next) {
       invalidate();

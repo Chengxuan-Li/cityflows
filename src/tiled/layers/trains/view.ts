@@ -8,6 +8,7 @@ import {
   InstancedMesh,
   Matrix4,
   Sphere,
+  Vector3,
   type BufferAttribute,
   type InterleavedBufferAttribute,
   type MeshLambertMaterial,
@@ -25,11 +26,19 @@ import {
   type FormationOf,
 } from '../../../render3d/train-kit';
 import { builtVariant, type TrainVariantId } from '../../../render3d/train-variants';
+import {
+  describedTrain,
+  wordsOf as followWords,
+  type VehicleDescription,
+  type VehicleLabelKind,
+} from '../../../render/vehicle-describe';
+import type { TrainCategory } from '../../../importers/gtfs/gtfs';
 import { gunzip } from '../../format';
+import type { FollowTarget } from '../../../render/follow';
 import type { LayerFrame, LayerView, LayerViewContext, LayerViewModule } from '../types';
 import { setBoardSource } from './boards';
 import { categoryRuns, decodeGeo, decodeIndex } from './files';
-import { TrainsModel, type TrackPoint } from './model';
+import { TrainsModel, type TrackPoint, type TrainAt } from './model';
 
 /**
  * TASK-578 (docs/decisions/2026-12-26-trains.md): the region's trains and trams on the tiled 3D
@@ -101,6 +110,32 @@ export const trainsStats: TrainsStats = {
   frameMs: 0,
   heads: [],
 };
+
+/** TASK-711: each train's label kind by its category. */
+const labelKind: Record<TrainCategory, Exclude<VehicleLabelKind, 'aircraft'>> = {
+  ICE: 'train',
+  IC: 'train',
+  EC: 'train',
+  NJ: 'train',
+  FLX: 'train',
+  RE: 'train',
+  RB: 'train',
+  S: 'sbahn',
+  U: 'metro',
+  Tram: 'tram',
+};
+/** TASK-711: a stop as a label names it: without the local feed's town prefix ("F Hausen"). */
+const labelPlace = (name: string) => name.replace(/^(?:F|FF|OF) (?=\S)/, '');
+
+/** TASK-711: the trains posed this frame for their labels: the middle car drawn, over its roof
+ * (world x, y up, z), with the train's words: its line's badge (the feed has no route colours, so
+ * the published Rhine-Main colours, `render/line-badges.ts`) and its destination. */
+export const trainLabelAnchors: (VehicleDescription & {
+  key: string;
+  x: number;
+  y: number;
+  z: number;
+})[] = [];
 
 declare global {
   interface Window {
@@ -230,11 +265,31 @@ function create(ctx: LayerViewContext): LayerView {
   const carData = new Float32Array(4);
   const gearData = new Float32Array(8);
   const head: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
+  /** TASK-710: the trains of the last frame (the region's), and the drawn cars' middles (trip, x, y,
+   * z), for picking and following. */
+  let lastTrains: TrainAt[] = [];
+  let lastTime: number | null = null;
+  let drawnCars: number[] = [];
   const middle: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
   const front: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
   const rear: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
   /** Per train (trip) and car, whether it was drawn near (for the level's hysteresis). */
   const wasNear = new Map<number, number>();
+  /** TASK-711: each trip's words. */
+  const labelWords = new Map<number, VehicleDescription>();
+  const wordsOf = (trip: number, category: TrainCategory) => {
+    let words = labelWords.get(trip);
+    if (words === undefined) {
+      const ix = model!.index;
+      const line = ix.meta.lines[ix.tripLine[trip]!]?.trim() || null;
+      const dest = ix.meta.places[ix.tripDest[trip]!]?.trim();
+      words = describedTrain(labelKind[category], line, dest ? labelPlace(dest) : null, {
+        region: 'rhein-main',
+      });
+      labelWords.set(trip, words);
+    }
+    return words;
+  };
 
   function frame(frame: LayerFrame) {
     const t0 = performance.now();
@@ -258,6 +313,7 @@ function create(ctx: LayerViewContext): LayerView {
     light();
     const time = frame.dayTimeS;
     for (const m of variants.values()) m.body.count = m.gear.count = m.far.count = 0;
+    trainLabelAnchors.length = 0;
     if (!model || time === null || time === undefined) return;
     if (frame.nowMs - wantedAt >= WANT_MS) {
       wantedAt = frame.nowMs;
@@ -273,6 +329,9 @@ function create(ctx: LayerViewContext): LayerView {
       projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     );
     const trains = model.trainsAt(time);
+    lastTrains = trains;
+    lastTime = time;
+    drawnCars = [];
     trainsStats.running = trains.length;
     let posed = 0,
       nearCars = 0,
@@ -348,6 +407,15 @@ function create(ctx: LayerViewContext): LayerView {
             middle.z + shift * e[2]!,
           );
         }
+        drawnCars.push(train.trip, middle.x, middle.y, middle.z);
+        if (j === n >> 1)
+          trainLabelAnchors.push({
+            ...wordsOf(train.trip, train.category),
+            key: `train:${train.trip}`,
+            x: middle.x,
+            y: middle.y + 4,
+            z: middle.z,
+          });
         let mesh = isNear ? meshes.body : meshes.far;
         if (mesh.count >= meshes.capacity) {
           grow(meshes, meshes.capacity * 2);
@@ -394,11 +462,58 @@ function create(ctx: LayerViewContext): LayerView {
     trainsStats.far = farCars;
   }
 
+  /** TASK-710: a train's trip as a follow target, and back. */
+  const targetOf = (trip: number): FollowTarget => ({
+    kind: 'train',
+    id: `trip:${trip}`,
+    route: trip,
+  });
+  const point = new Vector3();
   return {
     objects: () => [],
     frame,
+    pickVehicle(x, y, px) {
+      const camera = ctx.camera,
+        canvas = ctx.renderer.domElement;
+      let best: { target: FollowTarget; px: number } | null = null;
+      for (let k = 0; k < drawnCars.length; k += 4) {
+        point.set(drawnCars[k + 1]!, drawnCars[k + 2]! + 2, drawnCars[k + 3]!).project(camera);
+        if (point.z < -1 || point.z > 1) continue;
+        const d = Math.hypot(
+          ((point.x + 1) * canvas.clientWidth) / 2 - x,
+          ((1 - point.y) * canvas.clientHeight) / 2 - y,
+        );
+        if (d < (best?.px ?? px)) best = { target: targetOf(drawnCars[k]!), px: d };
+      }
+      return best;
+    },
+    vehicle(target) {
+      if (target.kind !== 'train' || !model || lastTime === null) return undefined;
+      const train = lastTrains.find((t) => t.trip === target.route);
+      if (!train) return undefined;
+      const run = categoryRuns[train.category];
+      const at: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
+      // Its middle, where the whole train is on the track; else its head.
+      if (
+        !model.pointAt(train.run, train.headM - (run.cars * run.pitchM) / 2, at) &&
+        !model.pointAt(train.run, train.headM, at)
+      )
+        return null;
+      return {
+        pose: {
+          x: at.x,
+          y: at.z,
+          heightM: at.y,
+          heading: Math.atan2(at.hz ?? 0, at.hx ?? 1),
+          speedMps: train.speedMps,
+        },
+        // TASK-711: its label's words.
+        words: followWords(wordsOf(train.trip, train.category)),
+      };
+    },
     dispose() {
       disposed = true;
+      trainLabelAnchors.length = 0;
       setBoardSource(null);
       for (const m of variants.values()) {
         for (const mesh of [m.body, m.gear, m.far]) {
