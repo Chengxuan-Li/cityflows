@@ -28,7 +28,7 @@ import type { DecodedTile3d } from './tile-protocol';
 /** The building meshes a pick meets (the plain set only where a release draws it). */
 const PICKED: readonly MeshKind[] = ['detailedBuildings', 'buildings'];
 /** Near tiles kept decoded, and facts files kept, for the next picks. */
-const KEEP_TILES = 4;
+const KEEP_TILES = 8;
 const KEEP_FACTS = 16;
 
 /** Where a value came from: a source of `City.sources` (by its key) or the city's import. */
