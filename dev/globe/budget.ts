@@ -285,11 +285,6 @@ export class Staging<P extends Piece = Piece> {
     return this.waiting.splice(0, n);
   }
 
-  /** Whether a tile still has pieces that wait: it is not ready to be drawn in another's place. */
-  waits(key: string) {
-    return this.waiting.some((piece) => piece.key === key);
-  }
-
   /** Takes out the pieces of a tile that is let go, for the caller to dispose of. */
   drop(key: string): P[] {
     const gone = this.waiting.filter((piece) => piece.key === key);

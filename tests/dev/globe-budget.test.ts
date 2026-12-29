@@ -260,14 +260,12 @@ describe('Staging', () => {
     expect(staging.frame()).toEqual([last]);
   });
 
-  it('says when a tile has joined whole, and gives back the pieces of one dropped', () => {
+  it('gives back the pieces of a tile that is dropped', () => {
     const staging = new Staging();
     const [a1, b, a2] = [piece('a', 5 * MB), piece('b', 5 * MB), piece('a', 5 * MB)];
     [a1, b, a2].forEach((p) => staging.add(p));
     staging.frame();
-    expect(staging.waits('a')).toBe(true);
     expect(staging.drop('a')).toEqual([a2]);
-    expect(staging.waits('a')).toBe(false);
     expect(staging.frame()).toEqual([b]);
   });
 

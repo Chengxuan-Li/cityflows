@@ -1,4 +1,4 @@
-// The globe prototype's lane counts (dev/globe/lanes.ts): the table's rows, what a sheet overrides,
+// Prototype (not for main): the globe's lane counts (dev/globe/lanes.ts): the table's rows, what a sheet overrides,
 // and that the importer reads the tags as the table means them.
 import { describe, expect, it } from 'vitest';
 import { laneRows, lanesOf, singapore, type LaneRule } from '../../dev/globe/lanes';

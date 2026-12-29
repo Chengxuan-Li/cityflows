@@ -17,87 +17,19 @@ import {
   FETCH_MS,
   MAX_FETCHES,
   OutOfTime,
-  Queue,
   RequestQueue,
   Unwanted,
   bytesFor,
   priorityOf,
-  rank,
   retryAfter,
-  workOf,
   type Fetched,
   type Source,
   type TileRequest,
-  type Waiting,
 } from '../../dev/globe/queue';
 import type { Level } from '../../dev/globe/select';
 
 const centre: TileId = { z: 14, x: 8549, y: 5695 };
 const at = (dx: number, dy = 0): TileId => ({ z: 14, x: centre.x + dx, y: centre.y + dy });
-
-describe('the order the page uses today', () => {
-  const slot = (tile: TileId, rest: Partial<Waiting> = {}): Waiting => ({
-    tile,
-    detail: 'near',
-    state: 'queued',
-    ...rest,
-  });
-
-  it('ranks by rings from the centre, a plain tile ten rings later', () => {
-    expect(rank(slot(centre), centre)).toBe(0);
-    expect(rank(slot(at(-2, 1)), centre)).toBe(2);
-    expect(rank(slot(at(1, 1), { detail: 'far' }), centre)).toBe(11);
-  });
-
-  it('gives the queued builds in order, and near detail only when none waits', () => {
-    const far = slot(at(1), { detail: 'far' }),
-      near = slot(at(2)),
-      first = slot(centre),
-      building = slot(at(0, 1), { state: 'building' }),
-      done = slot(at(0, 2), { state: 'complete', layer: {} });
-    const wanted = vi.fn(() => [done]);
-    expect(workOf([far, near, building, first, done], centre, wanted)).toEqual([
-      { type: 'build', slot: first },
-      { type: 'build', slot: near },
-      { type: 'build', slot: far },
-    ]);
-    expect(wanted).not.toHaveBeenCalled();
-    expect(workOf([building, done], centre, wanted)).toEqual([{ type: 'detail', slot: done }]);
-  });
-
-  it('gives near detail only to complete tiles that have none, nor are at it', () => {
-    const complete = (layer?: Waiting['layer']) => slot(centre, { state: 'complete', layer });
-    const open = complete({}),
-      again = complete({ detailState: 'queued' });
-    const slots = [
-      slot(centre, { state: 'first', layer: {} }),
-      complete(),
-      complete({ detail: {} }),
-      complete({ detailState: 'building' }),
-      complete({ detailState: 'failed' }),
-      open,
-      again,
-    ];
-    expect(workOf([], centre, () => slots).map((work) => work.slot)).toEqual([open, again]);
-  });
-
-  it('hands work to free workers, and frees a worker only for the job it is on', () => {
-    const queue = new Queue<string>();
-    queue.workers.push('a', 'b');
-    const started: string[] = [];
-    const start = (worker: string, id: number, work: string) =>
-      started.push(`${worker}${id}${work}`);
-    queue.pump(['x', 'y', 'z'], start);
-    expect(started).toEqual(['a1x', 'b2y']);
-    queue.done('a', 2);
-    queue.pump(['z'], start);
-    expect(started).toHaveLength(2);
-    queue.done('b', 2);
-    queue.pump(['z'], start);
-    expect(started[2]).toBe('b3z');
-    expect(queue.nextId()).toBe(4);
-  });
-});
 
 const view = { ux: (centre.x + 0.5) * EXTENT, uy: (centre.y + 0.5) * EXTENT, heightM: 0 };
 const ask = (

@@ -98,18 +98,6 @@ export class Fetcher {
     return this.tiles.get(`${theme}/${tileKey(tile)}`)?.done ?? false;
   }
 
-  /** Everything a z14 tile's first view and completion read, asked for now. */
-  prefetch(tile: TileId, signal?: AbortSignal) {
-    const parent = { z: 13, x: tile.x >> 1, y: tile.y >> 1 };
-    void this.get('buildings', tile, signal).catch(() => undefined);
-    void this.get('base', parent, signal).catch(() => undefined);
-    void this.get('transportation', tile, signal).catch(() => undefined);
-    // The height tile, into the browser's HTTP cache, where the worker's own request finds it.
-    void fetch(`https://tiles.mapterhorn.com/12/${tile.x >> 2}/${tile.y >> 2}.webp`, {
-      signal,
-    }).catch(() => undefined);
-  }
-
   private request(key: string, theme: string, tile: TileId): Held {
     let archive = this.archives.get(theme);
     if (!archive) {
