@@ -103,13 +103,13 @@ const globe = new Globe(document.querySelector<HTMLElement>('#map')!, settings.r
     setRegion({ name: 'Drawn region', polygon, sheet: state.sheets.region?.sheet ?? {} });
     render();
   },
-  async isGone() {
-    const gone = await tiles.fetcher.lookForAll();
+  async isGone(theme) {
+    const gone = await tiles.fetcher.lookFor(theme);
     render();
-    return gone;
+    return !!gone;
   },
 });
-tiles.fetcher.whenBack(() => globe.reread.back());
+tiles.fetcher.whenBack((theme) => globe.reread.back(theme));
 
 function show(next: 'globe' | 'view') {
   state.mode = next;

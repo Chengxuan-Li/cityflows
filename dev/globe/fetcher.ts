@@ -135,11 +135,6 @@ export class Fetcher {
     return this.tiles.get(`${theme}/${tileKey(tile)}`)?.done ?? false;
   }
 
-  /** Whether an archive is gone: the map got an answer that says so, and not of which. */
-  async lookForAll() {
-    return (await Promise.all(themes.map((theme) => this.lookFor(theme)))).some(Boolean);
-  }
-
   private address(theme: string) {
     return `https://tiles.overturemaps.org/${this.release}/${theme}.pmtiles`;
   }
@@ -200,7 +195,7 @@ export class Fetcher {
 
   /** Whether an archive is gone, as an answer said: its failure then, from now on that of every request for
    * it. Whoever asks meanwhile waits for the same look. */
-  private lookFor(theme: string) {
+  lookFor(theme: string) {
     const gone = this.goneThemes.get(theme);
     if (gone) return Promise.resolve(gone);
     let look = this.looks.get(theme);

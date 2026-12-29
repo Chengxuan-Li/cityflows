@@ -968,20 +968,21 @@ describe('Fetcher', () => {
       expect(calls[1]!.range).toBe('bytes=0-126');
     });
 
-    it('is looked into for the map too, which does not say of which archive it is', async () => {
+    it('is looked into for the map too, of the archive that it was refused', async () => {
       const fetcher = new Fetcher(release);
       faults = [404];
       const answers: boolean[] = [];
-      const look = () => endOf(fetcher.lookForAll().then((gone) => answers.push(gone)));
+      const look = () => endOf(fetcher.lookFor('base').then((gone) => answers.push(!!gone)));
       await look();
       expect(fetcher.gone).toBeUndefined();
-      faults = Array<404>(9).fill(404);
+      expect(calls).toHaveLength(2);
+      faults = [404, 404, 404];
       await look();
-      expect(fetcher.gone).toContain('is gone (404)');
+      expect(fetcher.gone).toContain('"base"');
+      expect(calls).toHaveLength(5);
       // It is known then.
-      const asked = calls.length;
       await look();
-      expect(calls).toHaveLength(asked);
+      expect(calls).toHaveLength(5);
       expect(answers).toEqual([false, true, true]);
     });
   });

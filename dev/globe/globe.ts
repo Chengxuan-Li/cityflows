@@ -246,7 +246,7 @@ export class Globe implements Side {
     private readonly events: {
       onRegion: (polygon: [number, number][]) => void;
       /** The server said of an archive that it is not there: whether that is so. */
-      isGone: () => Promise<boolean>;
+      isGone: (theme: string) => Promise<boolean>;
     },
   ) {
     this.map = new Map({
@@ -260,13 +260,15 @@ export class Globe implements Side {
       // The page's footer names all of its sources, and the map (dev/globe.html).
       attributionControl: false,
     });
-    this.reread = new MapReread(events.isGone, () => this.read());
+    this.reread = new MapReread(themes, events.isGone, (theme) => this.read(theme));
     this.map.setVerticalFieldOfView(FOV_DEG);
     this.map.on('idle', () => (this.ready = true));
     // With a listener the map says nothing of an error itself.
-    this.map.on('error', ({ error }) => {
-      console.error('globe map', error);
-      if (goneStatus(error)) void this.reread.refused();
+    this.map.on('error', (event) => {
+      console.error('globe map', event.error);
+      // Its types do not say that an error of a source has its name.
+      const { sourceId } = event as { sourceId?: string };
+      if (goneStatus(event.error)) void this.reread.refused(sourceId);
     });
     this.map.on('click', (event) => {
       if (!this.drawing) return;
@@ -275,11 +277,11 @@ export class Globe implements Side {
     });
   }
 
-  /** Has the map read its archives anew. */
-  private read() {
-    protocol.tiles.clear();
-    for (const theme of themes)
-      this.map.getSource<VectorTileSource>(theme)?.setUrl(urlOf(this.release, theme));
+  /** Has the map read an archive anew. */
+  private read(theme: string) {
+    const url = urlOf(this.release, theme);
+    protocol.tiles.delete(url.slice('pmtiles://'.length));
+    this.map.getSource<VectorTileSource>(theme)?.setUrl(url);
   }
 
   centre() {
