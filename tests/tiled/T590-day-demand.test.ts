@@ -5,9 +5,9 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { readState, writeState } from '../../bench/state-cache';
 import {
   commuteOut,
-  DEFAULT_DAY,
   dayTrips,
   hourlyShares,
+  PEAK_DAY,
   SPREAD_DAY,
   SPREAD_WORK_OUT,
   WEEKDAY_PROFILE,
@@ -76,16 +76,16 @@ describe('TASK-590 the day demand at 15 %', () => {
     commuteOut(0, 7.4, 0.55).forEach((v, k) =>
       expect(v).toBeCloseTo(SPREAD_WORK_OUT[Math.floor(k / 4)]! / total / 4, 12),
     );
-    expect(DEFAULT_DAY.workOut).toEqual(out);
+    expect(PEAK_DAY.workOut).toEqual(out);
     expect({
-      ...DEFAULT_DAY,
+      ...PEAK_DAY,
       workOut: SPREAD_DAY.workOut,
       fullTimeS: SPREAD_DAY.fullTimeS,
     }).toEqual(SPREAD_DAY);
 
     const { places, persons } = region();
     const spread = dayTrips(places, persons, () => true, 1, SPREAD_DAY);
-    const day = dayTrips(places, persons, () => true, 1);
+    const day = dayTrips(places, persons, () => true, 1, PEAK_DAY);
     // The same persons make nearly as many trips (a tour fits the day or not by its times).
     expect(Math.abs(day.length / spread.length - 1)).toBeLessThan(0.02);
     const shares = hourlyShares(day.map((t) => t.departS));
@@ -99,7 +99,7 @@ describe('TASK-590 the day demand at 15 %', () => {
     expect(shares.slice(0, 5).reduce((a, b) => a + b, 0)).toBeLessThan(0.03);
     expect(correlation(shares, profile)).toBeGreaterThan(0.8);
     // A person's day is still the person's alone.
-    const alone = dayTrips(places, [persons[77]!], () => true, 1);
+    const alone = dayTrips(places, [persons[77]!], () => true, 1, PEAK_DAY);
     expect(alone).toEqual(day.filter((t) => t.personId === persons[77]!.id));
   });
 
