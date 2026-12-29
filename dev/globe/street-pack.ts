@@ -1,14 +1,15 @@
 // Prototype (not for main): what a street pack is: the hosted half of the near detail of one zoom-14
 // tile, a few files and a manifest, baked in node by the code that the page runs. A pack is a cache and
 // never the source: the page builds a tile itself where there is none, or where it refuses the one there
-// is. Nothing in it is made of a building: all that reads one is built by the page. Here is the manifest,
-// why a pack is refused, and which edits it outlives. pack-file.ts writes and reads its files, and
+// is. Nothing in it is to be made of a building: all that reads one is built by the page. That holds once
+// Tasks 4F3 (houses out of the hosted stages) and 4F4 (raised roofs, the reach of the kept ground and the
+// count of buildings out of summary and manifest) are merged, and not before. Here is the manifest, why a pack is refused, and which edits it outlives. pack-file.ts writes and reads its files, and
 // pack-source.ts fetches them. No DOM, no network.
 import { z } from 'zod';
 import type { HeightSource, Sources } from './bake';
 import type { DetailOptions } from './detail';
 import { isLaneRule, type LaneRule, type LaneStreet } from './lanes';
-import { FORM as SUMMARY_FORM } from './near-summary';
+import { FORM as SUMMARY_FORM } from './near-form';
 import { tileKey, type TileId } from './overture';
 import type { Box, Region } from './seams';
 import { lanesAt, sheetsAt, worldSheet, type Sheet, type Sheets } from './sheets';
@@ -26,7 +27,7 @@ export const packFiles = ['streets', 'ground', 'summary', 'rail', 'bridges'] as 
 export type PackFileName = (typeof packFiles)[number];
 
 /** How the files are written. `linked`: the files of meshes, raised by hand with any change of pack-file.ts
- * or linked.ts that changes their bytes. `summary`: near-summary.ts `FORM`. Places are whole steps: the
+ * or linked.ts that changes their bytes. `summary`: near-form.ts `FORM`. Places are whole steps: the
  * tile's side by 2^`tileBits`, and `heightStep` metres (linked.ts `Fineness`). */
 export interface PackForm {
   linked: string;
@@ -102,7 +103,7 @@ export async function sha256(bytes: Uint8Array<ArrayBuffer>) {
 /** Names a world sheet: the SHA-256 of a text, the line `world sheet 1` and the sheet as JSON, the names in
  * it and in its rules sorted by their UTF-16 units, without what is undefined. The baker and the page both
  * take that of the code (`worldSheet`), not one that somebody edits on the page: whether a pack outlives an
- * edit is for `spoiledBy` to say, which takes the page's sheet for the one that the pack was baked by. */
+ * edit is for `spoiledBy` to say, which holds the lanes in the manifest against the page's sheets. */
 export async function worldHash(sheet: Sheet = worldSheet) {
   const sorted = (_: string, value: unknown) =>
     value && typeof value === 'object'

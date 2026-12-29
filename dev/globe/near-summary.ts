@@ -6,6 +6,7 @@ import type { Vec2 } from '../../src/geo/vec2';
 import type { WalkGraph } from '../../src/network/walk';
 import { createTerrain, type Terrain } from '../../src/render3d/terrain';
 import type { City, ContextFeature } from '../../src/schema/city';
+import { FORM } from './near-form';
 import type { Box, Region } from './units';
 
 /** Of a block, in its own frame but for the region. */
@@ -111,8 +112,7 @@ export function terrainOf({ box, heights, more, ...grid }: Ground): Terrain {
 // the buildings come out the same to the byte. Doubles in the header go through JSON, which gives back the
 // same number.
 
-/** Raised by hand with any change of what follows. */
-export const FORM = 1;
+// FORM (near-form.ts) is raised by hand with any change of what follows.
 const MAGIC = 0x5241454e;
 const columnsOf = { f64: Float64Array, u32: Uint32Array };
 type Column = Float64Array | Uint32Array;
