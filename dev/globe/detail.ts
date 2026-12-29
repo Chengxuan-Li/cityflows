@@ -637,6 +637,7 @@ function* blockParts(
   };
   /** What stands at a place belongs to the one block that holds it. */
   const inBlock = (p: Vec2) => holds(own, settled(toWorld(p)));
+  const inTile = (p: Vec2) => holds(boxOfUnit(tile), settled(toWorld(p)));
   const drawnBuildings = buildings.filter(
     (feature) => quarter === undefined || quarterAt(middleOf(feature)) === quarter,
   );
@@ -999,7 +1000,7 @@ function* blockParts(
   const needsTrees = wanted.has('trees') || wanted.has('greenery') || wanted.has('decor');
   const placed = needsTrees
     ? yield* attemptAll('trees: placement', () =>
-        treesToEdge(city, treeContext(mapped), toTile, toOwn, frame.sideM / 2),
+        treesToEdge(city, treeContext(mapped), toTile, toOwn, frame.sideM / 2, inTile),
       )
     : undefined;
   const clearance = stage('trees: placement', () => vegetationClearance(city, source, true));

@@ -232,6 +232,8 @@ describe('a tree at each level', () => {
       for (const thing of [mesh, mesh.geometry, mesh.material as Material])
         (thing as BufferGeometry).addEventListener('dispose', () => gone.add(thing));
     const made = meshesOf(split);
+    // Also what was taken out of the group in the meantime.
+    split.remove(made[0]!);
     dispose();
     for (const thing of gone) expect(given).not.toContain(thing);
     for (const mesh of made) {
