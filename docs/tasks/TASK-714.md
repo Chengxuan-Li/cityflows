@@ -50,9 +50,10 @@ the `facts` extension) and TASK-721 (heights: one terrain a pack).
 ## Tests
 
 - `tests/tiled/T714-gen-buildings.test.ts`: Lübeck's old town on the global grid: a block's
-  buildings made from its facts and footprints (and its neighbours') match the bake's: the same
-  refs, and each building's triangles the same positions for at least 95 % of them; the roofs
-  tile's guessed roofs and props likewise; the heights mosaic of a grid's blocks samples as the
-  whole grid does; the request round-trips through its container.
+  buildings made from its facts and footprints (and its neighbours') on the bake's ground are the
+  bake's: the same refs, and every triangle of each the same positions; every attribute too with
+  the land use and points the facts lack, only some walls' style without them; the roofs tile's
+  guessed roofs and props likewise; the heights mosaic of a grid's blocks samples as the whole grid
+  does; the request round-trips through its container and the worker's function.
 - The probe (`a2/r2/714/probes`): the page at three poses and flying in, `&gen=buildings` against
   the shipped page; cars 84,116 / 38,882 / 1,541 on the default page; only the known 404.
