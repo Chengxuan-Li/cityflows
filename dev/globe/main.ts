@@ -324,11 +324,12 @@ const app: PanelApp = {
 // The panel, top to bottom.
 const panel = new Panel(document.querySelector<HTMLElement>('#panel')!, [
   placeSection(app),
+  // High up, where it is seen without scrolling.
+  previewSection(() => tools.previewed()),
   tilesSection(app),
   levelsSection(app),
   detailSection(app),
   rulesSection(app),
-  previewSection(() => tools.previewed()),
   changeSection(app),
   regionSection(app),
   patchesSection(app),

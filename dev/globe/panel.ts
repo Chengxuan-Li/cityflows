@@ -422,7 +422,7 @@ export const rulesSection = (app: PanelApp): Section => {
   };
 };
 
-/** That what is drawn is not by the rules above alone: an agent tries an edit (tools.ts). `id`: the preview's,
+/** That what is drawn is not by the rules below alone: an agent tries an edit (tools.ts). `id`: the preview's,
  * if one is on. */
 export const previewSection = (id: () => string | undefined): Section => ({
   id: 'preview',
@@ -442,10 +442,14 @@ export const changeSection = (app: PanelApp): Section => ({
     if (!change) return '';
     const { view } = app;
     const { inPlace, layers, nearWhole } = change;
-    const streets =
-      nearWhole.streets && ` The near detail of ${nearWhole.streets} is built for other lanes.`;
+    // It is not in the time, which is that of the tiles' own views.
+    const { streets } = nearWhole;
+    const lanes = streets
+      ? ` The near detail of ${streets} tile${streets > 1 ? 's' : ''} is built anew, for other lanes.`
+      : '';
+    const time = change.tiles || !streets ? ` Redrawn in ${fmt(change.ms)}.` : '';
     const alone = inPlace + layers && ` (${inPlace + layers} of them in their buildings alone)`;
-    return `<p class="result">${change.buildings.toLocaleString()} buildings changed in ${change.tiles} tiles${alone || ''}; ${change.kept} tiles were left alone. Redrawn in ${fmt(change.ms)}.${streets || ''}</p>
+    return `<p class="result">${change.buildings.toLocaleString()} buildings changed in ${change.tiles} tiles${alone || ''}; ${change.kept} tiles were left alone.${time}${lanes}</p>
     <p class="row"><label>Before <input type="range" min="0" max="1" step="0.01" data-do="split" value="${view.split}"/> After</label></p>`;
   },
   on(event) {

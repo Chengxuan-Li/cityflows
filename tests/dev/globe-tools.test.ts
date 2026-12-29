@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { assembleBuildings } from '../../dev/globe/assemble';
 import type { LaneRule, LaneStreet } from '../../dev/globe/lanes';
 import { tileFrame, tileKey, type TileId } from '../../dev/globe/overture';
-import { previewSection } from '../../dev/globe/panel';
+import { changeSection, previewSection, type PanelApp } from '../../dev/globe/panel';
 import { patchSet, type PatchSet } from '../../dev/globe/patches';
 import { usesOf } from '../../dev/globe/rebuild';
 import {
@@ -837,6 +837,20 @@ describe('a rule for lanes', () => {
 });
 
 describe('the panel', () => {
+  it('says of an edit of lanes what is built for it, and gives no time that leaves that out', () => {
+    const line = (tiles: number, streets: number) => {
+      const lastChange = {
+        ...{ buildings: 3 * tiles, tiles, inPlace: 0, layers: 0, kept: 5, ms: 1200 },
+        nearWhole: { streets },
+      };
+      const app = { view: { split: 0.5 } } as PanelApp;
+      return changeSection(app).html({ lastChange } as never);
+    };
+    expect(line(0, 1)).toMatch(/left alone\. The near detail of 1 tile is built anew, for other/);
+    expect(line(2, 2)).toMatch(/Redrawn in 1\.20 s\. The near detail of 2 tiles is/);
+    expect(line(2, 0)).toMatch(/Redrawn in 1\.20 s\.<\/p>/);
+  });
+
   it('says in a line that a preview is on, until it is dropped or an edit ends it', () => {
     const { tools, force } = pageOf();
     const line = () => previewSection(() => tools.previewed()).html(undefined as never);
