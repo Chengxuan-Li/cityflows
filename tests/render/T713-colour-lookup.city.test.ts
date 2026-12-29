@@ -5,6 +5,7 @@ import { compile } from '../../src/network';
 import { vertexColours } from '../../src/render3d/building-palette';
 import { buildGeometry } from '../../src/render3d/geometry';
 import { mapPalettes } from '../../src/render/style';
+import { limit } from '../timeouts';
 
 // TASK-713: every bundled real place's buildings resolve, vertex by vertex, to the colours they had
 // as vertex colours: the hashes of the base's `color` arrays (claude/basis-base 94f70173), plain
@@ -97,6 +98,9 @@ const sha1 = (colours: Float32Array) =>
 
 test.for(base)(
   'T713 %s (%s) draws its buildings in the colours they had',
+  // The big airports open, compile and build in 20-40 s alone, several times that on a loaded
+  // machine (a heathrow case passed 60 s while other tiers ran).
+  { timeout: limit(300_000) },
   async ([id, name, plain, detailed]) => {
     const project = await openBundled(id);
     const result = compile(project.city);
