@@ -920,6 +920,41 @@ describe('what goes wrong with an answer', () => {
   });
 });
 
+describe('a server that does not answer', () => {
+  it('is in the report, by the clock of the day, and the panel hears of it', async () => {
+    vi.setSystemTime(new Date(2026, 11, 29, 14, 3, 5));
+    let isAway = true;
+    const tiles = new Tiles(
+      { world: structuredClone(worldSheet) },
+      {
+        ...{ select: 'rings', near: 1, far: 1, detail: 0, release: 'test', useCache: false },
+        ...{ workers: 2, layers: [...detailLayers], cells: 160, landCover: false, crowns: 'kit' },
+      },
+      () => new FakeWorker() as unknown as Worker,
+    );
+    tiles.fetcher.fetch = ({ theme }) =>
+      isAway && theme === 'buildings'
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+    tiles.enter(...FREIBURG);
+    tiles.see(seen(...FREIBURG, 500));
+    tiles.tick(performance.now());
+    const began = Date.now();
+    const heard = vi.fn();
+    tiles.onChange = heard;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(heard).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30_000);
+    const [away, ...others] = tiles.report().away;
+    expect(others).toEqual([]);
+    expect(away).toMatchObject({ theme: 'buildings', reason: 'Failed to fetch' });
+    expect(Math.abs(away!.since - began)).toBeLessThan(20);
+    isAway = false;
+    await settle(tiles);
+    expect(tiles.report().away).toEqual([]);
+  });
+});
+
 describe('a tile whose roads did not come', () => {
   it('is drawn, and asked for again until it is whole', async () => {
     FakeWorker.short = true;

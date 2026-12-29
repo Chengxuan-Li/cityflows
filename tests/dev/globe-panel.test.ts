@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { worldSheet } from '../../dev/globe/sheets';
 import {
   Panel,
+  awaySection,
   changeSection,
   detailSection,
   regionSection,
@@ -39,6 +40,40 @@ describe('a release that is gone', () => {
     const html = levelsSection(app()).html({ levels: [], factor: 1, tiles } as unknown as Report);
     expect(html).toContain('L1 14/0/7, L1 14/1/7, L1 14/2/7 and 36 more: the archive');
     expect(html).toContain('L1 14/5/7: no such ring');
+  });
+});
+
+describe('a source that does not answer', () => {
+  const since = new Date(2026, 11, 29, 14, 3, 5).getTime();
+  const silent = (...themes: string[]) =>
+    themes.map((theme) => ({
+      theme,
+      since,
+      reason: 'Failed to fetch\n  at http://127.0.0.1/a.ts',
+    }));
+  const html = (away: Report['away'], mode: 'view' | 'globe' = 'view') =>
+    awaySection(app({ mode })).html({ away } as Report);
+
+  it('is named with the time since when, and only then', () => {
+    expect(html([])).toBe('');
+    const one = html(silent('buildings'));
+    expect(one).toContain('The archive &quot;buildings&quot; on Overture’s server');
+    expect(one).toContain('14:03:05');
+    expect(one).toContain('Failed to fetch');
+    expect(one).not.toContain('127.0.0.1');
+    expect(html(silent('buildings', 'base'))).toContain(
+      'The archives &quot;buildings&quot; and &quot;base&quot; on Overture’s server',
+    );
+    // What the globe shows does not wait for the tiles of the 3D view.
+    expect(html(silent('buildings'), 'globe')).toBe('');
+  });
+
+  it('is the server where none of its archives does', () => {
+    const [one, ...others] = silent('base', 'buildings', 'transportation');
+    const said = html([{ ...one!, since: since - 5000 }, ...others]);
+    expect(said).not.toContain('archive');
+    expect(said).toContain('tiles.overturemaps.org');
+    expect(said).toContain('14:03:00');
   });
 });
 

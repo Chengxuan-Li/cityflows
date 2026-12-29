@@ -2,8 +2,9 @@
 // its own HTML from the tiles' report and answers the events of its own controls. main.ts lists
 // them in order and keeps the state they share.
 import { detailLayers, type DetailLayer } from './detail';
-import { esc } from './esc';
+import { esc, firstLine } from './esc';
 import type { Picked } from './explain';
+import { themes } from './fetcher';
 import type { Globe } from './globe';
 import { morph } from './morph';
 import { endedLine } from './near-mark';
@@ -169,6 +170,26 @@ export const goneSection = (app: PanelApp): Section => ({
   html({ gone }) {
     if (!gone) return '';
     return `<p class="result"><b>Release ${esc(app.settings.release)} cannot be read any more:</b> ${esc(gone)}. Only what this browser has kept of it is drawn. Overture takes a release off its server some weeks after it came out; open the page with <code>?release=</code> and the name of a newer one.</p>`;
+  },
+  on() {},
+});
+
+/** Which of Overture's archives do not answer, and since when: the tiles that are made of them wait. A height
+ * tile that does not come fails its tile, which is told under the levels. */
+export const awaySection = (app: PanelApp): Section => ({
+  id: 'away',
+  html({ away }) {
+    if (app.state.mode !== 'view' || !away.length) return '';
+    const names = away.map(({ theme }) => `"${theme}"`);
+    const server = 'Overture’s server (tiles.overturemaps.org)';
+    const what =
+      names.length === themes.length
+        ? `${server} has`
+        : names.length > 1
+          ? `The archives ${names.join(' and ')} on ${server} have`
+          : `The archive ${names[0]} on ${server} has`;
+    const since = new Date(Math.min(...away.map((one) => one.since))).toLocaleTimeString('en-GB');
+    return `<p class="result"><b>${esc(what)} not answered since ${since}:</b> ${esc(firstLine(away[0]!.reason))}. The tiles that wait for it are asked for again until they come.</p>`;
   },
   on() {},
 });

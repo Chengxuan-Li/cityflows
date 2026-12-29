@@ -20,6 +20,7 @@ import { patchSet, patchText, readPatchFile, type PatchFile } from './patches';
 import { regions } from './places';
 import {
   Panel,
+  awaySection,
   changeSection,
   creditOf,
   detailSection,
@@ -340,6 +341,7 @@ const app: PanelApp = {
 const panel = new Panel(document.querySelector<HTMLElement>('#panel')!, [
   placeSection(app),
   goneSection(app),
+  awaySection(app),
   // High up, where it is seen without scrolling.
   previewSection(() => tools.previewed()),
   tilesSection(app),

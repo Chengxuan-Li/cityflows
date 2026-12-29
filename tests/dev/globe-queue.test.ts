@@ -58,6 +58,7 @@ function rig(options: { workers?: string[]; cached?: (source: Source) => boolean
   const started: { worker: string; id: number; key: string }[] = [];
   const cancelled: { worker: string; id: number }[] = [];
   const lost: string[] = [];
+  const heard: number[] = [];
   const queue = new RequestQueue<TileRequest, string>({
     workers: options.workers ?? [],
     cached: options.cached,
@@ -80,9 +81,10 @@ function rig(options: { workers?: string[]; cached?: (source: Source) => boolean
     start: (worker, id, item) => started.push({ worker, id, key: item.key }),
     cancel: (worker, id) => cancelled.push({ worker, id }),
     lost: ({ key }, error) => lost.push(`${key}: ${error.message}`),
+    onAway: () => heard.push(performance.now()),
   });
   const names = () => sent.map((s) => s.name);
-  return { queue, sent, started, cancelled, lost, names };
+  return { queue, sent, started, cancelled, lost, heard, names };
 }
 
 beforeEach(() => void vi.useFakeTimers());
@@ -570,6 +572,62 @@ describe('a fetch that never ends', () => {
     await vi.advanceTimersByTimeAsync(2 * FETCH_MS);
     expect(sent[0]!.signal.aborted).toBe(false);
     expect(queue.stats().failing).toBe(0);
+  });
+});
+
+describe('an archive that does not answer', () => {
+  const of = (theme: string, tile = centre): TileRequest =>
+    ask('L1', tile, { key: `${theme}/${tileKey(tile)}`, sources: [{ theme, tile }] });
+  const away = (queue: RequestQueue<TileRequest, string>) =>
+    queue.away().map(({ theme, reason }) => `${theme}: ${reason}`);
+
+  it('is named from its first failure on, with the time of that, until it answers', async () => {
+    const { queue, sent, heard } = rig();
+    queue.want([of('buildings'), of('base')], view);
+    expect(queue.away()).toEqual([]);
+    // The base is asked for first.
+    await sent[0]!.arrive();
+    await vi.advanceTimersByTimeAsync(1000);
+    const since = performance.now();
+    await sent[1]!.fail(new Error('Failed to fetch'));
+    expect(queue.away()).toEqual([{ theme: 'buildings', since, reason: 'Failed to fetch' }]);
+    expect(heard).toHaveLength(1);
+    // Asked again without an answer, it is away since then still, and nothing new is said.
+    await vi.advanceTimersByTimeAsync(4100);
+    expect(queue.away()).toHaveLength(1);
+    await sent[2]!.fail(new Error('Failed to fetch'));
+    expect(queue.away()).toEqual([{ theme: 'buildings', since, reason: 'Failed to fetch' }]);
+    expect(heard).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(8100);
+    await sent[3]!.arrive();
+    expect(queue.away()).toEqual([]);
+    expect(heard).toHaveLength(2);
+  });
+
+  it('is there again with the first tile that comes, though others wait out a pause', async () => {
+    const { queue, sent } = rig();
+    const all = [of('buildings'), of('buildings', at(1))];
+    queue.want(all, view);
+    for (const fetch of sent.slice()) await fetch.fail();
+    expect(away(queue)).toEqual(['buildings: connection reset']);
+    queue.want([...all, of('buildings', at(2))], view);
+    // From the browser's store: that says nothing of the server.
+    await sent[2]!.arrive(0);
+    expect(queue.away()).toHaveLength(1);
+    queue.want([...all, of('buildings', at(3))], view);
+    await sent[3]!.arrive();
+    expect(queue.away()).toEqual([]);
+  });
+
+  it('is of no matter where nothing waits for it, or where it is gone', async () => {
+    const { queue, sent } = rig();
+    queue.want([of('buildings')], view);
+    await sent[0]!.fail();
+    queue.want([], view);
+    expect(queue.away()).toEqual([]);
+    queue.want([of('base')], view);
+    await sent[1]!.fail(Object.assign(new Error('it is gone'), { permanent: true }));
+    expect(queue.away()).toEqual([]);
   });
 });
 

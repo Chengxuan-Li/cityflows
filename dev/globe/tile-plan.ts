@@ -126,6 +126,8 @@ export interface PlanHost<M, W> {
   draw(drawn: ReadonlyMap<string, DrawnSlot<M>>): void;
   /** A job failed or was stopped, for the tile of this name. */
   failed(name: string, reason: string): void;
+  /** An archive does not answer, or does again (`TilePlan.away`). */
+  onAway?(): void;
   /** A tile is let go of, whether it was made or not. */
   dropped(name: string): void;
 }
@@ -216,6 +218,7 @@ export class TilePlan<M, W> {
       },
       cancel: (worker, id) => host.cancel(worker, id),
       lost: ({ slot }, error) => this.fail(slot, error.message, { forGood: true }),
+      onAway: () => host.onAway?.(),
       // The near detail is drawn over its tile, and hides what of it it replaces.
       mayStart: ({ level, tile }) => {
         if (level !== 'N') return true;
@@ -990,6 +993,11 @@ export class TilePlan<M, W> {
 
   stats() {
     return this.queue.stats();
+  }
+
+  /** The archives that do not answer while a tile waits for them (`RequestQueue.away`). */
+  away() {
+    return this.queue.away();
   }
 }
 

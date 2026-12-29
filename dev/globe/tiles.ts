@@ -424,6 +424,7 @@ export class Tiles {
         this.settleChange(name);
         this.onChange();
       },
+      onAway: () => this.onChange(),
       dropped: (name) => {
         this.detailAsked.delete(name);
         this.detailStats.delete(name);
@@ -1835,6 +1836,11 @@ export class Tiles {
       levels: this.levels(),
       /** Why the release can be read no more, if so (fetcher.ts). */
       gone: this.fetcher.gone,
+      /** Overture's archives that do not answer while tiles wait for them: since when (as `Date.now`), and
+       * why. */
+      away: this.plan
+        .away()
+        .map((one) => ({ ...one, since: Date.now() - performance.now() + one.since })),
       factor: this.plan.budget.factor,
       /** What was stored, read, missed and refused by the browser's store since the page was opened. */
       store: structuredClone(this.store),

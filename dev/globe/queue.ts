@@ -139,6 +139,8 @@ export interface QueueOptions<T extends TileRequest, W> {
   /** A tile is given up, since the archive of something it is made of is gone. It is told again each
    * time the tile is wanted again. */
   lost?: (item: T, error: Error) => void;
+  /** An archive does not answer, or does again (`away`). */
+  onAway?: () => void;
 }
 
 /** A wanted tile's place in the order. */
@@ -208,6 +210,8 @@ export class RequestQueue<T extends TileRequest, W> {
   /** Sources that failed: how often, and when to ask again (never, for a final failure). Kept when
    * the tile is dropped, so that a camera that moves does not ask a failing host again at once. */
   private readonly failed = new Map<string, { n: number; at: number; error: Error }>();
+  /** The archives, by theme, whose last answer was none: since when, by the page's clock, and why. */
+  private readonly silent = new Map<string, { since: number; reason: string }>();
   private loading = 0;
   private loadingBytes = 0;
   private timer?: ReturnType<typeof setTimeout>;
@@ -312,6 +316,16 @@ export class RequestQueue<T extends TileRequest, W> {
       jobs: this.busy.size,
       failing: this.failed.size,
     };
+  }
+
+  /** The archives that do not answer while a tile waits for something of them: since when, by the page's
+   * clock, and why. */
+  away() {
+    const waits = new Set<string>();
+    for (const [key, { source }] of this.loads) if (this.failed.has(key)) waits.add(source.theme);
+    return [...this.silent]
+      .filter(([theme]) => waits.has(theme))
+      .map(([theme, silence]) => ({ theme, ...silence }));
   }
 
   /** Whether a tile waits for what may never come: for nothing but what is fetched `ahead` for it, or for
@@ -423,6 +437,8 @@ export class RequestQueue<T extends TileRequest, W> {
         this.landed(load);
         this.failed.delete(key);
         if (data && bytes) this.estimates.seen(load.source, bytes);
+        // What the browser had says nothing of the server.
+        if (bytes && this.silent.delete(load.source.theme)) this.options.onAway?.();
         this.ready(load, data);
       },
       (error: unknown) => {
@@ -435,6 +451,12 @@ export class RequestQueue<T extends TileRequest, W> {
         const at = final ? Infinity : performance.now() + retryAfter(n);
         const reason = error instanceof Error ? error : new Error(String(error));
         this.failed.set(key, { n, at, error: reason });
+        const { theme } = load.source;
+        if (final) this.silent.delete(theme);
+        else if (!this.silent.has(theme)) {
+          this.silent.set(theme, { since: performance.now(), reason: reason.message });
+          this.options.onAway?.();
+        }
         load.state = 'waiting';
         // The jobs that asked for it go on; it is tried again only for tiles that are made of it.
         for (const job of load.jobs.splice(0)) job.reject(reason);
