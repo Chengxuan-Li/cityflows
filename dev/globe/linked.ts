@@ -345,7 +345,9 @@ const attributeIs = (array: BufferRef, count: number, itemSize: number) =>
  * triangles anew. Not one that anything names by such numbers: `ids` (which vertices belong to which
  * building, say: a click would name the wrong one), groups. Nor one placed by a matrix, which would
  * enlarge the error; nor one that two objects share; nor one that is see-through or drawn without the
- * depth test, where the order of all its triangles shows; nor one with numbers other than floats. Those stay as cache.ts has them. */
+ * depth test, where the order of all its triangles shows; nor one with numbers other than floats.
+ * Those stay as cache.ts has them. The ground is taken although it blends by alpha: it is not marked
+ * `transparent`, and where its triangles lie in one place their order is kept (`chained`). */
 export function linkable(layer: PackedLayer, object: number): PlainMesh | undefined {
   const { kind, matrix, ids, geometry: number, material } = layer.objects[object]!;
   if (kind !== 'mesh' || ids || matrix.some((v, i) => v !== (i % 5 ? 0 : 1))) return undefined;

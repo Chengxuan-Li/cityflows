@@ -1,7 +1,7 @@
 // Prototype (not for main): how small a street pack can be. Reads tiles that bench/globe-bake.mjs made
 // (branch globe/task-4A), stores the meshes of their streets, ground, rail and bridges in other forms
-// (dev/globe/linked.ts, the one proposed, and pack-size.ts), and says of each what it weighs, how long it takes to read, and what it
-// changes in the picture.
+// (dev/globe/linked.ts, the one proposed, and pack-size.ts), and says of each what it weighs, how long
+// it takes to read, and what it changes in the picture.
 //   node bench/globe-pack-size.mjs <baked dir> <out.json> [--tiles 14-8549-5695,...] [--runs 5] [--hard]
 // `--hard` also tries the slowest compressors (a minute or more a tile). A tile's folder is named
 // 14-x-y, as the baker names it. Times are of one thread of node, medians of `--runs`; whatever else
