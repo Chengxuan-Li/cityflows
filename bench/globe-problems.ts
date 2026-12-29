@@ -56,10 +56,13 @@ export const nearText = (near?: readonly Near[] | null) =>
 export const saysNoTile = (url: string) =>
   /^https:\/\/tiles\.mapterhorn\.com\/\d+\/\d+\/\d+\.webp$/.test(url);
 
-/** Whether a file that did not come belongs to a tile that is asked for again, or is told as failed by the
- * page's report. Not where the server says that there is none: that is no fault of the moment. */
+/** Whether a file that did not come belongs to a tile that is asked for again, or is told as failed or
+ * `short` by the page's report. Not where the server says that there is none (fetcher.ts `goneStatus`): that
+ * is no fault of the moment. */
 export const isTry = (url: string, status?: number) =>
-  status !== 404 && /^https:\/\/tiles\.(?:overturemaps\.org|mapterhorn\.com)\//.test(url);
+  status !== 404 &&
+  status !== 410 &&
+  /^https:\/\/tiles\.(?:overturemaps\.org|mapterhorn\.com)\//.test(url);
 /** The page's own line for each try of a tile that failed (tiles.ts): `tile L1 14/1/2 ...`. */
 const TRY = /^(?:tile|detail) [\w-]+ \d+\/\d+\/\d+ /;
 const note = (what: string) => console.error(`note: ${what}`);
@@ -121,7 +124,9 @@ export const saidAtOnce = (problems: string[]) => ({
 });
 
 interface Report {
-  tiles: readonly { tile: string; state: string; error?: string }[];
+  /** `short`: it is complete but for something that did not come, tried so many times. `level`: `N` where
+   * its near detail is drawn, which hides that. */
+  tiles: readonly { tile: string; state: string; error?: string; short?: number; level?: string }[];
   near?: readonly Near[] | null;
 }
 /** Whether a near detail that is not whole is only noted: it is no fault of the page. */
@@ -132,6 +137,9 @@ export const problemsIn = ({ tiles, near }: Report, atRest = true) => [
   ...tiles
     .filter(({ state }) => state === 'failed')
     .map(({ tile, error }) => `tile ${tile} failed${error ? ` (${error.slice(0, 300)})` : ''}`),
+  ...tiles
+    .filter(({ short, level }) => short && level !== 'N')
+    .map(({ tile, short }) => `tile ${tile} lacks what did not come (tried: ${short})`),
   ...nearMissing(
     near?.filter((one) => !isNoted(one)),
     atRest,
@@ -146,7 +154,10 @@ export async function pageProblems(page: Asked, atRest = true) {
   const report = await page.evaluate(() => {
     const { globe } = window as unknown as { globe: { report(): Report } };
     const { tiles, near } = globe.report();
-    return { tiles: tiles.map(({ tile, state, error }) => ({ tile, state, error })), near };
+    const told = tiles.map(({ tile, state, error, short, level }) => {
+      return { tile, state, error, short, level };
+    });
+    return { tiles: told, near };
   });
   for (const said of nearMissing(report.near?.filter(isNoted) ?? []))
     note(`near detail ${said.slice(0, 300)}`);

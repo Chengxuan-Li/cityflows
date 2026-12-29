@@ -793,7 +793,9 @@ function reportOf() {
       })),
     /** What of the view is to be there, for `problemsIn`. */
     asked: {
-      tiles: report.tiles.map(({ tile, state, error }) => ({ tile, state, error })),
+      tiles: report.tiles.map(({ tile, state, error, short, level }) => {
+        return { tile, state, error, short, level };
+      }),
       near: report.near,
     },
   };

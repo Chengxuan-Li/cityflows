@@ -139,9 +139,13 @@ describe('what a bench takes for a failure', () => {
     const tiles = [
       { tile: '14/1/1', state: 'complete' },
       { tile: '14/1/2', state: 'failed', error: 'no answer' },
+      // Something of them did not come; the near detail of the second hides it.
+      { tile: '13/1/1', state: 'complete', short: 4, level: 'L2' },
+      { tile: '14/1/3', state: 'complete', short: 1, level: 'N' },
     ];
     expect(problemsIn({ tiles, near })).toEqual([
       'tile 14/1/2 failed (no answer)',
+      'tile 13/1/1 lacks what did not come (tried: 4)',
       'near detail 14/1/2 done, lacks rail: no such ring',
       'near detail 14/1/3 failed (no answer)',
     ]);
@@ -199,8 +203,9 @@ describe('what a bench only notes', () => {
     // These are no try: the page's own files, an archive that is not there, and other words.
     hear(said(missing, 'http://localhost:5173/dev/globe/worker.ts'));
     hear(said(missing.replace('503', '404'), archive));
+    hear(said(missing.replace('503', '410'), archive));
     hear(said('near detail 14/8549/5695 is nowhere in trees', ''));
-    expect(problems).toHaveLength(3);
+    expect(problems).toHaveLength(4);
   });
 });
 

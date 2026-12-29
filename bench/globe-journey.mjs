@@ -50,7 +50,7 @@ const definitions = {
   nearDetail:
     'the tiles that are to have near detail by the settings, the nearest first, and what became of each: done (with a reason: without the layers it names), queued, building, failed (with the reason) or no room; `summary` counts those without a layer as lacking, and apart those that are only without the car parks which the importer leaves out each time (lasting); null when the page does not say',
   errors:
-    "the page's console errors and exceptions since the last step, and what of this step could not be measured. An answer 404 for a height tile is not among them: there is none for the open sea. Nor is a try of a tile that failed, which is noted on the standard error: `tiles.failed` has those that were not there in the end",
+    "the page's console errors and exceptions since the last step, and what of this step could not be measured. An answer 404 for a height tile is not among them: there is none for the open sea. Nor is a try of a tile that failed, which is noted on the standard error: `tiles.failed` has those that were not there in the end, and `tiles.short` those that are drawn without something that did not come",
   ended:
     'why the journey ended before its last step: crashed (its process is gone; `crash` is what the browser wrote down of it) or no answer; null when it did not',
   factor:
@@ -465,6 +465,8 @@ const state = (page) =>
         byLevel: count((tile) => tile.level ?? `z${parse(tile)[0]} ${tile.detail}`),
         byState: count((tile) => tile.state),
         failed: tiles.filter((tile) => tile.state === 'failed').map((tile) => tile.tile),
+        // Where its near detail is drawn, that hides what is missing.
+        short: tiles.filter((tile) => tile.short && tile.level !== 'N').map((tile) => tile.tile),
         nearDetail: near ?? null,
         doubles,
         factor: Number.isFinite(factor) ? Number(factor.toFixed(2)) : null,
@@ -766,6 +768,7 @@ const summary = () => {
     noAnswer: result.journeys.filter(({ ended }) => ended === 'no answer').length,
     neverSettled: steps.filter(({ load }) => load.settledMs === null).length,
     failedTiles: steps.reduce((sum, { tiles }) => sum + (tiles?.failed.length ?? 0), 0),
+    shortTiles: steps.reduce((sum, { tiles }) => sum + (tiles?.short.length ?? 0), 0),
     nearDetail: nearCounts(near),
     errors: result.journeys.reduce(
       (sum, { steps, errors = [] }) =>
@@ -1001,9 +1004,10 @@ try {
 }
 /** Whether all was measured, of whole views. */
 const isGood = () => {
-  const { crashed, noAnswer, neverSettled, failedTiles, nearDetail, errors } = result.summary;
+  const { crashed, noAnswer, neverSettled, failedTiles, shortTiles, nearDetail, errors } =
+    result.summary;
   const { done, ...missing } = nearDetail;
-  const wrong = { crashed, noAnswer, neverSettled, failedTiles, errors };
+  const wrong = { crashed, noAnswer, neverSettled, failedTiles, shortTiles, errors };
   for (const [what, count] of Object.entries(missing))
     if (!['no room', 'without car parks'].includes(what)) wrong[`near detail ${what}`] = count;
     else if (count) console.error(`note: near detail: ${count} ${what}`);
