@@ -86,6 +86,7 @@ import type { SnapshotMessage } from './protocol';
 import { toBufferGeometry } from './three-adapter';
 import { createBuildingPicker } from './building-pick';
 import { createTileDecoder, type TileDecoder } from './tile-decoder';
+import { createBuildingGen, genOption, type BuildingGen } from './gen-view';
 import type { DecodeMs } from './tile-protocol';
 import { carMatrix, createCarLines, placeCars, shareOnLine } from './cars';
 import {
@@ -329,6 +330,8 @@ export interface View3dStats {
     heights: { tiles: number; gunzipMs: number; decodeMs: number; inline: number };
     pool: ReturnType<TileDecoder['stats']>;
   };
+  /** TASK-714: the buildings made in the browser (`&gen=buildings`), or null. */
+  gen: ReturnType<BuildingGen['stats']> | null;
   /** Phase D: each layer with a manifest, its tiles shown and kept, their gz MB, the GPU bytes of
    * those kept (geometry, and a view's textures), and the triangles its shown tiles draw. */
   layers: Record<
@@ -532,6 +535,9 @@ export function createView3d(
   // far and layer tiles here, the coarse levels in coarse-view.ts, the raster ground's full
   // classes in its view); the GPU objects are made here from what they hand back.
   const decoder = options.decoder ?? createTileDecoder();
+  // TASK-714 (a test): `&gen=buildings` makes the generating unit's buildings in the browser.
+  const genAsked = genOption();
+  const gen = genAsked && createBuildingGen(sourceReady, genAsked.unit);
   // With a stencil, as the scene's (the ground skips the lowered water by it).
   // The discrete GPU on a laptop with two, as the app's 3D view asks (render3d/scene.ts).
   const renderer = new WebGLRenderer({
@@ -1253,6 +1259,29 @@ export function createView3d(
         const name = key.slice(2, at),
           tileKey = key.slice(at + 1);
         const path = `layers/${name}/${tileKey}.bin.gz`;
+        // TASK-714: a generated block's roofs, in place of the shipped tile (not fetched).
+        const genBlock =
+          name === 'roofs' && gen
+            ? gen.blockOf(layerSquare(layers.get(name)!.manifest!, tileKey))
+            : null;
+        if (genBlock) {
+          const t0 = performance.now();
+          const made = await gen!.roofs(genBlock, priority, signal);
+          const square = layerSquare(layers.get(name)!.manifest!, tileKey);
+          const value = made
+            ? { ...made, key: tileKey }
+            : {
+                layer: name,
+                key: tileKey,
+                origin: { x: square.minX, z: square.minZ },
+                meshes: {},
+                instances: {},
+                extra: {},
+              };
+          const tile = layerTile(key, value, 0);
+          tile.arrived = t0;
+          return { value: tile, bytes: tile.bytes };
+        }
         // On terrain its objects are made on the ground: the heights under it first.
         const [gz] = await Promise.all([
           source!.bytes(path, priority),
@@ -1281,6 +1310,9 @@ export function createView3d(
       }
       const isFar = key.startsWith('f:');
       const name = key.slice(2);
+      // TASK-714: a generated block's buildings, made while its tile comes.
+      const genBlock = !isFar && gen ? gen.blockOf(nearSquareOf.get(key)!) : null;
+      const made = genBlock ? gen!.near(genBlock, priority, signal) : null;
       const gz = await source!.bytes(`${isFar ? 'far' : '3d'}/${name}.bin.gz`, priority);
       const t0 = performance.now();
       const gzLength = gz.byteLength;
@@ -1288,8 +1320,12 @@ export function createView3d(
         priority,
         signal,
       });
+      const generated = made && (await made);
       const t1 = performance.now();
-      const { meta, meshes, piers } = value;
+      const { meta, piers } = value;
+      const meshes = genBlock
+        ? { ...value.meshes, detailedBuildings: generated?.meshes.detailedBuildings }
+        : value.meshes;
       const tile: Tile3d = {
         key,
         far: isFar,
@@ -1313,8 +1349,9 @@ export function createView3d(
         // far buildings' ridges rise in the shader (far.ts): a few metres more. The arrays leave
         // once uploaded (as the scene's far layer's; empty, their counts kept): the budget counts
         // them as the GPU holds them.
+        const own = generated && name === 'detailedBuildings' ? generated.meta.box : box;
         const geometry = toBufferGeometry(plain, {
-          ...(box && { bounds: { box, origin: meta.origin, pad: isFar ? 30 : 0 } }),
+          ...(own && { bounds: { box: own, origin: meta.origin, pad: isFar ? 30 : 0 } }),
           release: true,
         });
         for (const attribute of [...Object.values(geometry.attributes), geometry.index!])
@@ -2774,6 +2811,7 @@ export function createView3d(
           },
           pool: decoder.stats(),
         },
+        gen: gen ? gen.stats() : null,
         layers: byLayer,
         packs: source?.stats() ?? null,
         coarse: coarse.stats(),
