@@ -23,6 +23,8 @@ const worker = vi.hoisted(() => ({
   read: [] as string[],
   posted: [] as { type: string }[],
   failing: '' as string,
+  /** What the importer stops with, a call each. */
+  stops: [] as Error[],
   /** Set: a building reaches into the tile beside it, which cannot be read. */
   lacks: false,
 }));
@@ -79,6 +81,8 @@ vi.mock('../../src/importers/osm/index', async (original) => {
     ...real,
     importOsmData: (...args: Parameters<typeof real.importOsmData>) => {
       if (worker.failing === 'importer') throw new TypeError('no way out');
+      const stops = worker.stops.shift();
+      if (stops) throw stops;
       return real.importOsmData(...args);
     },
   };
@@ -132,6 +136,7 @@ beforeEach(async () => {
     picture: from instanceof Blob ? await from.text() : JSON.stringify(from.log),
   }));
   worker.failing = '';
+  worker.stops = [];
   worker.lacks = false;
   await cache.cacheClear();
   takeNews();
@@ -745,6 +750,21 @@ describe('the near detail', () => {
     const again = await run(near());
     // What it lacks is still said.
     expect(again.stats).toMatchObject({ cache: 'hit', errors: stats.errors });
+  });
+
+  it('is not stored if one quarter ran out of room, though the errors read alike', async () => {
+    // Each quarter is tried twice, and the error tells of the first try.
+    const data = new TypeError('no way out');
+    worker.stops = [data, data, data, new RangeError('Array buffer allocation failed')];
+    const { stats } = await run(near({ quarters: [0, 1], layers: ['streets', 'ground'] }));
+    expect(worker.stops).toEqual([]);
+    expect(stats.errors).toHaveLength(2);
+    expect(stats.errors[0]).toBe(stats.errors[1]);
+    expect(takeNews()).toMatchObject({ stored: 0, skipped: 1 });
+    // Both stopped by the data.
+    worker.stops = [data, data, data, data];
+    await run(near({ quarters: [0, 1], layers: ['streets', 'ground'] }));
+    expect(takeNews()).toMatchObject({ skipped: 0 });
   });
 
   it('is there although it cannot be stored', async () => {

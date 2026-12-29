@@ -146,9 +146,10 @@ export interface DetailStats {
   ok: boolean;
   /** Why there is no detail, or what a layer failed with. */
   errors: string[];
-  /** Those of `errors` that say what was left out because the importer stops on these facts: it does so
-   * each time, and the near detail is as whole as it can be. */
-  lasting?: string[];
+  /** How many of `errors` say what was left out because the importer stops on these facts: it does so
+   * each time, and the near detail is as whole as it can be if all of them do. Counted where they are
+   * made, since two errors can read alike and only one of them last. */
+  lasting?: number;
   /** Milliseconds a stage, named `layer: what`. Of quarters, the sum. No stage counts what another
    * one within it does, and what is in none is `core: the rest`, so together they are all the work. */
   stages: Record<string, number>;
@@ -278,15 +279,19 @@ export function dropDemandPlaces(city: City) {
   }
 }
 
-type Imported = ReturnType<typeof importOsmData>;
+type Imported = ReturnType<typeof importOsmData> & {
+  /** It ran out of room, and did not stop on something in the facts. */
+  full?: boolean;
+};
 const problemOf = (result: Imported) =>
   result.ok ? undefined : result.diagnostics.findLast((d) => d.severity === 'error');
 const brief = (result: Imported) => {
   const problem = problemOf(result);
   return `${problem?.code}: ${problem?.message.split('\n').slice(0, 2).join(' ').slice(0, 260)}`;
 };
-/** Whether an import that failed ran out of room, and not into something in the facts. */
-const wasFull = (result: Imported) => /RangeError/.test(problemOf(result)?.message ?? '');
+/** Whether an error is of a memory or a stack that is full. Firefox has a kind of its own for some. */
+const isFull = (error: unknown) =>
+  error instanceof RangeError || (error as Error | undefined)?.name === 'InternalError';
 
 /** The work that is in no stage of its own. */
 const REST = 'core: the rest';
@@ -458,6 +463,7 @@ function* blockParts(
     } catch (error) {
       return {
         ok: false,
+        full: isFull(error),
         diagnostics: [
           {
             severity: 'error',
@@ -557,9 +563,8 @@ function* blockParts(
   };
   /** What an import went without, after those that stopped. */
   const leaveOut = (what: string, ...stopped: Imported[]) => {
-    const error = `import: ${what} left out after ${brief(stopped[0]!)}`;
-    errors.push(error);
-    if (!stopped.some(wasFull)) (stats.lasting ??= []).push(error);
+    errors.push(`import: ${what} left out after ${brief(stopped[0]!)}`);
+    if (!stopped.some(({ full }) => full)) stats.lasting = (stats.lasting ?? 0) + 1;
   };
   let made = yield* cityOf(osm.data);
   const stopped = [made];
