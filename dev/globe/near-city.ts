@@ -281,12 +281,15 @@ export function plotsWith({ plots, land }: Summary, features: readonly ContextFe
 }
 
 /** A list of the same features for which the app has these plots. It lays them out for a list when it is
- * first asked, round the houses, and keeps that: so it is asked while there is nothing in it. */
+ * first asked, round the houses, and keeps that: so it is asked while there is nothing in it. That is how the
+ * app does it, and no promise of its: so it is asked once more. */
 export function laidOutBy(plots: Plots, features: readonly ContextFeature[]): ContextFeature[] {
   const list: ContextFeature[] = [];
-  const layouts = allotmentLayouts({ context: { features: list } } as unknown as CityGeometry);
+  const kept = () => allotmentLayouts({ context: { features: list } } as unknown as CityGeometry);
+  const layouts = kept();
   for (const [site, layout] of plots) if (site.kind === 'area') layouts.set(site, layout);
   list.push(...features);
+  if (kept() !== layouts) throw new Error('the app does not keep the layouts that it hands out');
   return list;
 }
 

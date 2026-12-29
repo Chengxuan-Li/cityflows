@@ -18,6 +18,18 @@ const drawn = vi.hoisted(() => ({
   /** What the greenery was given to build. */
   greenery: [] as AllotmentLayout[],
 }));
+/** Whether the app hands out a copy of the layouts that it keeps. */
+const copies = vi.hoisted(() => ({ on: false }));
+vi.mock('../../src/render/allotments', async (original) => {
+  const real = await original<typeof import('../../src/render/allotments')>();
+  return {
+    ...real,
+    allotmentLayouts: (...asked: Parameters<typeof real.allotmentLayouts>) => {
+      const kept = real.allotmentLayouts(...asked);
+      return copies.on ? new Map(kept) : kept;
+    },
+  };
+});
 vi.mock('../../src/render3d/context', async (original) => {
   const real = await original<typeof import('../../src/render3d/context')>();
   return {
@@ -153,4 +165,8 @@ it('a mapped building in a plot stands in for its shed, and not for a greenhouse
     typeof allotmentLayouts
   >[0]);
   expect(its.get(site as ContextAreaFeature)).toBe(plots.get(site));
+  // If the app came to copy them, the plots would be laid out round the houses again, without a word.
+  copies.on = true;
+  expect(() => laidOutBy(plots, [site])).toThrow('the app does not keep the layouts');
+  copies.on = false;
 });
