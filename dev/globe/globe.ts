@@ -7,13 +7,14 @@ import {
   type GeoJSONSource,
   type LayerSpecification,
   type StyleSpecification,
+  type Tile,
   type VectorTileSource,
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { Protocol } from 'pmtiles';
 import { goneStatus, themes } from './fetcher';
-import { MapReread } from './map-reread';
+import { MapReread, readAnew } from './map-reread';
 import { FOV_DEG, mapOfPose, poseOfMap, type GeoPose, type Side } from './handover';
 
 setWorkerUrl(mapWorkerUrl);
@@ -260,28 +261,26 @@ export class Globe implements Side {
       // The page's footer names all of its sources, and the map (dev/globe.html).
       attributionControl: false,
     });
-    this.reread = new MapReread(themes, events.isGone, (theme) => this.read(theme));
+    this.reread = new MapReread(themes, events.isGone, (theme, tiles) => {
+      const url = urlOf(this.release, theme);
+      protocol.tiles.delete(url.slice('pmtiles://'.length));
+      const source = this.map.getSource<VectorTileSource>(theme);
+      readAnew(source, url, () => this.map.refreshTiles(theme, tiles));
+    });
     this.map.setVerticalFieldOfView(FOV_DEG);
     this.map.on('idle', () => (this.ready = true));
     // With a listener the map says nothing of an error itself.
     this.map.on('error', (event) => {
       console.error('globe map', event.error);
-      // Its types do not say that an error of a source has its name.
-      const { sourceId } = event as { sourceId?: string };
-      if (goneStatus(event.error)) void this.reread.refused(sourceId);
+      // Its types do not say that an error of a source has its name, and that of a tile the tile.
+      const { sourceId, tile } = event as { sourceId?: string; tile?: Tile };
+      if (goneStatus(event.error)) void this.reread.refused(sourceId, tile?.tileID.canonical);
     });
     this.map.on('click', (event) => {
       if (!this.drawing) return;
       this.points.push([event.lngLat.lng, event.lngLat.lat]);
       this.paint();
     });
-  }
-
-  /** Has the map read an archive anew. */
-  private read(theme: string) {
-    const url = urlOf(this.release, theme);
-    protocol.tiles.delete(url.slice('pmtiles://'.length));
-    this.map.getSource<VectorTileSource>(theme)?.setUrl(url);
   }
 
   centre() {

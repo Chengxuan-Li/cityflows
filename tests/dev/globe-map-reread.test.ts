@@ -1,7 +1,7 @@
 // Prototype (not for main): when the globe's map reads its archives anew (dev/globe/map-reread.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { themes } from '../../dev/globe/fetcher';
-import { MapReread, REREAD_PAUSES_MS } from '../../dev/globe/map-reread';
+import { MapReread, REREAD_PAUSES_MS, readAnew } from '../../dev/globe/map-reread';
 
 describe('an archive that the globe’s map was refused', () => {
   beforeEach(() => void vi.useFakeTimers());
@@ -75,6 +75,38 @@ describe('an archive that the globe’s map was refused', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(asked).toEqual(['base', 'buildings']);
     expect(read).toEqual(['buildings']);
+  });
+
+  it('is asked for the tiles again that it did not give, each once', async () => {
+    const lost: unknown[] = [];
+    const isGone = () => Promise.resolve(false);
+    const map = new MapReread(themes, isGone, (theme, tiles) => lost.push([theme, tiles]));
+    const [a, b] = [
+      { z: 9, x: 272, y: 177 },
+      { z: 9, x: 273, y: 177 },
+    ];
+    for (const tile of [a, b, a]) void map.refused('base', tile);
+    void map.refused('buildings');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(lost).toEqual([
+      ['base', [a, b]],
+      ['buildings', []],
+    ]);
+    // What came is not asked for a second time.
+    void map.refused('base', b);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(lost.at(-1)).toEqual(['base', [b]]);
+  });
+
+  it('gives its tiles again without being opened again, where it was open', () => {
+    const calls: unknown[] = [];
+    const setUrl = (url: string) => calls.push(url);
+    const refresh = () => calls.push('refreshed');
+    // The map leaves a tile that failed as `loading` for ever if its source gets an address.
+    readAnew({ tiles: ['base/{z}/{x}/{y}'], setUrl }, 'its address', refresh);
+    expect(calls).toEqual(['refreshed']);
+    readAnew({ setUrl }, 'its address', refresh);
+    expect(calls).toEqual(['refreshed', 'its address']);
   });
 
   it('is told from another that was refused at the same time', async () => {
