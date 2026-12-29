@@ -63,7 +63,7 @@ class FakeWorker {
   /** What went wrong in the stages of a near detail that is done. */
   static lacks: string[] = [];
   /** Set: a tile's own view comes without its roads, but for one that is to be whole. */
-  static short = false;
+  static short: boolean | string[] = false;
   /** The jobs of own views that are to be whole. */
   static whole: Tile[] = [];
   /** How high its building is, metres. */
@@ -160,7 +160,7 @@ class FakeWorker {
       ],
       stats,
     });
-    const short = FakeWorker.short && !job.whole;
+    const short = !job.whole && FakeWorker.short;
     send({ type: 'complete', id: job.id, trees: new Float32Array(0), stats, short });
   }
 
@@ -1003,6 +1003,33 @@ describe('a tile whose roads did not come', () => {
     await settle(tiles);
     expect(shorts()).toEqual([]);
     expect(FakeWorker.whole).toHaveLength(9);
+  });
+});
+
+describe('a tile that lacks what is of an archive that was called gone', () => {
+  // Two of them were, and `base` still is: the other came back while the tile's job was under way.
+  const lacking = async (theme: string) => {
+    FakeWorker.short = [theme];
+    const gone = vi.spyOn(Fetcher.prototype, 'gone', 'get').mockReturnValue('"base" is gone');
+    const isGone = vi.spyOn(Fetcher.prototype, 'isGone').mockImplementation((of) => of === 'base');
+    const tiles = await tilesAt(...FREIBURG);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await settle(tiles);
+    gone.mockRestore();
+    isGone.mockRestore();
+    return tiles.report().tiles;
+  };
+
+  it('is asked for again where that one is back, though another is not', async () => {
+    const tiles = await lacking('transportation');
+    expect(tiles.filter(({ short }) => short)).toEqual([]);
+    expect(FakeWorker.whole).toHaveLength(9);
+  });
+
+  it('waits where it is not', async () => {
+    const tiles = await lacking('base');
+    expect(tiles.filter(({ stays }) => stays)).toHaveLength(9);
+    expect(FakeWorker.whole).toEqual([]);
   });
 });
 

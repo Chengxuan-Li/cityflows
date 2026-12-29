@@ -119,6 +119,11 @@ export class Fetcher {
     return this.goneThemes.values().next().value?.message;
   }
 
+  /** Whether this archive turned out to be gone. */
+  isGone(theme: string) {
+    return this.goneThemes.has(theme);
+  }
+
   /** `heard` is told of each archive that was called gone and is there after all: what was refused for it
    * may be asked for again. Without anybody to tell, nothing is asked. */
   whenBack(heard: (theme: string) => void) {

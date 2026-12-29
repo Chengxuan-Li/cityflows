@@ -99,9 +99,9 @@ type Message =
       id: number;
       trees?: Float32Array;
       patches?: TileReport;
-      /** Of `complete`: something did not come that may yet (`Slot.short`), or is of an archive that is
-       * gone. */
-      short?: boolean | 'gone';
+      /** Of `complete`: something did not come that may yet (`Slot.short`), or is of these archives,
+       * which are gone. */
+      short?: boolean | string[];
     })
   | PartMessage
   | DetailMessage
@@ -1037,7 +1037,7 @@ export class Tiles {
       trees,
       stats,
       short = false,
-    }: TileResult & { trees?: Float32Array; short?: boolean | 'gone' },
+    }: TileResult & { trees?: Float32Array; short?: boolean | string[] },
   ) {
     const { rules } = slot;
     const layer = this.arriving.get(slot);
@@ -1057,8 +1057,9 @@ export class Tiles {
           if (trees) this.layers.plant(layer, grown);
           this.details.apply(layer);
           layer.stats = stats;
-          // The archive may be back since the job asked.
-          this.plan.complete(slot, rules, undefined, this.fetcher.gone ? short : !!short);
+          // The archives may be back since the job asked. It needs all of them to be whole.
+          const isGone = Array.isArray(short) && short.some((theme) => this.fetcher.isGone(theme));
+          this.plan.complete(slot, rules, undefined, isGone ? 'gone' : !!short);
         },
         discard: () => {
           bitmap?.close();

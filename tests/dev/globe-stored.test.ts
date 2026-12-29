@@ -61,7 +61,7 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
     ...real,
     loadBuildings: (job: number, tile: TileId) =>
       worker.lacks && tile.x !== home.x
-        ? Promise.reject(new Refused('cut off'))
+        ? Promise.reject(new Refused('cut off', worker.gone))
         : read('buildings', buildingsOf)(job, tile),
     loadBase: read('base', () => made().facts),
     loadStreets: read('streets', () => made().facts),
@@ -410,10 +410,12 @@ describe('a tile’s own view', () => {
     expect(await short()).toBe(true);
     // Of an archive that is gone, but for the word that may be taken back.
     worker.gone = true;
-    expect(await short()).toBe('gone');
-    worker.gone = false;
-    worker.failing = '';
+    expect(await short()).toEqual(['transportation']);
     worker.lacks = true;
+    expect(await short()).toEqual(['transportation', 'buildings']);
+    worker.failing = '';
+    expect(await short()).toEqual(['buildings']);
+    worker.gone = false;
     expect(await short()).toBe(true);
   });
   it.each(['transportation', 'beside'])(
