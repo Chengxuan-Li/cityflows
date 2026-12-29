@@ -14,8 +14,12 @@
 //                                       others than the page had (it hashes them, which takes time)
 //     pause=100                         milliseconds between the edits of `ten`
 // Everything is written to <out-dir>/<name>.json, the pictures beside it. For an older commit run it by its
-// path with that commit's globe-with-server.mjs: it asks nothing that has not been there since Task 3C.
+// path with that commit's globe-with-server.mjs, in that commit's folder: it asks nothing that has not been
+// there since Task 3C. The file says which commit was measured, and whether the folder had changes beside
+// it: it asks git in the folder it is run in. GLOBE_NOTE in the environment is saved too, and has to say
+// the commit where there is no git.
 import { chromium } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeEdits } from './globe-edit-page.mjs';
@@ -70,6 +74,21 @@ const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
 const [lon, lat, dist, pitch, bearing] = options.view.split('|').map(Number);
 const look = `dist=${dist}&pitch=${pitch}&bearing=${bearing}&${options.query}`;
 mkdirSync(out, { recursive: true });
+/** What was measured, and whether that commit is all of it. Read before the first visit. */
+const measured = (() => {
+  const note = process.env.GLOBE_NOTE;
+  const git = (...args) =>
+    execFileSync('git', args, { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim();
+  try {
+    const commit = git('rev-parse', '--short', 'HEAD');
+    return { commit, clean: !git('status', '--porcelain'), note };
+  } catch {
+    if (!note) throw new Error('no git here: say in GLOBE_NOTE which commit is measured');
+    return { commit: null, clean: null, note };
+  }
+})();
 
 /** In the page: notes what near detail comes, with a hash of what is in it. */
 function watchParts() {
@@ -263,6 +282,9 @@ for (let run = 1; run <= options.runs; run++)
     await browser.close();
     const { lastChange, uses, ...rest } = result;
     console.log(JSON.stringify({ ...rest, made: undefined, lastChange }));
-    writeFileSync(join(out, `${name}.json`), JSON.stringify({ options, results }, null, 1));
+    writeFileSync(
+      join(out, `${name}.json`),
+      JSON.stringify({ measured, options, results }, null, 1),
+    );
   }
 process.exitCode = results.some(({ error }) => error) ? 1 : 0;
