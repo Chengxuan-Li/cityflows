@@ -12,6 +12,7 @@ import {
   tilesSection,
   goneSection,
   levelsSection,
+  nearLine,
   type PanelApp,
   type PanelState,
   type Report,
@@ -40,6 +41,41 @@ describe('a release that is gone', () => {
     const html = levelsSection(app()).html({ levels: [], factor: 1, tiles } as unknown as Report);
     expect(html).toContain('L1 14/0/7, L1 14/1/7, L1 14/2/7 and 36 more: the archive');
     expect(html).toContain('L1 14/5/7: no such ring');
+  });
+});
+
+describe('an error', () => {
+  const stack = (message: string) =>
+    `Error: ${message}\n    at build (http://127.0.0.1:5173/dev/globe/job-build.ts:9:1)\n    at async http://127.0.0.1:5173/dev/globe/worker.ts:35:7`;
+  const plain = (html: string) => {
+    expect(html).not.toContain('127.0.0.1');
+    expect(html).not.toContain('.ts');
+    return html;
+  };
+
+  it('of tiles is said without its stack, and once where only that differs', () => {
+    const tiles = ['14/1/1', '14/1/2'].map((tile, i) => ({
+      ...{ level: 'L1', tile },
+      error: `${stack('no heights')}:${i}`,
+    }));
+    const html = levelsSection(app()).html({ levels: [], factor: 1, tiles } as unknown as Report);
+    expect(plain(html)).toContain('L1 14/1/1, L1 14/1/2: Error: no heights</p>');
+    // The report keeps it.
+    expect(tiles[0]!.error).toContain('127.0.0.1');
+  });
+
+  it('of the near detail is said without its stack, and none of several is lost', () => {
+    const near = [
+      { tile: '14/1/1', state: 'failed', reason: stack('no worker') },
+      {
+        tile: '14/1/2',
+        state: 'done',
+        reason: `trees: ${stack('no crowns')}; rail: ${stack('no track')}`,
+      },
+    ];
+    const line = plain(nearLine({ near } as unknown as Report));
+    expect(line).toContain('No near detail on 14/1/1: Error: no worker.');
+    expect(line).toContain('of 14/1/2 lacks trees: Error: no crowns; rail: Error: no track.');
   });
 });
 

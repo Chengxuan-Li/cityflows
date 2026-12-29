@@ -1,6 +1,7 @@
 // Prototype (not for main): what the agent tools (tools.ts) say of near details: how many are built, what
 // each is drawn without, and what of that a proposal cost. No DOM, no three.js.
 import type { DetailStats } from './detail';
+import { firstLine } from './esc';
 import { tileKey, type TileId } from './overture';
 
 /** Whether a near detail is as whole as its tile's facts let it be: what it lacks the importer leaves out of
@@ -63,8 +64,7 @@ function lackOf({ tile, near }: Holds, had: readonly string[] = []): Lack[] {
     {
       tile: tileKey(tile),
       layers: [...new Set(costs.flatMap(({ layers }) => layers))],
-      // A stack can follow on the same line.
-      error: costs[0]!.error.split(/\n|\s{2,}at /)[0]!,
+      error: firstLine(costs[0]!.error),
     },
   ];
 }

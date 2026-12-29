@@ -2,7 +2,7 @@
 // its own HTML from the tiles' report and answers the events of its own controls. main.ts lists
 // them in order and keeps the state they share.
 import { detailLayers, type DetailLayer } from './detail';
-import { esc, firstLine } from './esc';
+import { esc, firstLine, firstLines } from './esc';
 import type { Picked } from './explain';
 import { themes } from './fetcher';
 import type { Globe } from './globe';
@@ -283,8 +283,11 @@ export const levelsSection = (app: PanelApp): Section => ({
     if (app.state.mode !== 'view') return '';
     // One reason may fail them all.
     const failed = new Map<string, string[]>();
-    for (const { level, tile, error } of tiles)
-      if (error) failed.set(error, [...(failed.get(error) ?? []), `${level} ${tile}`]);
+    for (const { level, tile, error } of tiles) {
+      if (!error) continue;
+      const reason = firstLines(error);
+      failed.set(reason, [...(failed.get(reason) ?? []), `${level} ${tile}`]);
+    }
     // Where the near detail is drawn, it hides that.
     const short = tiles.filter((tile) => tile.short && tile.level !== 'N').length;
     const named = (names: readonly string[]) =>
@@ -316,13 +319,13 @@ export const levelsSection = (app: PanelApp): Section => ({
 export const nearLine = ({ near }: Pick<Report, 'near'>) => {
   const missing = near.flatMap(({ tile, state, reason }) =>
     state === 'failed'
-      ? [`${tile}: ${reason}`]
+      ? [`${tile}: ${firstLines(reason ?? 'no reason given')}`]
       : state === 'no room'
         ? [`${tile}: no room in the memory set aside`]
         : [],
   );
   const lacking = near.flatMap(({ tile, state, reason }) =>
-    state === 'done' && reason ? [`The near detail of ${tile} lacks ${reason}.`] : [],
+    state === 'done' && reason ? [`The near detail of ${tile} lacks ${firstLines(reason)}.`] : [],
   );
   return [...(missing.length ? [`No near detail on ${missing.join('; ')}.`] : []), ...lacking].join(
     ' ',
