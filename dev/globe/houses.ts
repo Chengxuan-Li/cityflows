@@ -1,5 +1,6 @@
 // Prototype (not for main): the buildings that a block of near detail reads, those of them that it draws,
 // and the lamps that give way to them. No DOM.
+import Flatbush from 'flatbush';
 import { distance, preparePolygon } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { StreetLamp } from '../../src/render/street';
@@ -7,7 +8,7 @@ import type { ContextAreaFeature } from '../../src/schema/city';
 import { intoOwn, type PartPlace } from './near-part';
 import { toLocal, type TileFrame } from './overture';
 import { middleOf, quarterAt } from './quarters';
-import { boxOf, type Box } from './units';
+import { boxOf, type Box, type Limits } from './units';
 
 /** The buildings on the ground that a block reads. */
 const housesOn = (
@@ -79,6 +80,16 @@ const passes = (line: readonly Vec2[], p: Vec2, by: number) =>
     return distance(p, { x: a.x + t * dx, y: a.y + t * dy }) < by;
   });
 
+/** Whether one of the things whose boxes these are holds a test, of those within `by` of a place. */
+function indexOf(boxes: readonly Limits[]) {
+  if (!boxes.length) return () => false;
+  const index = new Flatbush(boxes.length);
+  for (const { minX, minY, maxX, maxY } of boxes) index.add(minX, minY, maxX, maxY);
+  index.finish();
+  return (p: Vec2, by: number, holds: (i: number) => boolean) =>
+    index.search(p.x - by, p.y - by, p.x + by, p.y + by).some(holds);
+}
+
 /** Of lamps that were placed as if there were neither houses nor trees, those that the app leaves where
  * there are: a lamp of its own gives way to both, a mapped one to nothing. Each is judged by itself, since
  * the app's own lamps do not mind each other. */
@@ -87,8 +98,8 @@ export function lampsLeft(
   houses: readonly ContextAreaFeature[],
   trees: readonly { pos: Vec2 }[],
 ): StreetLamp[] {
-  const by = LAMP_TO_HOUSE_M;
-  const outlines = houses.map(({ rings }) => ({ rings, box: boxOf(rings[0]!) }));
+  const houseBoxes = indexOf(houses.map(({ rings }) => boxOf(rings[0]!)));
+  const treePlaces = indexOf(trees.map(({ pos }) => boxOf([pos])));
   const tests = new Map<readonly Vec2[], (p: Vec2) => boolean>();
   const within = (p: Vec2, ring: readonly Vec2[]) => {
     let test = tests.get(ring);
@@ -96,18 +107,14 @@ export function lampsLeft(
     return test(p);
   };
   const byHouse = (p: Vec2) =>
-    outlines.some(
-      ({ rings, box: { minX, minY, maxX, maxY } }) =>
-        p.x >= minX - by &&
-        p.x <= maxX + by &&
-        p.y >= minY - by &&
-        p.y <= maxY + by &&
-        (rings.some((ring) => passes(ring, p, by)) ||
-          (within(p, rings[0]!) && !rings.slice(1).some((hole) => within(p, hole)))),
-    );
+    houseBoxes(p, LAMP_TO_HOUSE_M, (i) => {
+      const { rings } = houses[i]!;
+      return (
+        rings.some((ring) => passes(ring, p, LAMP_TO_HOUSE_M)) ||
+        (within(p, rings[0]!) && !rings.slice(1).some((hole) => within(p, hole)))
+      );
+    });
   const byTree = (p: Vec2) =>
-    trees.some(
-      ({ pos }) => Math.abs(pos.x - p.x) <= LAMP_TO_TREE_M && distance(p, pos) < LAMP_TO_TREE_M,
-    );
+    treePlaces(p, LAMP_TO_TREE_M, (i) => distance(p, trees[i]!.pos) < LAMP_TO_TREE_M);
   return lamps.filter(({ source, pos }) => source === 'osm' || !(byHouse(pos) || byTree(pos)));
 }
