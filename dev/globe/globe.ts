@@ -21,20 +21,10 @@ addProtocol('pmtiles', protocol.tile);
 const urlOf = (release: string, theme: string) =>
   `pmtiles://https://tiles.overturemaps.org/${release}/${theme}.pmtiles`;
 
-/** Whom the data is from, as `dev/globe.html` has it in its footer. The page draws Overture's land cover,
- * which is made from ESA WorldCover of 2020. */
-const attribution =
-  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>' +
-  ' · © <a href="https://docs.overturemaps.org/attribution" target="_blank" rel="noopener">Overture Maps Foundation</a>' +
-  ' · <a href="https://esa-worldcover.org" target="_blank" rel="noopener">© ESA WorldCover project 2020</a>' +
-  ' / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium' +
-  ' (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>)';
-
 function styleOf(release: string): StyleSpecification {
   const source = (theme: string) => ({
     type: 'vector' as const,
     url: urlOf(release, theme),
-    attribution,
   });
   const road = (id: string, classes: string[], minzoom: number, colour: string, base: number) =>
     ({
@@ -68,8 +58,6 @@ function styleOf(release: string): StyleSpecification {
         encoding: 'terrarium',
         tileSize: 512,
         maxzoom: 12,
-        attribution:
-          'terrain © <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">Mapterhorn</a>',
       },
       region: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
     },
@@ -267,7 +255,8 @@ export class Globe implements Side {
       maxZoom: 15.5,
       // As far as the 3D view tilts (0.47 of a half turn).
       maxPitch: 84.6,
-      attributionControl: { compact: true },
+      // The page's footer names all of its sources, and the map (dev/globe.html).
+      attributionControl: false,
     });
     this.map.setVerticalFieldOfView(FOV_DEG);
     this.map.on('idle', () => (this.ready = true));
