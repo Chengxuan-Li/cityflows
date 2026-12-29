@@ -1022,6 +1022,9 @@ const wrongIn = ({ name, failed, edited, settledMs, frozen, crashed, problems = 
     ...(edited?.failed ? [`its edit failed: ${edited.failed}`] : []),
     ...(crashed ? ['crashed'] : frozen ? ['frozen to the end'] : []),
     ...(settledMs === undefined && !failed ? ['did not settle'] : []),
+    ...(edited && !edited.failed && edited.ms === undefined && !crashed && !frozen
+      ? ['did not settle after its edit']
+      : []),
     ...problems,
   ].map((problem) => `${name}: ${problem}`);
 // At once: timers of visits that are over are still set.

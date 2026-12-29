@@ -8,7 +8,8 @@
 // `hits` and `tiles` are of every level. Until Task 3B only zoom 14 was stored and counted, and an edit built
 // every tile it touched: rows from before then cannot be compared with these.
 // The exit code is 1 if a page or its console had an error, a tile or near detail failed, or what was built
-// was not all stored, so that the second visit was partly a first one.
+// was not stored in time, so that the second visit was partly a first one. What the browser's store refused
+// or the page did not want to store is in `cache` of the row.
 // Uses the server at GLOBE_URL (bench/globe-with-server.mjs sets it), else the dev server on port 5173.
 import { chromium } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
@@ -108,19 +109,23 @@ const stored = async (page, problems) => {
   await page.waitForFunction(() => window.globe.settled(), null, { timeout: 300000, polling: 100 });
   if (query.includes('cache=0')) return { tiles: 0, bytes: 0 };
   for (let i = 0; ; i++) {
-    const { wanted, ...stats } = await page.evaluate(async () => {
+    const { wanted, bytes, ...stats } = await page.evaluate(async () => {
       const { tiles, near, store } = window.globe.report();
       const units = window.globe.settings.block === 'quarter' ? 4 : 1;
       const built = tiles.filter(({ state }) => state === 'complete').length;
-      const whole = near.filter(({ state, reason }) => state === 'done' && !reason).length;
-      const { skipped, refused } = store.tiles;
-      const { tiles: count, bytes } = await window.globe.tiles.cache('stats');
-      return { tiles: count, bytes, skipped, refused, wanted: built + units * whole };
+      // One that lacks a layer is left out by one word, whatever it is made of.
+      const nearDone = near.filter(({ state }) => state === 'done');
+      const values = nearDone.reduce((sum, { reason }) => sum + (reason ? 1 : units), 0);
+      // By what the workers say: the store itself has the facts of buildings among its values.
+      const { stored, skipped, refused } = store.tiles;
+      const { bytes } = await window.globe.tiles.cache('stats');
+      return { tiles: stored, bytes, skipped, refused, wanted: built + values };
     });
-    if (stats.tiles + stats.skipped + stats.refused >= wanted) return stats;
+    const row = { ...stats, bytes };
+    if (stats.tiles + stats.skipped + stats.refused >= wanted) return row;
     if (i === 400) {
       problems.push(`${stats.tiles} of ${wanted} tiles were stored`);
-      return stats;
+      return row;
     }
     await page.waitForTimeout(100);
   }

@@ -11,8 +11,9 @@
 // Whatever is asked of the page has a time limit. A page whose process is gone (globe-crash.ts), or that
 // gives no answer within the limit, ends its journey: what was measured so far is written with `ended`,
 // the other journeys are flown, and the bench ends with exit code 1. It does so too where a step did not
-// settle or could not be measured, for an error of a page or its console, and where a near detail was not
-// there when a step was measured (for want of room in the budget too): `summary` counts them.
+// settle or could not be measured, for an error of a page or its console, and where a tile or near detail
+// was not there when a step was measured: `summary` counts them. Near detail that the memory budget has no
+// room for is counted and printed too, and is no failure.
 //
 // It reads the page through `window.globe` only. A member it needs and does not find is listed under
 // `members.missing`, and what depends on it is null. The keys are always the same and in the same
@@ -48,7 +49,7 @@ const definitions = {
   nearDetail:
     'the tiles that are to have near detail by the settings, the nearest first, and what became of each: done (with a reason: without the layers it names), queued, building, failed (with the reason) or no room; `summary` counts those without a layer as lacking; null when the page does not say',
   errors:
-    "the page's console errors and exceptions since the last step, and what of this step could not be measured. An answer 404 for a height tile is not among them: there is none for the open sea",
+    "the page's console errors and exceptions since the last step, and what of this step could not be measured. An answer 404 for a height tile is not among them: there is none for the open sea. Nor is a try of a tile that failed, which is noted on the standard error: `tiles.failed` has those that were not there in the end",
   ended:
     'why the journey ended before its last step: crashed (its process is gone; `crash` is what the browser wrote down of it) or no answer; null when it did not',
   factor:
@@ -462,6 +463,7 @@ const state = (page) =>
         held: tiles.length,
         byLevel: count((tile) => tile.level ?? `z${parse(tile)[0]} ${tile.detail}`),
         byState: count((tile) => tile.state),
+        failed: tiles.filter((tile) => tile.state === 'failed').map((tile) => tile.tile),
         nearDetail: near ?? null,
         doubles,
         factor: Number.isFinite(factor) ? Number(factor.toFixed(2)) : null,
@@ -749,8 +751,8 @@ const result = {
   workerRequestsProblem: workers.problem,
   definitions,
   members: { used: [], missing: [] },
-  /** Of all journeys: how many ended early, near details that were missing when a step was measured, and
-   * errors. */
+  /** Of all journeys: how many ended early, tiles that had failed and near details that were missing when a
+   * step was measured, and errors. */
   summary: null,
   journeys: [],
 };
@@ -762,6 +764,7 @@ const summary = () => {
     crashed: result.journeys.filter(({ ended }) => ended === 'crashed').length,
     noAnswer: result.journeys.filter(({ ended }) => ended === 'no answer').length,
     neverSettled: steps.filter(({ load }) => load.settledMs === null).length,
+    failedTiles: steps.reduce((sum, { tiles }) => sum + (tiles?.failed.length ?? 0), 0),
     nearDetail: nearCounts(near),
     errors: result.journeys.reduce(
       (sum, { steps, errors = [] }) =>
@@ -997,9 +1000,11 @@ try {
 }
 /** Whether all was measured, of whole views. */
 const isGood = () => {
-  const { crashed, noAnswer, neverSettled, nearDetail, errors } = result.summary;
-  const { done, ...missing } = nearDetail;
-  const wrong = { crashed, noAnswer, neverSettled, errors, ...missing };
+  const { crashed, noAnswer, neverSettled, failedTiles, nearDetail, errors } = result.summary;
+  const { done, 'no room': noRoom, ...missing } = nearDetail;
+  if (noRoom) console.error(`note: near detail: ${noRoom} no room`);
+  const wrong = { crashed, noAnswer, neverSettled, failedTiles, errors };
+  for (const [what, count] of Object.entries(missing)) wrong[`near detail ${what}`] = count;
   const found = Object.entries(wrong).filter(([, count]) => count);
   if (found.length)
     console.error(`problems: ${found.map(([what, count]) => `${count} ${what}`).join(', ')}`);

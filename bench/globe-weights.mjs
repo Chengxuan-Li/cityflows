@@ -9,8 +9,8 @@
 // view is held: two versions of the code then draw the same tiles, and their pictures can be compared.
 // The second form compares pictures pixel by pixel.
 // Run it through bench/globe-with-server.mjs. GLOBE_SHOT_PREFIX is put before every file name.
-// The exit code is 1 if a page or its console had an error, a tile or near detail was not there at rest (for
-// want of room in the budget too), or a picture to compare is not in both folders.
+// The exit code is 1 if a page or its console had an error, a tile or near detail was not there at rest (one
+// that the budget has no room for is only noted), or a picture to compare is not in both folders.
 import { chromium } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { exitCode, listenTo, pageProblems } from './globe-problems.ts';

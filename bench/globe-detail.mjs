@@ -8,7 +8,7 @@
 // did not settle, a page or its console had an error, or a tile or near detail was not there at rest.
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { exitCode, listenTo, pageProblems, saysNoTile } from './globe-problems.ts';
+import { exitCode, isTry, listenTo, pageProblems, saysNoTile } from './globe-problems.ts';
 
 const [out, repsText = '1', query = 'near=0&far=0&detail=1', pictures = '', ...given] =
   process.argv.slice(2);
@@ -67,7 +67,7 @@ for (const place of places)
     // Also those the console says nothing of.
     page.on('response', (response) => {
       const [status, url] = [response.status(), response.url()];
-      if (status >= 400 && !(status === 404 && saysNoTile(url)))
+      if (status >= 400 && !isTry(url, status) && !(status === 404 && saysNoTile(url)))
         errors.push(`${status} ${url.slice(0, 200)}`);
     });
     const url = `${base}/dev/globe.html?lat=${place.lat}&lon=${place.lon}&dist=${place.dist}&pitch=${place.pitch}&bearing=${place.bearing}&${query}`;

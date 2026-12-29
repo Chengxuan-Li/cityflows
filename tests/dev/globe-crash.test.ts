@@ -9,6 +9,7 @@ import {
   listenTo,
   nearCounts,
   nearText,
+  pageProblems,
   problemOf,
   problemsIn,
   saysNoTile,
@@ -77,10 +78,12 @@ describe('what a bench says of the near detail', () => {
   });
 });
 
+/** A line in the page's console. */
+const said = (text: string, url = '', type = 'error') => ({
+  ...{ type: () => type, text: () => text, location: () => ({ url }) },
+});
+
 describe('what a bench takes for a failure', () => {
-  const said = (text: string, url = '', type = 'error') => ({
-    ...{ type: () => type, text: () => text, location: () => ({ url }) },
-  });
   const missing = 'Failed to load resource: the server responded with a status of 404 (Not Found)';
   const heights = 'https://tiles.mapterhorn.com/12/2137/1423.webp';
 
@@ -133,12 +136,60 @@ describe('what a bench takes for a failure', () => {
       'tile 14/1/2 failed (no answer)',
       'near detail 14/1/2 done, lacks rail: no such ring',
       'near detail 14/1/3 failed (no answer)',
-      'near detail 14/1/4 no room',
     ]);
     // Not waited for: it may still come.
     expect(problemsIn({ tiles: [], near }, false)).toHaveLength(2);
     expect(problemsIn({ tiles: [] })).toEqual(['near detail unknown']);
     expect(problemsIn({ tiles: [], near: [] })).toEqual([]);
+  });
+});
+
+describe('what a bench only notes', () => {
+  /** Runs `work`, and gives the lines on the standard error. */
+  const saidIn = async (work: () => unknown) => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await work();
+    const lines = errors.mock.calls.map(([line]) => String(line));
+    errors.mockRestore();
+    return lines;
+  };
+
+  it('is a near detail that the budget has no room for', async () => {
+    const globe = { report: () => ({ tiles: [], near: near.slice(3) }) };
+    vi.stubGlobal('window', { globe });
+    const page = { evaluate: <T>(work: () => T) => Promise.resolve(work()) };
+    const problems: string[] = [];
+    const lines = await saidIn(async () => problems.push(...(await pageProblems(page))));
+    vi.unstubAllGlobals();
+    expect(problems).toEqual([]);
+    expect(lines).toEqual(['note: near detail 14/1/4 no room']);
+  });
+
+  it('is a try that failed: what did not come in the end is told by the page', async () => {
+    let hear: (line: unknown) => void = () => {};
+    const problems: string[] = [];
+    listenTo(
+      {
+        on: (event: string, heard: never) => void (event === 'console' && (hear = heard)),
+      } as never,
+      problems,
+    );
+    const missing = 'Failed to load resource: the server responded with a status of 503 ()';
+    const archive = 'https://tiles.overturemaps.org/2026-12-16.0/base.pmtiles';
+    const lines = await saidIn(() => {
+      hear(said('tile L1 14/8549/5695 Error: no answer in 30 s', ''));
+      hear(said('detail N 14/8549/5695 stopped: no answer (it is tried once more)', ''));
+      hear(said(missing, archive));
+      hear(said('Failed to load resource: net::ERR_CONNECTION_RESET', archive));
+    });
+    expect(problems).toEqual([]);
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toBe('note: tile L1 14/8549/5695 Error: no answer in 30 s');
+    // These are no try: the page's own files, an archive that is not there, and other words.
+    hear(said(missing, 'http://localhost:5173/dev/globe/worker.ts'));
+    hear(said(missing.replace('503', '404'), archive));
+    hear(said('near detail 14/8549/5695 is nowhere in trees', ''));
+    expect(problems).toHaveLength(3);
   });
 });
 

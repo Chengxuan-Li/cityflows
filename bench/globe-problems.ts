@@ -1,6 +1,8 @@
 // Prototype (not for main): what a bench takes for a failure of the page it opened: what the page's console
 // says, tiles that failed, and near detail that is not there. Every bench that opens a page ends with exit
-// code 1 if there was any (`exitCode`).
+// code 1 if there was any (`exitCode`). What is wrong at the end counts: a tile whose first try failed and
+// that came with the next is only noted, and so is near detail that the memory budget has no room for.
+// Notes go to the standard error, since a bench may print its results on the other.
 
 // --- The near detail, from the page's own `report().near` (dev/globe/tile-plan.ts) ---
 
@@ -49,6 +51,14 @@ export const nearText = (near?: readonly Near[] | null) =>
 export const saysNoTile = (url: string) =>
   /^https:\/\/tiles\.mapterhorn\.com\/\d+\/\d+\/\d+\.webp$/.test(url);
 
+/** Whether a file that did not come belongs to a tile that is asked for again, or is told as failed by the
+ * page's report. Not where the server says that there is none: that is no fault of the moment. */
+export const isTry = (url: string, status?: number) =>
+  status !== 404 && /^https:\/\/tiles\.(?:overturemaps\.org|mapterhorn\.com)\//.test(url);
+/** The page's own line for each try of a tile that failed (tiles.ts): `tile L1 14/1/2 ...`. */
+const TRY = /^(?:tile|detail) [\w-]+ \d+\/\d+\/\d+ /;
+const note = (what: string) => console.error(`note: ${what}`);
+
 /** What Playwright gives of a line in the page's console. */
 interface Said {
   type(): string;
@@ -73,7 +83,16 @@ export function problemOf(message: Said, types: readonly string[] = ['error']) {
   return `console ${type}: ${text.slice(0, 300)}${isFile ? ` ${url.slice(0, 200)}` : ''}`;
 }
 
-/** Puts into `problems` what goes wrong on a page from now on. `types`: of the lines that count. */
+/** Whether a line only says that a try of a tile failed. */
+function saysTry(message: Said) {
+  const text = message.text();
+  if (message.type() !== 'error') return false;
+  if (!text.startsWith('Failed to load resource')) return TRY.test(text);
+  return isTry(message.location().url, Number(/\bstatus of (\d+)/.exec(text)?.[1]));
+}
+
+/** Puts into `problems` what goes wrong on a page from now on, and notes each try of a tile that failed:
+ * `pageProblems` says what did not come in the end. `types`: of the lines that count. */
 export function listenTo(
   page: Listened,
   problems: { push(problem: string): unknown },
@@ -82,7 +101,9 @@ export function listenTo(
   page.on('pageerror', (error) => problems.push(`page error: ${String(error).slice(0, 300)}`));
   page.on('console', (message) => {
     const problem = problemOf(message, types);
-    if (problem) problems.push(problem);
+    if (!problem) return;
+    if (saysTry(message)) note(problem.replace(/^console error: /, ''));
+    else problems.push(problem);
   });
 }
 
@@ -98,28 +119,32 @@ interface Report {
   tiles: readonly { tile: string; state: string; error?: string }[];
   near?: readonly Near[] | null;
 }
+const hasNoRoom = ({ state }: Near) => state === 'no room';
 /** What is wrong with a page's tiles by its report. `atRest`: the near detail was waited for, so one that is
- * still to come is missing too. */
+ * still to come is missing too. One without room in the budget is not: `pageProblems` notes it. */
 export const problemsIn = ({ tiles, near }: Report, atRest = true) => [
   ...tiles
     .filter(({ state }) => state === 'failed')
     .map(({ tile, error }) => `tile ${tile} failed${error ? ` (${error.slice(0, 300)})` : ''}`),
-  ...nearMissing(near, atRest).map((said) => `near detail ${said.slice(0, 300)}`),
+  ...nearMissing(
+    near?.filter((one) => !hasNoRoom(one)),
+    atRest,
+  ).map((said) => `near detail ${said.slice(0, 300)}`),
 ];
 
 interface Asked {
   evaluate<T>(work: () => T): Promise<T>;
 }
 /** `problemsIn` of a page that is open. */
-export const pageProblems = async (page: Asked, atRest = true) =>
-  problemsIn(
-    await page.evaluate(() => {
-      const { globe } = window as unknown as { globe: { report(): Report } };
-      const { tiles, near } = globe.report();
-      return { tiles: tiles.map(({ tile, state, error }) => ({ tile, state, error })), near };
-    }),
-    atRest,
-  );
+export async function pageProblems(page: Asked, atRest = true) {
+  const report = await page.evaluate(() => {
+    const { globe } = window as unknown as { globe: { report(): Report } };
+    const { tiles, near } = globe.report();
+    return { tiles: tiles.map(({ tile, state, error }) => ({ tile, state, error })), near };
+  });
+  for (const said of nearMissing(report.near?.filter(hasNoRoom) ?? [])) note(`near detail ${said}`);
+  return problemsIn(report, atRest);
+}
 
 /** Says each problem once, and gives the exit code: 1 if there is one that is no mere warning. */
 export function exitCode(problems: readonly string[], say: (line: string) => void = console.error) {

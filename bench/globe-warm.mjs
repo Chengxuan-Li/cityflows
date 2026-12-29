@@ -86,11 +86,14 @@ async function visits(run, profile) {
     browsers.push(browser);
     return browser;
   };
+  const errors = [];
   if (process.env.GLOBE_STORED) {
     const first = await launch();
     const page = await first.newPage();
+    listenTo(page, errors);
     await page.goto(url);
     await atRest(page);
+    errors.push(...(await pageProblems(page)));
     // The last near detail is stored after it is drawn.
     await page.waitForTimeout(5000);
     await first.close();
@@ -100,7 +103,6 @@ async function visits(run, profile) {
   }
   const context = await launch();
   const page = await context.newPage();
-  const errors = [];
   listenTo(page, errors);
   if (process.env.GLOBE_NO_PARALLEL) await page.addInitScript(hideParallel);
   await page.addInitScript(record);

@@ -6,7 +6,7 @@
 // at GLOBE_URL, else the dev server on port 5173. GLOBE_SHOT_PREFIX, for example `before-`, is put
 // before every file name.
 // The exit code is 1 if the page or its console had an error, or a tile or a near detail is not there when
-// the picture is taken (a view whose budget has `no room` for one too).
+// the picture is taken. A near detail that the memory budget has no room for is only noted.
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { exitCode, listenTo, pageProblems, saidAtOnce } from './globe-problems.ts';
