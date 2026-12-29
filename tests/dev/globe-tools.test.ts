@@ -838,6 +838,73 @@ describe('a rule for lanes', () => {
   });
 });
 
+describe('what near details lack', () => {
+  type Near = NonNullable<HeldTile['near']>;
+  const built = (...errors: string[]): Near => ({ state: 'built', errors });
+  /** Tools over two tiles whose near details stand as they are set to. */
+  const page = (...near: (Near | undefined)[]) => {
+    const { held, force } = pageOf();
+    const tiles = [here, beside].map(tileKey);
+    const tools = agentTools({
+      inForce: () => ({ ...force }),
+      held: () =>
+        held().map((one) => {
+          const at = near[tiles.indexOf(tileKey(one.tile))];
+          return { ...one, ...(at && { near: at }) };
+        }),
+      put: (sheets, patches) => void Object.assign(force, { sheets, patches }),
+    });
+    return { tools, near };
+  };
+
+  it('is told by tile, with the layers and the first line of what went wrong', () => {
+    const { tools } = page(
+      built(
+        'import: car parks left out after import_failed: TypeError: no such lane     at f (a.ts:1)',
+        'streets: kerbs: x',
+        'streets: parking: y',
+      ),
+      { state: 'failed', errors: ['no answer for 60 s'] },
+    );
+    const { nearDetail } = tools.where('height.default');
+    expect(nearDetail).toEqual({
+      ...{ built: 1, awaited: 0 },
+      lacking: [
+        {
+          ...{ tile: tileKey(here), layers: ['car parks', 'streets'] },
+          error: 'import: car parks left out after import_failed: TypeError: no such lane',
+        },
+        { tile: tileKey(beside), layers: ['all'], error: 'no answer for 60 s' },
+      ],
+    });
+    isPlain(nearDetail);
+  });
+
+  it('is held against a proposal only of what was there before', () => {
+    const { tools, near } = page(built('trees: x'), undefined);
+    const proposal = accepted(tools, rule('height.default', 17));
+    tools.preview(proposal);
+    // The second one comes into view while the preview is on.
+    Object.assign(near, [built('trees: x', 'rail: y'), built('water: z')]);
+    const compared = tools.compare(proposal);
+    expect(compared).toMatchObject({
+      ok: false,
+      nearDetail: {
+        lacking: [{ layers: ['trees', 'rail'] }, { layers: ['water'] }],
+        lost: [{ tile: tileKey(here), layers: ['rail'], error: 'rail: y' }],
+        note: expect.stringMatching(/^Of 1 of those/) as string,
+      },
+    });
+    isPlain(compared);
+    // Another preview in its place is held against the same.
+    const other = accepted(tools, rule('height.default', 18));
+    tools.preview(other);
+    expect(tools.compare(other)).toMatchObject({ ok: false, nearDetail: { lost: [{}] } });
+    near[0] = built('trees: x');
+    expect(tools.compare(other)).toMatchObject({ ok: true, canFail: true });
+  });
+});
+
 describe('the panel', () => {
   it('says of an edit of lanes what is built for it, and gives no time that leaves that out', () => {
     const line = (tiles: number, streets: number) => {

@@ -1561,14 +1561,29 @@ export class Tiles {
       const drawn = this.plan.drawn.has(name),
         key = tileKey(tile);
       if (tiles.has(key) && !drawn) continue;
-      const streets = made.detail?.stats?.lanes;
+      const streets = made.detail?.stats?.lanes,
+        near = this.nearOf(tile);
       tiles.set(key, {
         ...{ tile, level, drawn, ...this.behind(slot, made) },
         ...(tile.z === 14 ? { picks: made.picks } : made.uses && { uses: made.uses }),
         ...(streets && { streets }),
+        ...(near && { near }),
       });
     }
     return [...tiles.values()];
+  }
+
+  /** How the near detail of a tile stands to the rules in force, if it is asked for. */
+  private nearOf(tile: TileId): HeldTile['near'] {
+    const slot = this.plan.slots.get(nameOf({ tile, level: 'N' }));
+    if (!slot) return undefined;
+    if (slot.state === 'failed') {
+      const reason = this.plan.failureOf(slot);
+      return { state: 'failed', errors: reason ? [reason] : [] };
+    }
+    const isBuilt = slot.state === 'complete' && slot.madeWith === slot.rules;
+    const errors = (isBuilt && slot.made?.detail?.stats?.errors) || [];
+    return { state: isBuilt ? 'built' : 'awaited', errors: [...errors] };
   }
 
   /** Whether anything that is drawn of a tile is of older rules or patches, its near detail too: `rebuilding`

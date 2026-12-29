@@ -37,6 +37,8 @@ const page = vi.hoisted(() => ({
   grown: false,
   /** Set: the next near detail says that this layer of it failed. */
   spoils: '',
+  /** Set: the app's importer throws where a street has this tag for its lanes. */
+  stopsAt: '',
   /** The type of the job at work. */
   at: '',
   /** Set: the tile in the east has a town too, with one street, from north to south through its middle. */
@@ -45,6 +47,17 @@ const page = vi.hoisted(() => ({
    * it; with `theirs` most of it, so that it is drawn there. */
   across: undefined as 'west' | 'theirs' | undefined,
 }));
+vi.mock('../../src/importers/osm/index', async (original) => {
+  const real = await original<typeof import('../../src/importers/osm/index')>();
+  return {
+    ...real,
+    importOsmData: (...args: Parameters<typeof real.importOsmData>) => {
+      if (page.stopsAt && args[0].way.some(({ tag }) => tag.lanes === page.stopsAt))
+        throw new TypeError("Cannot read properties of undefined (reading 'y')");
+      return real.importOsmData(...args);
+    },
+  };
+});
 vi.mock('../../dev/globe/worker-data', async (original) => {
   const { town } = await import('./globe-town');
   const { EXTENT } = await import('../../dev/globe/overture');
@@ -193,7 +206,7 @@ beforeEach(() => {
   sent = [];
   Object.assign(page, {
     ...{ fails: '', hangs: '', lacks: '', across: undefined },
-    ...{ grown: false, spoils: '', always: false, twin: false },
+    ...{ grown: false, spoils: '', stopsAt: '', always: false, twin: false },
   });
   vi.stubGlobal(
     'OffscreenCanvas',
@@ -1315,6 +1328,85 @@ describe('a preview of a proposal', () => {
     tools.drop();
     await settle(tiles);
     expect(tools.where('lanes.minor.two-way')).toMatchObject({ won: 2, rebuilding: 0, failed: 0 });
+    error.mockRestore();
+  });
+});
+
+describe('a preview that costs a near detail its streets', () => {
+  // Of a street for both directions, four lanes each.
+  const edit = { rules: [{ rule: 'lanes.minor.two-way', value: 4 }] };
+  const lack = {
+    ...{ tile: key, layers: ['streets', 'rail'] },
+    error:
+      "import: streets and rails left out after import_failed: TypeError: Cannot read properties of undefined (reading 'y')",
+  };
+  const whole = { built: 1, awaited: 0, lacking: [] };
+
+  it('is told by the preview, by `where`, and by the comparison, which is not well then', async () => {
+    const tiles = await open(world, 'tile');
+    const tools = toolsOf(tiles);
+    page.stopsAt = '8';
+    const proposal = tools.propose(edit, tools.read().readVersion);
+    expect(tools.where('lanes.minor.two-way').nearDetail).toEqual(whole);
+    // Before it is drawn nobody knows, and all three say that.
+    const unknown = { built: 0, awaited: 1, lacking: [] };
+    expect(tools.compare(proposal)).toMatchObject({
+      ...{ ok: true, canFail: false },
+      nearDetail: { ...unknown, lost: [], note: expect.stringMatching(/preview it/) as string },
+    });
+    const note = expect.stringMatching(/ask again once they are drawn/) as string;
+    expect(tools.preview(proposal)).toMatchObject({ nearDetail: { ...unknown, note } });
+    expect(tools.where('height.default').nearDetail).toEqual({ ...unknown, note });
+    expect(tools.compare(proposal)).toMatchObject({
+      ...{ ok: true, canFail: false, nearDetail: { ...unknown, lost: [], note } },
+    });
+    await settle(tiles);
+
+    const known = { built: 1, awaited: 0, lacking: [lack] };
+    expect(tools.where('lanes.minor.two-way')).toMatchObject({ rebuilding: 0, failed: 0 });
+    expect(tools.where('lanes.minor.two-way').nearDetail).toEqual(known);
+    const compared = tools.compare(proposal);
+    expect(compared).toMatchObject({ ok: false, canFail: true, outside: { objects: 0 } });
+    expect(compared).toMatchObject({ nearDetail: { ...known, lost: [lack] } });
+    // The same again leaves the tile as it is drawn, so that its answer is of that.
+    expect(tools.preview(proposal)).toMatchObject({ status: 'previewed', nearDetail: known });
+    await settle(tiles);
+    expect(tools.compare(proposal)).toMatchObject({ ok: false, nearDetail: { lost: [lack] } });
+
+    tools.drop();
+    await settle(tiles);
+    expect(tools.where('lanes.minor.two-way').nearDetail).toEqual(whole);
+  });
+
+  it('is well where it lacks no more than before', async () => {
+    page.spoils = 'trees';
+    const tiles = await open(world, 'tile');
+    const tools = toolsOf(tiles);
+    const lacking = [{ tile: key, layers: ['trees'], error: 'trees: made to fail' }];
+    expect(tools.where('height.default').nearDetail).toEqual({ ...whole, lacking });
+    const colour = { rules: [{ rule: 'wall.colour', value: { '#2255cc': 1 } }] };
+    const proposal = tools.propose(colour, tools.read().readVersion);
+    tools.preview(proposal);
+    await settle(tiles);
+    expect(tools.compare(proposal)).toMatchObject({
+      ...{ ok: true, canFail: true, nearDetail: { ...whole, lacking, lost: [] } },
+    });
+  });
+
+  it('is not well where the near detail fails altogether', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tiles = await open(world, 'tile');
+    const tools = toolsOf(tiles);
+    Object.assign(page, { fails: 'detail', always: true });
+    const proposal = tools.propose(edit, tools.read().readVersion);
+    tools.preview(proposal);
+    await settle(tiles);
+    const lost = [
+      { tile: key, layers: ['all'], error: expect.stringMatching(/made to fail$/) as string },
+    ];
+    expect(tools.compare(proposal)).toMatchObject({
+      ...{ ok: false, nearDetail: { built: 0, awaited: 0, lacking: lost, lost } },
+    });
     error.mockRestore();
   });
 });

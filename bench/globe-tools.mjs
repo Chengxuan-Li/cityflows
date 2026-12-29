@@ -14,7 +14,8 @@
 //     where=height.default              the buildings a rule wins on, by tile; for `lanes.` the streets
 //     propose=<edit>                    whether an edit can be taken
 //     preview=<edit>                    draws it, and counts what changes
-//     compare=<edit>                    whether it changes what it was not meant to
+//     compare=<edit>                    whether it changes what it was not meant to. After a preview of the
+//                                       same edit also whether a near detail lost a layer by it
 //     drop                              takes the preview away
 // An edit is a file of JSON, or JSON itself:
 //     {"scope":"world","rules":[{"rule":"height.default","value":12,
