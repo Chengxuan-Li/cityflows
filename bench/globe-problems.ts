@@ -74,13 +74,25 @@ export function problemOf(message: Said, types: readonly string[] = ['error']) {
 }
 
 /** Puts into `problems` what goes wrong on a page from now on. `types`: of the lines that count. */
-export function listenTo(page: Listened, problems: string[], types?: readonly string[]) {
+export function listenTo(
+  page: Listened,
+  problems: { push(problem: string): unknown },
+  types?: readonly string[],
+) {
   page.on('pageerror', (error) => problems.push(`page error: ${String(error).slice(0, 300)}`));
   page.on('console', (message) => {
     const problem = problemOf(message, types);
     if (problem) problems.push(problem);
   });
 }
+
+/** A list that says each problem as it comes too: a bench that ends in the middle has told what it saw. */
+export const saidAtOnce = (problems: string[]) => ({
+  push(problem: string) {
+    console.log(problem);
+    return problems.push(problem);
+  },
+});
 
 interface Report {
   tiles: readonly { tile: string; state: string; error?: string }[];

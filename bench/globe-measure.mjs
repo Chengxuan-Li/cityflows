@@ -12,7 +12,7 @@
 // Uses the server at GLOBE_URL (bench/globe-with-server.mjs sets it), else the dev server on port 5173.
 import { chromium } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
-import { exitCode, listenTo, pageProblems } from './globe-problems.ts';
+import { exitCode, listenTo, pageProblems, saidAtOnce } from './globe-problems.ts';
 
 const [out, repsText = '3', which = 'all', query = ''] = process.argv.slice(2);
 const reps = Number(repsText);
@@ -143,7 +143,7 @@ for (const scenario of scenarios) {
     const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
     const page = await context.newPage();
     const problems = [];
-    listenTo(page, problems);
+    listenTo(page, saidAtOnce(problems));
     const url = `${base}/dev/globe.html?lat=${scenario.lat}&lon=${scenario.lon}&dist=1400&pitch=32${
       scenario.query ? `&${scenario.query}` : ''
     }${query ? `&${query}` : ''}`;

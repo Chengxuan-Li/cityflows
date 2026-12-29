@@ -9,7 +9,7 @@
 // the picture is taken (a view whose budget has `no room` for one too).
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { exitCode, listenTo, pageProblems } from './globe-problems.ts';
+import { exitCode, listenTo, pageProblems, saidAtOnce } from './globe-problems.ts';
 
 const [out, query = '', ...shots] = process.argv.slice(2);
 const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
@@ -26,7 +26,7 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 const problems = [];
-listenTo(page, problems);
+listenTo(page, saidAtOnce(problems));
 /** Waits until the near detail is in as well, or has failed. */
 const settled = () =>
   page.waitForFunction(() => window.globe.settled(), null, { timeout: 240000, polling: 250 });
