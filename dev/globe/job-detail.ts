@@ -235,6 +235,8 @@ export async function detail(job: DetailJob) {
   const quarters = job.quarters?.filter((quarter) => !only || only.blocks.includes(quarter));
   // The city that is kept, if an import would give the same.
   let known = kept.of(basis, quarters ?? [0]);
+  // Some quarters of a build that was stopped are of no use beside those that are made now.
+  if (!known) kept.empty();
   const fits = (test: (core: Core) => boolean) => {
     if (!known || [...known.cores.values()].every(test)) return true;
     known = undefined;

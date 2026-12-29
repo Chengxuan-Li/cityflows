@@ -398,6 +398,28 @@ describe('what is kept', () => {
     expectSame(kept, await afresh(edit));
   });
 
+  it('in quarters, of which not all were made, is what one build of them makes', async () => {
+    const quarters = [0, 1, 2, 3];
+    await run({ quarters });
+    const { bytes } = held;
+    expect(bytes).toBeGreaterThan(0);
+    held.letGo();
+    // Stopped after the second quarter's compile.
+    let compiles = 0;
+    made.atCompile = () => (made.cancelled = ++compiles === 2);
+    await expect(run({ quarters })).rejects.toThrow('cancelled');
+    Object.assign(made, { cancelled: false, atCompile: undefined });
+    expect(held.bytes).toBeGreaterThan(0);
+    // None of it lies beside what is imported in its place.
+    let beside = Infinity;
+    made.atCompile = () => (beside = Math.min(beside, held.bytes));
+    const again = await run({ quarters });
+    made.atCompile = undefined;
+    expect(again.imports).toBe(4);
+    expect(beside).toBe(0);
+    expect(held.bytes).toBe(bytes);
+  });
+
   it('goes with the first job of another tile', async () => {
     await run();
     expect((await run({ tile: elsewhere })).imports).toBe(1);
