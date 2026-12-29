@@ -183,7 +183,6 @@ async function factsOf(job: DetailJob, start: number, alive: () => void) {
   const assembleMs = joinMs + performance.now() - assembling;
   await checkpoint(job.id);
   forgetTiles();
-  sweep();
   return { facts, features: assembled.features, beside, fetchMs, decodeMs, assembleMs };
 }
 
@@ -205,6 +204,8 @@ export async function detail(job: DetailJob) {
     request(job.id, 'transportation', tile).catch(() => undefined);
   };
   const { facts, features, beside, ...took } = await factsOf(job, start, alive);
+  // Not within it: until it has returned, its own variables hold the decoded tiles.
+  sweep();
   const steps = detailParts(
     frame,
     facts,
