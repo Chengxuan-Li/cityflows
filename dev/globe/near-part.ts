@@ -1,7 +1,7 @@
 // Prototype (not for main): the parts of a near detail, and the bench on which a block's are made: its
 // stages timed, its surfaces cut at its edge, its layers packed. The two halves of the work share it: that
-// of the streets (detail.ts), which needs the imported city, and that of the buildings (near-buildings.ts),
-// which does not.
+// of the streets (detail.ts), which needs the imported city, and that of the buildings and all else that goes
+// by them (near-local.ts), which does not.
 import { Mesh, type BufferGeometry, type Material, type Object3D } from 'three';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { City } from '../../src/schema/city';
