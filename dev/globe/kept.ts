@@ -100,16 +100,31 @@ export class KeptCity {
     this.over = true;
   }
 
-  /** What is kept of these blocks of a tile, if all are. */
+  /** What is kept of these blocks of a tile, if all are: those alone, whatever is kept beside them. */
   of(basis: Basis, blocks: readonly number[]) {
-    const { region, cores } = this;
-    const all = this.near?.key === keyOf(basis) && blocks.every((block) => cores.has(block));
+    const { region } = this;
+    if (this.near?.key !== keyOf(basis) || !region) return undefined;
     // A list of its own: the job that asks goes on with it, also if the tile is let go of meanwhile.
-    return all && region ? { region, cores: new Map(cores) } : undefined;
+    const cores = new Map<number, Core>();
+    for (const block of blocks) {
+      const core = this.cores.get(block);
+      if (!core) return undefined;
+      cores.set(block, core);
+    }
+    return { region, cores };
+  }
+
+  /** Lets go of these blocks, before others are made in their place. The rest of the tile stays: an edit
+   * may ask for one quarter, and the next for another. */
+  drop(blocks: readonly number[]) {
+    for (const block of blocks) {
+      const core = this.cores.get(block);
+      if (core && this.cores.delete(block)) this.bytes -= bytesOf(core);
+    }
   }
 
   /** Lets go of what is kept, though the tile stays the one that is near. */
-  empty() {
+  private empty() {
     const had = this.cores.size > 0;
     this.cores.clear();
     this.region = undefined;

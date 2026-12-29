@@ -237,14 +237,14 @@ export async function detail(job: DetailJob) {
   const sheets = sheetsAt(job.sheets, 'N');
   const quarters = job.quarters?.filter((quarter) => !only || only.blocks.includes(quarter));
   // The city that is kept, if an import would give the same.
-  let known = kept.of(basis, quarters ?? [0]);
-  // Some quarters of a build that was stopped are of no use beside those that are made now.
-  if (!known) kept.empty();
+  const blocks = quarters ?? [0];
+  let known = kept.of(basis, blocks);
+  // Before others are made in their place: some of these quarters may be there, of a build that was stopped.
+  if (!known) kept.drop(blocks);
   const fits = (test: (core: Core) => boolean) => {
     if (!known || [...known.cores.values()].every(test)) return true;
     known = undefined;
-    // Before another is made in its place.
-    kept.empty();
+    kept.drop(blocks);
     return false;
   };
   fits((core) => lanesFit(core, sheets));

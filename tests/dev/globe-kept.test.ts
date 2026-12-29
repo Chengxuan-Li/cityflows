@@ -420,6 +420,42 @@ describe('what is kept', () => {
     expect(held.bytes).toBe(bytes);
   });
 
+  it('of a quarter stays while another one is made, and is used if it still fits', async () => {
+    const quarters = [0, 1, 2, 3];
+    const of = (block: number, more: Partial<DetailJob> = {}): Partial<DetailJob> => ({
+      ...more,
+      ...{ quarters, only: { layers: ['streets', 'buildings'], blocks: [block] } },
+    });
+    const importsOf = async (...jobs: Partial<DetailJob>[]) => {
+      const imports: number[] = [];
+      for (const job of jobs) imports.push((await run(job)).imports);
+      return imports;
+    };
+    // Nothing is kept, as after a visit that found the near detail in the store.
+    expect(await importsOf(of(1))).toEqual([1]);
+    const one = held.bytes;
+    const taller = { sheets: withRule('height.default', 22) };
+    expect(await importsOf(of(2, taller), of(1, taller), of(2))).toEqual([1, 0, 0]);
+    const both = held.bytes;
+    expect(both).toBeGreaterThan(one);
+    // With other lanes neither fits any more: each is made anew when it is asked for, and counted once.
+    const lanes = { sheets: withRule('lanes.minor.two-way', 2) };
+    expect(await importsOf(of(1, lanes))).toEqual([1]);
+    const second = await run(of(2, lanes));
+    expect(second.imports).toBe(1);
+    expect(await importsOf(of(1, lanes), of(2, lanes))).toEqual([0, 0]);
+    const after = held.bytes;
+    expectSame(second, await afresh(of(2, lanes)));
+    await importsOf(of(1, lanes), of(2, lanes));
+    expect(held.bytes).toBe(after);
+    // All of them: what is there of some is let go first.
+    expect(await importsOf({ quarters })).toEqual([4]);
+    const { bytes } = held;
+    held.letGo();
+    await run({ quarters });
+    expect(held.bytes).toBe(bytes);
+  });
+
   it('stays with the job that began with it, though it is let go meanwhile', async () => {
     const quarters = [0, 1, 2, 3];
     await run({ quarters });
