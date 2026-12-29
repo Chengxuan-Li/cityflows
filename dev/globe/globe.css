@@ -136,4 +136,9 @@ code {
   background: rgba(255, 255, 255, 0.7);
   padding: 1px 6px;
   border-radius: 3px;
+  /* Beside the panel, in as many lines as it takes. */
+  max-width: calc(100% - 364px);
+}
+#credit a {
+  color: inherit;
 }

@@ -24,6 +24,7 @@ import { firstVisual, sceneLight } from '../../src/render/lighting';
 import { fairWeather, setSky, toneMappings } from '../../src/render3d/effects';
 import { paintUniforms } from '../../src/render3d/markings';
 import { StylePass } from '../../src/render3d/style-pass';
+import { numberOf } from './address';
 import { FOV_DEG, GLOBE_ABOVE_M, type GeoPose, type Side } from './handover';
 import { geoOf, sceneOf, shiftCamera, shiftPattern, sightOf, type Shift } from './scene-frame';
 import { LookPrograms } from './programs';
@@ -91,7 +92,7 @@ export class View implements Side {
     });
     // `scale` in the address draws more pixels than the screen has (the app's render scale): the
     // style pass multisamples below a ratio of 2 and draws plain from 2 up.
-    const scale = Number(new URLSearchParams(location.search).get('scale')) || 1;
+    const scale = numberOf(new URLSearchParams(location.search), 'scale', 1, [0.25, 4]);
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio) * scale);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;

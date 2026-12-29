@@ -14,10 +14,10 @@ import { sweep } from './sweep';
 import { mustHave, nearKeys, skipped, storeTile, storedTile, used } from './stored';
 import {
   NetworkFailure,
-  Refused,
   decodedMs,
   forgetTiles,
   heightAt,
+  isLate,
   loadBase,
   loadBuildings,
   loadHeights,
@@ -161,7 +161,7 @@ async function factsOf(job: DetailJob, start: number, alive: () => void) {
           return { tile: at, ...(await load(job.id, at)) };
         } catch (cause) {
           // One that came and cannot be read is no better the next time.
-          const Failure = cause instanceof Refused ? NetworkFailure : Error;
+          const Failure = isLate(cause) ? NetworkFailure : Error;
           throw new Failure(`facts of ${tileKey(at)}: ${String(cause)}`, { cause });
         }
       }),
@@ -264,8 +264,9 @@ export async function detail(job: DetailJob) {
   const stats: DetailTimes = { ...step.value, cache: 'miss', ...took };
 
   // Stored before the page hears that the tile is complete, and gives this worker its next job. One
-  // that lacks a layer is not: it may come out whole the next time.
-  const whole = stats.ok && !stats.errors.length;
+  // that lacks a layer is not, since it may come out whole the next time, unless the importer stops on
+  // the facts themselves.
+  const whole = stats.ok && stats.errors.length === (stats.lasting ?? 0);
   if (keys && !whole) skipped();
   if (keys && whole)
     for (const [unit, key] of keys.entries())

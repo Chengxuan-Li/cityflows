@@ -977,7 +977,7 @@ describe('the panel', () => {
         ...{ buildings: 3 * tiles, tiles, inPlace: 0, layers: 0, kept: 5, ms: 1200 },
         nearWhole: { streets },
       };
-      const app = { view: { split: 0.5 } } as PanelApp;
+      const app = { state: { mode: 'view' }, view: { split: 0.5 } } as PanelApp;
       return changeSection(app).html({ lastChange } as never);
     };
     expect(line(0, 1)).toMatch(/left alone\. The near detail of 1 tile is built anew, for other/);

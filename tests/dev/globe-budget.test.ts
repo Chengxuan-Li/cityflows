@@ -103,6 +103,53 @@ describe('eviction', () => {
   });
 });
 
+describe('what a tile is taken to hold', () => {
+  it('is what it holds, though a thousand others came since', () => {
+    const budget = new Budget();
+    const [near] = tiles('N', 'near');
+    budget.want([near!]);
+    budget.hold(near!.key, 'N', 280 * MB);
+    for (const k of count(1500)) {
+      budget.hold(`${k}`, 'L5', MB);
+      budget.release(`${k}`);
+    }
+    expect(budget.bytesOf(near!.key, 'N')).toBe(280 * MB);
+    expect(budget.report().N.wanted).toBe(280 * MB);
+    expect(budget.nearLimit([near!.key, 'next'])).toBe(1);
+  });
+
+  it('is no less than expected while it is being made, and no part of the mean', () => {
+    const budget = new Budget();
+    const [one, two, three] = ['one', 'two', 'three'];
+    budget.hold(one!, 'N', 10 * MB, 10 * MB);
+    expect(budget.bytesOf(one!, 'N')).toBe(150 * MB);
+    expect(budget.bytesOf(two!, 'N')).toBe(150 * MB);
+    // Its first parts let no more tiles in than there is room for.
+    expect(budget.nearLimit([one!, two!, three!])).toBe(2);
+    budget.hold(one!, 'N', 180 * MB, 180 * MB);
+    expect(budget.bytesOf(one!, 'N')).toBe(180 * MB);
+    expect(budget.bytesOf(two!, 'N')).toBe(150 * MB);
+    // It came out lighter than was thought.
+    budget.hold(one!, 'N', 40 * MB, 40 * MB);
+    budget.hold(one!, 'N', 50 * MB);
+    expect(budget.bytesOf(one!, 'N')).toBe(50 * MB);
+    expect(budget.bytesOf(two!, 'N')).toBe(100 * MB);
+  });
+
+  it('is not remembered of one that was stopped, but for what was measured beyond that', () => {
+    const budget = new Budget();
+    budget.hold('stopped', 'N', 10 * MB, 10 * MB);
+    budget.release('stopped');
+    // Such tiles turn out light: nothing says that this one is not.
+    for (const k of count(6)) budget.hold(`${k}`, 'N', 10 * MB);
+    expect(budget.bytesOf('stopped', 'N')).toBe(30 * MB);
+    // Stopped for its size it is known to be at least so large, or it would be begun again for ever.
+    budget.hold('stopped', 'N', 200 * MB, 200 * MB);
+    budget.release('stopped');
+    expect(budget.bytesOf('stopped', 'N')).toBe(200 * MB);
+  });
+});
+
 describe('the factor', () => {
   const after = (level: Level, n: number, each: number) => {
     const budget = new Budget();
@@ -260,14 +307,12 @@ describe('Staging', () => {
     expect(staging.frame()).toEqual([last]);
   });
 
-  it('says when a tile has joined whole, and gives back the pieces of one dropped', () => {
+  it('gives back the pieces of a tile that is dropped', () => {
     const staging = new Staging();
     const [a1, b, a2] = [piece('a', 5 * MB), piece('b', 5 * MB), piece('a', 5 * MB)];
     [a1, b, a2].forEach((p) => staging.add(p));
     staging.frame();
-    expect(staging.waits('a')).toBe(true);
     expect(staging.drop('a')).toEqual([a2]);
-    expect(staging.waits('a')).toBe(false);
     expect(staging.frame()).toEqual([b]);
   });
 

@@ -6,7 +6,7 @@ import { GROUND_CELLS } from './ground';
 import { jobs } from './jobs';
 import { sweep } from './sweep';
 import { storing, takeNews, type StoreMessage } from './stored';
-import { NetworkFailure, answered, forgetTiles, post, type HaveMessage } from './worker-data';
+import { answered, forgetTiles, isLate, post, type HaveMessage } from './worker-data';
 
 export type { BuildJob, Packed, TileStats } from './job-build';
 export type { DetailJob, DetailTimes } from './job-detail';
@@ -30,14 +30,17 @@ self.onmessage = async (event: MessageEvent) => {
     if (isCancelled(message.id)) post(cancelledMessage(message.id));
     else {
       const { stack } = (error ?? {}) as Partial<Error>;
-      // Late: the heights did not come, which says nothing about the tile.
-      const late = error instanceof NetworkFailure;
+      // Late: something did not come, which says nothing about the tile.
+      const late = isLate(error);
       post({ type: 'error', id: message.id, message: String(stack ?? error), late });
     }
   } finally {
     jobEnded(message.id);
-    forgetTiles();
-    sweep();
+    // The page may ask for what is stored while another job is under way here, which has its tiles still.
+    if (message.type !== 'cache') {
+      forgetTiles();
+      sweep();
+    }
     const news = takeNews();
     if (news) post({ type: 'store', id: message.id, news } satisfies StoreMessage);
   }

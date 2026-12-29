@@ -18,20 +18,39 @@ import { factsOfUnit } from '../../dev/globe/seams';
 import { lanesAt, worldSheet, type Region, type Sheet, type Sheets } from '../../dev/globe/sheets';
 
 /** What the importer was given, and whether it stops on whatever that is. */
-const importer = vi.hoisted(() => ({ stops: false, given: [] as { way: object[] }[] }));
+const importer = vi.hoisted(() => ({
+  /** What it stops with each time, or the next time and then the last one of a list for good. */
+  stops: undefined as Error | Error[] | undefined,
+  given: [] as { way: object[] }[],
+}));
 vi.mock('../../src/importers/osm/index', async (original) => {
   const real = await original<typeof import('../../src/importers/osm/index')>();
   return {
     ...real,
     importOsmData: (...args: Parameters<typeof real.importOsmData>) => {
       importer.given.push(args[0]);
-      if (importer.stops)
-        throw new TypeError("Cannot read properties of undefined (reading 'outgoing')");
+      const { stops } = importer;
+      if (stops) throw Array.isArray(stops) ? (stops.length > 1 ? stops.shift() : stops[0]) : stops;
       return real.importOsmData(...args);
     },
   };
 });
-beforeEach(() => Object.assign(importer, { stops: false, given: [] }));
+/** On which side each city is driven that is compiled. */
+const compiled = vi.hoisted(() => ({ sides: [] as string[] }));
+vi.mock('../../src/network/compile', async (original) => {
+  const real = await original<typeof import('../../src/network/compile')>();
+  return {
+    ...real,
+    compile: (...args: Parameters<typeof real.compile>) => {
+      compiled.sides.push(args[0].drivingSide);
+      return real.compile(...args);
+    },
+  };
+});
+beforeEach(() => {
+  Object.assign(importer, { stops: undefined, given: [] });
+  compiled.sides = [];
+});
 
 const here = { z: 14, x: 8549, y: 5695 };
 const frame = tileFrame(here);
@@ -119,6 +138,61 @@ describe('a tile’s streets as OSM data', () => {
     const byBridge = (yes: boolean) => data.way.find(({ tag }) => !!tag.bridge === yes)!.tag;
     expect(byBridge(true)).toMatchObject({ oneway: 'yes', lanes: '2' });
     expect(byBridge(false).oneway ?? byBridge(false).lanes).toBeUndefined();
+  });
+});
+
+describe('a rule of access for some vehicles or some hours', () => {
+  const height = { vehicle: [{ dimension: 'height', comparison: 'greater_than', value: 3.7 }] };
+  const hours = { during: 'Mo-Fr 07:00-09:00' };
+  /** The tags of a street with one rule that denies, and its lanes. */
+  const denied = (when?: object) => {
+    const rules = JSON.stringify([{ access_type: 'denied', ...(when && { when }) }]);
+    const facts = {
+      ...none,
+      segments: [street('a', 500, { class: 'primary', access_restrictions: rules })],
+      connectors: [],
+    };
+    const { data, streets } = tileOsm(frame, facts);
+    const { access, oneway, motor_vehicle: motor, lanes } = data.way[0]!.tag;
+    return { tags: { access, oneway, motor, lanes }, oneWay: streets[0]!.oneWay };
+  };
+  const open = { tags: {}, oneWay: false };
+
+  it.each([
+    ['a height', height],
+    ['hours', hours],
+  ])('with %s closes the street to nobody, nor one way of it', (_, when) => {
+    expect(denied(when)).toEqual(open);
+    expect(denied({ ...when, heading: 'backward' })).toEqual(open);
+    expect(denied({ ...when, heading: 'forward' })).toEqual(open);
+    expect(denied({ ...when, mode: ['motor_vehicle'] })).toEqual(open);
+  });
+
+  it('is told from one for all, which closes it', () => {
+    expect(denied()).toEqual({ tags: { access: 'no' }, oneWay: false });
+    expect(denied({ mode: ['motor_vehicle'] })).toEqual({ tags: { motor: 'no' }, oneWay: false });
+    const lanes = '2';
+    expect(denied({ heading: 'backward' })).toEqual({
+      tags: { oneway: 'yes', lanes },
+      oneWay: true,
+    });
+    expect(denied({ heading: 'forward' })).toEqual({ tags: { oneway: '-1', lanes }, oneWay: true });
+  });
+});
+
+describe('a property that is JSON, but not of its kind', () => {
+  it.each(['null', '{}', '[null]', '"text"', '3'])('is taken for none: %s', (text) => {
+    const names = ['road_flags', 'level_rules', 'access_restrictions', 'speed_limits', 'routes'];
+    const more = ['road_surface', 'width_rules', 'connectors', 'sources', 'rail_flags'];
+    const props = Object.fromEntries([...names, ...more].map((name) => [name, text]));
+    const segments = [street('a', 500, { class: 'primary', ...props })];
+    const pond: RawFeature = {
+      ...{ id: 'b', type: 1, crosses: false, geometry: [[at(9, 9)]] },
+      props: { source_tags: text, sources: text },
+    };
+    const { data } = tileOsm(frame, { ...none, segments, connectors: [], water: [pond] });
+    expect(data.way.map(({ tag }) => ({ ...tag }))).toEqual([{ highway: 'primary' }]);
+    expect(data.node.filter(({ tag }) => Object.keys(tag).length)).toEqual([]);
   });
 });
 
@@ -267,6 +341,26 @@ describe('the near detail', () => {
   });
 });
 
+describe('a city where one drives on the left', () => {
+  // The importer by itself takes Sydney for one on the right, and Calais for one on the left.
+  it.each([
+    ['Sydney', { z: 14, x: 15073, y: 9832 }, 'left'],
+    ['Calais', { z: 14, x: 8276, y: 5488 }, 'right'],
+  ])('is built so, and one on the right is not: %s', (_, tile, side) => {
+    const { facts, heightAt } = town(tile);
+    const made = (more: Partial<typeof facts>, detail: Partial<DetailOptions> = {}) =>
+      buildDetail(tileFrame(tile), { ...facts, ...more }, [], heightAt, { ...options, ...detail });
+    expect(made({}).stats.counts.roads).toBeGreaterThan(0);
+    expect(new Set(compiled.sides)).toEqual(new Set([side]));
+    // Without a street, and in quarters.
+    for (const more of [{}, { quarters: [0, 3] }]) {
+      compiled.sides = [];
+      expect(made({ segments: [], connectors: [] }, more).stats.counts.roadless).toBeGreaterThan(0);
+      expect(new Set(compiled.sides)).toEqual(new Set([side]));
+    }
+  });
+});
+
 describe('a tile that the importer stops on', () => {
   /** A car park that no street reaches, and beside it a closed street that the edge cuts: the importer
    * looks for a way out of it and reads lanes that are not there (Zurich airport). */
@@ -305,8 +399,10 @@ describe('a tile that the importer stops on', () => {
     expect(triangles({ parts, stats })).toBeGreaterThan(0);
   });
 
+  const outgoing = () => new TypeError("Cannot read properties of undefined (reading 'outgoing')");
+
   it('whatever is left out is built without its streets', () => {
-    importer.stops = true;
+    importer.stops = outgoing();
     const { facts, heightAt } = town(here);
     const { parts, stats } = buildDetail(frame, facts, [], heightAt, {
       ...options,
@@ -320,5 +416,23 @@ describe('a tile that the importer stops on', () => {
     expect(stats.sizes.ground!.triangles).toBeGreaterThan(0);
     // The streets are told all the same: the importer may not stop on another count.
     expect(stats.lanes.length).toBeGreaterThan(0);
+  });
+
+  it('is told from one that may come out whole the next time', () => {
+    // The same facts stop it again.
+    const lots = build(lot()).stats;
+    expect(lots.lasting).toBe(1);
+    importer.stops = outgoing();
+    const streets = build(town(here).facts).stats;
+    expect(streets.errors).toHaveLength(1);
+    expect(streets.lasting).toBe(1);
+    // A worker that has no room now may have it then.
+    importer.stops = new RangeError('Array buffer allocation failed');
+    const full = build(town(here).facts).stats;
+    expect(full.errors).toHaveLength(1);
+    expect(full.lasting).toBeUndefined();
+    // Not every browser begins the stack with the name of the error.
+    importer.stops.stack = 'grow@pack.js:1:2';
+    expect(build(town(here).facts).stats.lasting).toBeUndefined();
   });
 });

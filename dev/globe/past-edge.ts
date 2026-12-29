@@ -130,13 +130,16 @@ function closedPastEdge(city: CompiledCity, toOwn: (p: Vec2) => Vec2, half: numb
  * stand past it: the caller leaves them out, since they are the neighbour's to plant. The app stops at
  * its most trees, and these count: where it does stop, it plants once more with nothing past the edge
  * but what stood there the first time, as mapped trees, which do not count. So the last woods are not
- * left short, and those at the edge stand no closer than elsewhere. */
+ * left short, and those at the edge stand no closer than elsewhere. A mapped tree goes before a street
+ * tree, though: one within 8 m of a tree past the edge can be lost by it. `inTile`: which trees are the
+ * tile's own, by the caller's rule. */
 export function* treesToEdge(
   city: CompiledCity,
   source: CityGeometry,
   toTile: (p: Vec2) => Vec2,
   toOwn: (p: Vec2) => Vec2,
   half: number,
+  inTile: (p: Vec2) => boolean,
 ) {
   const { context } = source;
   if (!context) return yield* placeTreesParts(city, source);
@@ -148,10 +151,7 @@ export function* treesToEdge(
     city,
     planted(plantedPastEdge(context.features, toTile, half)),
   );
-  const past = first.trees.filter(({ source, pos }) => {
-    const { x, y } = toTile(pos);
-    return source !== 'osm' && Math.max(Math.abs(x), Math.abs(y)) > half;
-  });
+  const past = first.trees.filter(({ source, pos }) => source !== 'osm' && !inTile(pos));
   if (!first.capped || !past.length) return first;
   const beyond = past.map(({ pos, heightM, crownM, leafType }): ContextFeature => ({
     kind: 'point',

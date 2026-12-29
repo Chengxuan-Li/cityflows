@@ -2,7 +2,7 @@
 // only. The key names everything the geometry depends on, so a changed rule or a new release is a
 // new key and a revisit of an unchanged tile reads its buffers back.
 //
-// `contentKey` hashes what the tile depends on, `tilePut` keeps it as compact bytes, and
+// `contentKey` hashes what the tile depends on, `packTile` makes compact bytes of it, and
 // `cachePut` and `cacheGet` take any value under any key. The jobs go through stored.ts, which reads it.
 import { tileFrame, tileKey, type TileId } from './overture';
 import type { BufferRef, PackedLayer } from './pack';
@@ -200,7 +200,8 @@ export async function contentKey(parts: KeyParts): Promise<string | undefined> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** Stores what was made of a tile (see `packTile`). */
+/** Stores what was made of a tile (see `packTile`). Tests alone use it: the jobs store through stored.ts,
+ * which limits the time that each step takes. */
 export async function tilePut(
   key: string,
   tile: TileId,
@@ -479,8 +480,10 @@ class Encoder {
     )
       return this.picture(value);
     // A map, a bare buffer and the like would come back as an empty object.
-    if (Object.getPrototypeOf(value) !== Object.prototype)
-      throw new Error(`cannot store a ${value.constructor.name}`);
+    if (Object.getPrototypeOf(value) !== Object.prototype) {
+      const { name } = (value.constructor ?? {}) as { name?: string };
+      throw new Error(`cannot store ${name ? `a ${name}` : 'an object without a prototype'}`);
+    }
     const { attributes, layer, offset } = value as {
       attributes?: Record<string, { array: ArrayBufferView; itemSize: number }>;
       layer?: PackedLayer;

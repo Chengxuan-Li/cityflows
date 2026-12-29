@@ -67,7 +67,7 @@ export function rangeOf(table: IdTable, ref: string): SourceRange[] {
   return found;
 }
 
-/** The ref of the object that made a vertex (or an instance). */
+/** The ref of the object that made a vertex (or an instance). Of the page only `refOfHit` asks it. */
 export function refAt(table: IdTable, index: number): string | undefined {
   const { ranges } = table;
   // The last range that starts at or before `index`.
@@ -84,7 +84,7 @@ export function refAt(table: IdTable, index: number): string | undefined {
 }
 
 /** What is wrong with a table over `total` vertices (or instances), or undefined: its ranges must
- * be in order, apart, and leave nothing out. */
+ * be in order, apart, and leave nothing out. Only tests call it. */
 export function tableProblem(table: IdTable, total: number): string | undefined {
   let end = 0;
   for (const [i, { start, count }] of rangesOf(table).entries()) {
@@ -110,7 +110,7 @@ export const setIds = (object: Drawn, table: IdTable) => {
 export const idsOf = (object: Drawn) => object.userData.ids as IdTable | undefined;
 
 /** The ref of the object a mesh was hit on: a three.js `Intersection`, or a face, a vertex or an
- * instance found some other way. */
+ * instance found some other way. Only tests call it: the page picks by its own boxes. */
 export function refOfHit(
   object: Drawn,
   hit: { faceIndex?: number | null; vertex?: number; instanceId?: number },

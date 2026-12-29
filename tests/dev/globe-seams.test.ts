@@ -1,7 +1,9 @@
+// Prototype (not for main): the near details of tiles, or of quarters of one, side by side: they join
+// without a step along the edge they share, and draw nothing twice (dev/globe/seams.ts).
 import { Box3, InstancedMesh, Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import './globe-town';
-import { buildDetail, dropLandUsePlaces, type DetailOptions } from '../../dev/globe/detail';
+import { buildDetail, dropDemandPlaces, type DetailOptions } from '../../dev/globe/detail';
 import { tileOsm, type TileFacts } from '../../dev/globe/osm';
 import {
   EXTENT,
@@ -14,7 +16,7 @@ import {
   type TileId,
   type Unit,
 } from '../../dev/globe/overture';
-import type { HeightAt } from '../../dev/globe/ground';
+import { plantTrees, type HeightAt } from '../../dev/globe/ground';
 import { joinLines, joinStreets } from '../../dev/globe/join';
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
 import {
@@ -950,7 +952,7 @@ describe('the trees on steep ground', () => {
   }, 60_000);
 });
 
-describe('the places the importer makes of land use', () => {
+describe('the places the importer makes up for demand', () => {
   const [cx, cy] = MIDDLE;
   const area = (id: string, tags: object, [w, n, e, s]: readonly number[]): RawFeature => ({
     ...{ id: `gers-${id}`, type: 3, crosses: false },
@@ -968,6 +970,8 @@ describe('the places the importer makes of land use', () => {
   const homes = area('w80', { landuse: 'residential' }, [-300, -190, 200, 100]);
   const shops = area('w81', { landuse: 'retail' }, [1200, 1200, 1500, 1500]);
   const school = area('w82', { amenity: 'school' }, [300, 50, 600, 350]);
+  // Its tags alone say that it is a building: the importer guesses who lives in it.
+  const house = area('w84', { building: 'yes' }, [-1500, -1500, -1400, -1400]);
   // Round a yard: the importer makes a place of a car park only where it has no hole.
   const deck = area(
     'r83',
@@ -977,7 +981,7 @@ describe('the places the importer makes of land use', () => {
   const yard = area('r83', {}, [-220, -135, -180, -115]).geometry[0]!.reverse();
   const garage = { ...deck, geometry: [...deck.geometry, yard] };
   const town = streetsRound(MIDDLE);
-  const base = { landUse: [homes, shops, school], infrastructure: [garage] };
+  const base = { landUse: [homes, shops, school, house], infrastructure: [garage] };
 
   it('are taken out, and the car parks they own stay, as nobody’s', () => {
     const { city } = imported(town, { tile: here }, base);
@@ -988,13 +992,13 @@ describe('the places the importer makes of land use', () => {
         .sort();
     const garages = () => Object.values(city.parking ?? {}).filter(({ kind }) => kind === 'garage');
     const others = () => Object.values(city.parking ?? {}).length - garages().length;
-    expect(kinds()).toEqual(['residential', 'retail', 'school']);
+    expect(kinds()).toEqual(['residential', 'residential', 'retail', 'school']);
     const mapped = garages().find(({ provenance }) => provenance.source === 'osm')!;
     expect(city.places[mapped.placeId!]!.kind).toBe('residential');
     expect(garages().length).toBeGreaterThan(1);
     const along = others();
 
-    dropLandUsePlaces(city);
+    dropDemandPlaces(city);
     expect(kinds()).toEqual(['school']);
     // Those made up for the places are gone with them, or the city would not compile.
     expect(garages()).toEqual([mapped]);
@@ -1035,5 +1039,28 @@ describe('the places the importer makes of land use', () => {
     expect(share(215, -100)).toBe(0);
     expect(share(1350, 1350)).toBe(0);
     expect(share(450, 200)).toBe(1);
+  });
+});
+
+describe('the simple trees of a tile’s own view', () => {
+  it('stand as one wood where two tiles meet, whatever cell their edge cuts', () => {
+    const cellU = 44;
+    const forest = new Uint8ClampedArray(64 * 64 * 4).fill(255);
+    const places = [here, { ...here, x: here.x + 1 }, { ...here, y: here.y + 1 }].map((tile) => {
+      const frame = tileFrame(tile);
+      const { trees } = plantTrees(frame, forest, 64, [], () => 0, cellU, 9000);
+      return Array.from({ length: trees.length / 5 }, (_, i) => ({
+        x: frame.cx + trees[i * 5]! / frame.mPerUnit,
+        y: frame.cy + trees[i * 5 + 2]! / frame.mPerUnit,
+      }));
+    });
+    // Of the cells that the edge cuts, as many have their tree as of those farther in.
+    const [east, south] = [(here.x + 1) * EXTENT, (here.y + 1) * EXTENT];
+    const across = (at: (p: Vec2) => number, two: Vec2[][]) =>
+      two.flat().filter((p) => Math.floor(at(p) / cellU) === 0).length;
+    const share = (cells: number) => cells / (EXTENT / cellU);
+    const cut = (edge: number) => Math.floor(edge / cellU) * cellU;
+    expect(share(across(({ x }) => x - cut(east), [places[0]!, places[1]!]))).toBeGreaterThan(0.7);
+    expect(share(across(({ y }) => y - cut(south), [places[0]!, places[2]!]))).toBeGreaterThan(0.7);
   });
 });

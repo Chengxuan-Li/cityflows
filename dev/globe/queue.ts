@@ -1,82 +1,8 @@
 // Prototype (not for main): the order in which wanted work is handed to the workers. Knows
-// nothing of three.js, nor of what a job is made of.
-//
-// `Queue` and `workOf` are the page's order of today. `RequestQueue`, below them, takes their place
-// when the levels are wired in: it fetches what a tile is made of, hands the tile to a worker, and
-// lets go of both when the tile is no longer wanted.
+// nothing of three.js, nor of what a job is made of. It fetches what a tile is made of, hands the tile
+// to a worker, and lets go of both when the tile is no longer wanted.
 import { WORLD, tileFrame, tileKey, tileOfUnit, type TileId } from './overture';
 import type { Level } from './select';
-
-/** What the order reads of a tile that is held. */
-export interface Waiting {
-  tile: TileId;
-  detail: 'near' | 'far';
-  state: 'queued' | 'building' | 'first' | 'complete' | 'failed';
-  layer?: { detail?: unknown; detailState?: 'queued' | 'building' | 'failed' };
-}
-
-export interface Work<T> {
-  /** `build`: the tile's own view. `detail`: its near detail. */
-  type: 'build' | 'detail';
-  slot: T;
-}
-
-/** Tiles between a tile and the one under the camera; the plain ones wait for those in full. */
-export function rank(slot: Waiting, centre: TileId) {
-  const distance = Math.max(Math.abs(slot.tile.x - centre.x), Math.abs(slot.tile.y - centre.y));
-  return distance + (slot.detail === 'far' ? 10 : 0);
-}
-
-/** The work that waits, first to last. `detailWanted` gives the tiles that are to have the near
- * detail, the nearest first. */
-export function workOf<T extends Waiting>(
-  slots: readonly T[],
-  centre: TileId,
-  detailWanted: () => readonly T[],
-): Work<T>[] {
-  const queued = slots
-    .filter((slot) => slot.state === 'queued')
-    .sort((a, b) => rank(a, centre) - rank(b, centre));
-  // The near detail waits for every tile's own view.
-  if (queued.length) return queued.map((slot) => ({ type: 'build', slot }));
-  return detailWanted()
-    .filter(
-      (slot) =>
-        slot.state === 'complete' &&
-        slot.layer &&
-        !slot.layer.detail &&
-        (slot.layer.detailState ?? 'queued') === 'queued',
-    )
-    .map((slot) => ({ type: 'detail', slot }));
-}
-
-/** The workers, and which job each is busy with. */
-export class Queue<W> {
-  readonly workers: W[] = [];
-  private readonly busy = new Map<W, number>();
-  private nextJob = 1;
-
-  nextId() {
-    return this.nextJob++;
-  }
-
-  /** Hands work to the workers that are free, in the order it is given. */
-  pump<T>(work: readonly T[], start: (worker: W, id: number, work: T) => void) {
-    let next = 0;
-    for (const worker of this.workers) {
-      if (this.busy.has(worker)) continue;
-      if (next === work.length) return;
-      const id = this.nextId();
-      this.busy.set(worker, id);
-      start(worker, id, work[next++]!);
-    }
-  }
-
-  /** A worker finished a job. */
-  done(worker: W, id: number) {
-    if (this.busy.get(worker) === id) this.busy.delete(worker);
-  }
-}
 
 /** A tile of an archive, or of anything else the caller can fetch. */
 export interface Source {
@@ -200,7 +126,7 @@ export class Unwanted extends Error {
 export interface QueueOptions<T extends TileRequest, W> {
   workers: readonly W[];
   /** Fetches a source. It fails with `permanent: true` on the error where asking again cannot
-   * help (a 404); any other failure is tried again. */
+   * help: the archive is gone. Any other failure is tried again. */
   fetch: (source: Source, signal: AbortSignal) => Promise<Fetched>;
   /** Whether a source is at hand, so that its fetch takes no place in flight. */
   cached?: (source: Source) => boolean;
@@ -210,7 +136,9 @@ export interface QueueOptions<T extends TileRequest, W> {
   cancel: (worker: W, id: number) => void;
   /** Whether a tile whose sources are in can start: near detail waits for the tile it is for. */
   mayStart?: (item: T) => boolean;
-  onError?: (source: Source, error: unknown) => void;
+  /** A tile is given up, since the archive of something it is made of is gone. It is told again each
+   * time the tile is wanted again. */
+  lost?: (item: T, error: Error) => void;
 }
 
 /** A wanted tile's place in the order. */
@@ -299,6 +227,11 @@ export class RequestQueue<T extends TileRequest, W> {
   want(items: readonly T[], view: QueueView) {
     const next = new Map<string, Entry<T>>();
     for (const item of items) {
+      const gone = this.goneOf(item);
+      if (gone) {
+        this.options.lost?.(item, gone);
+        continue;
+      }
       const entry = this.entries.get(item.key) ?? { item, place: placeOf(item, view), asked: [] };
       entry.item = item;
       entry.place = placeOf(item, view);
@@ -339,16 +272,15 @@ export class RequestQueue<T extends TileRequest, W> {
   /** A source for job `id` of a worker: at once if the tile was fetched with it, else fetched with
    * the place of its tile. The buffer is shared, so it must be copied before it is transferred.
    * Fails with `Unwanted` if the job is not wanted, or no longer; and with the fetch's own error
-   * after one failure, or at once while that source waits out a pause: the job goes on without it
-   * or fails, but does not hold its worker until the host answers. */
+   * after one failure, or at once while that source waits out a pause or its archive is gone: the job
+   * goes on without it or fails, but does not hold its worker until the host answers. */
   need(worker: W, id: number, source: Source): Promise<ArrayBuffer | undefined> {
     const running = this.busy.get(worker);
     const entry = running?.entry;
     if (running?.id !== id || !entry) return Promise.reject(new Unwanted());
     const key = sourceKey(source);
     const failure = this.failed.get(key);
-    if (failure && failure.at !== Infinity && failure.at > performance.now())
-      return Promise.reject(failure.error);
+    if (failure && failure.at > performance.now()) return Promise.reject(failure.error);
     if (![...entry.item.sources, ...entry.asked].some((had) => sourceKey(had) === key)) {
       entry.asked.push(source);
       this.relist();
@@ -406,6 +338,15 @@ export class RequestQueue<T extends TileRequest, W> {
     });
   }
 
+  /** Why a tile cannot be made, if the archive of something it is made of is gone. */
+  private goneOf({ sources }: T) {
+    for (const source of sources) {
+      const failure = source.ahead ? undefined : this.failed.get(sourceKey(source));
+      if (failure?.at === Infinity) return failure.error;
+    }
+    return undefined;
+  }
+
   /** Lists what the entries need, in their order, and lets go of what none needs any more. */
   private relist() {
     const loads = new Map<string, Load>();
@@ -416,8 +357,7 @@ export class RequestQueue<T extends TileRequest, W> {
         const load = this.loads.get(key) ?? {
           source,
           priority: 0,
-          // A final failure stands for a source that is empty.
-          state: this.failed.get(key)?.at === Infinity ? 'ready' : 'waiting',
+          state: 'waiting',
           jobs: [],
         };
         load.priority = place.priority;
@@ -495,14 +435,17 @@ export class RequestQueue<T extends TileRequest, W> {
         const at = final ? Infinity : performance.now() + retryAfter(n);
         const reason = error instanceof Error ? error : new Error(String(error));
         this.failed.set(key, { n, at, error: reason });
-        this.options.onError?.(load.source, error);
-        if (final) return this.ready(load, undefined);
         load.state = 'waiting';
         // The jobs that asked for it go on; it is tried again only for tiles that are made of it.
         for (const job of load.jobs.splice(0)) job.reject(reason);
         for (const entry of this.entries.values())
           entry.asked = entry.asked.filter((source) => sourceKey(source) !== key);
+        const lost = [...this.entries.values()].filter(
+          ({ item, job }) => final && job === undefined && this.goneOf(item),
+        );
+        for (const { item } of lost) this.entries.delete(item.key);
         this.relist();
+        for (const { item } of lost) this.options.lost?.(item, reason);
         this.pump();
       },
     );

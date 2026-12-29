@@ -2,11 +2,11 @@
 // that changes the shape of some of them, and nothing else of the tile: those alone, to be put in the
 // place of what they were (replace.ts), or else all of them.
 import { createTerrain } from '../../src/render3d/terrain';
-import { assembleBuildings, neighboursNeeded, type Pick as Picked } from './assemble';
+import { assembleBuildings, type Pick as Picked } from './assemble';
 import { transferOf } from './cache';
 import { checkpoint } from './cancel';
 import { terrainGrid } from './ground';
-import { buildingMesh, packedBytes, type Packed } from './job-build';
+import { buildingMesh, neighboursOf, packedBytes, type Packed } from './job-build';
 import { tileFrame, type TileId } from './overture';
 import type { TileReport } from './patch-report';
 import type { TilePatches } from './patches';
@@ -77,9 +77,7 @@ export async function rebuild(job: RebuildJob) {
   // Whatever of this cannot be read fails the job, and the page has the whole tile built.
   const [own] = await Promise.all([loadBuildings(id, tile), loadHeights(tile)]);
   const neighbours = await Promise.all(
-    neighboursNeeded(tile, own).map(([dx, dy]) =>
-      loadBuildings(id, { z: tile.z, x: tile.x + dx, y: tile.y + dy }),
-    ),
+    neighboursOf(tile, own).map((beside) => loadBuildings(id, beside)),
   );
   await checkpoint(id);
   const assembled = assembleBuildings(frame, own, neighbours, sheets, patches);

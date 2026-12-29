@@ -540,27 +540,33 @@ export function standInTrees(
   const clumpCount = clumps.broad.count + clumps.needle.count;
 
   const group = new Group();
+  /** All that was made here, whatever becomes of the group. */
+  const made: InstancedMesh[] = [];
+  const add = (mesh: InstancedMesh) => {
+    made.push(mesh);
+    group.add(mesh);
+  };
   const counts = { 'model-crown': 0, 'low-crown': 0, clump: clumpCount };
   sources.forEach((mesh, source) => {
     const [full, plain, lowest] = [near[source]!, low[source]!, plants[source]!];
-    if (full.count) group.add(full.mesh(mesh.name, mesh.geometry, mesh));
+    if (full.count) add(full.mesh(mesh.name, mesh.geometry, mesh));
     if (plain.count)
-      group.add(plain.mesh(mesh.name.replace(/^(tree|crowns)/, 'low'), lowShapes[source]!, mesh));
+      add(plain.mesh(mesh.name.replace(/^(tree|crowns)/, 'low'), lowShapes[source]!, mesh));
     counts['model-crown'] += full.count;
     if (lowest.count) {
       const name = mesh.name.replace(/^(tree|crowns)/, 'plants');
       const drawn = lowest.mesh(name, lowShapes[source]!, mesh);
       drawn.castShadow = false;
-      group.add(drawn);
+      add(drawn);
     }
     counts['low-crown'] += plain.count + lowest.count;
   });
-  for (const [kind, made] of Object.entries(clumps)) {
-    if (!made.count) continue;
+  for (const [kind, instances] of Object.entries(clumps)) {
+    if (!instances.count) continue;
     // The painted leaves of a crown twin where there is one: a palm, and a bare tree, has none.
     const alike = sources.filter((mesh) => isNeedle(mesh) === (kind === 'needle'));
     const like = alike.find((mesh) => mesh.name.startsWith('crowns-')) ?? alike[0]!;
-    group.add(made.mesh(`clumps-${kind}`, humpShape(), like));
+    add(instances.mesh(`clumps-${kind}`, humpShape(), like));
   }
   return {
     group,
@@ -569,7 +575,7 @@ export function standInTrees(
     choice,
     dispose() {
       const theirs = new Set(sources.map((mesh) => mesh.geometry));
-      for (const mesh of group.children as InstancedMesh[]) {
+      for (const mesh of made) {
         mesh.dispose();
         if (mesh.geometry !== hump && !theirs.has(mesh.geometry)) mesh.geometry.dispose();
       }
