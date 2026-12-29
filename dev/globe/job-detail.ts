@@ -76,7 +76,7 @@ export type DetailTimes = DetailStats & {
 
 /** A part as the browser keeps it. `offset` tells the store where the layer's frame starts (cache.ts
  * `packTile`). */
-interface KeptPart extends Pick<DetailPart, 'layer'> {
+export interface KeptPart extends Pick<DetailPart, 'layer'> {
   offset: { x: number; y: number };
   /** All else that is said of it; among that `rest`, which marks the second part of the streets. */
   about: Omit<DetailPart, 'transfer' | 'layer'>;
@@ -88,7 +88,7 @@ interface Stored {
 }
 
 /** Copies a part, since its buffers leave this thread with it. */
-const keptOf = ({ layer, ...about }: Omit<DetailPart, 'transfer'>): KeptPart => {
+export const keptOf = ({ layer, ...about }: Omit<DetailPart, 'transfer'>): KeptPart => {
   const { x, y, scale } = about.place;
   return structuredClone({ layer, offset: { x: x / scale, y: y / scale }, about });
 };
