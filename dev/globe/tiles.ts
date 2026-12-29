@@ -1631,19 +1631,17 @@ export class Tiles {
   }
 
   /** How the near detail of a tile stands to the rules in force, if it is asked for. One that failed for
-   * now is awaited, as is one whose tile did: each has so many tries, so that the waiting ends. */
+   * now is awaited, as is one whose tile did: each has so many tries, so that the waiting ends. One that is
+   * asked for after them all the same (`TilePlan.givenUp`) is failed until it comes. */
   private nearOf(tile: TileId): HeldTile['near'] {
     const slot = this.plan.slots.get(nameOf({ tile, level: 'N' }));
     if (!slot) return undefined;
     const isBuilt = slot.state === 'complete' && slot.madeWith === slot.rules;
     const under = this.plan.slots.get(nameOf({ tile, level: 'L1' }));
-    const failed = [slot, ...(under && !isBuilt ? [under] : [])].find(
-      (one) => one.state === 'failed' && !this.plan.triesAgain(one),
-    );
-    if (failed) {
-      const reason = this.plan.failureOf(failed) ?? 'no reason given';
-      return { state: 'failed', errors: [failed === slot ? reason : `its tile failed: ${reason}`] };
-    }
+    const reason = this.plan.givenUp(slot);
+    if (reason !== undefined) return { state: 'failed', errors: [reason] };
+    const tiles = under && !isBuilt ? this.plan.givenUp(under) : undefined;
+    if (tiles !== undefined) return { state: 'failed', errors: [`its tile failed: ${tiles}`] };
     const errors = (isBuilt && slot.made?.detail?.stats?.errors) || [];
     return { state: isBuilt ? 'built' : 'awaited', errors: [...errors] };
   }
@@ -1653,6 +1651,8 @@ export class Tiles {
    * older ones (`TilePlan`), and one that failed is told also where the tile is drawn without it. */
   private behind(slot: TileSlot, made: Layer) {
     const near = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'N' }));
+    const hasFailed = (one: TileSlot) =>
+      one.state === 'failed' || this.plan.givenUp(one) !== undefined;
     const isOld = (part: NearPart) => {
       const shows = this.partShows.get(part);
       return shows !== undefined && shows.rules !== near?.rules;
@@ -1660,15 +1660,15 @@ export class Tiles {
     const old = [
       ...(this.isUpToDate(slot, made) ? [] : [slot]),
       ...(near &&
-      (near.state === 'failed' ||
+      (hasFailed(near) ||
         (near.made === made &&
           (near.madeWith !== near.rules || [...(made.detail?.parts.values() ?? [])].some(isOld))))
         ? [near]
         : []),
     ];
-    const failed = old.some(({ state }) => state === 'failed');
+    const failed = old.some(hasFailed);
     // Where the tile's own view failed, its near detail cannot begin.
-    const waits = old.some((one) => one.state !== 'failed') && old[0]!.state !== 'failed';
+    const waits = old.length > 0 && !hasFailed(old[0]!);
     return { rebuilding: waits, ...(failed && { failed }) };
   }
 

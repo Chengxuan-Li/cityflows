@@ -1448,6 +1448,36 @@ describe('a near detail that is not there yet, or not any more', () => {
       ok: false,
       nearDetail: { awaited: 0, lost: [{ tile: key, layers: ['all'] }] },
     });
+    // It is asked for on and on, since only the network failed. Nobody is told to wait for that, also not
+    // while such a try is under way.
+    const before = sent.length;
+    const told = new Set<string>(),
+      states = new Set<string>();
+    let past = 1_000_000;
+    const now = performance.now.bind(performance);
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + past);
+    for (
+      let i = 0;
+      i < 100 && !(sent.length > before && slotOf(tiles, 'N').state === 'failed');
+      i++
+    ) {
+      tiles.tick(performance.now());
+      const { rebuilding, failed, nearDetail } = tools.where('wall.colour');
+      told.add(JSON.stringify({ rebuilding, failed, awaited: nearDetail.awaited }));
+      states.add(slotOf(tiles, 'N').state);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(sent.length).toBeGreaterThan(before);
+    expect(states).toContain('queued');
+    expect([...told]).toEqual([JSON.stringify({ rebuilding: 0, failed: 1, awaited: 0 })]);
+    // The network is there again, and so is the near detail.
+    page.fails = '';
+    past += 200_000;
+    await settle(tiles);
+    clock.mockRestore();
+    expect(tools.compare(proposal)).toMatchObject({
+      ...{ ok: true, nearDetail: { built: 1, awaited: 0, lost: [] } },
+    });
     error.mockRestore();
   });
 
