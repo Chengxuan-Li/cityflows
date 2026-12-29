@@ -203,7 +203,7 @@ function create(ctx: LayerViewContext): LayerView {
     }
   >();
   /** TASK-710: every aircraft's pose at the last update (for following and its words). */
-  let lastPoses = new Map<number, AircraftPose>();
+  let poseById = new Map<number, AircraftPose>();
   /** The last poses given: when (the frame's and the day's clock) and from which hour's file. */
   const updated = { ms: 0, t: 0, file: null as AirportHour | null };
   void ctx
@@ -292,7 +292,7 @@ function create(ctx: LayerViewContext): LayerView {
     },
     vehicle(target) {
       if (target.kind !== 'aircraft') return undefined;
-      const known = lastPoses.get(target.id);
+      const known = poseById.get(target.id);
       if (!known) return undefined;
       // A model drawn (its blended place), else the pose given last (a dot's).
       const pose = aircraft?.poseOf(target.id) ?? {
@@ -543,7 +543,7 @@ function create(ctx: LayerViewContext): LayerView {
       );
     markers.geometry.instanceCount = Math.min(MARKERS, poses.length);
     markers.centres.needsUpdate = true;
-    lastPoses = new Map(poses.map((p) => [p.id, p]));
+    poseById = new Map(poses.map((p) => [p.id, p]));
     stats.aircraft = poses.length;
     stats.airborne = airborne;
     stats.vehicles = ground.length;
