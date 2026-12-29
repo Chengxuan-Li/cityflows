@@ -1510,6 +1510,8 @@ export class Labels3D {
   private visible = true;
   /** The camera's world matrix, field of view and viewport, as last seen. */
   private readonly viewKey = new Float64Array(19);
+  /** TASK-719: the camera (`viewKey`) the labels were last placed for. */
+  private readonly placedKey = new Float64Array(19).fill(NaN);
   private placedCurrent = false;
   private movedAt = 0;
   private stillFrames = 0;
@@ -1701,7 +1703,11 @@ export class Labels3D {
 
   /** The labels of a new focus; with `keep` (TASK-523, Phase E: the whole focus swapped in for
    * the first frame's), those placed in that square stay as they are while the camera does not
-   * move, and the rest show again at once, until the next placement. */
+   * move, and the rest show again at once, until the next placement. TASK-719: only labels placed
+   * for the camera as it is now are kept. Labels placed for another camera (a jump, then new tiles
+   * before the next placement) would be kept with that camera's screen boxes and glyph centres:
+   * the next placement put the same names again around stale boxes, so a name showed at two places
+   * on the ground. Those labels stay drawn as they lie until that placement replaces them all. */
   apply(prepared: PreparedLabels, keep?: Focus) {
     const city = this.city,
       source = this.source;
@@ -1709,7 +1715,9 @@ export class Labels3D {
     this.shown = this.layers ? shownCandidates(this.candidates, this.layers) : this.candidates;
     if (prepared.city !== city || prepared.source !== source)
       this.icons.setCity(prepared.city, prepared.source);
-    this.kept = keep && this.placed.filter((l) => inFocus(keep, [l.anchor]));
+    const sameCamera = this.placedKey.every((v, i) => v === this.viewKey[i]);
+    this.kept =
+      keep && sameCamera ? this.placed.filter((l) => inFocus(keep, [l.anchor])) : undefined;
     if (!keep) {
       this.placed = [];
       this.icons.clear();
@@ -1810,6 +1818,7 @@ export class Labels3D {
     )
       return false;
     this.placedCurrent = true;
+    this.placedKey.set(this.viewKey);
     // A point label placed again keeps its direction on the ground while that still reads about
     // level, so it does not turn each time the camera settles.
     const before = new Map<string, number>();
