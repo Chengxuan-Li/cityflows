@@ -2775,11 +2775,7 @@ export function createGroundVehicles(
       if (!best) return false;
       addRoute(builder, best);
     }
-    // Not into another hold: a loop or a way out an aircraft holds as well.
-    const next = builder.build();
-    vehicle.turnFail = 'held';
-    if (startHeld(next)) return false;
-    replacePath(vehicle, next);
+    replacePath(vehicle, builder.build());
     vehicle.turnFail = undefined;
     vehicle.s = 0;
     vehicle.v = 0;
