@@ -74,12 +74,14 @@ import type { HeightAt } from './ground';
 import { housesOf, housesOn, type Houses } from './houses';
 import type { LaneStreet } from './lanes';
 import { eachOnce, tileOsm, type OsmCounts, type TileFacts } from './osm';
-import { buildingsWork, localLayers } from './near-buildings';
+import { buildingsWork, givenBlock, localLayers } from './near-buildings';
 import { summaryOf, type Heights } from './near-live';
 import {
   benchOf,
+  counted,
   intoOwn,
   meshOf,
+  newStats,
   placeOf,
   timer,
   type Bench,
@@ -89,6 +91,7 @@ import {
   type PartPlace,
   type Timer,
 } from './near-part';
+import type { Summary } from './near-summary';
 import { EXTENT, unitToLonLat, type TileFrame } from './overture';
 import { treesToEdge } from './past-edge';
 import { definite } from './quarters';
@@ -254,10 +257,14 @@ export interface Core extends Notes {
   outlines: Float64Array;
 }
 
-/** The cores of a tile, by block: those that a build is to take, and what it does with those it makes. */
+/** The cores of a tile, by block: those that a build is to take, and what it does with those it makes.
+ * And likewise what the streets of a block tell its buildings (`Summary`): with that `given`, a build of
+ * those alone (`localLayers`) neither imports nor compiles, and needs no core, no facts and no heights. */
 export interface Cores {
   kept?: ReadonlyMap<number, Core>;
   keep?(block: number, core: Core): void;
+  given?: ReadonlyMap<number, Summary>;
+  handOver?(block: number, summary: Summary): void;
 }
 
 /** The buildings' outer lines in one row of numbers, each after how many corners it has. */
@@ -519,10 +526,6 @@ function* coreOf(
 
 // --- What is drawn of it ------------------------------------------------------------------------
 
-/** The work that is in no stage of its own. */
-const REST = 'core: the rest';
-const staged = ({ stages }: DetailStats) => Object.values(stages).reduce((sum, ms) => sum + ms, 0);
-
 /** The near detail of a tile, a part at a time: yields each layer once it is made, in the order of
  * `detailLayers`, and nothing in between where the caller may pause; returns what was measured. A
  * layer that failed is left out; of a tile in quarters, it fails the whole (`stats.ok`). A part's buffers may be handed over before the next step.
@@ -530,7 +533,8 @@ const staged = ({ stages }: DetailStats) => Object.values(stages).reduce((sum, m
  * `buildings` are the tile's own (assemble.ts), in the tile's frame: they replace what the importer
  * would read, so a sheet's rules decide them here too. Those `beside` the tile, in the same frame,
  * are not drawn: the streets' ground is level round them.
- * `cores`: what an earlier build of the tile left (`Core`); `facts` may be missing if every block has one. */
+ * `cores`: what an earlier build of the tile left (`Core`, `Summary`); `facts` may be missing if every block
+ * has one. */
 export function* detailParts(
   frame: TileFrame,
   facts: TileFacts | undefined,
@@ -540,44 +544,25 @@ export function* detailParts(
   beside: readonly ContextAreaFeature[] = [],
   cores: Cores = {},
 ): Generator<DetailPart | undefined, DetailStats> {
-  const stats: DetailStats = {
-    ok: false,
-    errors: [],
-    stages: {},
-    sizes: {},
-    totalMs: 0,
-    counts: {},
-    lanes: [],
-  };
+  const stats = newStats();
   const started = performance.now();
   for (const quarter of options.quarters ?? [undefined]) {
     let made = 0;
     const block = quarter ?? 0;
-    const core = {
-      kept: cores.kept?.get(block),
-      keep: (core: Core) => cores.keep?.(block, core),
-    };
-    const steps = blockParts(
-      frame,
-      facts,
-      buildings,
-      heightAt,
-      options,
-      beside,
-      quarter,
+    const given = cores.given?.get(block);
+    const isLocal = options.layers.every((name) => localLayers.includes(name));
+    const steps = counted(
       stats,
-      core,
+      given && isLocal
+        ? givenBlock(frame, given, buildings, beside, options.layers, quarter, stats)
+        : blockParts(frame, facts, buildings, heightAt, options, beside, quarter, stats, {
+            kept: cores.kept?.get(block),
+            keep: (core) => cores.keep?.(block, core),
+            handOver: cores.handOver && ((summary) => cores.handOver!(block, summary)),
+          }),
     );
-    const next = () => {
-      const from = performance.now(),
-        before = staged(stats);
-      const step = steps.next();
-      stats.stages[REST] =
-        (stats.stages[REST] ?? 0) + performance.now() - from - (staged(stats) - before);
-      return step;
-    };
-    let step = next();
-    for (; !step.done; step = next()) {
+    let step = steps.next();
+    for (; !step.done; step = steps.next()) {
       if (step.value && !step.value.rest) made++;
       yield step.value;
     }
@@ -618,7 +603,11 @@ function* blockParts(
   beside: readonly ContextAreaFeature[],
   quarter: number | undefined,
   stats: DetailStats,
-  cores: { kept: Core | undefined; keep(core: Core): void },
+  cores: {
+    kept: Core | undefined;
+    keep(core: Core): void;
+    handOver: ((summary: Summary) => void) | undefined;
+  },
 ): Generator<DetailPart | undefined, boolean> {
   const { errors } = stats;
   const wanted = new Set<string>(options.layers);
@@ -646,10 +635,11 @@ function* blockParts(
   const houses = housesOf(frame, core.region.read, place, buildings, beside, quarter);
   const { region } = core;
   yield* streetsWork(bench, houses, core, heightAt, options, function* (city, source, heights) {
-    if (!localLayers.some((name) => wanted.has(name))) return;
+    if (!cores.handOver && !localLayers.some((name) => wanted.has(name))) return;
     const summary = times.stage('buildings: what they need of the streets', () =>
       summaryOf(city, source, heights, region, houses),
     );
+    cores.handOver?.(summary);
     yield* buildingsWork(bench, houses, summary, wanted);
   });
   return true;

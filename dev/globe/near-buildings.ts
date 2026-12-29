@@ -15,10 +15,23 @@ import { guessedRoofs } from '../../src/render3d/guessed-roofs';
 import { roofRegion } from '../../src/render3d/roof-finish';
 import { rooftopProps } from '../../src/render3d/rooftops';
 import { worksBuildings } from '../../src/render3d/water-barriers';
-import type { ContextFeature } from '../../src/schema/city';
-import type { Houses } from './houses';
-import { meshOf, type Bench, type Density, type DetailLayer, type DetailPart } from './near-part';
+import type { ContextAreaFeature, ContextFeature } from '../../src/schema/city';
+import { housesOf, type Houses } from './houses';
+import {
+  benchOf,
+  counted,
+  meshOf,
+  newStats,
+  placeOf,
+  timer,
+  type Bench,
+  type Density,
+  type DetailLayer,
+  type DetailPart,
+  type DetailStats,
+} from './near-part';
 import type { Summary } from './near-summary';
+import type { TileFrame } from './overture';
 import { boxOf } from './units';
 
 /** The layers that hold something of this half. */
@@ -141,4 +154,43 @@ export function* buildingsWork(
   }
   const density = attempt('buildings: built density', () => densityOf(houses));
   if (context !== undefined) yield { ...part('buildings', packer), ...(density && { density }) };
+}
+
+/** A block of this half alone, from what is `given` of the other. */
+export function* givenBlock(
+  frame: TileFrame,
+  given: Summary,
+  buildings: readonly ContextAreaFeature[],
+  beside: readonly ContextAreaFeature[],
+  layers: readonly DetailLayer[],
+  quarter: number | undefined,
+  stats: DetailStats,
+): Generator<DetailPart | undefined, boolean> {
+  const place = placeOf(frame, given.geo);
+  const bench = benchOf(frame, quarter, place, stats, timer(stats));
+  const houses = housesOf(frame, given.region.read, place, buildings, beside, quarter);
+  yield* buildingsWork(bench, houses, given, new Set(layers));
+  bench.count('buildings', houses.count);
+  return true;
+}
+
+/** The parts of a block that are of this half, a part at a time as detail.ts `detailParts` yields them: for
+ * a job that has a summary, and neither the importer nor the compiler. `buildings` are the tile's own, and
+ * those `beside` it, both in the tile's frame (assemble.ts, seams.ts `buildingsBeside` with the
+ * summary's region). */
+export function* buildingParts(
+  frame: TileFrame,
+  given: Summary,
+  buildings: readonly ContextAreaFeature[],
+  beside: readonly ContextAreaFeature[],
+  { layers = localLayers, quarter }: { layers?: readonly DetailLayer[]; quarter?: number } = {},
+): Generator<DetailPart | undefined, DetailStats> {
+  const started = performance.now();
+  const stats = newStats();
+  stats.ok = yield* counted(
+    stats,
+    givenBlock(frame, given, buildings, beside, layers, quarter, stats),
+  );
+  stats.totalMs = performance.now() - started;
+  return stats;
 }

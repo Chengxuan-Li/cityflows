@@ -141,6 +141,33 @@ export function timer({
 }
 export type Timer = ReturnType<typeof timer>;
 
+/** The work that is in no stage of its own. */
+const REST = 'core: the rest';
+const staged = ({ stages }: DetailStats) => Object.values(stages).reduce((sum, ms) => sum + ms, 0);
+
+/** Some steps of the work, with what they take besides their stages. */
+export function* counted<T, U>(stats: DetailStats, steps: Generator<T, U>): Generator<T, U> {
+  for (;;) {
+    const from = performance.now(),
+      before = staged(stats);
+    const step = steps.next();
+    stats.stages[REST] =
+      (stats.stages[REST] ?? 0) + performance.now() - from - (staged(stats) - before);
+    if (step.done) return step.value;
+    yield step.value;
+  }
+}
+
+export const newStats = (): DetailStats => ({
+  ok: false,
+  errors: [],
+  stages: {},
+  sizes: {},
+  totalMs: 0,
+  counts: {},
+  lanes: [],
+});
+
 /** The bench of a block: the tile, or a quarter of it, whose own frame lies at `place`. */
 export function benchOf(
   frame: TileFrame,
