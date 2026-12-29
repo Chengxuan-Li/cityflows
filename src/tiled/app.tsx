@@ -343,7 +343,8 @@ function valueWords(field: string, value: unknown): string {
     const roof = value as NonNullable<BuildingPick['values']['roof']>;
     const parts: string[] = [roof.shape];
     if (roof.heightM !== undefined) parts.push(`${Math.round(roof.heightM * 10) / 10} m`);
-    if (roof.levels !== undefined) parts.push(`${roof.levels} levels`);
+    if (roof.levels !== undefined)
+      parts.push(`${roof.levels} ${roof.levels === 1 ? 'level' : 'levels'}`);
     if (roof.orientation) parts.push(roof.orientation);
     if (roof.directionDeg !== undefined) parts.push(`${roof.directionDeg}°`);
     return parts.join(', ');
