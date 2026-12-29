@@ -159,6 +159,8 @@ interface Joining<M> extends Piece {
 
 interface Failure {
   n: number;
+  /** How often it failed for another cause than the network. */
+  faults: number;
   /** When it is asked for again; `Infinity`: not before the rules change. */
   at: number;
   reason: string;
@@ -746,14 +748,17 @@ export class TilePlan<M, W> {
 
   /** A job failed: the tile is asked for again after a pause, the near detail not at all (the same
    * facts fail the same way), unless it was only `late`: the network did not bring what it needs.
-   * Those are asked for until they come. `forGood`: what it is made of is not there any more. */
+   * Those are asked for until they come, or until they failed four times for another cause.
+   * `forGood`: what it is made of is not there any more. */
   fail(slot: Slot<M>, reason: string, { late = false, forGood = false } = {}) {
     if (this.staysShort(slot, { late, forGood })) return;
     const key = keyOf(slot);
-    const n = (this.failures.get(key)?.n ?? 0) + 1;
-    const final = forGood || (!late && (slot.level === 'N' || n >= TRIES));
+    const had = this.failures.get(key);
+    const n = (had?.n ?? 0) + 1;
+    const faults = (had?.faults ?? 0) + Number(!late);
+    const final = forGood || (!late && slot.level === 'N') || faults >= TRIES;
     const at = final ? Infinity : performance.now() + pauseAfter(n);
-    this.failures.set(key, { n, at, reason });
+    this.failures.set(key, { n, faults, at, reason });
     Object.assign(slot, { arrived: false, state: 'failed', sources: undefined });
     this.failedAt(slot);
     // The next has its place in the queue, also where the tile never had a job; one that is still under
@@ -857,7 +862,7 @@ export class TilePlan<M, W> {
     const again = key.startsWith('N ') && times < STUCK_TRIES;
     this.hung.delete(key);
     if (again) this.hung.set(key, times);
-    else this.failures.set(key, { n: 1, at: Infinity, reason, stuck: true });
+    else this.failures.set(key, { n: 1, faults: 1, at: Infinity, reason, stuck: true });
     const stuck = [...this.failures].filter(([, failure]) => failure.stuck).map(([name]) => name);
     for (const [map, keys] of [
       [this.hung, [...this.hung.keys()]] as const,

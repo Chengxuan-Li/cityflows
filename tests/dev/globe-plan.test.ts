@@ -522,6 +522,36 @@ describe('a network that is away for longer than a tile has tries', () => {
   });
 });
 
+describe('a tile that was never drawn', () => {
+  /** How many tries it had after an hour, each of which fails: `late`, or for another cause. */
+  const triesOf = async (late: (n: number) => boolean) => {
+    const { plan, workers, step } = world({ near: 0, far: 0, detail: 0 });
+    plan.see(viewOf(FREIBURG, 900));
+    let n = 0;
+    for (let i = 0; i < 3600; i++) {
+      await step(() => true);
+      for (const worker of workers) {
+        const job = worker.jobs.shift();
+        const slot = job && plan.finish(worker, job.id);
+        if (slot) plan.fail(slot, 'cut off', { late: late(++n) });
+        plan.pump();
+      }
+      await vi.advanceTimersByTimeAsync(975);
+    }
+    return n;
+  };
+
+  it('is asked for still where but one of its tries failed for another cause', async () => {
+    expect(await triesOf((n) => n !== 4)).toBeGreaterThan(20);
+    expect(await triesOf((n) => ![1, 4, 9].includes(n))).toBeGreaterThan(20);
+  });
+
+  it('is given up after four that did, whatever came between', async () => {
+    expect(await triesOf(() => false)).toBe(4);
+    expect(await triesOf((n) => n % 2 === 0)).toBe(7);
+  });
+});
+
 describe('the tiles that have a try left', () => {
   const failing = async (late: boolean, settings: Partial<PlanSettings> = {}) => {
     const { plan, step } = world({ near: 0, far: 0, detail: 0, ...settings });
