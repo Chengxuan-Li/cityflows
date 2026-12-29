@@ -31,6 +31,7 @@ import { createTileDecoder } from './tile-decoder';
 import { createLoader, tilesInView, type Bounds, type Grid } from './tiles';
 import { createView3d, type View3d, type View3dStats } from './view3d';
 import type { FollowTarget } from '../render/follow';
+import type { BuildingPick } from './building-pick';
 
 /**
  * Tiled region, phase B: the tiled page's 2D view on a canvas. The traffic runs in its worker
@@ -139,6 +140,9 @@ export function createTiledView(
     vehicleLabels?: HTMLElement;
     /** TASK-710: a click on the 3D view: the vehicle under it, or null. */
     onPick?: (target: FollowTarget | null) => void;
+    /** TASK-712: a click on the 3D view with no vehicle under it: the building there and its
+     * facts, or null (a click on the ground). */
+    onBuilding?: (picked: BuildingPick | null) => void;
   } = { demo: true },
 ) {
   // TASK-711: the vehicle labels' chips over the 3D view, of the kinds the viewer shows.
@@ -941,8 +945,25 @@ export function createTiledView(
     if (!at || !view3d || !options.onPick || Math.hypot(e.clientX - at.x, e.clientY - at.y) > 3)
       return;
     const box = canvas3d.getBoundingClientRect();
-    options.onPick(view3d.pickVehicle(e.clientX - box.left, e.clientY - box.top));
+    const vehicle = view3d.pickVehicle(e.clientX - box.left, e.clientY - box.top);
+    options.onPick(vehicle);
+    // TASK-712: a vehicle first; else the building there (or none: the panel closes).
+    if (vehicle) void showBuilding(null);
+    else void pickBuilding(e.clientX - box.left, e.clientY - box.top).then(showBuilding);
   });
+
+  // TASK-712: the latest pick wins (a slower one for an earlier click is dropped).
+  let picks = 0;
+  async function pickBuilding(x: number, y: number) {
+    const mine = ++picks;
+    const picked = await (view3d?.pickBuilding(x, y) ?? Promise.resolve(null)).catch(() => null);
+    return mine === picks ? picked : undefined;
+  }
+  async function showBuilding(picked: BuildingPick | null | undefined) {
+    if (picked === undefined) return;
+    await view3d?.showBuilding(picked);
+    options.onBuilding?.(picked);
+  }
 
   /** 2D or 3D; the other view takes over the centre and the scale (px a metre). */
   function setMode(next: ViewMode) {
@@ -1049,6 +1070,17 @@ export function createTiledView(
     /** The same without taking the follow's end (for the scripts). */
     peekFollow: () => view3d?.peekFollow() ?? null,
     pickVehicle: (x: number, y: number) => view3d?.pickVehicle(x, y) ?? null,
+    /** TASK-712: the building under a 3D view point (CSS px) and its facts, or null; shown. */
+    async pickBuilding(x: number, y: number) {
+      const picked = await pickBuilding(x, y);
+      await showBuilding(picked ?? null);
+      return picked ?? null;
+    },
+    /** TASK-712: closes the building panel and its highlight. */
+    closeBuilding: () => {
+      picks++;
+      void showBuilding(null);
+    },
     /** Step: the car run by `stepS` while the cars show, else the day clock; paused after. */
     step(stepS: number) {
       const now = performance.now();
@@ -1135,6 +1167,12 @@ declare global {
       /** TASK-710: the vehicle the 3D view draws nearest a canvas point (CSS px), or null; where
        * the selected one is drawn and what it is. */
       pickVehicle: (x: number, y: number) => FollowTarget | null;
+      /** TASK-712: the building the 3D view draws at a canvas point (CSS px), its tile, values
+       * and their sources, or null; shown in the panel as a click would. */
+      pickBuilding: (
+        x: number,
+        y: number,
+      ) => Promise<Pick<BuildingPick, 'ref' | 'tile' | 'values' | 'sources'> | null>;
       followState: () => ReturnType<TiledView['peekFollow']>;
     };
   }
@@ -1157,6 +1195,7 @@ export function exposeTiled(view: TiledView, setMode: (mode: ViewMode) => void) 
     setSpeed: (speed) => view.send({ type: 'speed', speed }),
     stats: () => ({ ...view.stats(), requestOrder: view.requestOrder() }),
     pickVehicle: (x, y) => view.pickVehicle(x, y),
+    pickBuilding: view.pickBuilding,
     followState: view.peekFollow,
   };
   return () => delete window.cityflowsTiled;

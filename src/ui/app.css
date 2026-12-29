@@ -3494,6 +3494,84 @@ a.menu-item:hover {
   background: var(--ui-accent);
 }
 
+/* TASK-712: what a building picked in the tiled 3D view is, as the follow panel: its values over
+   the map's top, each with where it came from. */
+.map-follow.map-facts {
+  display: block;
+  min-width: 260px;
+  max-width: min(420px, calc(100% - 2 * var(--inset)));
+  padding: 6px 4px 8px 10px;
+  white-space: normal;
+}
+
+.map-facts .facts-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.map-facts .facts-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-facts .facts-head .close-button {
+  margin-left: auto;
+}
+
+.map-facts .facts-ref {
+  color: var(--ui-text-secondary);
+  font: 11px var(--font-mono);
+}
+
+.map-facts .facts-note {
+  margin: 2px 6px 0 0;
+  color: var(--ui-text-secondary);
+}
+
+.map-facts .facts-values {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 6px 6px 0 0;
+}
+
+.map-facts .facts-values > div {
+  display: contents;
+}
+
+.map-facts .facts-values dt {
+  color: var(--ui-text-secondary);
+}
+
+.map-facts .facts-values dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-facts .facts-source {
+  color: var(--ui-text-secondary);
+  font-size: 11px;
+}
+
+.map-facts .facts-source::before {
+  content: '· ';
+}
+
+.map-facts .facts-note .facts-source::before {
+  content: '';
+}
+
+.map-facts .facts-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  border: 1px solid var(--ui-border-subtle);
+  vertical-align: -1px;
+}
+
 /* Plan v2 step 5: the 3D view's callouts, map chips held over their places on thin leaders. The
    layer passes the pointer through to the map; only the chips take it. Sizes are set by
    src/render/callout-layout.ts, so its boxes and these chips agree. */

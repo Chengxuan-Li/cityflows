@@ -84,6 +84,7 @@ import {
 import { createLook, type Look, type LookStyle } from './look';
 import type { SnapshotMessage } from './protocol';
 import { toBufferGeometry } from './three-adapter';
+import { createBuildingPicker } from './building-pick';
 import { createTileDecoder, type TileDecoder } from './tile-decoder';
 import type { DecodeMs } from './tile-protocol';
 import { carMatrix, createCarLines, placeCars, shareOnLine } from './cars';
@@ -2239,6 +2240,31 @@ export function createView3d(
     if (riding!.follow) follower.move(vehicle.pose, now, riding!.chase, held, heightPx);
   }
 
+  // TASK-712: the building under a screen point, its facts, and its highlight (building-pick.ts).
+  let picked: Object3D | null = null;
+  const buildingPicker = createBuildingPicker({
+    camera,
+    canvas,
+    tiles: () => [...inScene.values()].filter((t) => !t.far),
+    tileBytes: (name) => source!.bytes(`3d/${name}.bin.gz`, () => 0),
+    decode: (gz) => decoder.decode('near3d', gz, { priority: -1 }).then((d) => d.value),
+    groundAt: (x, z) => ground.at(x, z),
+    hasFacts: () => !!source?.joined('facts'),
+    factsBytes: (path) => source!.bytes(path),
+    factsJson: (path) => source!.json(path),
+    setHighlight(object) {
+      if (picked) {
+        scene.remove(picked);
+        look.untag(picked);
+      }
+      picked = object;
+      if (!object) return;
+      for (const m of [(object as Mesh).material].flat()) m.userData.lit = true;
+      look.tag(object, 'other');
+      scene.add(object);
+    },
+  });
+
   /** TASK-710: the vehicle drawn nearest a screen point (CSS pixels), within a few pixels. */
   function pickVehicle(x: number, y: number): FollowTarget | null {
     let best = null as { target: FollowTarget; px: number } | null;
@@ -2327,6 +2353,10 @@ export function createView3d(
     toScreen,
     toWorld,
     pickVehicle,
+    /** TASK-712: the building drawn under a screen point (CSS px) and its facts, or null. */
+    pickBuilding: buildingPicker.pick,
+    /** TASK-712: outlines a picked building lightly (null: none). */
+    showBuilding: buildingPicker.show,
     /** TASK-710: the selected vehicle (null: none), whether the camera follows it and whether
      * from behind it. A vehicle newly followed is glided onto from where the view is. */
     follow(target: FollowTarget | null, follow: boolean, chase: boolean) {

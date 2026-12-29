@@ -716,7 +716,7 @@ function readRange(path: string, offset: number, length: number) {
 /** A pack's opening bundles (src/tiled/pack-open.ts), one a group, of the archives the pack's
  * folder holds (an archive left out of a host's copy, as the place tints online, is left out of
  * its bundle too): written next to its archives, named by their hash; their names by group. */
-function openBundles(root: string, path: string, file: PackFile) {
+export function openBundles(root: string, path: string, file: PackFile) {
   const groups: Partial<Record<ArchiveGroup, Parameters<typeof encodeOpenBundle>[0]>> = {};
   for (const [name, a] of Object.entries(file.archives)) {
     const at = `${root}/${path}/${a.file}`;
@@ -745,7 +745,7 @@ function openBundles(root: string, path: string, file: PackFile) {
  * TASK-712: the facts folder (`--facts-out`'s) joined as extension `facts`: its z16 files and an
  * index a z12 tile, copied into <root>/facts/<hash>/ (the hash of the files' list and bytes).
  */
-function joinFacts(root: string, dir: string): JoinEntry {
+export function joinFacts(root: string, dir: string): JoinEntry {
   const list = filesOf(dir).filter((f) => /^16\/\d+-\d+\.(facts|footprints)\.json\.gz$/.test(f));
   if (!list.some((f) => f.endsWith('.facts.json.gz'))) throw new Error(`${dir}: no facts files`);
   const index = new Map<string, string[]>();

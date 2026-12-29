@@ -32,12 +32,18 @@ export const TRAFFIC: Extension = {
   credits: 'manifest.json',
 };
 
+/** TASK-712: the buildings' facts and footprints (facts.ts; `16/<x>-<y>.facts.json.gz`,
+ * `.footprints.json.gz` and an index a z12 tile, `index/12-<x>-<y>.json`), read when a building is
+ * picked: fetched at once, beside the queue, never opened with the packs nor kept. */
+export const FACTS: Extension = { name: 'facts', mount: 'facts/' };
+
 /** The trains' tiles wait in the queue as the far layers' do (class 4), an hour of the airport as
  * the near tiles (class 2). */
 export const EXTENSIONS: readonly Extension[] = [
   TRAFFIC,
   { name: 'trains', mount: 'trains/', priorityClass: 4, keepBytes: SIDE_FILE_BYTES / 2 },
   { name: 'airport', mount: 'airport/', priorityClass: 2, keepBytes: SIDE_FILE_BYTES / 2 },
+  FACTS,
 ];
 
 /** The tile host at `base` (release.ts `openSource`) with Frankfurt's extensions registered. */
