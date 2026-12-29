@@ -4,6 +4,7 @@
 import { cancelJob, cancelledMessage, isCancelled, jobEnded, jobStarted } from './cancel';
 import { GROUND_CELLS } from './ground';
 import { jobs } from './jobs';
+import { kept, type ForgetMessage } from './kept';
 import { sweep } from './sweep';
 import { storing, takeNews, type StoreMessage } from './stored';
 import { answered, forgetTiles, isLate, post, type HaveMessage } from './worker-data';
@@ -19,6 +20,10 @@ self.onmessage = async (event: MessageEvent) => {
   const message = event.data as { type: string; id: number };
   if (message.type === 'have') return answered(message as HaveMessage);
   if (message.type === 'cancel') return cancelJob(message.id);
+  if (message.type === 'forget') {
+    if (kept.letGo((message as ForgetMessage).tile)) sweep();
+    return;
+  }
   jobStarted(message.id);
   try {
     await storing();

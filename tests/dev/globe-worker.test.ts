@@ -120,6 +120,26 @@ describe('the garbage of a worker', () => {
     }
   });
 
+  it('is collected at once of a city that it is to forget, and that alone', async () => {
+    const { kept, forgetMessage } = await import('../../dev/globe/kept');
+    const near = { z: 14, x: 8549, y: 5695 };
+    const basis = { tile: near, release: 'test', landCover: false, quartered: false };
+    const compiled = { roads: [], lanes: [], movements: [], nodes: [], walk: { links: [] } };
+    kept.claim(basis);
+    const core = { city: {}, compiled, waters: [], outlines: new Float64Array(0) };
+    kept.keep(basis, {} as never, 0, core as never);
+    // The jobs of others leave it, and so does the sweep after them.
+    await run('detail');
+    expect(kept.of(basis, [0])).toBeDefined();
+    swept.times = 0;
+    await scope.onmessage({ data: forgetMessage({ ...near, x: 1 }) });
+    expect([swept.times, kept.of(basis, [0]) === undefined]).toEqual([0, false]);
+    await scope.onmessage({ data: forgetMessage(near) });
+    expect([swept.times, kept.of(basis, [0]) === undefined]).toEqual([1, true]);
+    // It is no job: nobody waits for an answer.
+    expect(posted.filter(({ id }) => id === 0)).toEqual([]);
+  });
+
   it('is none after a look at the store, which may come in the middle of another job', async () => {
     swept.times = 0;
     await run('cache');

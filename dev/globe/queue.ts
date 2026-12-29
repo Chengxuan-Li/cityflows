@@ -203,8 +203,8 @@ export class RequestQueue<T extends TileRequest, W> {
   /** The job each worker is on; without an entry once it is cancelled. Its level stays: a job holds its
    * memory until its worker says that it stopped. */
   private readonly busy = new Map<W, { id: number; level: Level; entry?: Entry<T> }>();
-  /** The worker that built a near detail last. */
-  private lastNear?: W;
+  /** The worker that built a near detail last, and of which tile: it keeps the city of that (kept.ts). */
+  private lastNear?: { worker: W; tile: string };
   /** Sources that failed: how often, and when to ask again (never, for a final failure). Kept when
    * the tile is dropped, so that a camera that moves does not ask a failing host again at once. */
   private readonly failed = new Map<string, { n: number; at: number; error: Error }>();
@@ -501,10 +501,16 @@ export class RequestQueue<T extends TileRequest, W> {
       let worker: W = free[0]!;
       if (item.level === 'N') {
         near = true;
+        const last = this.lastNear;
+        // The same tile again, as after an edit: its worker has the city already, and any other would
+        // import it once more. The job that it is on now is a short one. It ends, or the worker is ended
+        // once it is silent (tile-plan.ts `STUCK_MS`); waiting for a fetch is no silence, but that ends
+        // too (`FETCH_MS`).
+        if (last?.tile === tileKey(item.tile) && this.busy.has(last.worker)) continue;
         // What a near detail leaves in its worker for good (compiled code, what the app's modules keep)
         // is then in one of them, not in each. Its garbage is no reason: that is swept after every job.
-        if (this.lastNear !== undefined && free.includes(this.lastNear)) worker = this.lastNear;
-        this.lastNear = worker;
+        if (last && free.includes(last.worker)) worker = last.worker;
+        this.lastNear = { worker, tile: tileKey(item.tile) };
       }
       free.splice(free.indexOf(worker), 1);
       entry.job = this.nextId();

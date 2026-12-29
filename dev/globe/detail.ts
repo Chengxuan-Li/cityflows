@@ -105,7 +105,7 @@ import {
   settled,
   type Box,
 } from './seams';
-import type { Sheets } from './sheets';
+import { lanesAt, type Sheets } from './sheets';
 import { withSkirt } from './skirt';
 
 // The scene's origin moves (scene-frame.ts): a tree's leaf colour comes from its place in its tile.
@@ -293,6 +293,322 @@ const brief = (result: Imported) => {
 const isFull = (error: unknown) =>
   error instanceof RangeError || (error as Error | undefined)?.name === 'InternalError';
 
+// --- Facts to a city ----------------------------------------------------------------------------
+
+/** What there is to say of an import, also of one that came to nothing. */
+interface Notes {
+  /** The streets that a rule gave their lanes. */
+  streets: LaneStreet[];
+  osm: OsmCounts;
+  /** What was left out, as `DetailStats` has it. */
+  errors: string[];
+  lasting: number;
+  counts: Record<string, number>;
+}
+
+/** What the stages after `core: network compile` take of a block's import and compile. The facts, and the
+ * lanes that the sheets give the streets, make it, with where the buildings stand: not how those are
+ * drawn, nor the heights, which each build puts in (`furnish`). So it can be kept for the next build of
+ * the block (kept.ts), if it fits (`coreFits`); nothing that a build does changes it. */
+export interface Core extends Notes {
+  /** The ground that was read. */
+  read: Box;
+  /** The imported city, without the buildings and the heights. */
+  city: City;
+  compiled: CompiledCity;
+  /** The water round the block. */
+  waters: ContextFeature[];
+  /** What was read of the buildings (`outlinesOf`). */
+  outlines: Float64Array;
+}
+
+/** The cores of a tile, by block: those that a build is to take, and what it does with those it makes. */
+export interface Cores {
+  kept?: ReadonlyMap<number, Core>;
+  keep?(block: number, core: Core): void;
+}
+
+/** The buildings on the ground that a block reads. */
+const housesOn = (
+  frame: TileFrame,
+  read: Box,
+  ...lists: readonly (readonly ContextAreaFeature[])[]
+) => {
+  const from = toLocal(frame, [read[0], read[1]]),
+    to = toLocal(frame, [read[2], read[3]]);
+  return lists.flat().filter((feature) => {
+    const box = boxOf(feature.rings[0]!);
+    return box.maxX >= from.x && box.minX <= to.x && box.maxY >= from.y && box.minY <= to.y;
+  });
+};
+
+/** The buildings' outer lines in one row of numbers, each after how many corners it has. */
+const outlinesOf = (houses: readonly ContextAreaFeature[]) =>
+  new Float64Array(
+    houses.flatMap(({ rings }) => [rings[0]!.length, ...rings[0]!.flatMap(({ x, y }) => [x, y])]),
+  );
+
+/** Whether the sheets give every street the lanes that it was imported with. */
+export const lanesFit = ({ streets }: Pick<Core, 'streets'>, sheets: Sheets) =>
+  streets.every((street) => lanesAt(sheets, street).lanes === street.lanes);
+
+/** Whether an import would give the same core for these sheets and buildings. That the tile, its facts,
+ * `landCover` and the block are the same is the caller's to see to. */
+export function coreFits(
+  frame: TileFrame,
+  core: Core,
+  sheets: Sheets,
+  buildings: readonly ContextAreaFeature[],
+  beside: readonly ContextAreaFeature[],
+) {
+  const { outlines, read } = core;
+  const now = outlinesOf(housesOn(frame, read, buildings, beside));
+  return (
+    now.length === outlines.length &&
+    now.every((n, i) => n === outlines[i]) &&
+    lanesFit(core, sheets)
+  );
+}
+
+/** The compiled city as an object of its own for each build. The app keeps by the object what it has
+ * worked out of it: that is several times its size, and some of it is of the buildings too (`apronLayout`). */
+const viewOf = (compiled: CompiledCity): CompiledCity => {
+  const { walk, rail, airside } = compiled;
+  return {
+    ...compiled,
+    walk: { ...walk },
+    ...(rail && { rail: { ...rail } }),
+    ...(airside && { airside: { ...airside } }),
+  };
+};
+
+/** Where a city's own frame lies in the tile's. */
+const placeOf = (frame: TileFrame, { origin, scale }: NonNullable<City['geo']>): PartPlace => ({
+  ...toLocal(frame, lonLatToUnit(origin.lon, origin.lat)),
+  scale: frame.scale / scale,
+});
+const intoOwn =
+  ({ x, y, scale }: PartPlace) =>
+  (p: Vec2) => ({ x: (p.x - x) / scale, y: (p.y - y) / scale });
+
+const isBuilding = (feature: ContextFeature) =>
+  feature.kind === 'area' && feature.class === 'building';
+
+const cornersOf = ([west, north, east, south]: Box): [number, number][] => {
+  const nw = unitToLonLat(west, north),
+    se = unitToLonLat(east, south);
+  return [
+    [nw.lon, nw.lat],
+    [se.lon, nw.lat],
+    [se.lon, se.lat],
+    [nw.lon, se.lat],
+  ];
+};
+
+/** Imports and compiles a block. The notes alone if there is no detail for it. */
+function* coreOf(
+  frame: TileFrame,
+  facts: TileFacts,
+  buildings: readonly ContextAreaFeature[],
+  beside: readonly ContextAreaFeature[],
+  options: DetailOptions,
+  quarter: number | undefined,
+  stage: <T>(name: string, work: () => T) => T,
+): Generator<undefined, Core | Notes> {
+  const { facts: near, read } = stage('core: facts with a margin', () =>
+    factsOfUnit(frame, facts, quarter),
+  );
+  const osm = stage('core: facts as OSM data', () =>
+    tileOsm(frame, near, { landCover: options.landCover, box: read, sheets: options.sheets }),
+  );
+  yield;
+  // One side for the whole tile, by its middle.
+  const drivingSide = drivingSideAt(frame.origin.lon, frame.origin.lat);
+  // The block as a box, not a ring: a ring's import removes the minor streets it cuts back to
+  // their junctions (TASK-198), which would leave a gap along every tile's edge.
+  const importOptions = {
+    importerVersion: 'globe-prototype',
+    bbox: boundsRound(frame, read),
+    terrain: false,
+    drivingSide,
+    // Only the simulation needs these: bus lines are not drawn, and the city is compiled below.
+    busStops: false,
+    finalCompile: false,
+  };
+  const tryImport = (data: typeof osm.data): Imported => {
+    try {
+      return importOsmData(data, importOptions);
+    } catch (error) {
+      return {
+        ok: false,
+        full: isFull(error),
+        diagnostics: [
+          {
+            severity: 'error',
+            code: 'import_failed',
+            message: String((error as Error)?.stack ?? error),
+            refs: [],
+          },
+        ],
+      };
+    }
+  };
+  const houses = housesOn(frame, read, buildings, beside);
+  /** An imported city as it is kept: without buildings, which are the caller's. */
+  const bare = (city: City): City => {
+    city.geo!.source.attribution =
+      '© OpenStreetMap contributors, Overture Maps Foundation (https://docs.overturemaps.org/attribution)';
+    const features = (city.context?.features ?? []).filter((feature) => !isBuilding(feature));
+    return { ...city, context: { ...city.context, features } };
+  };
+  /** What the compiler gets: of the buildings the outlines alone (`Core.outlines`), and no heights, so
+   * that nothing it makes can depend on more than what is compared. */
+  const toCompile = (city: City): City => {
+    const toOwn = intoOwn(placeOf(frame, city.geo!));
+    const outlines = houses.map(({ rings }): ContextAreaFeature => ({
+      kind: 'area',
+      class: 'building',
+      rings: [rings[0]!.map(toOwn)],
+    }));
+    return {
+      ...city,
+      context: { ...city.context, features: [...city.context!.features, ...outlines] },
+    };
+  };
+  /** Imported and compiled: or why not. */
+  function* cityOf(
+    data: typeof osm.data,
+  ): Generator<undefined, Imported & { compiled?: CompiledCity }> {
+    const imported = stage('core: import', () => tryImport(data));
+    yield;
+    if (!imported.ok) return imported;
+    // They are drawn over street blocks that depend on where the block's edge falls: not alike beside it.
+    dropDemandPlaces(imported.city);
+    const city = bare(imported.city),
+      told = toCompile(city);
+    let compiled = stage('core: network compile', () => compile(told));
+    if (!compiled.ok) {
+      // A car park the compiler rejects is dropped, as the importer's own last compile does: of what the
+      // two cities share.
+      stage('core: network compile', () => compileDroppingParking(told, []));
+      compiled = stage('core: network compile', () => compile(told));
+    }
+    if (compiled.ok) return { ...imported, city, compiled: compiled.compiled };
+    yield;
+    return compiled;
+  }
+  /** The land alone, as the importer reads it, in the frame of a city. */
+  const landOf = (data: typeof osm.data, geo: NonNullable<City['geo']>) => {
+    const [west, south, east, north] = geo.bbox;
+    const ring = cornersOf(read).map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
+    const positions = new Map(data.node.map((node) => [node.id, lonLatToLocal(geo, node)]));
+    const bounds = {
+      min: lonLatToLocal(geo, { lon: west, lat: north }),
+      max: lonLatToLocal(geo, { lon: east, lat: south }),
+      ring: [...ring, ring[0]!],
+    };
+    return importContext(data, positions, bounds, [], true);
+  };
+  const notes: Notes = {
+    streets: osm.streets,
+    osm: osm.counts,
+    errors: [],
+    lasting: 0,
+    counts: {},
+  };
+  /** What an import went without, after those that stopped. */
+  const leaveOut = (what: string, ...stopped: Imported[]) => {
+    notes.errors.push(`import: ${what} left out after ${brief(stopped[0]!)}`);
+    if (!stopped.some(({ full }) => full)) notes.lasting++;
+  };
+  let made = yield* cityOf(osm.data);
+  const stopped = [made];
+  if (!made.ok && problemOf(made)?.code !== 'osm_no_drivable_ways') {
+    // The importer was written for OSM extracts and stops on some tiles. Once more without the
+    // car parks (their driveways are the usual cause); failing that, the tile without streets.
+    const parking = (tag: Record<string, string | undefined>) =>
+      tag.amenity === 'parking' ||
+      tag.amenity === 'parking_space' ||
+      tag.amenity === 'parking_entrance' ||
+      tag.parking !== undefined;
+    const again = yield* cityOf({
+      ...osm.data,
+      node: osm.data.node.map((node) => (parking(node.tag) ? { ...node, tag: {} } : node)),
+      way: osm.data.way.filter((way) => !parking(way.tag)),
+      relation: osm.data.relation.filter((relation) => !parking(relation.tag)),
+    });
+    if (again.ok) {
+      leaveOut('car parks', made);
+      notes.counts.withoutParking = 1;
+      made = again;
+    } else stopped.push(again);
+  }
+  let city: City, compiled: CompiledCity;
+  if (made.ok) {
+    city = made.city;
+    compiled = made.compiled!;
+  } else {
+    if (problemOf(made)?.code !== 'osm_no_drivable_ways') {
+      leaveOut('streets and rails', ...stopped);
+      notes.counts.streetless = 1;
+    }
+    // No street in the block: the land alone.
+    const geo = project(osm.data, importOptions, []);
+    if (typeof geo === 'string') {
+      notes.errors.push(`import: ${geo}`);
+      return notes;
+    }
+    city = bare({
+      schemaVersion: 3,
+      version: 0,
+      name: 'Overture tile',
+      drivingSide,
+      geo,
+      markingTheme: 'de',
+      nodes: {},
+      roads: {},
+      places: {},
+      nextId: 1,
+      context: {
+        features: stage('core: import', () => landOf(osm.data, geo)),
+      },
+    } as City);
+    notes.counts.roadless = 1;
+    const told = toCompile(city);
+    const result = stage('core: network compile', () => compile(told));
+    if (!result.ok) {
+      const problem = result.diagnostics.find((d) => d.severity === 'error')?.code;
+      notes.errors.push(`compile: ${problem}`);
+      return notes;
+    }
+    compiled = result.compiled;
+  }
+  // The heights of the block's streets need the water beside it, which nothing after them sees.
+  const waters = stage('core: water round the block', () => {
+    const { waterRound: water = [] } = near;
+    // Streets and footbridges: `profileBridges` sets both.
+    if (
+      !water.length ||
+      !(
+        compiled.roads.some(({ grade }) => grade > 0) ||
+        compiled.walk.links.some(({ layer }) => layer > 0)
+      )
+    )
+      return [];
+    const none = { segments: [], connectors: [], land: [], landUse: [], infrastructure: [] };
+    const round = tileOsm(
+      frame,
+      { ...none, landCover: [], water },
+      { landCover: false, box: read },
+    );
+    return landOf(round.data, city.geo!);
+  });
+  const outlines = outlinesOf(houses);
+  return { ...notes, read, city, compiled: viewOf(compiled), waters, outlines };
+}
+
+// --- What is drawn of it ------------------------------------------------------------------------
+
 /** The work that is in no stage of its own. */
 const REST = 'core: the rest';
 const staged = ({ stages }: DetailStats) => Object.values(stages).reduce((sum, ms) => sum + ms, 0);
@@ -303,14 +619,16 @@ const staged = ({ stages }: DetailStats) => Object.values(stages).reduce((sum, m
  * `facts` reach past the tile's edge (seams.ts `factsRound`), as far as they are at hand.
  * `buildings` are the tile's own (assemble.ts), in the tile's frame: they replace what the importer
  * would read, so a sheet's rules decide them here too. Those `beside` the tile, in the same frame,
- * are not drawn: the streets' ground is level round them. */
+ * are not drawn: the streets' ground is level round them.
+ * `cores`: what an earlier build of the tile left (`Core`); `facts` may be missing if every block has one. */
 export function* detailParts(
   frame: TileFrame,
-  facts: TileFacts,
+  facts: TileFacts | undefined,
   buildings: readonly ContextAreaFeature[],
   heightAt: HeightAt,
   options: DetailOptions,
   beside: readonly ContextAreaFeature[] = [],
+  cores: Cores = {},
 ): Generator<DetailPart | undefined, DetailStats> {
   const stats: DetailStats = {
     ok: false,
@@ -324,7 +642,22 @@ export function* detailParts(
   const started = performance.now();
   for (const quarter of options.quarters ?? [undefined]) {
     let made = 0;
-    const steps = blockParts(frame, facts, buildings, heightAt, options, beside, quarter, stats);
+    const block = quarter ?? 0;
+    const core = {
+      kept: cores.kept?.get(block),
+      keep: (core: Core) => cores.keep?.(block, core),
+    };
+    const steps = blockParts(
+      frame,
+      facts,
+      buildings,
+      heightAt,
+      options,
+      beside,
+      quarter,
+      stats,
+      core,
+    );
     const next = () => {
       const from = performance.now(),
         before = staged(stats);
@@ -368,13 +701,14 @@ export function buildDetail(...args: Parameters<typeof detailParts>): {
 /** The parts of one block: the tile, or a quarter of it. False if there is no detail for it. */
 function* blockParts(
   frame: TileFrame,
-  facts: TileFacts,
+  facts: TileFacts | undefined,
   buildings: readonly ContextAreaFeature[],
   heightAt: HeightAt,
   options: DetailOptions,
   beside: readonly ContextAreaFeature[],
   quarter: number | undefined,
   stats: DetailStats,
+  cores: { kept: Core | undefined; keep(core: Core): void },
 ): Generator<DetailPart | undefined, boolean> {
   const { stages, errors, counts } = stats;
   const wanted = new Set<string>(options.layers);
@@ -421,89 +755,35 @@ function* blockParts(
   const { tile } = frame;
   const [tx, ty] = [tile.x * EXTENT, tile.y * EXTENT];
   const own = boxOfUnit(tile, quarter);
-  const { facts: near, read } = stage('core: facts with a margin', () =>
-    factsOfUnit(frame, facts, quarter),
-  );
-  const cornersOf = ([west, north, east, south]: Box): [number, number][] => {
-    const nw = unitToLonLat(west, north),
-      se = unitToLonLat(east, south);
-    return [
-      [nw.lon, nw.lat],
-      [se.lon, nw.lat],
-      [se.lon, se.lat],
-      [nw.lon, se.lat],
-    ];
-  };
 
-  // Facts to a city.
-  const osm = stage('core: facts as OSM data', () =>
-    tileOsm(frame, near, { landCover: options.landCover, box: read, sheets: options.sheets }),
-  );
-  stats.lanes = eachOnce([...stats.lanes, ...osm.streets]);
+  // Its city: what an earlier build left, or imported now.
+  let core: Core | Notes | undefined = cores.kept;
+  if (!core) {
+    if (!facts) throw new Error('nothing to import the near detail from');
+    core = yield* coreOf(frame, facts, buildings, beside, options, quarter, stage);
+  }
+  errors.push(...core.errors);
+  if (core.lasting) stats.lasting = (stats.lasting ?? 0) + core.lasting;
+  for (const [name, n] of Object.entries(core.counts)) count(name, n);
+  stats.lanes = eachOnce([...stats.lanes, ...core.streets]);
   const sum = stats.osm as unknown as Record<string, number> | undefined;
-  if (sum) for (const [name, n] of Object.entries(osm.counts)) sum[name]! += n as number;
-  else stats.osm = osm.counts;
+  if (sum) for (const [name, n] of Object.entries(core.osm)) sum[name]! += n as number;
+  else stats.osm = { ...core.osm };
+  if (!('city' in core)) return false;
+  // One that went without something for want of room may come out whole the next time.
+  if (!cores.kept && core.errors.length === core.lasting) cores.keep(core);
+  // Not between the compile and this: an edit that stops the build here finds the city.
   yield;
-  // One side for the whole tile, by its middle.
-  const drivingSide = drivingSideAt(frame.origin.lon, frame.origin.lat);
-  // The block as a box, not a ring: a ring's import removes the minor streets it cuts back to
-  // their junctions (TASK-198), which would leave a gap along every tile's edge.
-  const importOptions = {
-    importerVersion: 'globe-prototype',
-    bbox: boundsRound(frame, read),
-    terrain: false,
-    drivingSide,
-    // Only the simulation needs these: bus lines are not drawn, and the city is compiled below.
-    busStops: false,
-    finalCompile: false,
-  };
-  const tryImport = (data: typeof osm.data): Imported => {
-    try {
-      return importOsmData(data, importOptions);
-    } catch (error) {
-      return {
-        ok: false,
-        full: isFull(error),
-        diagnostics: [
-          {
-            severity: 'error',
-            code: 'import_failed',
-            message: String((error as Error)?.stack ?? error),
-            refs: [],
-          },
-        ],
-      };
-    }
-  };
-  let place: PartPlace = { x: 0, y: 0, scale: 1 };
-  /** Into the block's own frame, and back. */
-  const toOwn = (p: Vec2) => ({
-    x: (p.x - place.x) / place.scale,
-    y: (p.y - place.y) / place.scale,
-  });
+  const { read, waters } = core;
+
+  /** The block's own frame in the tile's, and into the one and the other. */
+  const place = placeOf(frame, core.city.geo!);
+  const toOwn = intoOwn(place);
   const toTile = (p: Vec2) => ({ x: p.x * place.scale + place.x, y: p.y * place.scale + place.y });
-  const cellU = EXTENT / options.cells;
-  const reach = {
-    ...toLocal(frame, [read[0], read[1]]),
-    to: toLocal(frame, [read[2], read[3]]),
-  };
-  const houses = [...buildings, ...beside].filter((feature) => {
-    const box = boxOf(feature.rings[0]!);
-    return (
-      box.maxX >= reach.x && box.minX <= reach.to.x && box.maxY >= reach.y && box.minY <= reach.to.y
-    );
-  });
-  /** The tile's ground and its own buildings, as its sheets drew them, in an imported city. Gives
-   * the buildings this block draws. */
-  const furnish = (city: City) => {
-    const geo = city.geo!;
-    geo.source.attribution =
-      '© OpenStreetMap contributors, Overture Maps Foundation (https://docs.overturemaps.org/attribution)';
-    place = {
-      ...toLocal(frame, lonLatToUnit(geo.origin.lon, geo.origin.lat)),
-      scale: frame.scale / geo.scale,
-    };
-    city.terrain = stage('core: terrain grid', () =>
+  /** The imported city with the tile's ground and its own buildings, as its sheets drew them. */
+  const furnish = (city: City): City => {
+    const cellU = EXTENT / options.cells;
+    const terrain = stage('core: terrain grid', () =>
       detailTerrain(frame, heightAt, options.cells, place, [
         Math.floor((read[0] - tx) / cellU),
         Math.floor((read[1] - ty) / cellU),
@@ -512,124 +792,23 @@ function* blockParts(
       ]),
     );
     const move = (rings: Vec2[][]) => rings.map((ring) => ring.map(toOwn));
-    const moved = houses.map((feature) => ({
+    const moved = housesOn(frame, read, buildings, beside).map((feature) => ({
       ...feature,
       rings: move(feature.rings),
       ...(feature.parts && {
         parts: feature.parts.map((part) => ({ ...part, rings: move(part.rings) })),
       }),
     }));
-    city.context = {
-      ...city.context,
-      features: [
-        ...(city.context?.features ?? []).filter(
-          (f) => !(f.kind === 'area' && f.class === 'building'),
-        ),
-        ...moved,
-      ],
+    const { context } = city;
+    return {
+      ...city,
+      terrain,
+      context: { ...context, features: [...context!.features, ...moved] },
     };
   };
-  /** Imported, furnished and compiled: or why not. */
-  function* cityOf(
-    data: typeof osm.data,
-  ): Generator<undefined, Imported & { compiled?: CompiledCity }> {
-    const imported = stage('core: import', () => tryImport(data));
-    yield;
-    if (!imported.ok) return imported;
-    const { city } = imported;
-    // They are drawn over street blocks that depend on where the block's edge falls: not alike beside it.
-    dropDemandPlaces(city);
-    furnish(city);
-    let compiled = stage('core: network compile', () => compile(city));
-    if (!compiled.ok) {
-      // A car park the compiler rejects is dropped, as the importer's own last compile does.
-      stage('core: network compile', () => compileDroppingParking(city, []));
-      compiled = stage('core: network compile', () => compile(city));
-    }
-    yield;
-    return compiled.ok ? { ...imported, compiled: compiled.compiled } : compiled;
-  }
-  /** The land alone, as the importer reads it, in the frame of a city. */
-  const landOf = (data: typeof osm.data, geo: NonNullable<City['geo']>) => {
-    const [west, south, east, north] = geo.bbox;
-    const ring = cornersOf(read).map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
-    const positions = new Map(data.node.map((node) => [node.id, lonLatToLocal(geo, node)]));
-    const bounds = {
-      min: lonLatToLocal(geo, { lon: west, lat: north }),
-      max: lonLatToLocal(geo, { lon: east, lat: south }),
-      ring: [...ring, ring[0]!],
-    };
-    return importContext(data, positions, bounds, [], true);
-  };
-  /** What an import went without, after those that stopped. */
-  const leaveOut = (what: string, ...stopped: Imported[]) => {
-    errors.push(`import: ${what} left out after ${brief(stopped[0]!)}`);
-    if (!stopped.some(({ full }) => full)) stats.lasting = (stats.lasting ?? 0) + 1;
-  };
-  let made = yield* cityOf(osm.data);
-  const stopped = [made];
-  if (!made.ok && problemOf(made)?.code !== 'osm_no_drivable_ways') {
-    // The importer was written for OSM extracts and stops on some tiles. Once more without the
-    // car parks (their driveways are the usual cause); failing that, the tile without streets.
-    const parking = (tag: Record<string, string | undefined>) =>
-      tag.amenity === 'parking' ||
-      tag.amenity === 'parking_space' ||
-      tag.amenity === 'parking_entrance' ||
-      tag.parking !== undefined;
-    const again = yield* cityOf({
-      ...osm.data,
-      node: osm.data.node.map((node) => (parking(node.tag) ? { ...node, tag: {} } : node)),
-      way: osm.data.way.filter((way) => !parking(way.tag)),
-      relation: osm.data.relation.filter((relation) => !parking(relation.tag)),
-    });
-    if (again.ok) {
-      leaveOut('car parks', made);
-      count('withoutParking', 1);
-      made = again;
-    } else stopped.push(again);
-  }
-  let source: City, compiledCity: CompiledCity;
-  if (made.ok) {
-    source = made.city;
-    compiledCity = made.compiled!;
-  } else {
-    if (problemOf(made)?.code !== 'osm_no_drivable_ways') {
-      leaveOut('streets and rails', ...stopped);
-      count('streetless', 1);
-    }
-    // No street in the block: the land alone.
-    const geo = project(osm.data, importOptions, []);
-    if (typeof geo === 'string') {
-      errors.push(`import: ${geo}`);
-      return false;
-    }
-    source = {
-      schemaVersion: 3,
-      version: 0,
-      name: 'Overture tile',
-      drivingSide,
-      geo,
-      markingTheme: 'de',
-      nodes: {},
-      roads: {},
-      places: {},
-      nextId: 1,
-      context: {
-        features: stage('core: import', () => landOf(osm.data, geo)),
-      },
-    } as City;
-    count('roadless', 1);
-    furnish(source);
-    const compiled = stage('core: network compile', () => compile(source));
-    if (!compiled.ok) {
-      errors.push(`compile: ${compiled.diagnostics.find((d) => d.severity === 'error')?.code}`);
-      return false;
-    }
-    compiledCity = compiled.compiled;
-    yield;
-  }
+  let source = furnish(core.city);
   const geo = source.geo!;
-  const city = paintedCity(compiledCity);
+  const city = paintedCity(viewOf(core.compiled));
   source = stage('buildings: unlabelled garages', () => withUnlabelledGarages(source));
   const rendered = withRoundaboutIslands(source);
   const features = rendered.context?.features ?? [];
@@ -677,22 +856,6 @@ function* blockParts(
   // need the buildings (a house levels its ground); what follows makes walls and roofs of them,
   // which the streets need not wait for: they are made with their own layer.
   // They need the water beside the block as well, which nothing after them sees.
-  const waters = stage('core: water round the block', () => {
-    const { waterRound: water = [] } = near;
-    // Streets and footbridges: `profileBridges` sets both.
-    if (
-      !water.length ||
-      !(city.roads.some(({ grade }) => grade > 0) || city.walk.links.some(({ layer }) => layer > 0))
-    )
-      return [];
-    const none = { segments: [], connectors: [], land: [], landUse: [], infrastructure: [] };
-    const round = tileOsm(
-      frame,
-      { ...none, landCover: [], water },
-      { landCover: false, box: read },
-    );
-    return landOf(round.data, geo);
-  });
   const known = new Set(waters.map(({ ref }) => ref));
   const early = {
     ...rendered,

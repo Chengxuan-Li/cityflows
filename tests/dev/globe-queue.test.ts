@@ -512,6 +512,50 @@ describe('near detail, which holds most of the memory a page has', () => {
     expect(started.at(-1)).toMatchObject({ key: two.key, worker: 'b' });
   });
 
+  it.each([2, 3])('of the same tile waits for that worker, of %i, and for no other', (n) => {
+    const { queue, started } = rig({ workers: free.slice(0, n) });
+    queue.want([one], view);
+    const { worker, id } = started[0]!;
+    queue.finish(worker, id);
+    // An edit that reaches more tiles than there are workers: they go first, and take all of them.
+    const plain = [3, 4, 5, 6].map((k) => ask('L1', at(k), { sources: [] }));
+    const again = { ...one, key: `${one.key} edited` };
+    queue.want([again, ...plain], view);
+    expect(started.slice(1).map((s) => s.key)).toEqual(plain.slice(0, n).map(({ key }) => key));
+    // The others are free first, each time: it is not given to them.
+    const done = new Set([id]);
+    const finish = (of: (s: (typeof started)[number]) => boolean) => {
+      const job = started.find((s) => !done.has(s.id) && of(s));
+      if (!job) return false;
+      done.add(job.id);
+      queue.finish(job.worker, job.id);
+      queue.pump();
+      return true;
+    };
+    while (finish((s) => s.worker !== worker));
+    expect(started.map((s) => s.key)).not.toContain(again.key);
+    while (finish((s) => s.worker === worker && s.key !== again.key));
+    expect(started.at(-1)).toMatchObject({ key: again.key, worker });
+  });
+
+  it('of the same tile does not wait for a worker that is gone, and another tile’s for none', () => {
+    const workers = ['a', 'b'];
+    const { queue, started } = rig({ workers });
+    queue.want([one], view);
+    queue.finish('a', started[0]!.id);
+    const plain = ask('L1', at(3), { sources: [] });
+    queue.want([plain, one], view);
+    expect(started.map((s) => `${s.worker} ${s.key}`)).toEqual([`a ${one.key}`, `a ${plain.key}`]);
+    // It is ended while it is at the other's job, as one that is stuck.
+    workers[0] = 'c';
+    queue.finish('a', started[1]!.id);
+    queue.pump();
+    expect(started.at(-1)).toMatchObject({ key: one.key, worker: 'c' });
+    queue.finish('c', started.at(-1)!.id);
+    queue.want([plain, { ...two }], view);
+    expect(started.at(-1)).toMatchObject({ key: two.key, worker: 'b' });
+  });
+
   it('still holds its memory when it is cancelled, until its worker says that it stopped', () => {
     const { queue, started, cancelled } = rig({ workers: free });
     queue.want([one], view);
