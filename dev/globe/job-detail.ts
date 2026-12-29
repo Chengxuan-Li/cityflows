@@ -12,7 +12,7 @@ import {
   type DetailPart,
   type DetailStats,
 } from './detail';
-import { kept, type Basis } from './kept';
+import { kept, KeptCity, type Basis } from './kept';
 import { EXTENT, parentsOf, tileFrame, tileKey, tilesRound, type TileId } from './overture';
 import { nowhereIn } from './pack';
 import type { TilePatches } from './patches';
@@ -55,6 +55,9 @@ export interface DetailJob {
   only?: NearEdit;
   /** In quarters, in this order (`nearestFirst`); without it the tile is built at once. */
   quarters?: readonly number[];
+  /** The city is kept in the worker for the next edit of the tile (kept.ts), and one that is kept is used.
+   * The page asks for it; without it every job imports, as a baker's must. */
+  keepsCity?: true;
 }
 
 /** A layer of the near detail, or one of the two parts of the streets, sent once it is made. What there is to know of it is `DetailPart`. */
@@ -106,13 +109,18 @@ export const keptOf = ({ layer, ...about }: Omit<DetailPart, 'transfer'>): KeptP
 };
 
 /** What the page hears of what is kept (`DetailMessage`). */
-const keptNow = (used: boolean) => kept.bytes > 0 && { kept: { bytes: kept.bytes, used } };
+const keptNow = ({ bytes }: KeptCity, used: boolean) => bytes > 0 && { kept: { bytes, used } };
 
 const wants = ({ layers, blocks }: NearEdit, { name, block }: PartMessage) =>
   layers.includes(name) && blocks.includes(block);
 
 /** Posts a near detail that is stored, all its parts at once. False if not all of it is. */
-async function postStored(job: DetailJob, keys: readonly string[], start: number) {
+async function postStored(
+  job: DetailJob,
+  keys: readonly string[],
+  start: number,
+  cities: KeptCity,
+) {
   const { id, tile } = job;
   const units = await Promise.all(
     keys.map((key) =>
@@ -137,7 +145,7 @@ async function postStored(job: DetailJob, keys: readonly string[], start: number
   for (const key of keys) await used(key);
   const none = { stages: {}, totalMs: 0, decodeMs: 0, assembleMs: 0 };
   const stats: DetailTimes = { ...units[0]!.stats, ...none, cache: 'hit', fetchMs: atMs };
-  post({ type: 'detail', id, tile, stats, ...keptNow(false) } satisfies DetailMessage);
+  post({ type: 'detail', id, tile, stats, ...keptNow(cities, false) } satisfies DetailMessage);
   return true;
 }
 
@@ -219,11 +227,12 @@ export async function detail(job: DetailJob) {
   const frame = tileFrame(tile);
   // It is the near tile now, also if it is stored: what is kept of another is of no more use.
   const basis: Basis = { tile, release, landCover, quartered: !!job.quarters };
-  if (kept.claim(basis)) sweep();
+  const cities = job.keepsCity ? kept : new KeptCity(0);
+  if (cities.claim(basis)) sweep();
 
   // The browser's store, first.
   const found = job.useCache ? await nearKeys(tile, job, job) : undefined;
-  if (found && (await postStored(job, found, start))) return;
+  if (found && (await postStored(job, found, start, cities))) return;
   // It keeps whole near details: not some layers of one.
   const keys = only ? undefined : found;
   const toStore: KeptPart[] = [];
@@ -238,13 +247,13 @@ export async function detail(job: DetailJob) {
   const quarters = job.quarters?.filter((quarter) => !only || only.blocks.includes(quarter));
   // The city that is kept, if an import would give the same.
   const blocks = quarters ?? [0];
-  let known = kept.of(basis, blocks);
+  let known = cities.of(basis, blocks);
   // Before others are made in their place: some of these quarters may be there, of a build that was stopped.
-  if (!known) kept.drop(blocks);
+  if (!known) cities.drop(blocks);
   const fits = (test: (core: Core) => boolean) => {
     if (!known || [...known.cores.values()].every(test)) return true;
     known = undefined;
-    kept.drop(blocks);
+    cities.drop(blocks);
     return false;
   };
   fits((core) => lanesFit(core, sheets));
@@ -269,7 +278,7 @@ export async function detail(job: DetailJob) {
       quarters,
     },
     beside.features,
-    { kept: known?.cores, keep: (block, core) => kept.keep(basis, region, block, core) },
+    { kept: known?.cores, keep: (block, core) => cities.keep(basis, region, block, core) },
   );
   let looked = performance.now();
   let step = steps.next();
@@ -312,6 +321,6 @@ export async function detail(job: DetailJob) {
         return { parts: toStore.filter(({ about }) => about.block === unit), stats };
       });
 
-  const holds = keptNow(known !== undefined);
+  const holds = keptNow(cities, known !== undefined);
   post({ type: 'detail', id: job.id, tile, stats, ...holds } satisfies DetailMessage);
 }

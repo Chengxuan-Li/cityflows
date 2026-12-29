@@ -145,5 +145,5 @@ export class KeptCity {
   }
 }
 
-/** What this worker keeps. */
+/** What this worker keeps, of the jobs that ask for it (job-detail.ts `keepsCity`). */
 export const kept = new KeptCity(MOST_BYTES);

@@ -117,7 +117,6 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
   };
 });
 const { detail } = await import('../../dev/globe/job-detail');
-const { kept } = await import('../../dev/globe/kept');
 const { NetworkFailure } = await import('../../dev/globe/worker-data');
 
 const here = { z: 14, x: 8549, y: 5695 };
@@ -213,10 +212,7 @@ describe('the job', () => {
     release: 'test',
     useCache: false,
   });
-  beforeEach(() => {
-    posted.length = 0;
-    kept.letGo();
-  });
+  beforeEach(() => void (posted.length = 0));
   type Sent = PartMessage | DetailMessage;
   const run = async (id: number) => {
     jobStarted(id);

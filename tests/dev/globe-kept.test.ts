@@ -237,7 +237,7 @@ const jobOf = (more: Partial<DetailJob> = {}): DetailJob => ({
     ...['streets', 'ground', 'buildings', 'water', 'trees'],
     ...['bridges', 'rail', 'greenery', 'airport', 'decor'],
   ] as DetailJob['layers'],
-  ...{ cells: 80, landCover: false, crowns: 'kit' },
+  ...{ cells: 80, landCover: false, crowns: 'kit', keepsCity: true },
   ...more,
 });
 /** Does a job: what it draws by layer and block, as text, and what it took. */
@@ -479,6 +479,20 @@ describe('what is kept', () => {
     expect(made.posted.at(-1)).toMatchObject({
       ...{ type: 'detail', stats: { cache: 'hit' }, kept: { bytes, used: false } },
     });
+  });
+
+  it('is nothing of a job that does not ask for it, as the baker does not (bake.ts)', async () => {
+    const alone = { keepsCity: undefined };
+    const first = await run(alone);
+    expect([held.bytes, made.posted.at(-1)!.type]).toEqual([0, 'detail']);
+    expect(made.posted.at(-1)).not.toHaveProperty('kept');
+    const again = await run(alone);
+    expect([first.imports, again.imports]).toEqual([1, 1]);
+    expectSame(first, again);
+    // Nor does it take what another job has kept, or make it go.
+    await run();
+    expect((await run(alone)).imports).toBe(1);
+    expect((await run()).imports).toBe(0);
   });
 
   it('goes with the first job of another tile', async () => {
