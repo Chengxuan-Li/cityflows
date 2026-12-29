@@ -309,6 +309,66 @@ const right: City[] = [
   ['Belém', -48.4902, -1.4558],
 ];
 
+/** Towns on a border where the side changes, by the point alone: the middle of the tile can lie across it.
+ * Medog, in disputed land, is not among them: it gets the left. */
+const atBorder: [name: string, lon: number, lat: number, side: string][] = [
+  // Uganda with Congo, from the north.
+  ['Koboko', 30.9603, 3.4098, 'left'],
+  ['Ariwara', 30.698, 3.134, 'right'],
+  ['Arua', 30.9105, 3.0225, 'left'],
+  ['Arua, its west', 30.858, 3.013, 'left'],
+  ['Aru', 30.8242, 2.8595, 'right'],
+  ['Nebbi', 31.09, 2.4785, 'left'],
+  ['Paidha', 30.9853, 2.4167, 'left'],
+  ['Mahagi', 30.9917, 2.3003, 'right'],
+  ['Bundibugyo', 30.0638, 0.7074, 'left'],
+  ['Nobili', 29.9412, 0.6292, 'right'],
+  ['Mpondwe', 29.7257, 0.0397, 'left'],
+  ['Kasindi', 29.6868, 0.0479, 'right'],
+  ['Ishasha', 29.6238, -0.7369, 'right'],
+  ['Kisoro', 29.6927, -1.2822, 'left'],
+  // Uganda with South Sudan and Rwanda.
+  ['Kaya', 30.8811, 3.547, 'right'],
+  ['Moyo', 31.7245, 3.6537, 'left'],
+  ['Kajo Keji', 31.665, 3.8732, 'right'],
+  ['Elegu', 32.0078, 3.5347, 'left'],
+  ['Nimule', 32.0602, 3.5969, 'right'],
+  ['Katuna', 30.0098, -1.4215, 'left'],
+  ['Gatuna', 30.0151, -1.4336, 'right'],
+  // Kenya with Somalia and Ethiopia; Namibia with Angola.
+  ['Mandera', 41.8573, 3.9384, 'left'],
+  ['Beled Hawa', 41.8742, 3.9276, 'right'],
+  ['Moyale, Kenya', 39.0585, 3.5159, 'left'],
+  ['Moyale, Ethiopia', 39.0512, 3.5242, 'right'],
+  ['Oshikango', 15.894, -17.399, 'left'],
+  // Pakistan, India and Bangladesh with their neighbours.
+  ['Taftan', 61.588, 28.9495, 'left'],
+  ['Zokhawthar', 93.3839, 23.366, 'left'],
+  ['Moreh', 94.3029, 24.2481, 'left'],
+  ['Pangsau', 96.1668, 27.2369, 'right'],
+  ['Maungdaw', 92.3661, 20.8269, 'right'],
+  ['Taungpyo Letwe', 92.1995, 21.1995, 'right'],
+  // Thailand with Myanmar and Laos.
+  ['Three Pagodas Pass', 98.3819, 15.3041, 'right'],
+  ['Chiang Khan', 101.656, 17.8945, 'left'],
+  ['Si Chiang Mai', 102.5864, 17.9578, 'left'],
+  ['Nakhon Phanom', 104.7853, 17.4032, 'left'],
+  ['Khemarat', 105.2236, 16.0422, 'left'],
+  // Beside Macau and Hong Kong.
+  ['Hengqin', 113.5173, 22.1419, 'right'],
+  ['Hengqin, its south', 113.533, 22.116, 'right'],
+  ['Hengqin, its east', 113.544, 22.156, 'right'],
+  ['Shenzhen, Luofang', 114.147, 22.545, 'right'],
+  // The Philippines beside Sabah; Suriname with French Guiana, Guyana with Brazil.
+  ['Turtle Islands', 118.3126, 6.0731, 'right'],
+  ['Ricardo', -54.0093, 3.6483, 'left'],
+  ['Maripasoula', -54.03, 3.642, 'right'],
+  ['Apatou', -54.343, 5.155, 'right'],
+  ['Normandia', -59.6293, 3.8792, 'right'],
+  // Far out at sea.
+  ['Starbuck Island', -155.9, -5.63, 'left'],
+];
+
 /** At a place, and in the middle of the tile that holds it, which is where the near detail asks. */
 const sidesOf = (cities: readonly City[]) =>
   cities.flatMap(([name, lon, lat]) => {
@@ -330,5 +390,10 @@ describe('the side of the road', () => {
   it('is the right elsewhere, also across the border and the strait', () => {
     expect(right.length).toBeGreaterThan(80);
     expect(wrong(right, 'right')).toEqual([]);
+  });
+
+  it('changes at the border, between the towns on both sides of it', () => {
+    const wrong = atBorder.filter(([, lon, lat, side]) => drivingSideAt(lon, lat) !== side);
+    expect(wrong.map(([name]) => name)).toEqual([]);
   });
 });
