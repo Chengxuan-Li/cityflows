@@ -7,6 +7,7 @@ import { worldSheet, type Region, type Sheets } from './sheets';
 import { detailLayers, type DetailLayer } from './detail';
 import { settled } from './settled';
 import { Tiles } from './tiles';
+import { agentTools } from './tools';
 import { View } from './view';
 import { Globe } from './globe';
 import { Flight } from './flight';
@@ -202,10 +203,26 @@ function setRegion(region: Region | undefined) {
   if (state.mode === 'view') apply();
 }
 
+/** What an agent asks and proposes (tools.ts). A preview is drawn as an edit is, and is not in the panel's
+ * rules; an edit made there takes its place. */
+const tools = agentTools({
+  inForce: () => tiles.inForce(),
+  held: () => tiles.held(),
+  put(sheets, patches, how) {
+    tiles.clearBefore();
+    tiles.setSheets(sheets, patches);
+    // Once it is dropped the picture is the one from before, over its whole width.
+    view.split = how === 'preview' ? 0.5 : 0;
+    render();
+  },
+});
+
 /** Sends the sheets to the tiles: those the change reaches are built again. */
 function apply() {
+  // Not those of a preview.
+  const { patches } = tools.base();
   tiles.clearBefore();
-  tiles.setSheets(structuredClone(state.sheets));
+  tiles.setSheets(structuredClone(state.sheets), patches);
   view.split = 0.5;
   render();
 }
@@ -226,8 +243,8 @@ function setPatches(files: readonly PatchFile[]) {
   // Whom the files name is said where the map's sources are.
   document.querySelector('#patch-credit')!.textContent = creditOf(set.files);
   tiles.clearBefore();
-  // The sheets the tiles have: the panel's may hold an edit that is not applied.
-  tiles.setSheets(tiles.sheets, set);
+  // The sheets the tiles have, without a preview's: the panel's may hold an edit that is not applied.
+  tiles.setSheets(tools.base().sheets, set);
   render();
 }
 
@@ -390,6 +407,7 @@ const api = {
   idle: () => tiles.pending().complete === 0,
   settled: () => settled({ flight, handover, tiles, view }),
   settings,
+  tools,
 };
 (window as unknown as { globe: typeof api }).globe = api;
 

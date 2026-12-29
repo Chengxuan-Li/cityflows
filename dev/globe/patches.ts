@@ -31,7 +31,7 @@ const roofShapes = [
 
 /** The wall materials the app's walls can show (`mappedMaterial`, src/render3d/facade-style.ts),
  * by one name each. */
-const wallMaterials = [
+export const wallMaterials = [
   'brick',
   'clay',
   'plaster',

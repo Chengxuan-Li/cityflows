@@ -135,7 +135,7 @@ export function withFlatRoof(facts: BuildingFacts): BuildingFacts {
 }
 
 /** The roof a building is drawn with. */
-const roofBy = (facts: BuildingFacts, resolved: Resolved) => {
+export const roofBy = (facts: BuildingFacts, resolved: Resolved) => {
   const { roofHeightM, roofColour, roofShape } = resolved;
   const stated = { ...facts, roofHeightM, roofColour };
   return roofOf(roofMadeFlat(resolved) ? withFlatRoof(stated) : stated, roofShape);

@@ -33,6 +33,7 @@ import { explain, type Picked } from './explain';
 import { overviewOf, reportOf, type TileReport } from './patch-report';
 import type { PatchSet, TilePatches } from './patches';
 import type { LaneStreet } from './lanes';
+import type { HeldTile } from './tools';
 import { NEAR_WAIT_MS, type Programs } from './programs';
 import { nearEdit, type NearEdit } from './near-rebuild';
 import { nearestFirst } from './quarters';
@@ -1541,6 +1542,53 @@ export class Tiles {
 
   private rulingAt(tile: TileId): Ruling {
     return { sheets: this.sheets, patches: this.patchesAt(tile)?.patches };
+  }
+
+  /** The rules and patches that the tiles are drawn by, or will be once they are built. */
+  inForce(): { sheets: Sheets; patches?: PatchSet } {
+    return { sheets: this.sheets, ...(this.patches && { patches: this.patches }) };
+  }
+
+  /** The tiles that are held, for the agent tools to read (tools.ts): each at zoom 14 with its buildings, a
+   * coarser one with what it was built by. One that is held at two levels is told of once, as it is
+   * drawn. */
+  held(): HeldTile[] {
+    const tiles = new Map<string, HeldTile>();
+    for (const slot of this.plan.slots.values()) {
+      const { name, tile, level, made } = slot;
+      if (!made || level === 'N') continue;
+      const drawn = this.plan.drawn.has(name),
+        key = tileKey(tile);
+      if (tiles.has(key) && !drawn) continue;
+      const streets = made.detail?.stats?.lanes;
+      tiles.set(key, {
+        ...{ tile, level, drawn, ...this.behind(slot, made) },
+        ...(tile.z === 14 ? { picks: made.picks } : made.uses && { uses: made.uses }),
+        ...(streets && { streets }),
+      });
+    }
+    return [...tiles.values()];
+  }
+
+  /** Whether anything that is drawn of a tile is of older rules or patches, its near detail too: `rebuilding`
+   * while others are to come, `failed` where they did not. */
+  private behind(slot: TileSlot, made: Layer) {
+    const near = this.plan.drawn.get(nameOf({ tile: slot.tile, level: 'N' }))?.slot;
+    const isOld = (part: NearPart) => {
+      const shows = this.partShows.get(part);
+      return shows !== undefined && shows.rules !== near?.rules;
+    };
+    const old = [
+      ...(this.isUpToDate(slot, made) ? [] : [slot]),
+      ...(near?.made === made &&
+      (near.madeWith !== near.rules || [...(made.detail?.parts.values() ?? [])].some(isOld))
+        ? [near]
+        : []),
+    ];
+    const failed = old.some(({ state }) => state === 'failed');
+    // Where the tile's own view failed, its near detail cannot begin.
+    const waits = old.some((one) => one.state !== 'failed') && old[0]!.state !== 'failed';
+    return { rebuilding: waits, ...(failed && { failed }) };
   }
 
   /** Whether a tile shows the rules and patches in force, colours included. */
