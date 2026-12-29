@@ -188,21 +188,21 @@ describe('the buildings of a tile’s own view', () => {
 
 describe('the buildings of the near detail', () => {
   // Sent as a worker sends them: the buffers handed over, the rest copied.
-  const made = buildDetail(
-    frame,
-    {
-      segments: [],
-      connectors: [],
-      land: [],
-      landUse: [],
-      water: [],
-      infrastructure: [],
-      landCover: [],
-    },
-    assembled.features,
-    slope,
-    { layers: ['buildings'], cells: 164, landCover: false, crowns: 'kit' },
-  );
+  const bare = {
+    segments: [],
+    connectors: [],
+    land: [],
+    landUse: [],
+    water: [],
+    infrastructure: [],
+    landCover: [],
+  };
+  const made = buildDetail(frame, bare, assembled.features, slope, {
+    layers: ['buildings'],
+    cells: 164,
+    landCover: false,
+    crowns: 'kit',
+  });
   const [part] = made.parts;
   const offset = part!.place;
   const sent = structuredClone(part!.layer, { transfer: part!.transfer as ArrayBuffer[] });
@@ -264,6 +264,44 @@ describe('the buildings of the near detail', () => {
       }
     }
     expect(instances).toBeGreaterThan(0);
+  });
+
+  it('give no ref for a city wall, whose stretch of the mesh is no building’s', () => {
+    const wall = {
+      ...feature('wall', [box(2000, 2000, 300, 0)[0]!.slice(0, 2)], {}, 'w500@1'),
+      type: 2 as const,
+    };
+    wall.props.source_tags = JSON.stringify({ barrier: 'city_wall', height: '6' });
+    const { parts, stats } = buildDetail(
+      frame,
+      { ...bare, infrastructure: [wall] },
+      assembled.features,
+      slope,
+      { layers: ['buildings'], cells: 164, landCover: false, crowns: 'kit' },
+    );
+    expect(stats.errors).toEqual([]);
+    const layer = structuredClone(parts[0]!.layer, {
+      transfer: parts[0]!.transfer as ArrayBuffer[],
+    });
+    const walls = unpack(layer)
+      .layers.get('buildings')!
+      .children.find((mesh) => {
+        return !instanced(mesh as Mesh) && rangesOf(idsOf(mesh as Mesh)!).some(({ ref }) => !ref);
+      }) as Mesh;
+    const table = idsOf(walls)!;
+    expect(tableProblem(table, walls.geometry.getAttribute('position').count)).toBeUndefined();
+    const own = rangesOf(table).filter(({ ref }) => ref === undefined);
+    expect(own).toHaveLength(1);
+    const [{ start, count }] = own as [(typeof own)[0]];
+    const at = walls.geometry.getAttribute('position');
+    const [west] = box(2000, 2000, 300, 0)[0]!;
+    const x0 = (west![0] - frame.cx) * frame.mPerUnit;
+    for (let i = start; i < start + count; i++) {
+      expect(refOfHit(walls, { vertex: i })).toBeUndefined();
+      expect(at.getX(i) + parts[0]!.place.x).toBeGreaterThan(x0 - 5);
+    }
+    // The buildings beside it are named as before.
+    expect(new Set(rangesOf(table).flatMap(({ ref }) => ref ?? []))).toEqual(new Set(refs));
   });
 
   it('give no ref for a mesh without a table, nor for a hit outside it', () => {

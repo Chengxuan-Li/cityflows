@@ -38,6 +38,9 @@ export interface TileBuildings {
   parts: RawFeature[];
 }
 
+/** The roof over a building of which only the floors are known, metres. */
+export const ROOF_OVER_FLOORS_M = 4;
+
 /** What a click on a building shows, and what the count of changes compares. */
 export interface Pick {
   ref: string;
@@ -49,7 +52,7 @@ export interface Pick {
   box: [number, number, number, number];
   /** The outer ring, x and y in turn. */
   ring: number[];
-  /** Its top over the ground, roughly (the roof on a floor count is taken as 4 m). */
+  /** Its top over the ground, roughly (`ROOF_OVER_FLOORS_M`). */
   topM: number;
   facts: BuildingFacts;
   why: Resolved['why'];
@@ -246,7 +249,8 @@ export function assembleBuildings(
   const applied = new Map<PlacedPatch, AppliedPatch['parts']>(),
     /** Patches whose object has a piece in this tile's data, whichever tile draws it. */
     matched = new Set<PlacedPatch>(),
-    /** Those whose building this tile does not know the whole of, with what it draws of it. */
+    /** Those whose building is not patched whole, since it lies over too many tiles, with what this tile
+     * knows of it. */
     tooLarge = new Map<PlacedPatch, RawFeature>();
   const elsewhere = new Map<string, Unit[][][]>();
   const partsOf = new Map<string, Map<string, { feature: RawFeature; pieces: Unit[][][] }>>();
@@ -287,6 +291,10 @@ export function assembleBuildings(
       const owner = ownerOf(pieces);
       if (!sameTile(owner, tile)) {
         counts.elsewhere++;
+        // Over four tiles or more: no patch gets to the tile that draws it, and that tile knows of none.
+        for (const patch of found)
+          if (!touches(patch, owner))
+            tooLarge.set(patch, { ...raw, geometry: joinPieces(pieces).flat() });
         continue;
       }
       if (pieces.length > polygons.length) {
@@ -326,7 +334,7 @@ export function assembleBuildings(
         ...(resolved.wallColour && { colour: resolved.wallColour }),
         ...(resolved.wallMaterial && { material: resolved.wallMaterial }),
       };
-      const wholeM = resolved.heightM ?? (resolved.levels ?? 1) * 3 + 4;
+      const wholeM = resolved.heightM ?? (resolved.levels ?? 1) * 3 + ROOF_OVER_FLOORS_M;
       const parts: BuildingPart[] = [];
       let ownHeight = 0,
         partFloors = 0;
@@ -383,7 +391,7 @@ export function assembleBuildings(
       }
       const tallest = Math.max(
         wholeM,
-        ...parts.map((part) => part.heightM ?? (part.levels ?? 1) * 3 + 4),
+        ...parts.map((part) => part.heightM ?? (part.levels ?? 1) * 3 + ROOF_OVER_FLOORS_M),
       );
       known.text(`${ref} ${Math.round(areaM2)} ${parts.length} ${partFloors} ${factsText}`);
       picks.push({

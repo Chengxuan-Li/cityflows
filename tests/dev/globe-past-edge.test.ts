@@ -37,18 +37,18 @@ const shaped = (sub: string, points: [number, number][], ref = 'way/1'): Area =>
   rings: [[...points, points[0]!].map(([x, y]) => ({ x, y }))],
 });
 /** As the near detail plants them (detail.ts), or as the app alone does; those in the tile. */
-const plant = (features: ContextFeature[], toEdge = true) => {
+const inTile = ({ x, y }: Vec2) => Math.max(Math.abs(x), Math.abs(y)) <= half;
+const plant = (features: ContextFeature[], toEdge = true, own = inTile) => {
   const city = { ...grid5x5(), context: { features } };
   const result = compile(city);
   if (!result.ok) throw new Error('invalid city');
   const same = (p: Vec2) => p;
   const parts = toEdge
-    ? treesToEdge(result.compiled, city, same, same, half)
+    ? treesToEdge(result.compiled, city, same, same, half, own)
     : placeTreesParts(result.compiled, city);
   for (;;) {
     const { done, value } = parts.next();
-    if (done)
-      return value.trees.filter(({ pos }) => Math.max(Math.abs(pos.x), Math.abs(pos.y)) <= half);
+    if (done) return value.trees.filter(({ pos }) => inTile(pos));
   }
 };
 
@@ -100,6 +100,16 @@ describe('a wood cut by the edge of its tile', () => {
     expect(ours).toEqual(plant(woods));
   }, 60_000);
 });
+
+it('asks the tile which trees are its own where the app stops at its most', () => {
+  // Those that are not are given to the second planting as mapped trees. By a rule of its own, a tree
+  // on the very edge could count here and be left out there.
+  const own = (p: Vec2) => inTile(p) && p.x < half - 20;
+  const trees = plant([area({}, -half, half, 0, half), area({}, -900, 900, -half, -10)], true, own);
+  const mapped = trees.filter(({ source }) => source === 'osm');
+  expect(mapped.length).toBeGreaterThan(20);
+  expect(mapped.filter(({ pos }) => own(pos))).toEqual([]);
+}, 60_000);
 
 describe('what a tile knows of its neighbours’ ground', () => {
   /** The tile's trees that are not mapped: those the app counts. */
