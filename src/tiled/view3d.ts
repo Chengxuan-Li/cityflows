@@ -2267,6 +2267,7 @@ export function createView3d(
     factsBytes: (path) => source!.bytes(path),
     factsJson: (path) => source!.json(path),
     palette: (key) => inScene.get(key)?.palette ?? null,
+    drawsPalette: () => look.drawn() === 'standard',
     setHighlight(object) {
       if (picked) {
         scene.remove(picked);

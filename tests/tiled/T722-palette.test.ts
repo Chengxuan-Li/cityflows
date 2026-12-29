@@ -177,12 +177,16 @@ describe('T722: the palette atlas', () => {
     const geometry = new BoxGeometry(10, 10, 10);
     const mesh = new Mesh(geometry);
     mesh.name = 'detailedBuildings';
-    let overlay: unknown = null;
+    let overlay: unknown = null,
+      reads = 0;
     const ctx: PickContext = {
       camera: new PerspectiveCamera(),
       canvas: { clientWidth: 100, clientHeight: 100 },
       tiles: () => [{ key: 'n:1_2', meshes: [mesh] }],
-      tileBytes: () => Promise.reject(new Error('not read')),
+      tileBytes: () => {
+        reads++;
+        return Promise.reject(new Error('not read'));
+      },
       decode: () => Promise.reject(new Error('not decoded')),
       groundAt: () => 0,
       grid: () => null,
@@ -201,8 +205,9 @@ describe('T722: the palette atlas', () => {
       expect(lit[e]![0]).toBeGreaterThan(before[e]![0]!);
       expect(lit[e]![3]).toBe(255);
     }
-    // No geometry: no overlay.
+    // No geometry: no overlay, the tile not read again.
     expect(overlay).toBeNull();
+    expect(reads).toBe(0);
     // A part's pick highlights its building (the panel's parent).
     await picker.show({ ref: 'osm:way/9', key: 'n:1_2', parent: { ref: 'osm:way/3' } });
     expect(atlas.entry(tile, 3)).toEqual(before[2]);
@@ -210,6 +215,14 @@ describe('T722: the palette atlas', () => {
     // Closed: as they were.
     await picker.show(null);
     expect([1, 2, 3, 4, 5, 6].map((e) => atlas.entry(tile, e))).toEqual(before);
+    // Where the drawn style does not show the palette (the Model style), the overlay as well: the
+    // tile is read again for its triangles (here it cannot be: none drawn).
+    const model = createBuildingPicker({ ...ctx, drawsPalette: () => false });
+    await model.show({ ref: 'osm:way/2', key: 'n:1_2' });
+    expect(atlas.entry(tile, 3)).not.toEqual(before[2]);
+    expect(reads).toBe(1);
+    await model.show(null);
+    expect(atlas.entry(tile, 3)).toEqual(before[2]);
     // A tile gone while highlighted: its texels are not written back.
     await picker.show({ ref: 'osm:way/1', key: 'n:1_2' });
     atlas.remove(tile);

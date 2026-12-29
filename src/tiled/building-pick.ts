@@ -114,6 +114,9 @@ export interface PickContext {
   /** TASK-722: a near tile's building palette as the view draws it, by the tile's key (null: the
    * tile has none, or is not in the scene). */
   palette?(key: string): TilePalette | null;
+  /** TASK-722: whether the drawn style shows the buildings' palette colours (the Standard look;
+   * the Model style colours walls by their finish and seed). Absent: it does. */
+  drawsPalette?(): boolean;
 }
 
 /** The value fields a panel shows, in order. */
@@ -551,8 +554,9 @@ export function createBuildingPicker(ctx: PickContext) {
 
   /** Highlights the picked building lightly, or none. TASK-722: in a tile with a palette, by
    * writing its owner's entries (the outline's, a part's building's) lighter, put back when another
-   * is shown; else (a tile from before the palette, an object of no owner there) by its triangles
-   * drawn again as a pale overlay. */
+   * is shown; by its triangles drawn again as a pale overlay where the drawn style does not show
+   * the palette's colours (the Model style), or the tile has none (a tile from before the palette,
+   * an object of no owner there). */
   let shown = 0;
   async function show(
     picked: (Pick<BuildingPick, 'ref' | 'key'> & { parent?: { ref: string } }) | null,
@@ -573,7 +577,7 @@ export function createBuildingPicker(ctx: PickContext) {
         (picked.parent ? paletteOf(tilePalette.palette, picked.parent.ref) : null);
       if (owner) {
         restore = tilePalette.atlas.highlight(tilePalette, owner.first, owner.count);
-        return;
+        if (ctx.drawsPalette?.() !== false) return;
       }
     }
     const tile = await decoded(picked.key).catch(() => null);
