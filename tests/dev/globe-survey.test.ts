@@ -7,6 +7,7 @@ const { allocate, aloneOf, centreOf, continentOf, drawRanks, eachTile, estimate,
   survey;
 const {
   inZoom,
+  isFaulty,
   measuresOf,
   ofRelease,
   otherForm,
@@ -316,6 +317,22 @@ describe('a bake', () => {
     expect(found.faults).toEqual(['ground: no triangles', 'no layer: ground']);
     expect(found.pack).toBeUndefined();
     expect(found.rest).toBe(3900);
+  });
+
+  it('is no faulty one without the car parks that the importer always leaves out', () => {
+    const errors = ['import: car parks left out after bad ring'];
+    const parked = { state: 'made', made: { ...made, errors, lasting: 1 } };
+    const found = measuresOf(parked);
+    // They are told all the same.
+    expect(found.faults).toEqual(errors);
+    expect(found.seconds).toBe(4);
+    expect(isFaulty(found)).toBe(false);
+    // What the survey finds itself counts, and so does what the baker calls incomplete.
+    found.faults.push('streets: two bakes differ');
+    expect(isFaulty(found)).toBe(true);
+    expect(isFaulty(measuresOf({ ...parked, state: 'incomplete' }))).toBe(true);
+    expect(isFaulty(measuresOf({ state: 'failed', error: 'boom' }))).toBe(true);
+    expect(isFaulty(measuresOf({ state: 'made', made }))).toBe(false);
   });
 
   it('lacks only what it was asked for', () => {
