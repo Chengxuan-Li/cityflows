@@ -23,12 +23,12 @@ changes.
    `first` and sets `texture.needsUpdate`; the geometry is untouched. A theme recolours every
    entry; a highlight one owner's.
 3. **A data texture, not a uniform table.** The palette is a `DataTexture`, `RGBA` 32-bit floats,
-   rows of up to 4,096 texels, read with `texelFetch` (no filtering, so no float-filtering
+   rows of up to 2,048 texels (the side WebGL 2 guarantees), read with `texelFetch` (no filtering, so no float-filtering
    extension; `NearestFilter` keeps it complete). A uniform table cannot hold it: the bundled
    cities have 561 to 20,832 entries (below) and WebGL 2 guarantees 256 vertex uniform vectors.
    Floats, not bytes: the entries are the very 32-bit linear values the vertex colours held, so
    the lookup gives each vertex the colour it had, bit for bit; an 8-bit sRGB or a half-float
-   palette would round some of them. At 16 bytes a texel (rows padded to 4,096) the texture is
+   palette would round some of them. At 16 bytes a texel (rows padded to 2,048) the texture is
    0.39 MB for the largest bundled city.
 4. **The material looks it up.** `buildingMaterial(windowColour, palette)` adds, after three's
    `color_vertex` chunk: an index above 0 sets `vColor.rgb` to its texel. The texture is a uniform

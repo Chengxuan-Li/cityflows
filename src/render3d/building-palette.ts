@@ -31,8 +31,8 @@ export interface BuildingPalette {
   owners: PaletteOwner[];
 }
 
-/** The widest palette row: a texture side every WebGL 2 device takes. */
-const ROW = 4096;
+/** The widest palette row: WebGL 2 guarantees textures of 2,048 a side (MAX_TEXTURE_SIZE). */
+const ROW = 2048;
 
 /** The vertices of a building geometry by owner, run by run in the geometry's order. */
 export class OwnerRuns {
