@@ -67,37 +67,46 @@ function placedEms(v: LabelView) {
   );
 }
 
-test('T719 a name keeps its em from far and shrinks near to its kind floor', () => {
-  for (const kind of Object.values(PLACE_NAME_KINDS)) {
-    const c = { emPx: kind.emPx, emNearZoom: kind.nearZoom, emMinPx: kind.minEmPx };
-    expect(screenEm(c, kind.nearZoom / 4)).toBe(kind.emPx);
-    expect(screenEm(c, kind.nearZoom)).toBe(kind.emPx);
-    expect(screenEm(c, kind.nearZoom * 1.5)).toBeLessThan(kind.emPx);
-    expect(screenEm(c, kind.nearZoom * 1.5)).toBeGreaterThan(kind.minEmPx);
-    expect(screenEm(c, 100)).toBe(kind.minEmPx);
+test('T719 a settlement keeps its em from far and shrinks near to its floor; small kinds keep theirs', () => {
+  const settlements = ['city', 'town', 'suburb', 'village'] as const;
+  for (const name of settlements) {
+    const kind = PLACE_NAME_KINDS[name];
+    const near = kind.nearZoom!,
+      floor = kind.minEmPx!;
+    const c = { emPx: kind.emPx, ...placeNameNear(name) };
+    expect(screenEm(c, near / 4)).toBe(kind.emPx);
+    expect(screenEm(c, near)).toBe(kind.emPx);
+    expect(screenEm(c, near * 1.5)).toBeLessThan(kind.emPx);
+    expect(screenEm(c, near * 1.5)).toBeGreaterThan(floor);
+    expect(screenEm(c, 100)).toBe(floor);
   }
-  // The more important the kind, the nearer it keeps its size and the larger its floor.
-  const { city, town, suburb, station, neighbourhood } = PLACE_NAME_KINDS;
-  expect(city.minEmPx).toBeGreaterThan(town.minEmPx);
-  expect(town.minEmPx).toBeGreaterThan(suburb.minEmPx);
-  expect(suburb.minEmPx).toBeGreaterThan(station.minEmPx);
-  expect(city.nearZoom).toBeLessThan(station.nearZoom);
-  expect(station.nearZoom).toBeLessThan(neighbourhood.nearZoom);
+  // The more important the settlement, the nearer it keeps its size and the larger its floor.
+  const { city, town, suburb, village } = PLACE_NAME_KINDS;
+  expect(city.minEmPx).toBeGreaterThan(town.minEmPx!);
+  expect(town.minEmPx).toBeGreaterThan(suburb.minEmPx!);
+  expect(city.nearZoom).toBeLessThan(town.nearZoom!);
+  expect(town.nearZoom).toBeLessThan(village.nearZoom!);
+  // Stations, summits, quarters, hamlets and neighbourhoods keep their em at any scale.
+  for (const name of ['station', 'peak', 'quarter', 'hamlet', 'neighbourhood'] as const) {
+    const kind = PLACE_NAME_KINDS[name];
+    expect(placeNameNear(name)).toEqual({});
+    expect(screenEm({ emPx: kind.emPx, ...placeNameNear(name) }, 100)).toBe(kind.emPx);
+  }
 });
 
-test('T719 placed: the far em in a region view, the floor at street level, capped by the view', () => {
+test('T719 placed: the far em in a region view, a station at its em at street level, capped by the view', () => {
   // A region view (0.02 px/m): both at their kinds' em, as before.
   const far = view({ x: 0, y: 0 }, 50_000, 89);
-  expect(zoomOf(far, 50_000)).toBeLessThan(PLACE_NAME_KINDS.city.nearZoom);
+  expect(zoomOf(far, 50_000)).toBeLessThan(PLACE_NAME_KINDS.city.nearZoom!);
   const farEms = placedEms(far);
   expect(farEms.get('Frankfurt am Main')).toBeCloseTo(PLACE_NAME_KINDS.city.emPx);
   expect(farEms.get(hbf.name)).toBeCloseTo(PLACE_NAME_KINDS.station.emPx);
-  // At street level (1.5 px/m, the city's band is over) the main station's name at its floor.
+  // At street level (1.5 px/m, the city's band is over) the main station's name at its em.
   const street = view({ x: 0, y: 0 }, 720, 89);
   expect(zoomOf(street, 720)).toBeGreaterThan(1.4);
   const streetEms = placedEms(street);
   expect(streetEms.has('Frankfurt am Main')).toBe(false);
-  expect(streetEms.get(hbf.name)).toBeCloseTo(PLACE_NAME_KINDS.station.minEmPx);
+  expect(streetEms.get(hbf.name)).toBeCloseTo(PLACE_NAME_KINDS.station.emPx);
   // On a phone-wide view the name is no wider than its share of the view.
   const phone = view({ x: 0, y: 0 }, 50_000, 89, 390, 800);
   const em = placedEms(phone).get(hbf.name)!;
