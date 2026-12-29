@@ -14,6 +14,7 @@ import {
   readManifest,
   sha256,
   spoiledBy,
+  worldHash,
   type Outline,
   type PackManifest,
   type PageBasis,
@@ -32,6 +33,7 @@ const page: PageBasis = {
   options: { unit: 'tile', cells: 160, landCover: false, crowns: 'model' },
   heights: 'mapterhorn',
   sheets: world,
+  world: await worldHash(),
 };
 const oneWay: LaneStreet = {
   ...{ ref: 'osm:way/7', class: 'primary', at: placeOf(here, 0) },
@@ -48,6 +50,7 @@ const box: [number, number, number, number] = [0, 0, 4096, 4096];
 const manifest: PackManifest = {
   tile: '14/8549/5695',
   ...{ release: page.release, versions: page.versions, baker: page.baker, form: packForm },
+  world: page.world,
   ...{ heights: 'mapterhorn', options: { ...page.options, unit: 'tile' } },
   ...{ counts: { roads: 1 }, ok: true, errors: [], stages: { 'streets: kerbs': 12.5 } },
   lanes: [oneWay],
@@ -98,6 +101,19 @@ describe('the manifest of a pack', () => {
 
   it('is refused for its version also where the rest of it is of another shape', () => {
     expect(refusal({ baker: '1', layers: undefined, read: 'another' })?.reason).toBe('version');
+  });
+
+  it('is refused as another version where it was baked by another world sheet, or does not say', async () => {
+    const taller = await worldHash({ ...worldSheet, 'height.default': 12 });
+    expect(refusal({ world: taller })).toEqual({
+      reason: 'version',
+      detail: `world sheet: the pack has ${taller}, the page ${page.world}`,
+    });
+    expect(refusal({}, { world: taller })?.reason).toBe('version');
+    for (const none of [undefined, null, 7]) {
+      expect(refusal({ world: none })?.reason).toBe('version');
+      expect(refusal({ world: none })?.detail).toContain('world sheet');
+    }
   });
 
   it('is refused for another option', () => {
@@ -170,6 +186,32 @@ describe('the place of a pack', () => {
   it('is one folder a tile', () => {
     expect(packPath(here, 'streets.pack')).toBe('14/8549/5695/streets.pack');
     expect(packPath(here)).toBe('14/8549/5695/manifest.json');
+  });
+});
+
+describe('the hash of the world sheet', () => {
+  it('is of its rules by name, whatever their order, and of nothing that is undefined', async () => {
+    const sheet = { ...worldSheet, 'roof.shape': { hipped: 0.25, flat: 0.75 } };
+    const hash = await worldHash(sheet);
+    // Written out: another text makes every pack stale.
+    const text =
+      'world sheet 1\n{"height.default":10,"height.outbuilding":3,"roof.flat-above-m2":600,' +
+      '"roof.shape":{"flat":0.75,"hipped":0.25},"storey.height":3,"urban.built-missing":0.14}';
+    expect(hash).toBe(await sha256(new TextEncoder().encode(text)));
+    const turned = Object.fromEntries(Object.entries(sheet).reverse()) as unknown as Sheet;
+    expect(await worldHash({ ...turned, 'wall.colour': undefined })).toBe(hash);
+  });
+
+  it('is of the world sheet of the code if none is named, and changes with each rule', async () => {
+    expect(await worldHash()).toBe(await worldHash(worldSheet));
+    const others: Partial<Sheet>[] = [
+      { 'storey.height': 3.1 },
+      { 'roof.shape': { flat: 1 } },
+      { 'wall.colour': { '#cc0000': 1 } },
+      { 'lanes.primary.one-way': 3 },
+    ];
+    const all = await Promise.all(others.map((rule) => worldHash({ ...worldSheet, ...rule })));
+    expect(new Set([...all, await worldHash()]).size).toBe(others.length + 1);
   });
 });
 

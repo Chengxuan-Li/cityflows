@@ -11,7 +11,7 @@ import { isLaneRule, type LaneRule, type LaneStreet } from './lanes';
 import { tileKey, type TileFrame, type TileId } from './overture';
 import { changedBy, drawnBy } from './rebuild';
 import type { Box, Region } from './seams';
-import { lanesAt, sheetsAt, worldSheet, type Ruling, type Sheets } from './sheets';
+import { lanesAt, sheetsAt, worldSheet, type Ruling, type Sheet, type Sheets } from './sheets';
 
 // --- What it holds ---
 
@@ -76,6 +76,8 @@ export interface PackManifest {
   /** bake.ts `BAKER`. */
   baker: string;
   form: PackForm;
+  /** `worldHash` of the world sheet that it was baked by. */
+  world: string;
   heights: HeightSource;
   options: PackOptions & { unit: 'tile' };
   /** As `DetailStats` (detail.ts) has these. */
@@ -107,11 +109,24 @@ export async function sha256(bytes: Uint8Array<ArrayBuffer>) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** Names a world sheet: the SHA-256 of a text, the line `world sheet 1` and the sheet as JSON, the names in
+ * it and in its rules sorted by their UTF-16 units, without what is undefined. The baker and the page both
+ * take that of the code (`worldSheet`), not one that somebody edits on the page: whether a pack outlives an
+ * edit is for `spoiledBy` to say, which takes the page's sheet for the one that the pack was baked by. */
+export async function worldHash(sheet: Sheet = worldSheet) {
+  const sorted = (_: string, value: unknown) =>
+    value && typeof value === 'object'
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : value;
+  return sha256(new TextEncoder().encode(`world sheet 1\n${JSON.stringify(sheet, sorted)}`));
+}
+
 // --- Whether it is the page's ---
 
 /** Why a pack is refused:
  * `release`: it is of another release of the facts;
- * `version`: another version of the code that makes a tile, of the baker or of the form made it;
+ * `version`: another version of the code that makes a tile, of the baker or of the form made it, or another
+ * world sheet;
  * `option`: it was built by other options;
  * `heights`: its heights are from another source, or synthetic;
  * `lanes`: the page's sheets give one of its streets other lanes;
@@ -127,7 +142,10 @@ export interface Refusal {
 }
 
 /** What the page would build a tile by. */
-export interface PageBasis extends Pick<PackManifest, 'release' | 'versions' | 'baker' | 'form'> {
+export interface PageBasis extends Pick<
+  PackManifest,
+  'release' | 'versions' | 'baker' | 'form' | 'world'
+> {
   options: PackOptions;
   heights: HeightSource;
   /** Of these only the rules for lanes count, as they hold at the near detail. */
@@ -147,6 +165,7 @@ const headSchema = z.looseObject({
   versions: z.record(z.string(), z.string()),
   baker: text,
   form: z.looseObject({ linked: text, summary: text, tileBits: count, heightStep: z.number() }),
+  world: z.unknown().optional(),
 });
 const optionsSchema = z.looseObject({
   options: z.record(z.string(), z.unknown()),
@@ -174,6 +193,7 @@ const fileSchema = z.looseObject({
 });
 const layer = fileSchema.nullable();
 const manifestSchema: z.ZodType<PackManifest> = headSchema.extend({
+  world: hash,
   heights: z.enum(['mapterhorn', 'synthetic']),
   options: z.looseObject({
     unit: z.literal('tile'),
@@ -246,13 +266,14 @@ export function readManifest(content: string, tile: TileId, page: PageBasis): Re
   }
   const head = headSchema.safeParse(data);
   if (!head.success) return unread(head.error);
-  const { release, versions, baker, form } = head.data;
+  const { release, versions, baker, form, world } = head.data;
   if (head.data.tile !== tileKey(tile))
     return refused('damaged', `the manifest is of ${head.data.tile}, not of ${tileKey(tile)}`);
   if (release !== page.release) return refused('release', differs(release, page.release));
   const other =
     firstOther({ ...versions, baker }, { ...page.versions, baker: page.baker }) ??
-    firstOther(form, page.form);
+    firstOther(form, page.form) ??
+    (world === page.world ? undefined : `world sheet: ${differs(world ?? 'none', page.world)}`);
   if (other) return refused('version', other);
 
   const built = optionsSchema.safeParse(data);
@@ -284,7 +305,10 @@ export function readManifest(content: string, tile: TileId, page: PageBasis): Re
 /** One outer ring of a building and its holes. A building that has several outer rings, or that is told in
  * pieces, has as many of these. */
 export interface Outline {
-  /** As overture.ts `refOf`. A number after it (`#1`, assemble.ts) is not looked at. */
+  /** As overture.ts `refOf`. A number after it (`#1`, assemble.ts) is not looked at. The ground does not depend
+   * on it. It does say which roof a rule draws for an outline and which of them gets the building's parts:
+   * where two tiles number one object's outlines differently, a hosted footbridge could end at another roof
+   * with the hash the same. That is very rare, and left. */
   ref: string;
   /** The outer ring first, then the holes: x and y in turn, in whole world units (overture.ts `WORLD`), as the
    * tiles give them. */
@@ -331,7 +355,8 @@ export async function outlinesHash(outlines: readonly Outline[]) {
 
 // --- Edits ---
 
-/** What every pack is baked by (bake.ts): the world's rules, no region's and no patch. */
+/** What every pack is baked by (bake.ts): the world's rules, no region's and no patch. Those of a pack that
+ * `readManifest` took are the page's (`PackManifest.world`). */
 export const packRuling: Ruling = { sheets: { world: worldSheet } };
 
 /** Why a tile may not use its pack under some rules and patches: they give one of its streets other `lanes`,

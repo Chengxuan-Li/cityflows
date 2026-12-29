@@ -18,6 +18,7 @@ import {
   packForm,
   packPath,
   sha256,
+  worldHash,
   type PackManifest,
   type PageBasis,
 } from '../../dev/globe/street-pack';
@@ -33,6 +34,7 @@ const page: PageBasis = {
   options: { unit: 'tile', cells: 160, landCover: false, crowns: 'model' },
   heights: 'mapterhorn',
   sheets: { world: worldSheet },
+  world: await worldHash(),
 };
 const outlines = await outlinesHash([{ ref: 'osm:way/1', rings: [[0, 0, 9, 0, 9, 9]] }]);
 
@@ -55,6 +57,7 @@ async function packOf(tile: TileId, change: object = {}) {
   ) as unknown as PackManifest['layers'];
   const manifest: PackManifest = {
     ...{ tile: tileKey(tile), release: page.release, versions: page.versions, baker: '2' },
+    world: page.world,
     ...{ form: packForm, heights: 'mapterhorn', options: { ...page.options, unit: 'tile' } },
     ...{ counts: {}, ok: true, errors: [], stages: {}, outlines, readsHeights: [] },
     lanes: [
@@ -213,6 +216,7 @@ describe('a pack that is refused', () => {
   it.each([
     ['release', { release: '2026-11-18.0' }],
     ['version', { versions: { facts: '3', detail: '9' } }],
+    ['version', { world: 'd'.repeat(64) }],
     ['option', { options: { ...page.options, cells: 80 } }],
     ['heights', heights],
     ['damaged', { errors: ['rail: it failed'] }],
