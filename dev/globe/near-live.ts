@@ -1,16 +1,18 @@
 // Prototype (not for main): what an imported city tells the buildings of its near detail
 // (near-summary.ts).
+import type { Vec2 } from '../../src/geo/vec2';
 import type { CompiledCity } from '../../src/network';
 import { isCliff } from '../../src/render/landforms';
 import type { CityGeometry } from '../../src/render/types';
 import { liftCanopies } from '../../src/render3d/footbridges';
-import type { cityHeights } from '../../src/render3d/heights';
-import type { Terrain } from '../../src/render3d/terrain';
+import { buildingBase } from '../../src/render3d/footing';
+import { gradedGround, type cityHeights } from '../../src/render3d/heights';
+import { createTerrain, terrainHeights, type Terrain } from '../../src/render3d/terrain';
 import type { ContextFeature } from '../../src/schema/city';
 import type { Houses } from './houses';
-import { cliffBox } from './near-buildings';
-import type { Summary } from './near-summary';
-import { boxOf, meets, type Region } from './units';
+import { cliffBox, decorBuilders } from './near-buildings';
+import { terrainOf, type CutSummary, type Summary } from './near-summary';
+import { boxOf, meets, type Box, type Region } from './units';
 
 export type Heights = ReturnType<typeof cityHeights>;
 
@@ -82,5 +84,126 @@ export function summaryOf(
     cuts: cutsAt(heights.terrain, land),
     rail: !!city.rail,
     airport: !!source.airport,
+  };
+}
+
+// --- What lies round the tile ---------------------------------------------------------------------
+
+/** The buildings of a block read what lies within this of them, and of the block, metres: no rule of the
+ * app reaches further than the 60 m within which a garage has a street (garage-doors.ts). */
+const ROUND_M = 60;
+
+const grown = (points: readonly Vec2[], by: number): Box => {
+  const { minX, minY, maxX, maxY } = boxOf(points);
+  return [minX - by, minY - by, maxX + by, maxY + by];
+};
+
+/** Whether the buildings and their half of the decor read a feature of the land: `far`, wherever it is. A
+ * mast's guys and a power line's wires go by all of them, and a yard's gear is shared out among all. */
+function isRead(f: ContextFeature): 'far' | boolean {
+  if (f.class.startsWith('power_') || f.class === 'structure' || f.sub === 'substation')
+    return 'far';
+  if (f.kind === 'area') return true;
+  if (f.class === 'landform') return ['cliff', 'rock', 'stone'].includes(f.sub ?? '');
+  return f.kind === 'point'
+    ? f.class === 'elevator'
+    : ['rail', 'tram', 'weir', 'dam', 'lock_gate', 'city_wall', 'city_gate'].includes(f.class);
+}
+
+/** The nodes of a grid that are read of a terrain, as `createTerrain` reads them. */
+function recorder({ grid, groundAt, surfaceAt }: Terrain) {
+  const { cols, rows, cellM, originM } = grid!;
+  const read = new Set<number>();
+  const clamp = (n: number, most: number) => Math.max(0, Math.min(most, n));
+  const note = (x: number, y: number) => {
+    const col = Math.floor((x - originM.x) / cellM),
+      row = Math.floor((y - originM.y) / cellM);
+    // `groundAt` keeps to the last whole cell, `surfaceAt` to the last node.
+    for (const [c, r] of [
+      [clamp(col, cols - 2), clamp(row, rows - 2)],
+      [clamp(col, cols - 1), clamp(row, rows - 1)],
+      [clamp(col + 1, cols - 1), clamp(row + 1, rows - 1)],
+    ] as const)
+      for (const dy of [0, 1])
+        for (const dx of [0, 1])
+          read.add(Math.min(rows - 1, r + dy) * cols + Math.min(cols - 1, c + dx));
+  };
+  const terrain: Terrain = {
+    grid,
+    patches: [],
+    groundAt: (x, y) => (note(x, y), groundAt(x, y)),
+    surfaceAt: (x, y) => (note(x, y), surfaceAt(x, y)),
+  };
+  return { terrain, read };
+}
+
+/** Cuts a summary to what the buildings of its block and their half of the decor read, whatever an edit
+ * makes of those: their outlines stay. `limits`: the block's own ground. */
+export function cutSummary(
+  city: CompiledCity,
+  summary: Summary,
+  houses: Houses,
+  limits: ReturnType<typeof boxOf>,
+): CutSummary {
+  const drawn = houses.all.filter(({ ref }) => houses.drawn.has(ref));
+  const corners = [
+    { x: limits.minX, y: limits.minY },
+    { x: limits.maxX, y: limits.maxY },
+  ];
+  const window = grown([...corners, ...drawn.flatMap(({ rings }) => rings[0]!)], ROUND_M);
+  const near = (points: readonly Vec2[]) => meets(boxOf(points), window);
+  const land = summary.land.filter((f) => {
+    const read = isRead(f);
+    if (read !== true) return read === 'far';
+    return near(f.kind === 'point' ? [f.pos] : f.kind === 'area' ? f.rings[0]! : f.line);
+  });
+
+  const { terrain } = summary;
+  const grid = terrain.grid!;
+  const { cols, rows, cellM, baseM, originM } = grid;
+  // Of what stands or runs far off, the ground under it; and under a building that a mast may stand on.
+  const { terrain: listening, read } = recorder(terrain);
+  const features = [...land, ...houses.all];
+  for (const make of Object.values(decorBuilders))
+    try {
+      make(features, listening, summary.cuts);
+    } catch {
+      // The buildings' half says so itself.
+    }
+  const masts = land.flatMap((f) => (f.kind === 'point' && f.class === 'structure' ? [f.pos] : []));
+  for (const { rings } of houses.all) {
+    const box = boxOf(rings[0]!);
+    if (masts.some((pos) => holdsIn(box, pos))) buildingBase(rings, listening);
+  }
+  // The cells that the window touches, with those round them.
+  const clamp = (n: number, most: number) => Math.max(0, Math.min(most, n));
+  const box: Box = [
+    clamp(Math.floor((window[0] - originM.x) / cellM) - 1, cols - 2),
+    clamp(Math.floor((window[1] - originM.y) / cellM) - 1, rows - 2),
+    clamp(Math.ceil((window[2] - originM.x) / cellM) + 1, cols - 1),
+    clamp(Math.ceil((window[3] - originM.y) / cellM) + 1, rows - 1),
+  ];
+  // The terrain does not give its nodes' heights as they are: they are worked out once more.
+  const raw = terrainHeights(grid);
+  const all = gradedGround(city, createTerrain(grid, [], raw), raw);
+  const [west, north, east, south] = box;
+  const width = east - west + 1;
+  const heights = new Float64Array(width * (south - north + 1));
+  for (let row = north; row <= south; row++)
+    heights.set(all.subarray(row * cols + west, row * cols + east + 1), (row - north) * width);
+  const isIn = (at: number) => {
+    const col = at % cols,
+      row = Math.floor(at / cols);
+    return col >= west && col <= east && row >= north && row <= south;
+  };
+  const at = Uint32Array.from([...read].filter((node) => !isIn(node))).sort();
+  const more = { at, heights: Float64Array.from(at, (node) => all[node]!) };
+  const ground = { cols, rows, cellM, baseM, originM, box, heights, more };
+  return {
+    ...summary,
+    ...{ ground, terrain: terrainOf(ground), land },
+    lines: summary.lines.filter(near),
+    // Of the cliffs that are kept.
+    cuts: cutsAt(terrain, land),
   };
 }

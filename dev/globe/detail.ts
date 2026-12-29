@@ -72,7 +72,7 @@ import { housesOf, housesOn, type Houses } from './houses';
 import type { LaneStreet } from './lanes';
 import { eachOnce, tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { buildingsWork, givenBlock, isLocal, localLayers } from './near-buildings';
-import { summaryOf, type Heights } from './near-live';
+import { cutSummary, summaryOf, type Heights } from './near-live';
 import {
   benchOf,
   counted,
@@ -91,7 +91,7 @@ import {
   type PartPlace,
   type Timer,
 } from './near-part';
-import type { Summary } from './near-summary';
+import type { CutSummary, Summary } from './near-summary';
 import { EXTENT, unitToLonLat, type TileFrame } from './overture';
 import { treesToEdge } from './past-edge';
 import { definite } from './quarters';
@@ -263,7 +263,9 @@ export interface Cores {
   kept?: ReadonlyMap<number, Core>;
   keep?(block: number, core: Core): void;
   given?: ReadonlyMap<number, Summary>;
-  handOver?(block: number, summary: Summary): void;
+  /** Gets it cut to what lies round the block, so that it can be stored. None comes of a block that had to
+   * do without its streets (`DetailStats.errors` says why): it would tell nobody that they are missing. */
+  handOver?(block: number, summary: CutSummary): void;
 }
 
 /** The buildings' outer lines in one row of numbers, each after how many corners it has. */
@@ -605,7 +607,7 @@ function* blockParts(
   cores: {
     kept: Core | undefined;
     keep(core: Core): void;
-    handOver: ((summary: Summary) => void) | undefined;
+    handOver: ((summary: CutSummary) => void) | undefined;
   },
 ): Generator<DetailPart | undefined, boolean> {
   const { errors } = stats;
@@ -631,10 +633,11 @@ function* blockParts(
   const place = placeOf(frame, core.city.geo!);
   const bench = benchOf(frame, quarter, place, stats, times);
   const houses = housesOf(frame, core.region.read, place, buildings, beside, quarter);
-  const { region } = core;
+  const { region, counts } = core;
   yield* streetsWork(bench, houses, core, heightAt, options, function* (city, source, heights) {
     const names = localLayers.filter((name) => secondOf(options, name));
-    if (!cores.handOver && !names.length) return;
+    const handOver = counts.streetless ? undefined : cores.handOver;
+    if (!handOver && !names.length) return;
     const summary = times.attempt(`${names[0] ?? 'core'}: what it needs of the streets`, () =>
       summaryOf(city, source, heights, region, houses),
     );
@@ -642,7 +645,9 @@ function* blockParts(
       for (const name of names.slice(1)) errors.push(`${name}: made of the same`);
       return;
     }
-    cores.handOver?.(summary);
+    handOver?.(
+      times.stage('core: cut summary', () => cutSummary(city, summary, houses, bench.limits)),
+    );
     yield* buildingsWork(bench, houses, summary, options);
   });
   return true;

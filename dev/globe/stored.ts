@@ -34,7 +34,7 @@ export const versions = {
   view: '3',
   /** Coarse tiles but for their boxes, which are never stored (job-coarse.ts). */
   coarse: '1',
-  /** The near detail (detail.ts, and job-detail.ts with what it reads). */
+  /** The near detail (detail.ts, near-buildings.ts, and job-detail.ts with what it reads). */
   detail: '10',
 };
 
