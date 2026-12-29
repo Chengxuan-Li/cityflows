@@ -3,13 +3,21 @@
 // as it does in a worker; this file stands in for the page round it, and packs what comes, a file a
 // layer, in the form the browser stores (cache.ts). Nothing here reads a file or the network: the
 // caller gives what is read, and keeps what is made.
+import { PbfReader } from 'pbf';
 import { packTile, unpackTile } from './cache';
 import { RASTER } from './coarse';
 import { detailLayers, type DetailLayer, type DetailStats } from './detail';
-import { detail, keptOf, type DetailMessage, type KeptPart, type PartMessage } from './job-detail';
+import {
+  detail,
+  keptOf,
+  type DetailMessage,
+  type DetailTimes,
+  type KeptPart,
+  type PartMessage,
+} from './job-detail';
 import { WORLD, tileKey, type TileId } from './overture';
 import { retryAfter } from './queue';
-import { worldSheet } from './sheets';
+import { nearKey, sheetsAt, worldSheet, type Sheets } from './sheets';
 import { generatorsOf } from './stored';
 import { readWebp } from './webp';
 import { answered, forgetTiles, type NeedMessage } from './worker-data';
@@ -20,11 +28,13 @@ export { OutOfTime } from './queue';
 
 /** The version of the baker: of this file, webp.ts and bench/globe-bake.mjs. Raised by hand when what they
  * write changes, as those of stored.ts are; a tile of another one is made again. */
-export const BAKER = '1';
+export const BAKER = '2';
 
 /** What the page builds where its address says nothing else (main.ts). */
 export const pageRelease = '2026-12-16.0';
 export const pageOptions = { cells: 160, landCover: false, crowns: 'model' } as const;
+/** The rules a tile is made by: those of the world, and no region's or patch's. */
+const sheets: Sheets = { world: worldSheet };
 
 // --- What is asked for ---
 
@@ -82,6 +92,8 @@ interface Basis {
   baker: string;
   heights: HeightSource;
   options: { layers: readonly string[]; cells: number; landCover: boolean; crowns: string };
+  /** The rules, as the page's key of such a tile has them (stored.ts `nearKeys`). */
+  sheets: string;
 }
 interface Made {
   /** Every layer that was made. One that was asked for and is not here failed: see `errors`. */
@@ -94,6 +106,10 @@ interface Made {
   leftOut: string;
   counts: DetailStats['counts'];
   osm?: DetailStats['osm'];
+  /** By which rules it was drawn, and its streets with their lanes: what the page keeps beside the layers
+   * to know what an edit reaches. */
+  uses: DetailTimes['uses'];
+  lanes: DetailStats['lanes'];
   /** Milliseconds. `stages` are those of `DetailStats`; `whole` is the time from the start to the last
    * file. */
   ms: {
@@ -135,7 +151,65 @@ export interface Maker {
 export type State = 'made' | 'incomplete' | 'failed';
 export interface Manifest extends Basis, Maker, Outcome {
   state: State;
+  sources: Sources;
 }
+
+/** Where a tile's data came from. */
+export interface Sources {
+  data: { name: string; of: string; credit: string; licence?: string; release?: string }[];
+  note: string;
+}
+/** Those of tiles made so: what is known of them, as facts. */
+export function sourcesOf({
+  release,
+  heights,
+  landCover = pageOptions.landCover,
+}: Pick<BakeOptions, 'release' | 'heights'> & { landCover?: boolean }): Sources {
+  return {
+    data: [
+      {
+        name: 'OpenStreetMap',
+        of: 'the map, through Overture Maps Foundation',
+        credit: '© OpenStreetMap contributors',
+        licence: 'ODbL 1.0, https://www.openstreetmap.org/copyright',
+      },
+      {
+        name: 'Overture Maps Foundation',
+        of: 'the map',
+        credit: '© Overture Maps Foundation',
+        release,
+        licence: 'by theme and source, https://docs.overturemaps.org/attribution',
+      },
+      // The page credits it so, and names no licence.
+      ...(heights === 'mapterhorn'
+        ? [{ name: 'Mapterhorn', of: 'the heights of the ground', credit: '© Mapterhorn' }]
+        : []),
+      ...(landCover
+        ? [
+            {
+              name: 'ESA WorldCover',
+              of: 'land cover, through Overture Maps Foundation',
+              credit: '© ESA WorldCover',
+              licence: 'CC BY 4.0, https://creativecommons.org/licenses/by/4.0/',
+            },
+          ]
+        : []),
+    ],
+    note: 'Files of a prototype, not for publication.',
+  };
+}
+/** The same in lines, for whoever makes the tiles. */
+export const sourceLines = ({ data, note }: Sources) => [
+  ...data.map(({ name, of, credit, licence, release }) => {
+    const said = [
+      credit,
+      ...(release ? [`release ${release}`] : []),
+      ...(licence ? [licence] : []),
+    ];
+    return `source: ${name}, ${of}. ${said.join('; ')}`;
+  }),
+  note,
+];
 
 /** What came of a tile of which these layers were asked for. */
 export function stateOf({ made, error }: Outcome, layers: readonly string[]): State {
@@ -151,7 +225,13 @@ const basisOf = (tile: TileId, { release, heights, layers }: BakeOptions): Basis
   baker: BAKER,
   heights,
   options: { layers, ...pageOptions },
+  sheets: nearKey(sheetsAt(sheets, 'N'), tile),
 });
+
+/** Whether the files a manifest names are there with the size it gives. `sizeOf`: of a file of the tile, if
+ * it is there. */
+export const hasItsFiles = ({ made }: Manifest, sizeOf: (file: string) => number | undefined) =>
+  Object.values(made?.layers ?? {}).every(({ file, packedBytes }) => sizeOf(file) === packedBytes);
 
 /** A text without the places of files on this machine, which tell whose it is. What follows one on its line
  * goes with it, since a name may hold any character; what went wrong stands before it. */
@@ -224,7 +304,8 @@ export async function bakeAll(
       const outcome = await caught(() => bake(at), failed);
       if (outcome.error !== undefined) outcome.error = withoutPaths(outcome.error);
       const manifestOf = (of: Outcome): Manifest => ({
-        ...{ ...basis, ...maker, state: stateOf(of, options.layers), ...of },
+        ...{ ...basis, sources: sourcesOf(options), ...maker },
+        ...{ state: stateOf(of, options.layers), ...of },
       });
       // Without its manifest a tile is not there, and is made again the next time.
       const kept = await caught(() => {
@@ -261,6 +342,19 @@ export interface BakeReads {
   facts(theme: string, tile: TileId): Promise<ArrayBuffer | undefined>;
   /** The bytes of a height tile (WebP); nothing where there is none. Not asked for synthetic heights. */
   heights(tile: TileId): Promise<Uint8Array | undefined>;
+}
+
+/** Whether bytes are a tile of an archive, unpacked: layers one after another up to the end. What is in
+ * them is not looked at. */
+export function factsSound(bytes: Uint8Array) {
+  const LAYER = (3 << 3) | 2;
+  const pbf = new PbfReader(bytes);
+  while (pbf.pos < bytes.length) {
+    if (pbf.readVarint() !== LAYER) return false;
+    const length = pbf.readVarint();
+    pbf.pos += length;
+  }
+  return pbf.pos === bytes.length;
 }
 
 /** The pixels of a height tile (WebP). Throws unless it is a whole picture of the size all of them have. */
@@ -431,7 +525,6 @@ export async function bakeTile(
   };
   await asWorker(stand, async () => {
     try {
-      const sheets = { world: worldSheet };
       const job = { id: 1, tile, sheets, release, useCache: false, layers: [...layers] };
       await detail({ type: 'detail', ...job, ...pageOptions });
     } finally {
@@ -457,7 +550,8 @@ export async function bakeTile(
     keep(file, bytes);
     records[name] = { file, ...record };
   }
-  const { ok, errors, stages, counts, osm, fetchMs, decodeMs, assembleMs } = done!.stats;
+  const { ok, errors, stages, counts, osm, uses, lanes } = done!.stats,
+    { fetchMs, decodeMs, assembleMs } = done!.stats;
   const ended = performance.now();
   return {
     layers: records,
@@ -468,6 +562,8 @@ export async function bakeTile(
       'pictures that are drawn on a canvas, which node has not: each is an entry of `textures` without its `bitmap`',
     counts,
     ...(osm && { osm }),
+    uses,
+    lanes,
     ms: {
       ...{ fetch: fetchMs, decode: decodeMs, assemble: assembleMs, stages },
       ...{ pack: ended - packing, whole: ended - started },

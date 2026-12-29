@@ -11,7 +11,10 @@ import {
   layersNamed,
   pageOptions,
   pageRelease,
+  factsSound,
+  hasItsFiles,
   readBaked,
+  sourcesOf,
   tilesIn,
   withRetries,
   withoutPaths,
@@ -25,6 +28,7 @@ import {
 import { detailLayers } from '../../dev/globe/detail';
 import mainText from '../../dev/globe/main.ts?raw';
 import { EXTENT, tileKey, type RawFeature, type TileId } from '../../dev/globe/overture';
+import { nearKey, sheetsAt, worldSheet } from '../../dev/globe/sheets';
 import { readWebp } from '../../dev/globe/webp';
 import { town } from './globe-town';
 
@@ -187,12 +191,20 @@ describe('a baked tile', () => {
         three: expect.any(String),
       }),
       options: { layers: options.layers, cells: 160, landCover: false, crowns: 'model' },
+      // As the page's key of the same tile has them (stored.ts `nearKeys`).
+      sheets: nearKey(sheetsAt({ world: worldSheet }, 'N'), here),
+      sources: sourcesOf({ release: 'a-release', heights: 'synthetic', landCover: false }),
       memory: { peakHeap: 3, peakLive: 2, peakRss: 4 },
       cpuMs: 5,
     });
     expect(made!.ms.stages['core: import']).toBeGreaterThan(0);
     expect(made!.ms.whole).toBeGreaterThan(0);
     expect(made!.leftOut).toContain('canvas');
+    // What the page keeps beside the layers, to know what an edit reaches.
+    expect(made!.uses.blocks).toHaveLength(1);
+    expect(made!.uses.blocks[0]!.rules.length).toBeGreaterThan(0);
+    expect(made!.lanes.length).toBeGreaterThan(0);
+    expect(made!.lanes[0]).toMatchObject({ ref: expect.any(String), lanes: expect.any(Number) });
     expect(Object.keys(made!.layers)).toEqual(options.layers);
 
     for (const [name, layer] of Object.entries(made!.layers)) {
@@ -276,6 +288,7 @@ describe('a run', () => {
   it.each([
     ['a generator', { versions: { detail: 'an older one' } }],
     ['the baker', { baker: 'an older one' }],
+    ['the rules', { sheets: 'an older one' }],
   ])('makes a tile again that is of another version of %s', async (_, older) => {
     const { asked, bakery } = run(() => Promise.resolve(made));
     await bakeAll([here], options, maker, bakery);
@@ -333,6 +346,36 @@ describe('a run', () => {
     expect(manifest(here).error).toBe('ENOSPC: no space left');
   });
 
+  it('makes a tile again whose files are not as its manifest says', async () => {
+    const files = new Map<string, number>();
+    const bake = async (tile: TileId) => ({
+      made: await bakeTile(tile, options, townReads(tile), (name, { length }) => {
+        files.set(name, length);
+      }),
+    });
+    const { asked, bakery } = run(bake);
+    const again = async () => {
+      asked.length = 0;
+      await bakeAll([here], options, maker, {
+        ...bakery,
+        found: (tile) => {
+          const manifest = bakery.found(tile);
+          return manifest && hasItsFiles(manifest, (file) => files.get(file))
+            ? manifest
+            : undefined;
+        },
+      });
+      return asked.length;
+    };
+    expect(await again()).toBe(1);
+    expect(await again()).toBe(0);
+    files.set('ground.pack', 7);
+    expect(await again()).toBe(1);
+    files.delete('rail.pack');
+    expect(await again()).toBe(1);
+    expect(await again()).toBe(0);
+  });
+
   it('makes no more tiles at a time than it may', async () => {
     let now = 0,
       most = 0;
@@ -347,6 +390,42 @@ describe('a run', () => {
     expect(asked).toHaveLength(5);
     expect(most).toBe(2);
   });
+});
+
+describe('the sources of a baked tile', () => {
+  const release = '2026-12-16.0';
+  const of = (more: object) =>
+    sourcesOf({ release, heights: 'mapterhorn', landCover: false, ...more });
+  const names = (more: object) => of(more).data.map(({ name }) => name);
+
+  it('are those it was made of, with the licences that are known', () => {
+    const { data, note } = of({});
+    expect(data).toMatchObject(
+      [
+        { name: 'OpenStreetMap', credit: '© OpenStreetMap contributors', licence: /ODbL/ },
+        { name: 'Overture Maps Foundation', release, licence: /overturemaps\.org\/attribution/ },
+        { name: 'Mapterhorn', credit: '© Mapterhorn' },
+      ].map(({ licence, ...rest }) => ({
+        ...rest,
+        ...(licence && { licence: expect.stringMatching(licence) }),
+      })),
+    );
+    expect(note).toMatch(/prototype.*not for publication/);
+  });
+
+  it('name land cover and heights only where they were read', () => {
+    expect(names({ landCover: true })).toContain('ESA WorldCover');
+    expect(names({})).not.toContain('ESA WorldCover');
+    expect(names({ heights: 'synthetic' })).not.toContain('Mapterhorn');
+  });
+});
+
+it('tells kept facts that can be read from those that cannot', () => {
+  const tile = new Uint8Array(vectorTile(here, { building: town(here).own.buildings }));
+  expect(factsSound(tile)).toBe(true);
+  const page = new TextEncoder().encode('<html>Too many requests</html>');
+  for (const wrong of [tile.subarray(0, -9), new Uint8Array(900), page])
+    expect(factsSound(wrong)).toBe(false);
 });
 
 describe('what is asked for', () => {
