@@ -87,6 +87,8 @@ interface Movement {
   stand: string | null;
   state: FlightState;
   delayS: number | null;
+  /** TASK-715: the lateness the schedule gave it (`curfewLate`), when it has one. */
+  lateS?: number;
 }
 
 export interface FlightBoard {
@@ -1008,6 +1010,9 @@ export function createFlightOperations(
       typeId: flight.typeId,
       registration: turn.id === undefined ? undefined : fleet.registrationOf(turn.id),
       stand: arrival ? turn.arrivalStand : standLabel(turn.stand, turn.pad),
+      ...((arrival ? flight.arrivalLateS : flight.departureLateS) !== undefined && {
+        lateS: arrival ? flight.arrivalLateS : flight.departureLateS,
+      }),
       state,
       delayS:
         state === 'before start' || state === 'cancelled'

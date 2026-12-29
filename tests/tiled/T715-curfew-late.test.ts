@@ -125,6 +125,7 @@ describe('late movements in a curfew', () => {
     const arrival = board.arrivals[0]!;
     expect(arrival.state).toBe('arrived');
     expect(arrival.delayS).toBeGreaterThanOrEqual(2400);
+    expect(arrival.lateS).toBe(2400);
     const closed = transitions.find((t) => t.toId === null)!;
     expect(closed.startS).toBeGreaterThan(22 * hourS);
     expect(closed.startS).toBeLessThan(23 * hourS);
@@ -137,6 +138,7 @@ describe('late movements in a curfew', () => {
     expect(late.transitions.find((t) => t.toId === null)!.startS).toBeGreaterThan(22.25 * hourS);
     const onTime = run([flight({})]);
     expect(onTime.board.departures[0]!.state).toBe('departed');
+    expect(onTime.board.departures[0]!.lateS).toBeUndefined();
     expect(onTime.transitions.find((t) => t.toId === null)!.startS).toBe(22 * hourS);
   });
 });

@@ -451,7 +451,8 @@ function seamFigures() {
 
 /** TASK-715 (docs/decisions/2026-12-28-fra-ground.md): the movements in the curfew, as the
  * flight board has them at the run's end: an arrival at its landing, a departure at its
- * off-block; the planned time and how late. */
+ * off-block; the planned time and when it went, and the lateness the schedule gave it
+ * (`curfewLate`), if any: the others are the day's own delays. */
 function curfewMovements() {
   const curfew = profile?.curfew;
   if (!curfew) return undefined;
@@ -474,6 +475,7 @@ function curfewMovements() {
           reg: m.registration ?? null,
           plannedS: Math.round(m.timeS),
           atS: Math.round(m.timeS + m.delayS),
+          ...(m.lateS !== undefined && { scheduledLateS: m.lateS }),
         },
       ];
     }),
