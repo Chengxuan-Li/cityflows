@@ -1,11 +1,13 @@
 // Prototype (not for main): how small a street pack can be. Reads tiles that bench/globe-bake.mjs made
-// (branch globe/task-4A), stores the meshes of their streets, ground, rail and bridges in other forms
+// stores the meshes of their streets, ground, rail and bridges in other forms
 // (dev/globe/linked.ts, the one proposed, and pack-size.ts), and says of each what it weighs, how long
 // it takes to read, and what it changes in the picture.
 //   node bench/globe-pack-size.mjs <baked dir> <out.json> [--tiles 14-8549-5695,...] [--runs 5] [--hard]
 // `--hard` also tries the slowest compressors (a minute or more a tile). A tile's folder is named
 // 14-x-y, as the baker names it. Times are of one thread of node, medians of `--runs`; whatever else
-// the machine does is in them.
+// the machine does is in them. A tile that the baker did not make whole, or without one of these layers, is
+// left out and named. What is measured is written after each tile. The exit code is 1 if a tile was left
+// out, or if a form that is read back is not the mesh it was made of, or not the same bytes twice.
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -34,8 +36,33 @@ if (!from || !out) {
   process.exit(2);
 }
 const runs = Number(flags.runs);
-const names = flags.tiles?.split(',') ?? readdirSync(from).filter((name) => /^14-/.test(name));
 const layers = ['streets', 'ground', 'rail', 'bridges'];
+/** Why a tile cannot be measured, if it cannot. */
+function lacking(name) {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(join(from, name, 'manifest.json'), 'utf8'));
+  } catch (error) {
+    return `its manifest cannot be read (${error.code ?? error.message})`;
+  }
+  const { state, made } = manifest;
+  if (state !== 'made') return `it is ${state}`;
+  const without = layers.filter((layer) => !made.layers[layer]);
+  return without.length ? `it was made without ${without.join(', ')}` : undefined;
+}
+const leftOut = {};
+const names = (
+  flags.tiles?.split(',') ?? readdirSync(from).filter((name) => /^14-\d+-\d+$/.test(name))
+).filter((name) => {
+  const why = lacking(name);
+  if (why) leftOut[name] = why;
+  return !why;
+});
+for (const [name, why] of Object.entries(leftOut)) console.error(`${name} left out: ${why}`);
+if (!names.length) {
+  console.error('there is no tile to measure');
+  process.exit(1);
+}
 
 // --- The modules, as one bundle each ---
 
@@ -541,7 +568,11 @@ function alongEdge(west, east, fine, read) {
 
 // --- Measure ---
 
-const result = { node: process.version, runs, tiles: {} };
+const result = { node: process.version, runs, leftOut, tiles: {} };
+mkdirSync(dirname(resolve(out)), { recursive: true });
+const write = () => writeFileSync(out, JSON.stringify(result, null, 1));
+/** What is not as it must be. */
+const wrong = [];
 const opened = {};
 for (const name of names) {
   const [z, x, y] = name.split('-').map(Number);
@@ -636,7 +667,14 @@ for (const name of names) {
   });
   report.north = northward(all, tile, { '21 bits': today, '20 bits': coarser });
   result.tiles[name] = report;
+  write();
   print(name, report);
+  for (const [layer, { compared, sameTwice }] of Object.entries(report.layers)) {
+    for (const [form, list] of Object.entries(compared))
+      if (list.some(({ missing, extra }) => missing || extra))
+        wrong.push(`${name}, ${layer}, ${form}: triangles are missing or too many`);
+    if (!sameTwice) wrong.push(`${name}, ${layer}: other bytes when it is made again`);
+  }
 }
 
 const beside = names.flatMap((name) => {
@@ -663,8 +701,9 @@ if (result.edge) {
       `  ${form.padEnd(44)}${streets.common} / ${streets.kept}   ${ground.common} / ${ground.kept}`,
     );
 }
-mkdirSync(dirname(resolve(out)), { recursive: true });
-writeFileSync(out, JSON.stringify(result, null, 1));
+write();
+for (const line of wrong) console.error(`not as it must be: ${line}`);
+if (wrong.length || Object.keys(leftOut).length) process.exitCode = 1;
 
 function print(name, { layers: own, compressors: tried, order: found, north }) {
   const kB = (bytes) => (bytes / 1000).toFixed(0).padStart(8);
