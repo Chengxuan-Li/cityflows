@@ -7,7 +7,7 @@
 // that carry `lanes`. A reason ends with how many of the ways its row decides have the row's count,
 // each way counted once. A row leaves the importer's default only where it has 20 ways or more.
 import { hashText } from '../../src/geo/seed';
-import { holdsAt, jsonOf, type Props, type Scoped } from './overture';
+import { accessAt, isLink, rulesAt, type Props, type Scoped } from './overture';
 import type { Region, Why } from './sheets';
 
 /** Lanes a direction, or one lane that both directions of a two-way street use in turn, which the
@@ -183,25 +183,11 @@ export interface LaneStreet {
   lanes: number;
 }
 
-interface Rule extends Scoped {
-  when?: { heading?: string; mode?: string[]; recognized?: string[]; using?: string[] };
-}
-interface Access extends Rule {
-  access_type?: string;
-}
-interface Width extends Rule {
+interface Width extends Scoped {
   value?: number;
 }
-interface Flags extends Rule {
-  values?: string[];
-}
 
-/** A property's rules that hold at a place along the segment. */
-const rulesAt = <T extends Rule>(value: unknown, at: number | undefined) =>
-  jsonOf<T[]>(value, []).filter((rule) => holdsAt(rule, at));
-
-const linkable = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
-const drivable = new Set([...linkable, ...minor]);
+const drivable = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', ...minor]);
 const mappedKeys = ['lanes', 'lanes:forward', 'lanes:backward'];
 /** The most the importer reads. */
 const mostLanes = 32;
@@ -249,17 +235,10 @@ export function lanesOf(props: Props, scope: LaneScope, at?: number): Lanes | un
     };
   }
 
-  const link =
-    linkable.has(kind) &&
-    (subclass === 'link' ||
-      rulesAt<Flags>(props.road_flags, at).some(({ values }) => values?.includes('is_link')));
+  const link = isLink(props, at);
   const oneWay =
     // The importer takes a motorway for one-way where nothing says so.
-    (kind === 'motorway' && !link) ||
-    rulesAt<Access>(props.access_restrictions, at).some(
-      ({ access_type, when }) =>
-        access_type === 'denied' && when?.heading && !when.mode && !when.using && !when.recognized,
-    );
+    (kind === 'motorway' && !link) || accessAt(props, at).oneway !== undefined;
   const widthM = rulesAt<Width>(props.width_rules, at)[0]?.value;
 
   const row = (laneRows as readonly (LaneRow & { rule: LaneRule })[]).find(

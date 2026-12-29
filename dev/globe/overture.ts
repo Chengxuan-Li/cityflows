@@ -152,14 +152,26 @@ export function geometrySource(props: Props) {
   }
 }
 
-/** A property that the tiles give as JSON; `fallback` where it is missing or cannot be read. */
-export function jsonOf<T>(value: unknown, fallback: T): T {
-  if (typeof value !== 'string') return fallback;
+/** What the text of a property says; undefined where it is missing or cannot be read, and for `null`. */
+function parsed(value: unknown): unknown {
+  if (typeof value !== 'string') return undefined;
   try {
-    return JSON.parse(value) as T;
+    return JSON.parse(value) ?? undefined;
   } catch {
-    return fallback;
+    return undefined;
   }
+}
+/** A property that the tiles give as a list of objects in JSON; empty where it is anything else. */
+export function listOf<T extends object>(value: unknown): T[] {
+  const list = parsed(value);
+  return Array.isArray(list)
+    ? list.filter((entry): entry is T => typeof entry === 'object' && entry !== null)
+    : [];
+}
+/** Likewise of one that they give as one object. */
+export function recordOf<T extends object>(value: unknown): T | undefined {
+  const found = parsed(value);
+  return typeof found === 'object' && !Array.isArray(found) ? (found as T) : undefined;
 }
 
 /** A rule of a street or a rail that may hold for a part of its length: from and to, 0 to 1. */
@@ -172,6 +184,48 @@ export function holdsAt({ between }: Scoped, at: number | undefined) {
   if (!between) return true;
   const [a, b] = between;
   return at === undefined ? b - a >= 0.5 : at >= a - 1e-6 && at <= b + 1e-6;
+}
+/** A property's rules that hold at a place along the segment. */
+export const rulesAt = <T extends Scoped>(value: unknown, at: number | undefined) =>
+  listOf<T>(value).filter((rule) => holdsAt(rule, at));
+/** The flags of a street or a rail there. */
+export const flagsAt = (value: unknown, at: number | undefined) =>
+  new Set(rulesAt<Scoped & { values?: string[] }>(value, at).flatMap(({ values }) => values ?? []));
+
+/** The classes that have link roads, as OSM has them. */
+const linked = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
+/** Whether a street is a link there: a ramp, or a lane that turns off by itself. */
+export const isLink = ({ class: kind, subclass, road_flags: flags }: Props, at?: number) =>
+  linked.has(String(kind)) && (subclass === 'link' || flagsAt(flags, at).has('is_link'));
+
+interface AccessRule extends Scoped {
+  access_type?: string;
+  /** All of what is named must hold. `vehicle`: a limit of height, width, length or weight, for those
+   * over it. `during`: the hours. */
+  when?: {
+    heading?: string;
+    mode?: string[];
+    recognized?: string[];
+    using?: string[];
+    vehicle?: object[];
+    during?: string;
+  };
+}
+/** What the rules of access say of a street at a place along it, as OSM's tags. A rule for some hours, or
+ * for vehicles over a limit, closes the street to nobody else, nor one way of it: it is passed over. */
+export function accessAt(props: Props, at: number | undefined) {
+  const tags: { access?: string; oneway?: string; motor_vehicle?: string } = {};
+  for (const { access_type: type, when } of rulesAt<AccessRule>(props.access_restrictions, at)) {
+    const { heading, mode, recognized, using, vehicle, during } = when ?? {};
+    if (vehicle || during) continue;
+    if (type !== 'denied') {
+      if (recognized?.includes('as_private') && !mode) tags.access = 'private';
+    } else if (!mode && !using && !recognized) {
+      if (heading) tags.oneway = heading === 'backward' ? 'yes' : '-1';
+      else tags.access = 'no';
+    } else if (!heading && mode?.includes('motor_vehicle')) tags.motor_vehicle = 'no';
+  }
+  return tags;
 }
 
 const osmTypes: Record<string, string> = { n: 'node', w: 'way', r: 'relation' };

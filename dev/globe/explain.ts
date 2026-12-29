@@ -19,7 +19,7 @@
 // The order is not written down again here: `resolve` is asked, then asked again without the value
 // that won, until nothing is left. No DOM.
 import { storeyM } from '../../src/render3d/roofs';
-import { roofMadeFlat, withFlatRoof } from './assemble';
+import { ROOF_OVER_FLOORS_M, roofMadeFlat, withFlatRoof } from './assemble';
 import { esc } from './esc';
 import type { BuildingFacts, MapSource } from './overture';
 import type { Section } from './panel';
@@ -464,8 +464,8 @@ export function explain(
     if (someInherit && fromFloors) {
       const { height, levels } = properties;
       height!.partsGet = {
-        value: Math.round(((drawn.levels ?? 1) * storeyM + 4) * 100) / 100,
-        note: 'the height of the floors, and 4 m for the roof',
+        value: Math.round(((drawn.levels ?? 1) * storeyM + ROOF_OVER_FLOORS_M) * 100) / 100,
+        note: `the height of the floors, and ${ROOF_OVER_FLOORS_M} m for the roof`,
       };
       levels!.partsGet = { value: null, note: 'only the height that the floors make' };
     }

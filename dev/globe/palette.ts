@@ -244,7 +244,7 @@ export const rowsAfter = (buildings: readonly PaintedBuilding[]) => {
   return last ? last.first + 2 * last.pieces.length : FIRST_ROW;
 };
 
-/** The rows of a building, by its ref: its walls' and its roof's, a piece each. */
+/** The rows of a building, by its ref: its walls' and its roof's, a piece each. Only tests call it. */
 export const rowsOf = ({ buildings }: Painting, ref: string) =>
   buildings
     .filter((building) => building.ref === ref)

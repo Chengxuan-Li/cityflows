@@ -87,6 +87,7 @@ import { worksBuildings } from '../../src/render3d/water-barriers';
 import { buildWaterPlants, waterPlantSpots } from '../../src/render3d/water-plants';
 import { cityMarkingTheme } from '../../src/schema/marking-theme';
 import type { City, ContextAreaFeature, ContextFeature } from '../../src/schema/city';
+import { drivingSideAt } from './driving-side';
 import type { HeightAt } from './ground';
 import type { LaneStreet } from './lanes';
 import { eachOnce, tileOsm, type OsmCounts, type TileFacts } from './osm';
@@ -145,6 +146,10 @@ export interface DetailStats {
   ok: boolean;
   /** Why there is no detail, or what a layer failed with. */
   errors: string[];
+  /** How many of `errors` say what was left out because the importer stops on these facts: it does so
+   * each time, and the near detail is as whole as it can be if all of them do. Counted where they are
+   * made, since two errors can read alike and only one of them last. */
+  lasting?: number;
   /** Milliseconds a stage, named `layer: what`. Of quarters, the sum. No stage counts what another
    * one within it does, and what is in none is `core: the rest`, so together they are all the work. */
   stages: Record<string, number>;
@@ -257,12 +262,13 @@ const KERB_M = 10;
 const PIER_COLOUR = 0x95a29c;
 const KERB_COLOUR = 0xc9c9bb;
 
-/** Takes out the places the importer makes of land use for the simulation's demand (buildings.ts), and
- * the garages it makes up for them. A mapped car park that one of them owns stays, as nobody's. */
-export function dropLandUsePlaces(city: City) {
+/** Takes out the places the importer makes up for the simulation's demand (`addBuildings`), of land use
+ * and of building outlines alike, each for a street block or a group of buildings, and the garages it
+ * makes up for them. A mapped car park that one of them owns stays, as nobody's. */
+export function dropDemandPlaces(city: City) {
   const gone = new Set<string>();
   for (const { id, provenance } of Object.values(city.places))
-    if (provenance.inferred?.includes('footprintCoverage')) {
+    if (provenance.inferred?.includes('blockAggregation')) {
       delete city.places[id];
       gone.add(id);
     }
@@ -273,13 +279,19 @@ export function dropLandUsePlaces(city: City) {
   }
 }
 
-type Imported = ReturnType<typeof importOsmData>;
+type Imported = ReturnType<typeof importOsmData> & {
+  /** It ran out of room, and did not stop on something in the facts. */
+  full?: boolean;
+};
 const problemOf = (result: Imported) =>
   result.ok ? undefined : result.diagnostics.findLast((d) => d.severity === 'error');
 const brief = (result: Imported) => {
   const problem = problemOf(result);
   return `${problem?.code}: ${problem?.message.split('\n').slice(0, 2).join(' ').slice(0, 260)}`;
 };
+/** Whether an error is of a memory or a stack that is full. Firefox has a kind of its own for some. */
+const isFull = (error: unknown) =>
+  error instanceof RangeError || (error as Error | undefined)?.name === 'InternalError';
 
 /** The work that is in no stage of its own. */
 const REST = 'core: the rest';
@@ -432,12 +444,15 @@ function* blockParts(
   if (sum) for (const [name, n] of Object.entries(osm.counts)) sum[name]! += n as number;
   else stats.osm = osm.counts;
   yield;
+  // One side for the whole tile, by its middle.
+  const drivingSide = drivingSideAt(frame.origin.lon, frame.origin.lat);
   // The block as a box, not a ring: a ring's import removes the minor streets it cuts back to
   // their junctions (TASK-198), which would leave a gap along every tile's edge.
   const importOptions = {
     importerVersion: 'globe-prototype',
     bbox: boundsRound(frame, read),
     terrain: false,
+    drivingSide,
     // Only the simulation needs these: bus lines are not drawn, and the city is compiled below.
     busStops: false,
     finalCompile: false,
@@ -448,6 +463,7 @@ function* blockParts(
     } catch (error) {
       return {
         ok: false,
+        full: isFull(error),
         diagnostics: [
           {
             severity: 'error',
@@ -522,7 +538,7 @@ function* blockParts(
     if (!imported.ok) return imported;
     const { city } = imported;
     // They are drawn over street blocks that depend on where the block's edge falls: not alike beside it.
-    dropLandUsePlaces(city);
+    dropDemandPlaces(city);
     furnish(city);
     let compiled = stage('core: network compile', () => compile(city));
     if (!compiled.ok) {
@@ -545,7 +561,13 @@ function* blockParts(
     };
     return importContext(data, positions, bounds, [], true);
   };
+  /** What an import went without, after those that stopped. */
+  const leaveOut = (what: string, ...stopped: Imported[]) => {
+    errors.push(`import: ${what} left out after ${brief(stopped[0]!)}`);
+    if (!stopped.some(({ full }) => full)) stats.lasting = (stats.lasting ?? 0) + 1;
+  };
   let made = yield* cityOf(osm.data);
+  const stopped = [made];
   if (!made.ok && problemOf(made)?.code !== 'osm_no_drivable_ways') {
     // The importer was written for OSM extracts and stops on some tiles. Once more without the
     // car parks (their driveways are the usual cause); failing that, the tile without streets.
@@ -561,10 +583,10 @@ function* blockParts(
       relation: osm.data.relation.filter((relation) => !parking(relation.tag)),
     });
     if (again.ok) {
-      errors.push(`import: car parks left out after ${brief(made)}`);
+      leaveOut('car parks', made);
       count('withoutParking', 1);
       made = again;
-    }
+    } else stopped.push(again);
   }
   let source: City, compiledCity: CompiledCity;
   if (made.ok) {
@@ -572,7 +594,7 @@ function* blockParts(
     compiledCity = made.compiled!;
   } else {
     if (problemOf(made)?.code !== 'osm_no_drivable_ways') {
-      errors.push(`import: streets and rails left out after ${brief(made)}`);
+      leaveOut('streets and rails', ...stopped);
       count('streetless', 1);
     }
     // No street in the block: the land alone.
@@ -585,7 +607,7 @@ function* blockParts(
       schemaVersion: 3,
       version: 0,
       name: 'Overture tile',
-      drivingSide: 'right',
+      drivingSide,
       geo,
       markingTheme: 'de',
       nodes: {},
@@ -620,6 +642,7 @@ function* blockParts(
   };
   /** What stands at a place belongs to the one block that holds it. */
   const inBlock = (p: Vec2) => holds(own, settled(toWorld(p)));
+  const inTile = (p: Vec2) => holds(boxOfUnit(tile), settled(toWorld(p)));
   const drawnBuildings = buildings.filter(
     (feature) => quarter === undefined || quarterAt(middleOf(feature)) === quarter,
   );
@@ -982,7 +1005,7 @@ function* blockParts(
   const needsTrees = wanted.has('trees') || wanted.has('greenery') || wanted.has('decor');
   const placed = needsTrees
     ? yield* attemptAll('trees: placement', () =>
-        treesToEdge(city, treeContext(mapped), toTile, toOwn, frame.sideM / 2),
+        treesToEdge(city, treeContext(mapped), toTile, toOwn, frame.sideM / 2, inTile),
       )
     : undefined;
   const clearance = stage('trees: placement', () => vegetationClearance(city, source, true));
