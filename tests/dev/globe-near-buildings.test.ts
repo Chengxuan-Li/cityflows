@@ -2,6 +2,7 @@
 // (dev/globe/near-local.ts): what it is made of, and that it needs no import.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import ts from 'typescript';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { town } from './globe-town';
@@ -23,6 +24,9 @@ import { placeOf } from '../../dev/globe/near-part';
 import { readSummary, summaryBytes, type Summary } from '../../dev/globe/near-summary';
 import { EXTENT, tileFrame, type RawFeature, type Unit } from '../../dev/globe/overture';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
+import { polylineLength } from '../../src/geo/polyline';
+import type { Vec2 } from '../../src/geo/vec2';
+import type { CompiledCity } from '../../src/network';
 import { elevatorLandings, elevatorPoints } from '../../src/render3d/elevators';
 import { structureInstances } from '../../src/render3d/structures';
 import type { WalkGraph } from '../../src/network/walk';
@@ -33,6 +37,9 @@ const fails = vi.hoisted(() => ({
   at: undefined as 'import' | 'compile' | undefined,
   once: undefined as Error | undefined,
 }));
+/** Whether each road's surface gets a corner more on either side: in the middle of a piece of the first, and
+ * 4 mm from another corner on the second. */
+const twins = vi.hoisted(() => ({ on: false }));
 vi.mock('../../src/importers/osm', async (original) => {
   const real = await original<typeof import('../../src/importers/osm')>();
   return {
@@ -55,7 +62,19 @@ vi.mock('../../src/network/compile', async (original) => {
       calls.compiles++;
       if (fails.at === 'compile' && Object.keys(asked[0].roads).length)
         return { ok: false, diagnostics: [{ severity: 'error', code: 'no_compile', message: '' }] };
-      return real.compile(...asked);
+      const made = real.compile(...asked);
+      if (twins.on && made.ok)
+        for (const road of made.compiled.roads) {
+          const { surface } = road,
+            half = surface.length / 2;
+          if (half < 2) continue;
+          const [a, b, c, d] = [0, 1, half, half + 1].map((i) => surface[i]!);
+          const part = 0.004 / Math.hypot(d!.x - c!.x, d!.y - c!.y);
+          const near = { x: c!.x + (d!.x - c!.x) * part, y: c!.y + (d!.y - c!.y) * part };
+          surface.splice(half + 1, 0, near);
+          surface.splice(1, 0, { x: (a!.x + b!.x) / 2, y: (a!.y + b!.y) / 2 });
+        }
+      return made;
     },
   };
 });
@@ -300,6 +319,29 @@ describe('from a summary', () => {
     const ends = land.flatMap((f) => (f.class === 'power_line' && f.kind === 'line' ? f.line : []));
     expect(ends).toHaveLength(3);
     for (const { x, y } of ends) expect(terrain.groundAt(x, y)).toBeGreaterThan(200);
+  });
+
+  it('has each road with its two sides, also where two corners of one are nearly the same', () => {
+    twins.on = true;
+    let roads: CompiledCity['roads'] = [];
+    let summary: Summary | undefined;
+    build(detailLayers, houses, undefined, {
+      handOver: (_, one) => void (summary = one),
+      keep: (_, { compiled }) => void (roads = compiled.roads),
+    });
+    twins.on = false;
+    // The app finds the sides by the number of corners (src/render/vegetation.ts).
+    const sidesOf = ({ surface }: { surface: Vec2[] }) =>
+      [surface.slice(0, surface.length / 2), surface.slice(surface.length / 2)].map(polylineLength);
+    expect(roads.length).toBeGreaterThan(2);
+    let short = 0;
+    summary!.roads.forEach((road, i) => {
+      expect(road.surface).toHaveLength(roads[i]!.surface.length);
+      sidesOf(road).forEach((m, side) => expect(m).toBeCloseTo(sidesOf(roads[i]!)[side]!, 1));
+      short += Number(road.surface.some((p, k) => k && isDeepStrictEqual(p, road.surface[k - 1])));
+    });
+    // Else it is not this that is tested: some lie by no path, and are to the centimetre.
+    expect(short).toBeGreaterThan(0);
   });
 
   it('has the paths by which an elevator is as high, and has its doors', () => {

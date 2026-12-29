@@ -123,10 +123,15 @@ function piecesOf(lines: readonly Vec2[][]) {
   };
 }
 
-/** An outline to the centimetre, which takes a sixth of the bytes. Corners that fall together are one; what
- * is too small for that stays as it is. */
+/** A line to the centimetre, which takes a sixth of the bytes, with as many corners. A road's surface is its
+ * one side and then its other, and the app tells them apart by their number (src/render/vegetation.ts). */
+export const stepped = (points: readonly Vec2[]): Vec2[] =>
+  points.map(({ x, y }) => ({ x: toStep(x), y: toStep(y) }));
+
+/** An outline of which nothing goes by the number of its corners, or a line that is gone along: to the
+ * centimetre too, and corners that fall together are one. What is too small for that stays as it is. */
 export function rounded(points: Vec2[]): Vec2[] {
-  const all = points.map(({ x, y }) => ({ x: toStep(x), y: toStep(y) }));
+  const all = stepped(points);
   const kept = all.filter(({ x, y }, i) => !i || x !== all[i - 1]!.x || y !== all[i - 1]!.y);
   return kept.length < Math.min(3, points.length) ? points : kept;
 }
@@ -249,7 +254,7 @@ export function summaryOf(
   const land = source.context?.features ?? [];
   const { walkNodes, walkLinks, isMet, isBeside } = pathsRound(city, source, heights);
   // A path ends where a road begins, and the canopy over a footbridge is a building that goes by both.
-  const drawn = (outline: Vec2[]) => (isBeside(outline) ? outline : rounded(outline));
+  const drawn = (outline: Vec2[], to = rounded) => (isBeside(outline) ? outline : to(outline));
   const streets = Object.values(source.roads ?? {});
   const surfaceAt = (road: number, p: Vec2) =>
     roadSurfaceAt(city.roads[road]!, heights.roads[road]!, p);
@@ -279,7 +284,7 @@ export function summaryOf(
       const goesBy = planted.has(roadClass) || corridorId !== null;
       return {
         ...{ id, class: roadClass, from, to, grade },
-        surface: isMet(road) ? surface : drawn(surface),
+        surface: isMet(road) ? surface : drawn(surface, stepped),
         widthM: lanes.reduce((sum, i) => sum + city.lanes[i]!.widthM, 0),
         ...(corridorId !== null && { corridor: corridorId }),
         ...(goesBy && { lane: rounded(city.lanes[lanes[0]!]!.polyline) }),

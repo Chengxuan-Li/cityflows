@@ -47,7 +47,7 @@ import type { Box, Region } from './units';
 // All of it lies in the block's own frame but for the region, and in the order of the city it was made of:
 // many a maker goes by that. Numbers that name a road, a node or a link are places in the lists here.
 //
-// What is an `outline` is given to the centimetre where no building goes by it (near-live.ts `rounded`): it
+// What is an `outline` is given to the centimetre where no building goes by it (near-live.ts `stepped`): it
 // says where trees may stand, and that is most of the summary. All else is as the city has it.
 
 const named = <T extends string>() => text as unknown as Field<T>;

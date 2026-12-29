@@ -1,7 +1,7 @@
 // Prototype (not for main): lines to the centimetre in the bytes of a summary (dev/globe/near-columns.ts).
 import { expect, it } from 'vitest';
 import { ColumnReader, ColumnWriter, outline } from '../../dev/globe/near-columns';
-import { rounded } from '../../dev/globe/near-live';
+import { rounded, stepped } from '../../dev/globe/near-live';
 
 const lines = [
   [
@@ -48,4 +48,29 @@ it('is rounded by half a centimetre at most, without a corner twice, and what is
   expect(none).toEqual([]);
   expect(small).toBe(lines[2]);
   expect(point).toHaveLength(1);
+});
+
+it("a road's surface keeps the number of its corners, by which the app finds its two sides", () => {
+  const surface = [
+    ...[
+      { x: 0, y: 0 },
+      { x: 80, y: 0 },
+      { x: 180, y: 0 },
+    ],
+    ...[
+      { x: 180, y: 7.004 },
+      { x: 179.996, y: 7.001 },
+      { x: 0, y: 7 },
+    ],
+  ];
+  const [one, other] = [stepped(surface).slice(0, 3), stepped(surface).slice(3)];
+  expect(one).toEqual(surface.slice(0, 3));
+  expect(other).toEqual([
+    { x: 180, y: 7 },
+    { x: 180, y: 7 },
+    { x: 0, y: 7 },
+  ]);
+  expect(given([stepped(surface)]).read).toEqual([[...one, ...other]]);
+  // Of a ring that is only a ring one of the two goes.
+  expect(rounded(surface)).toHaveLength(5);
 });
