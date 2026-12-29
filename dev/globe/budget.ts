@@ -148,14 +148,18 @@ export class Budget {
   /** How many of the tiles that would get the near detail fit its budget, counted from the first
    * (`nearest`: their keys, the nearest first); at least one. The caller wants no more than these.
    * The factor does not follow their bytes: their number is a setting, so a larger factor would
-   * coarsen the rest of the view and hardly lower them. */
-  nearLimit(nearest: readonly string[]) {
+   * coarsen the rest of the view and hardly lower them. `none`: those of them that will hold nothing. */
+  nearLimit(nearest: readonly string[], none: ReadonlySet<string> = new Set()) {
     const expected = this.expected('N');
     let bytes = 0,
       n = 0;
     for (const key of nearest) {
-      bytes += this.sizes.get(key) ?? expected;
-      if (bytes > this.limits.N) break;
+      if (!none.has(key)) {
+        // The first that holds anything is let through whatever it comes to.
+        const first = bytes === 0;
+        bytes += this.sizes.get(key) ?? expected;
+        if (bytes > this.limits.N && !first) break;
+      }
       n++;
     }
     return Math.max(1, n);

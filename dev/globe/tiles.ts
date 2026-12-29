@@ -825,7 +825,7 @@ export class Tiles {
       join: () => {
         if (!arrival.drawn) this.plan.ready(slot, layer, rules);
         this.details.finish(layer, id, stats, asked);
-        this.plan.complete(slot, rules);
+        this.plan.complete(slot, rules, stats.errors.join('; ') || undefined);
       },
     };
     this.stage(slot, piece, [], { over: layer });

@@ -24,9 +24,8 @@ export interface PlanView extends Omit<LevelView, 'budget' | 'detail'> {
 export const turns = {
   /** What the picture shows now. */
   view: 0,
-  /** The near detail. It keeps a worker for seconds, and what comes after it waits until it has started:
-   * but not while it lacks only facts from beside its tile, nor for a second one while a first is built
-   * (`TilePlan.offer`). */
+  /** The near detail. It keeps a worker for seconds, and what comes after it waits until the first one of
+   * the view has started: but not while that waits for facts that may never come (`TilePlan.offer`). */
   near: 1,
   /** Just out of view. */
   margin: 2,
@@ -125,7 +124,7 @@ export interface LevelLoad {
   bytesOf(name: string, level: Level): number;
   limit: number;
   /** How many of the tiles that would get the near detail fit, the nearest first. */
-  nearLimit(names: readonly string[]): number;
+  nearLimit(nearest: readonly Wanted[]): number;
 }
 
 /** The second rule: the levels by their error on screen (select.ts `selectLevels`), with the
@@ -136,7 +135,7 @@ export function levelRule(view: PlanView, load: LevelLoad): Choice {
     ...load.previous,
   ]);
   const nearest = previous.filter(({ level }) => level === 'N');
-  const detailed = nearest.slice(0, nearest.length && load.nearLimit(nearest.map(nameOf)));
+  const detailed = nearest.slice(0, nearest.length && load.nearLimit(nearest));
   const inFull = new Set(detailed.map(({ tile }) => tileKey(tile)));
 
   const centre = tileOfUnit(target.ux, target.uy);

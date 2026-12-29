@@ -249,7 +249,8 @@ export const levelsSection = (app: PanelApp): Section => ({
   on() {},
 });
 
-/** Which tiles that are to have near detail go without it, and why; empty while none does. */
+/** Which tiles that are to have near detail go without it, or without a layer of it, and why; empty while
+ * none does. */
 export const nearLine = ({ near }: Pick<Report, 'near'>) => {
   const missing = near.flatMap(({ tile, state, reason }) =>
     state === 'failed'
@@ -258,7 +259,12 @@ export const nearLine = ({ near }: Pick<Report, 'near'>) => {
         ? [`${tile}: no room in the memory set aside`]
         : [],
   );
-  return missing.length ? `No near detail on ${missing.join('; ')}.` : '';
+  const lacking = near.flatMap(({ tile, state, reason }) =>
+    state === 'done' && reason ? [`The near detail of ${tile} lacks ${reason}.`] : [],
+  );
+  return [...(missing.length ? [`No near detail on ${missing.join('; ')}.`] : []), ...lacking].join(
+    ' ',
+  );
 };
 
 /** The near detail: what each layer cost in the tiles that have it, and a switch for each. */
