@@ -2,7 +2,7 @@
 // and the way of one through the page's source. The facts are a small town, as an archive has them; nothing
 // comes over the network.
 import { describe, expect, it, vi } from 'vitest';
-import { townReads } from './globe-archive';
+import { neighbourhood, townReads } from './globe-archive';
 import { town } from './globe-town';
 import {
   bakePack,
@@ -19,6 +19,7 @@ import {
 } from '../../dev/globe/bake';
 import { packTile } from '../../dev/globe/cache';
 import type { KeptPart } from '../../dev/globe/job-detail';
+import { summaryBytes, type CutSummary } from '../../dev/globe/near-summary';
 import { EXTENT, tileKey, type TileId, type Unit } from '../../dev/globe/overture';
 import { checkFile, readLayer, readSummaryFile } from '../../dev/globe/pack-file';
 import { PackSource } from '../../dev/globe/pack-source';
@@ -68,6 +69,37 @@ vi.mock('../../dev/globe/pack-file', async (original) => {
     layerFile: (...args: Parameters<typeof real.layerFile>) => {
       given.set(args[1][0]!.about.name, [...args[1]]);
       return real.layerFile(...args);
+    },
+  };
+});
+
+/** What the generators were last given by the page's job (job-detail.ts) and by the baker of packs, and the
+ * summary that the former would have handed over. */
+interface Given {
+  facts: unknown;
+  features: unknown;
+  beside: readonly { ref?: string }[] | undefined;
+}
+const jobs = vi.hoisted(() => ({
+  page: undefined as Given | undefined,
+  pack: undefined as Given | undefined,
+  summary: undefined as CutSummary | undefined,
+}));
+vi.mock('../../dev/globe/detail', async (original) => {
+  const real = await original<typeof import('../../dev/globe/detail')>();
+  return {
+    ...real,
+    buildDetail: (...args: Parameters<typeof real.buildDetail>) => {
+      jobs.pack = { facts: args[1], features: args[2], beside: args[5] };
+      return real.buildDetail(...args);
+    },
+    detailParts: (...args: Parameters<typeof real.detailParts>) => {
+      const [frame, facts, features, heightAt, asked, beside, cores] = args;
+      jobs.page = { facts, features, beside };
+      return real.detailParts(frame, facts, features, heightAt, asked, beside, {
+        ...cores,
+        handOver: (_, summary) => void (jobs.summary = summary),
+      });
     },
   };
 });
@@ -157,19 +189,28 @@ describe('a baked pack', () => {
     expect(files.size).toBe(5);
   });
 
-  it('holds what the page’s own job builds, but for the footbridges', async () => {
+  it('holds what the page’s own job builds of a tile with neighbours, but for the footbridges', async () => {
     given.clear();
-    await folder().run(here);
+    const { files, run } = folder(neighbourhood);
+    expect(await run(here)).toEqual(all);
     const own = new Map<string, Uint8Array<ArrayBuffer>>();
-    await bakeTile(here, { ...options, layers: meshes }, townReads(here), (file, bytes) =>
+    await bakeTile(here, { ...options, layers: meshes }, neighbourhood(here), (file, bytes) =>
       own.set(file, bytes),
     );
-    expect([...given.keys()]).toEqual(['streets', 'ground', 'rail']);
+    expect([...given.keys()]).toEqual(['streets', 'ground', 'rail', 'bridges']);
     for (const [name, parts] of given) {
       // Both in the form of cache.ts, whose steps `bakeTile` has rounded to.
       const [ours, pages] = [await packTile(here, { parts }), own.get(`${name}.pack`)!];
-      expect(await readBaked(ours), name).toEqual(await readBaked(pages));
+      const all = await readBaked(pages);
+      const hosted = all.parts.filter(({ about }) => name !== 'bridges' || !about.rest);
+      expect((await readBaked(ours)).parts, name).toEqual(hosted);
     }
+    // The same was read for both, of the neighbour too.
+    expect(jobs.pack).toEqual(jobs.page);
+    expect(jobs.pack!.beside!.map(({ ref }) => ref)).toEqual(['osm:way/960', 'osm:way/961']);
+    // And the summary is what the page's job would hand over.
+    const summary = await readSummaryFile(files.get(packPath(here, 'summary.pack'))!);
+    expect(Buffer.compare(summaryBytes(summary), summaryBytes(jobs.summary!))).toBe(0);
   });
 
   it('is the same each time, its manifest too, whatever was baked in between', async () => {

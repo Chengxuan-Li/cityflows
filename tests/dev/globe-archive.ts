@@ -2,7 +2,7 @@
 // of the baker (dev/globe/bake.ts).
 import { PbfWriter } from 'pbf';
 import type { BakeReads } from '../../dev/globe/bake';
-import { EXTENT, tileKey, type RawFeature, type TileId } from '../../dev/globe/overture';
+import { EXTENT, tileKey, type RawFeature, type TileId, type Unit } from '../../dev/globe/overture';
 import { town } from './globe-town';
 
 /** A vector tile, a unit to a step of its grid. */
@@ -89,3 +89,72 @@ export const townReads = (home: TileId, made = town(home)): BakeReads => {
     heights: () => Promise.reject(new Error('no network in a test')),
   };
 };
+
+/** The town with a bridge and a tunnel, and with a tile east of it that has something: a street that goes on
+ * from the town's, and houses by it, the first two so near the edge that the town's own detail reads them. */
+export function neighbourhood(home: TileId): BakeReads {
+  const made = town(home),
+    next = { ...home, x: home.x + 1 };
+  const beside = town(next);
+  const at = (x: number, y: number): Unit => [home.x * EXTENT + x, home.y * EXTENT + y];
+  const [road] = made.facts.segments as [RawFeature];
+  const osm = (record: string) =>
+    JSON.stringify([{ property: '', dataset: 'OpenStreetMap', record_id: `${record}@1` }]);
+  const street = (
+    number: number,
+    line: Unit[],
+    nodes: number[],
+    more: RawFeature['props'] = {},
+  ) => ({
+    ...{ ...road, id: `gers-w${number}`, geometry: [line] },
+    props: {
+      ...{ ...road.props, sources: osm(`w${number}`) },
+      connectors: JSON.stringify(
+        nodes.map((node, i) => ({ connector_id: `gers-n${node}`, at: i / (nodes.length - 1) })),
+      ),
+      ...more,
+    },
+  });
+  const over = (flag: string, level: number) => ({
+    road_flags: JSON.stringify([{ values: [flag] }]),
+    level_rules: JSON.stringify([{ value: level }]),
+  });
+  made.facts.segments.push(
+    street(900, [at(2500, 2300), at(3300, 2300)], [901, 902], over('is_bridge', 1)),
+    street(910, [at(2500, 2700), at(3300, 2700)], [911, 912], over('is_tunnel', -1)),
+  );
+  const house = (number: number, x: number, y: number, heightM: number): RawFeature => ({
+    ...{ ...beside.own.buildings[0]!, id: `gers-w${number}` },
+    geometry: [[at(x, y), at(x + 40, y), at(x + 40, y + 30), at(x, y + 30)]],
+    props: { class: 'house', height: heightM, sources: osm(`w${number}`) },
+  });
+  const [joint] = made.facts.connectors as [RawFeature];
+  const node = (number: number, place: Unit): RawFeature => ({
+    ...{ ...joint, id: `gers-n${number}`, geometry: [[place]] },
+    props: { sources: osm(`n${number}`) },
+  });
+  beside.own.buildings = [
+    house(960, EXTENT + 20, 1950, 9),
+    house(961, EXTENT + 30, 2040, 12),
+    house(962, EXTENT + 400, 1950, 7),
+  ];
+  beside.own.parts = [];
+  beside.facts = {
+    ...beside.facts,
+    ...{ land: [], landUse: [], water: [], infrastructure: [], landCover: [] },
+    segments: [
+      street(920, [at(4150, 2000), at(EXTENT + 700, 2010)], [102, 922]),
+      street(921, [at(4150, 2000), at(4160, 2300)], [102, 923]),
+    ],
+    connectors: [
+      node(102, at(4150, 2000)),
+      node(922, at(EXTENT + 700, 2010)),
+      node(923, at(4160, 2300)),
+    ],
+  };
+  const [own, theirs] = [townReads(home, made), townReads(next, beside)];
+  return {
+    ...own,
+    facts: async (theme, tile) => (await own.facts(theme, tile)) ?? theirs.facts(theme, tile),
+  };
+}

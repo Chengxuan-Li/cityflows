@@ -25,7 +25,8 @@
 // nothing else. Only the first process reads the network. The exit code is 1 if a tile failed or lacks a
 // layer, also one that was left as it was.
 // With `--packs` a tile's files are in <out-dir>/14/x/y: what a page may fetch in place of building it, and
-// the same files, byte for byte, for the same tile and commit, wherever and whenever they are baked. A tile
+// the same files, byte for byte, for the same tile and commit, whenever and in whatever folder they are baked.
+// On another machine they hold the same, but the compressed bytes may still differ between builds of zlib. A tile
 // that lacks something gets no pack: its line says what, and it is made again the next time. What it took is
 // in its line alone.
 import { execFileSync, fork } from 'node:child_process';

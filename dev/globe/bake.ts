@@ -30,7 +30,7 @@ import {
   type TileId,
 } from './overture';
 import { nowhereIn } from './pack';
-import { layerFile, summaryFile } from './pack-file';
+import { layerFile, readLayer, readSummaryFile, summaryFile } from './pack-file';
 import { retryAfter } from './queue';
 import { buildingsBeside, factsRound, regionOf, type Region } from './seams';
 import { nearKey, sheetsAt, worldSheet, type Sheets } from './sheets';
@@ -663,7 +663,8 @@ async function factsOf(frame: TileFrame) {
   return { facts, region, features, beside, sheets: own };
 }
 
-/** Where what is in a file of a pack came from. No file has anything of a building. */
+/** Where what is in a file of a pack came from. No building is named, since no file is to have anything of
+ * one: Tasks 4F3 and 4F4 still have to take out what there is (street-pack.ts). */
 function packSourcesOf(name: PackFileName, options: PackBasisOptions): Sources {
   const { data, note } = sourcesOf(options);
   const of = {
@@ -768,12 +769,17 @@ export async function bakePack(
     const own = partsOf(name);
     if (!own.some(({ layer }) => layer.objects.length)) return null;
     const pictures = withoutPictures(own);
-    return record(name, await layerFile(tile, own), pictures);
+    const bytes = await layerFile(tile, own);
+    // What the page would refuse, for its size or for a fault of the writer, is no pack.
+    await readLayer(bytes);
+    return record(name, bytes, pictures);
   };
+  const told = await summaryFile(summary);
+  await readSummaryFile(told);
   const layers = {
     streets: await recordOf('streets'),
     ground: await recordOf('ground'),
-    summary: await record('summary', await summaryFile(summary)),
+    summary: await record('summary', told),
     rail: await recordOf('rail'),
     bridges: await recordOf('bridges'),
   };
