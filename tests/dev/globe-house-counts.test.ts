@@ -1,10 +1,14 @@
 // Prototype (not for main): the count of what lies in the houses of a baked tile (bench/globe-house-counts.ts).
 import { describe, expect, it } from 'vitest';
 import {
+  LEFT_M,
   Surface,
+  anyHouseAt,
   bareIn,
+  coveredWalls,
   inHouses,
   lengthIn,
+  risenAtWalls,
   throughRoofs,
   type Outline,
   type P,
@@ -83,5 +87,44 @@ describe('what lies in the houses', () => {
         houses,
       ),
     ).toEqual([]);
+  });
+
+  it('covers the walls from outside, also where nothing comes out of the roof', () => {
+    const flat = slab(box(0, 0, 100, 60), () => 0);
+    const roofs = slab(box(0, 0, 100, 60), () => 3);
+    // A bank along the east wall of the first house, 8 m long, up to half a metre under its eaves.
+    const bank = slab(box(20, 0, 5, 60), () => 2.5);
+    const inHouse = anyHouseAt(houses);
+    const isSeen = (p: P) => !inHouse(p);
+    expect(throughRoofs(bank, roofs, houses)).toEqual([]);
+    expect(coveredWalls([flat], roofs, houses, isSeen)).toEqual([]);
+    const [covered, ...others] = coveredWalls([flat, bank], roofs, houses, isSeen);
+    expect(others).toEqual([]);
+    expect(covered).toMatchObject({ ref: 'a', m: 8 });
+    expect(covered!.byM).toBeCloseTo(2.5 - (3 - LEFT_M));
+    expect(covered!.at.x).toBeCloseTo(20.3);
+    // And than it was before the bank.
+    const risen = (least: number) => risenAtWalls([flat, bank], [flat], houses, isSeen, least);
+    expect(risen(1)).toMatchObject([{ ref: 'a', byM: 2.5, m: 8 }]);
+    expect(risen(2.6)).toEqual([]);
+    expect(risenAtWalls([flat, bank], [flat, bank], houses, isSeen, 0.1)).toEqual([]);
+  });
+
+  it('covers no wall that a neighbour stands against, but one of a courtyard', () => {
+    const roofs = slab(box(0, 0, 100, 60), () => 3);
+    const beside: Outline = { ref: 'd', rings: [box(20, 10, 5, 8)] };
+    const isSeen = (all: Outline[]) => {
+      const inHouse = anyHouseAt(all);
+      return (p: P) => !inHouse(p);
+    };
+    const bank = slab(box(20, 10, 5, 8), () => 3);
+    expect(coveredWalls([bank], roofs, [house], isSeen([house]))[0]).toMatchObject({
+      m: 8,
+    });
+    expect(coveredWalls([bank], roofs, [house], isSeen([house, beside]))).toEqual([]);
+    const court = slab(box(43, 13, 4, 4), () => 3);
+    expect(coveredWalls([court], roofs, houses, isSeen(houses))).toMatchObject([
+      { ref: 'b', m: 16 },
+    ]);
   });
 });

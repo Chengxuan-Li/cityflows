@@ -1,7 +1,8 @@
 // Prototype (not for main): what of a tile's near detail lies in its houses (bench/globe-in-houses.mjs says
 // it of baked tiles). The streets, the ground and the rails are made without a building (dev/globe/detail.ts),
-// so a path runs on through a house that is mapped across it, and on a slope the ground may come out of a
-// low roof. The plan is x and y in metres, z is up.
+// so a path runs on through a house that is mapped across it, and on a slope the ground, or the bank of a
+// railway, may come out of a low roof or lie against the walls from outside. The plan is x and y in metres, z
+// is up.
 export interface P {
   x: number;
   y: number;
@@ -165,11 +166,8 @@ export function bareIn(surface: Surface, house: Outline) {
   return twice / 2 - surface.areaIn(house);
 }
 
-/** Places in an outline, a metre apart, and just inside of its walls, where the eaves are lowest. */
-export function* placesIn({ rings }: Outline, stepM = 1): Generator<P> {
-  const { x0, y0, x1, y1 } = boxOf(rings[0]!);
-  for (let x = x0 + stepM / 2; x < x1; x += stepM)
-    for (let y = y0 + stepM / 2; y < y1; y += stepM) if (isInside(rings, x, y)) yield { x, y };
+/** The walls of an outline, a place every metre or less, with a step of one metre across the wall. */
+function* alongWalls({ rings }: Outline, stepM = 1): Generator<{ wall: P; across: P }> {
   for (const ring of rings)
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i]!,
@@ -178,20 +176,35 @@ export function* placesIn({ rings }: Outline, stepM = 1): Generator<P> {
       const count = Math.ceil(long / stepM);
       for (let k = 0; k < count; k++) {
         const t = (k + 0.5) / count;
-        const [mx, my] = [a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)];
-        const [nx, ny] = [(0.05 * (a.y - b.y)) / long, (0.05 * (b.x - a.x)) / long];
-        for (const side of [1, -1])
-          if (isInside(rings, mx + side * nx, my + side * ny))
-            yield { x: mx + side * nx, y: my + side * ny };
+        const wall = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+        yield { wall, across: { x: (a.y - b.y) / long, y: (b.x - a.x) / long } };
       }
+    }
+}
+const step = ({ x, y }: P, by: P, m: number) => ({ x: x + m * by.x, y: y + m * by.y });
+
+/** So far inside of a wall the roof is looked at, and so far outside what lies against the wall, metres. */
+const INSIDE_M = 0.05;
+const BESIDE_M = 0.3;
+
+/** Places in an outline, a metre apart, and just inside of its walls, where the eaves are lowest. */
+export function* placesIn(house: Outline, stepM = 1): Generator<P> {
+  const { rings } = house;
+  const { x0, y0, x1, y1 } = boxOf(rings[0]!);
+  for (let x = x0 + stepM / 2; x < x1; x += stepM)
+    for (let y = y0 + stepM / 2; y < y1; y += stepM) if (isInside(rings, x, y)) yield { x, y };
+  for (const { wall, across } of alongWalls(house, stepM))
+    for (const side of [1, -1]) {
+      const p = step(wall, across, side * INSIDE_M);
+      if (isInside(rings, p.x, p.y)) yield p;
     }
 }
 
 /** A surface that comes out of a roof by less is not counted, metres. */
 export const LEAST_OUT_M = 0.02;
 
-/** The houses out of whose roof a surface comes, by how much at most, and where: only there can what lies in
- * a house be seen from outside. */
+/** The houses out of whose roof a surface comes, by how much at most, and where: what lies in a house is seen
+ * there. What lies against its walls is seen as well (`coveredWalls`, `risenAtWalls`). */
 export function throughRoofs(surface: Surface, roofs: Surface, houses: readonly Outline[]) {
   return houses
     .flatMap((house) => {
@@ -212,6 +225,85 @@ export function throughRoofs(surface: Surface, roofs: Surface, houses: readonly 
     })
     .sort((a, b) => b.byM - a.byM);
 }
+
+/** Whether a place lies in one of the houses. */
+export function anyHouseAt(houses: readonly Outline[]) {
+  const cellM = 50;
+  const cells = new Map<string, Outline[]>();
+  const cell = (n: number) => Math.floor(n / cellM);
+  for (const house of houses) {
+    const { x0, y0, x1, y1 } = boxOf(house.rings[0]!);
+    for (let x = cell(x0); x <= cell(x1); x++)
+      for (let y = cell(y0); y <= cell(y1); y++) {
+        const key = `${x},${y}`;
+        const list = cells.get(key);
+        if (list) list.push(house);
+        else cells.set(key, [house]);
+      }
+  }
+  return ({ x, y }: P) =>
+    (cells.get(`${cell(x)},${cell(y)}`) ?? []).some(({ rings }) => isInside(rings, x, y));
+}
+
+/** The highest of some surfaces over a place. */
+const highest = (surfaces: readonly Surface[], { x, y }: P) =>
+  surfaces.reduce((top, surface) => Math.max(top, surface.topAt(x, y) ?? -Infinity), -Infinity);
+
+/** Of each house the wall where the most is found of what `measure` says of a place outside and one inside of
+ * it, and along how many metres it is `least` and more. Of a wall that two houses share nothing is seen.
+ * `isSeen`: whether a place outside of a wall counts. */
+function atWalls(
+  houses: readonly Outline[],
+  isSeen: (p: P) => boolean,
+  least: number,
+  measure: (outside: P, inside: P) => number,
+) {
+  return houses
+    .flatMap((house) => {
+      let most = -Infinity,
+        at: P | undefined,
+        m = 0;
+      for (const { wall, across } of alongWalls(house))
+        for (const side of [1, -1]) {
+          const outside = step(wall, across, side * BESIDE_M);
+          if (!isSeen(outside)) continue;
+          const by = measure(outside, step(wall, across, -side * INSIDE_M));
+          if (!(by >= least)) continue;
+          m++;
+          if (by > most) [most, at] = [by, outside];
+        }
+      return at ? [{ ref: house.ref, byM: most, at, m }] : [];
+    })
+    .sort((a, b) => b.byM - a.byM);
+}
+
+/** A wall of which less than this is left under the eaves is counted as covered, metres. */
+export const LEFT_M = 1;
+
+/** The houses with a covered wall: by how much what lies outside is higher than `LEFT_M` below the eaves. */
+export const coveredWalls = (
+  surfaces: readonly Surface[],
+  roofs: Surface,
+  houses: readonly Outline[],
+  isSeen: (p: P) => boolean,
+) =>
+  atWalls(houses, isSeen, 0, (outside, inside) => {
+    const eaves = roofs.topAt(inside.x, inside.y);
+    return eaves === undefined ? NaN : highest(surfaces, outside) - (eaves - LEFT_M);
+  });
+
+/** The houses at whose walls it lies higher than it did `before`, by `least` metres and more. */
+export const risenAtWalls = (
+  surfaces: readonly Surface[],
+  before: readonly Surface[],
+  houses: readonly Outline[],
+  isSeen: (p: P) => boolean,
+  least: number,
+) =>
+  atWalls(houses, isSeen, least, (outside) => {
+    const was = highest(before, outside);
+    return was === -Infinity ? NaN : highest(surfaces, outside) - was;
+  });
 
 /** How much of a line lies in houses, metres. */
 export function lengthIn(line: readonly P[], houses: Iterable<Outline>) {

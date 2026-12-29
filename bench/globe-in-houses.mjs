@@ -1,9 +1,13 @@
 // Prototype (not for main): what of a near tile lies in its houses, of tiles that bench/globe-bake.mjs made
 // (bench/globe-house-counts.ts counts it; dev/globe/detail.ts says why it is there).
-//   node bench/globe-in-houses.mjs <baked dir> --store <its store> [14-8549-5695 ...] [--json]
+//   node bench/globe-in-houses.mjs <baked dir> --store <its store> [14-8549-5695 ...] [--than <baked dir>] [--json]
 // For each kind of surface it says in how many of the tile's own houses it lies, and how many square metres;
-// and how many houses it comes out of, by how much at most, and where the worst are: only there is it seen
-// from outside. Roofs on posts are counted by themselves: what runs under one is seen, and belongs there.
+// and how many houses it comes out of, by how much at most, and where the worst are. Roofs on posts are counted
+// by themselves: what runs under one is seen, and belongs there.
+// `walls` is what lies against the houses from outside, which is seen as well: of a place every metre, 0.3 m
+// outside of every wall, the highest of ground, banks of rails and streets. It says at how many houses less
+// than a metre of a wall is left under the eaves; and with `--than` another bake of the tile, at how many it
+// lies higher than in that one by over half a metre, one and two.
 // `no ground` is under houses that stand on the tile alone: they lie over a cutting or a ramp.
 // The mapped paths are those on the ground, and the same for every bake of a release.
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -14,12 +18,16 @@ import { gunzipSync } from 'node:zlib';
 
 const { positionals, values: flags } = parseArgs({
   allowPositionals: true,
-  options: { json: { type: 'boolean', default: false }, store: { type: 'string' } },
+  options: {
+    json: { type: 'boolean', default: false },
+    store: { type: 'string' },
+    than: { type: 'string' },
+  },
 });
 const [from, ...named] = positionals;
 if (!from || !flags.store) {
   console.error(
-    'usage: node bench/globe-in-houses.mjs <baked dir> --store <dir> [14-x-y ...] [--json]',
+    'usage: node bench/globe-in-houses.mjs <baked dir> --store <dir> [14-x-y ...] [--than <baked dir>] [--json]',
   );
   process.exit(2);
 }
@@ -58,7 +66,8 @@ const { tileOsm } = await load('osm');
 const { decodeLayer, lonLatToUnit, readTile, tileFrame, tilesRound, toLocal, unitToLonLat } =
   await load('overture');
 const { worldSheet } = await load('sheets');
-const { Surface, bareIn, inHouses, lengthIn, throughRoofs } = await load('count');
+const counts = await load('count');
+const { Surface, bareIn, inHouses, lengthIn, throughRoofs } = counts;
 rmSync(built, { recursive: true, force: true });
 
 const KERB_COLOUR = 0xc9c9bb,
@@ -66,8 +75,11 @@ const KERB_COLOUR = 0xc9c9bb,
 const PATHS = ['footway', 'path', 'steps', 'pedestrian', 'cycleway'];
 
 const types = { Float32Array, Uint32Array, Uint16Array };
-/** The corners of what a layer draws, in the tile's frame, by the kind that `kindOf` gives an object. */
-async function trianglesOf(name, manifest, layerName, kindOf) {
+const manifestOf = (from, name) =>
+  JSON.parse(readFileSync(join(from, name, 'manifest.json'), 'utf8'));
+/** The corners of what a layer draws in a bake, in the tile's frame, by the kind that `kindOf` gives an object. */
+async function trianglesOf(from, name, layerName, kindOf) {
+  const manifest = manifestOf(from, name);
   const record = manifest.made?.layers[layerName];
   const found = {};
   if (!record) return found;
@@ -120,12 +132,34 @@ function factsOf(release, theme, layers, tile) {
   );
 }
 
+/** What lies in the houses and against them, by kind. */
+async function surfacesOf(from, name) {
+  const lists = {
+    ...(await trianglesOf(from, name, 'ground', () => 'ground')),
+    ...(await trianglesOf(from, name, 'streets', ({ element }, material, { rest }, i) => {
+      if (element === 'walk') return 'footpaths';
+      if (element === 'lot') return 'parking';
+      if (material.colours.color === KERB_COLOUR) return 'kerbs';
+      return !rest && i === 0 && 'carriageways';
+    })),
+    ...(await trianglesOf(from, name, 'rail', () => 'rails')),
+    ...(await trianglesOf(
+      from,
+      name,
+      'airport',
+      ({ element }) => element === 'airside' && 'airside',
+    )),
+  };
+  return Object.fromEntries(Object.entries(lists).map(([kind, list]) => [kind, surfaceOf(list)]));
+}
+/** Those that can lie against a wall. */
+const BESIDE = ['ground', 'rails', 'footpaths', 'parking', 'carriageways'];
+
 async function measure(name) {
   const [z, x, y] = name.split('-').map(Number),
     tile = { z, x, y },
     frame = tileFrame(tile);
-  const manifest = JSON.parse(readFileSync(join(from, name, 'manifest.json'), 'utf8'));
-  const { release } = manifest;
+  const { release } = manifestOf(from, name);
   const [own, ...round] = tilesRound(tile).map((at) =>
     factsOf(release, 'buildings', { buildings: 'building', parts: 'building_part' }, at),
   );
@@ -139,23 +173,8 @@ async function measure(name) {
     return [lon, lat].map((n) => Number(n.toFixed(6)));
   };
 
-  const drawn = {
-    ...(await trianglesOf(name, manifest, 'ground', () => 'ground')),
-    ...(await trianglesOf(name, manifest, 'streets', ({ element }, material, { rest }, i) => {
-      if (element === 'walk') return 'footpaths';
-      if (element === 'lot') return 'parking';
-      if (material.colours.color === KERB_COLOUR) return 'kerbs';
-      return !rest && i === 0 && 'carriageways';
-    })),
-    ...(await trianglesOf(name, manifest, 'rail', () => 'rails')),
-    ...(await trianglesOf(
-      name,
-      manifest,
-      'airport',
-      ({ element }) => element === 'airside' && 'airside',
-    )),
-  };
-  const roofs = surfaceOf((await trianglesOf(name, manifest, 'buildings', () => 'all')).all);
+  const drawn = await surfacesOf(from, name);
+  const roofs = surfaceOf((await trianglesOf(from, name, 'buildings', () => 'all')).all);
 
   // Those that stand on the tile alone: past its edge the ground is the next one's.
   const half = frame.sideM / 2;
@@ -164,8 +183,7 @@ async function measure(name) {
   );
   const kinds = {},
     open = { houses: 0, m2: 0, worst: [] };
-  for (const [kind, lists] of Object.entries(drawn)) {
-    const surface = surfaceOf(lists);
+  for (const [kind, surface] of Object.entries(drawn)) {
     const within = inHouses(surface, houses);
     if (kind === 'ground') {
       const bare = whole
@@ -191,6 +209,27 @@ async function measure(name) {
       through: through.length,
       worst: through.slice(0, 5),
     };
+  }
+
+  const inHouse = counts.anyHouseAt(houses);
+  const isSeen = (p) => Math.abs(p.x) < half && Math.abs(p.y) < half && !inHouse(p);
+  const besideOf = (surfaces) => BESIDE.flatMap((kind) => surfaces[kind] ?? []);
+  const wallsOf = (found) => ({
+    houses: found.length,
+    m: found.reduce((sum, { m }) => sum + m, 0),
+    worst: found.slice(0, 5).map(({ ref, byM, m, at }) => {
+      return { ref, byM: Number(byM.toFixed(2)), m, place: placeOf(at) };
+    }),
+  });
+  const walls = {
+    covered: wallsOf(counts.coveredWalls(besideOf(drawn), roofs, houses, isSeen)),
+  };
+  if (flags.than) {
+    const before = besideOf(await surfacesOf(flags.than, name));
+    for (const least of [0.5, 1, 2])
+      walls[`risen ${least} m`] = wallsOf(
+        counts.risenAtWalls(besideOf(drawn), before, houses, isSeen, least),
+      );
   }
 
   const { data } = tileOsm(frame, {
@@ -219,6 +258,7 @@ async function measure(name) {
     open,
     paths,
     pathM: Math.round(pathM),
+    walls,
     kinds,
   };
 }
@@ -233,13 +273,19 @@ for (const name of names) {
     continue;
   }
   if (flags.json) continue;
-  const { houses, canopies, open, paths, pathM, kinds } = out[name];
+  const { houses, canopies, open, paths, pathM, walls, kinds } = out[name];
   console.log(
     `${name}  ${houses} houses, ${canopies} roofs on posts; ${paths} mapped paths on the ground run ${pathM} m in houses`,
   );
   console.log(
     `  no ground: ${open.m2} m2 under ${open.houses} houses${open.worst.map(({ ref, m2, place }) => `; ${ref} ${m2} m2 at ${place.join(',')}`).join('')}`,
   );
+  for (const [what, { houses, m, worst }] of Object.entries(walls)) {
+    const places = worst.map(({ ref, byM, place }) => `${ref} by ${byM} m at ${place.join(',')}`);
+    console.log(
+      `  walls ${what}: at ${houses} houses, ${m} m${places.length ? `: ${places.join('; ')}` : ''}`,
+    );
+  }
   for (const [kind, { houses, m2, m, canopies, through, worst }] of Object.entries(kinds)) {
     const places = worst.map(({ ref, byM, place }) => `${ref} by ${byM} m at ${place.join(',')}`);
     console.log(
