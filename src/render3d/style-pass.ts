@@ -1291,6 +1291,16 @@ export class StylePass {
     };
   }
 
+  /** TASK-716: the frame target as the last drawn-style frame left it (its colour, the element in
+   * alpha, and its depth), or null before the first; the tiled view's wet surfaces mirror the
+   * street from it a frame later (tiled/street-reflections.ts). */
+  get lastFrame(): { colour: Texture; depth: DepthTexture; width: number; height: number } | null {
+    const frame = this.frame;
+    if (!frame) return null;
+    const { width, height } = frame.target;
+    return { colour: frame.target.texture, depth: frame.depth, width, height };
+  }
+
   /** The frame target at the drawing buffer's size. */
   private fitFrame() {
     const frame = (this.frame ??= this.makeFrame());
