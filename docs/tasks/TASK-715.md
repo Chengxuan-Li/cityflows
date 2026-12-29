@@ -31,7 +31,7 @@ Round 6b of the A2 tiled pilot (lead, 2026-12-28). Decision note:
     holds vehicles short of the near part of its way only;
   - a vehicle held by an aircraft for 90 s on a two-way lane, or queued behind one so held,
     turns onto the road's other lane and takes the shortest way that keeps off the lanes ahead
-    (`serviceRoute`'s new optional `avoid`), at most twice a way;
+    (`serviceRoute`'s new optional `avoid`), at most four tries a way;
   - no vehicle leaves a base whose way out an aircraft holds; one held before it is off its
     base stays there (its visit is sent again); one still at the position it is to leave waits
     there without counting as stuck.
@@ -54,4 +54,4 @@ Round 6b of the A2 tiled pilot (lead, 2026-12-28). Decision note:
   after it; a late departure goes in it; without a delay the runway closes at 22:00.
 - `tests/city/T715-pass-held.city.test.ts`: London City's morning with `passHeld`: no vehicle on
   an aircraft or another vehicle, the same run twice, the aircraft as without vehicles. Boston's
-  07:00 to 08:00: vehicles turn round (9), none on an aircraft or another vehicle.
+  07:00 to 08:00: vehicles turn round (18), none on an aircraft or another vehicle, and fewer stand stuck (1 against 9).

@@ -33,7 +33,7 @@ Status: test version on `task/715-fra-ground`, A2 round 6b. Nothing pushed or me
     held by an aircraft for 90 s on a two-way lane, or queued behind a vehicle so held, turns onto
     the road's other lane (a short loop, waiting for that lane) and takes the shortest way that
     keeps off the lanes 60 m ahead of it (`serviceRoute`'s new optional `avoid`): on to its
-    stand's access and its way in, or back to a base; at most twice a way.
+    stand's access and its way in, or back to a base; at most four tries a way, 90 s apart.
   - A vehicle is not sent from a base whose first 25 m an aircraft holds (another base within
     TASK-316's 540 m is taken, or it waits); one held 90 s before it is off its base stays there
     and its visit is sent again (`stayedIn`); one still at the position it is to leave (an

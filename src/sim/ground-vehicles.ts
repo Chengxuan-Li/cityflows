@@ -812,8 +812,12 @@ interface Vehicle {
   delayedBy?: string;
   /** When a tug let go of its aircraft: it has the aircraft's 20 s pause to drive clear. */
   detachedS: number;
-  /** TASK-715 (`passHeld`): times it turned round from an aircraft holding it. */
-  turnedBack: number;
+  /** TASK-715 (`passHeld`): tries to turn round from an aircraft holding it, the last one's
+   * time, whether it did on this way, and why it last could not (diagnostics). */
+  turnTries: number;
+  turnTryS: number;
+  turned: boolean;
+  turnFail?: string;
 }
 
 export interface GroundVehicleMetrics {
@@ -944,7 +948,7 @@ const STILL_S = 30;
 /** TASK-715 (`passHeld`): a vehicle held by an aircraft this long turns round (`turnBack`), at
  * most `TURN_BACK_MAX` times on its way, and avoids the lanes this far ahead of it. */
 const TURN_BACK_S = 90;
-const TURN_BACK_MAX = 2;
+const TURN_BACK_MAX = 4;
 const TURN_BACK_AHEAD_M = 60;
 
 export function createGroundVehicles(
@@ -1457,6 +1461,8 @@ export function createGroundVehicles(
       release(vehicle);
       vehicle.path = path;
       vehicle.detours = 0;
+      vehicle.turnTries = 0;
+      vehicle.turned = false;
       vehicle.lookS = 0;
       vehicle.s = 0;
       vehicle.phase = 'out';
@@ -1746,7 +1752,9 @@ export function createGroundVehicles(
       reason: '',
       lookReason: '',
       detachedS: -Infinity,
-      turnedBack: 0,
+      turnTries: 0,
+      turnTryS: -Infinity,
+      turned: false,
     };
     // A base inside a zone: the vehicle starts committed to it.
     for (const z of path.zones) if (z.fromM <= 0.5) vehicle.committedS = z.toM;
@@ -2429,6 +2437,8 @@ export function createGroundVehicles(
       throw new Error(`ground vehicle ${vehicle.id}: no way back from stand ${turn.stand}`);
     vehicle.path = path;
     vehicle.detours = 0;
+    vehicle.turnTries = 0;
+    vehicle.turned = false;
     vehicle.lookS = 0;
     vehicle.s = 0;
     vehicle.v = 0;
@@ -2481,6 +2491,8 @@ export function createGroundVehicles(
       if (path) {
         vehicle.path = path;
         vehicle.detours = 0;
+        vehicle.turnTries = 0;
+        vehicle.turned = false;
         vehicle.lookS = 0;
         vehicle.s = 0;
         vehicle.v = 0;
@@ -2521,6 +2533,8 @@ export function createGroundVehicles(
     if (!path) throw new Error(`tug ${vehicle.id}: no way back`);
     vehicle.path = path;
     vehicle.detours = 0;
+    vehicle.turnTries = 0;
+    vehicle.turned = false;
     vehicle.lookS = 0;
     vehicle.s = 0;
     vehicle.v = 0;
@@ -2636,24 +2650,30 @@ export function createGroundVehicles(
       if (
         passHeld &&
         vehicle.stoppedS > 0 &&
-        waited > TURN_BACK_S * (vehicle.turnedBack + 1) &&
-        vehicle.turnedBack < TURN_BACK_MAX &&
+        waited > TURN_BACK_S &&
+        nowS - vehicle.turnTryS > TURN_BACK_S &&
+        vehicle.turnTries < TURN_BACK_MAX &&
         travelCause(queueHead(vehicle)) === 'aircraft-hold'
       ) {
+        vehicle.turnTryS = nowS;
+        vehicle.turnTries++;
         if (turnBack(vehicle)) continue;
         // One that has not left its base stays there: its visit is sent again.
-        if (vehicle.phase === 'in' && vehicle.s < 1 && vehicle.visit) {
+        if (vehicle.phase === 'in' && vehicle.s < 1 && !vehicle.turned && vehicle.visit) {
           vehicle.visit.state = 'planned';
           counts.stayedIn++;
           remove(vehicle);
           continue;
         }
-        vehicle.turnedBack++;
       }
       // TASK-591: stuck (a hold no rule orders, as a junction's in a jam): it leaves.
       // TASK-715 (`passHeld`): not one still at the position it is to leave, waiting there.
       const atPosition =
-        passHeld && vehicle.phase === 'out' && vehicle.s < 1 && vehicle.detachedS === -Infinity;
+        passHeld &&
+        vehicle.phase === 'out' &&
+        vehicle.s < 1 &&
+        !vehicle.turned &&
+        vehicle.detachedS === -Infinity;
       if (vehicle.stoppedS > 0 && waited > stuckLeaveS && !atPosition) {
         counts.stuckLeft++;
         withdraw(vehicle);
@@ -2688,17 +2708,22 @@ export function createGroundVehicles(
   function turnBack(vehicle: Vehicle) {
     const path = vehicle.path;
     const e = elementOf(vehicle);
-    if (!e || e.key < 0) return false;
+    vehicle.turnFail = 'off-lanes';
+    if (!e || e.key < -1e5) return false;
     if (path.reverse && vehicle.s >= path.reverse[0] - 1) return false;
-    const lane = compiled.lanes[e.key]!;
+    // On a junction's link: as at the start of the lane it leads to.
+    const onLane = e.key >= 0 ? e.key : network!.links[-e.key - 1]!.to;
+    const lane = compiled.lanes[onLane]!;
     const at: ServicePoint = {
-      lane: e.key,
-      positionM: Math.min(lane.lengthM, e.offsetM + (vehicle.s - e.fromS)),
+      lane: onLane,
+      positionM: e.key >= 0 ? Math.min(lane.lengthM, e.offsetM + (vehicle.s - e.fromS)) : 0,
       pos: vehicle.pos,
     };
     const back = turned(at);
+    vehicle.turnFail = 'one-way';
     if (!back) return false;
-    const avoid = new Set<number>([e.key]);
+    vehicle.turnFail = 'no-way';
+    const avoid = new Set<number>([onLane]);
     for (const x of path.elements) {
       if (x.toS < vehicle.s || x.fromS > vehicle.s + TURN_BACK_AHEAD_M) continue;
       if (x.key >= 0) avoid.add(x.key);
@@ -2751,12 +2776,13 @@ export function createGroundVehicles(
       addRoute(builder, best);
     }
     replacePath(vehicle, builder.build());
+    vehicle.turnFail = undefined;
     vehicle.s = 0;
     vehicle.v = 0;
     vehicle.lookS = 0;
     vehicle.stoppedS = 0;
     vehicle.committedS = -1;
-    vehicle.turnedBack++;
+    vehicle.turned = true;
     counts.turnedBack++;
     place(vehicle);
     return true;
@@ -2803,6 +2829,8 @@ export function createGroundVehicles(
     }
     vehicle.path = path;
     vehicle.detours = 0;
+    vehicle.turnTries = 0;
+    vehicle.turned = false;
     vehicle.lookS = 0;
     vehicle.s = 0;
     vehicle.phase = 'out';
@@ -3043,6 +3071,8 @@ export function createGroundVehicles(
               : null,
             stand: v.stand,
             aircraft: holdingAircraft(v),
+            turnTries: v.turnTries,
+            turnFail: v.turnFail ?? null,
           };
         });
     },
