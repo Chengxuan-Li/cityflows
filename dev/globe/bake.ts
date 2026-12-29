@@ -101,6 +101,8 @@ interface Made {
   /** Whether there is a near detail at all, and what its stages failed with. */
   ok: boolean;
   errors: string[];
+  /** Those of `errors` that say what the importer leaves out of these facts each time. */
+  lasting?: string[];
   /** What the build wrote to the console as an error: geometry that is nowhere, above all. */
   warnings: string[];
   leftOut: string;
@@ -146,8 +148,11 @@ export interface Maker {
   node: string;
   heapLimitMb: number;
 }
-/** `made` is whole. `incomplete` lacks a layer, or a stage of one failed, or there is no near detail at
- * all: the page draws such a tile and does not store it. Of a `failed` one there is nothing. */
+/** `made` is as whole as it can be: its `errors` name at most what the importer stops on each time, the car
+ * parks of some tiles, and the page stores such a tile too (job-detail.ts). `incomplete` lacks a layer, or
+ * a stage of one failed, or the importer ran out of memory, or there is no near detail at all: the page
+ * draws it and does not store it, since it may come out whole the next time. Of a `failed` one there is
+ * nothing. */
 export type State = 'made' | 'incomplete' | 'failed';
 export interface Manifest extends Basis, Maker, Outcome {
   state: State;
@@ -214,7 +219,8 @@ export const sourceLines = ({ data, note }: Sources) => [
 /** What came of a tile of which these layers were asked for. */
 export function stateOf({ made, error }: Outcome, layers: readonly string[]): State {
   if (error !== undefined || !made) return 'failed';
-  const whole = made.ok && !made.errors.length && layers.every((name) => made.layers[name]);
+  const isLasting = made.errors.every((error) => made.lasting?.includes(error));
+  const whole = made.ok && isLasting && layers.every((name) => made.layers[name]);
   return whole ? 'made' : 'incomplete';
 }
 
@@ -551,12 +557,14 @@ export async function bakeTile(
     records[name] = { file, ...record };
   }
   const { ok, errors, stages, counts, osm, uses, lanes } = done!.stats,
-    { fetchMs, decodeMs, assembleMs } = done!.stats;
+    { fetchMs, decodeMs, assembleMs } = done!.stats,
+    { lasting } = done!.stats as { lasting?: string[] };
   const ended = performance.now();
   return {
     layers: records,
     ok: ok && !packErrors.length,
     errors: [...errors.map(withoutPaths), ...packErrors],
+    ...(lasting && { lasting: lasting.map(withoutPaths) }),
     warnings,
     leftOut:
       'pictures that are drawn on a canvas, which node has not: each is an entry of `textures` without its `bitmap`',

@@ -24,6 +24,7 @@ import {
   type Maker,
   type Manifest,
   type Outcome,
+  stateOf,
 } from '../../dev/globe/bake';
 import { detailLayers } from '../../dev/globe/detail';
 import mainText from '../../dev/globe/main.ts?raw';
@@ -317,6 +318,25 @@ describe('a run', () => {
       expect(asked).toHaveLength(2);
     },
   );
+
+  const parked = 'import: car parks left out after no_ring: no such ring';
+  it('takes a tile as made that lacks only what the importer stops on each time', async () => {
+    const more = { errors: [parked], lasting: [parked] };
+    const { asked, bakery, manifest } = run(() => Promise.resolve(outcome(more)));
+    const all = { made: 1, incomplete: 0, failed: 0, skipped: 0 };
+    expect(await bakeAll([here], options, maker, bakery)).toEqual(all);
+    expect(manifest(here)).toMatchObject({ state: 'made', made: more });
+    expect(await bakeAll([here], options, maker, bakery)).toEqual({ ...all, skipped: 1 });
+    expect(asked).toHaveLength(1);
+  });
+
+  it.each([
+    ['ran out of memory', { errors: [parked] }, undefined],
+    ['has another error too', { errors: [parked, 'rail: x'], lasting: [parked] }, undefined],
+    ['has no file of a layer', { errors: [parked], lasting: [parked] }, 'rail'],
+  ])('takes none as made that %s', (_, more, lacks) => {
+    expect(stateOf(outcome(more, lacks), options.layers)).toBe('incomplete');
+  });
 
   it('goes on past a file that cannot be read or written', async () => {
     const { asked, bakery } = run(() => Promise.resolve(made));
