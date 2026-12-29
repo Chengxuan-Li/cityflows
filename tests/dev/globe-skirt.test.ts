@@ -73,20 +73,35 @@ describe('the skirt of a cut mesh', () => {
   });
 });
 
-/** Triangles given by their corners [x, height, z], each corner a vertex of its own; `colour` is the
- * triangle's number. */
-function mesh(triangles: [number, number, number][][]) {
+/** Triangles given by their corners [x, height, z], each corner a vertex of its own; `surfaceIndex` is
+ * the triangle's number, `coverEdge` 0 but for the bands, triangles that fade from x = -10 to x = 10. */
+function mesh(triangles: [number, number, number][][], bands: readonly number[] = []) {
   return new BufferGeometry()
     .setAttribute('position', new BufferAttribute(new Float32Array(triangles.flat(2)), 3))
     .setAttribute(
       'surfaceIndex',
       new BufferAttribute(new Float32Array(triangles.flatMap((_, t) => [t, t, t])), 1),
     )
+    .setAttribute(
+      'coverEdge',
+      new BufferAttribute(
+        new Float32Array(
+          triangles.flatMap((corners, t) =>
+            corners.map(([x]) => (bands.includes(t) ? 1.5 + x / 20 : 0)),
+          ),
+        ),
+        1,
+      ),
+    )
     .setIndex(triangles.flatMap((_, t) => [3 * t, 3 * t + 1, 3 * t + 2]));
 }
 const coverOf = (geometry: BufferGeometry) =>
   edgeCover(
-    { position: geometry.getAttribute('position').array, index: geometry.index!.array },
+    {
+      position: geometry.getAttribute('position').array,
+      index: geometry.index!.array,
+      fade: geometry.getAttribute('coverEdge')?.array,
+    },
     ring,
   );
 /** The square of the ring in two triangles, with its edge at z = 10 from corner `a` to `b`. */
@@ -137,15 +152,45 @@ describe('triangles of no area along the edge', () => {
   });
 });
 
-it('hangs one wall from ground that is drawn twice, from the higher and the later of the two', () => {
-  const lower = square.map((triangle) =>
-    triangle.map(([x, y, z]) => [x, y - 1, z] as [number, number, number]),
-  );
-  const made = withSkirt(mesh([...square, ...square, ...lower]), ring);
-  expect(made.index!.count).toBe(6 * 3 + 4 * 6);
-  expect(coverOf(made).flatMap(({ bare }) => bare)).toEqual([]);
+/** The square, `by` metres lower. */
+const lowered = (by: number) =>
+  square.map((triangle) => triangle.map(([x, y, z]) => [x, y - by, z] as [number, number, number]));
+/** The triangles of `mesh` that walls hang from, by what the walls' low corners carry. */
+function hungFrom(made: BufferGeometry, triangles: number) {
   const surface = made.getAttribute('surfaceIndex');
-  for (let v = 18; v < surface.count; v++) expect([2, 3]).toContain(surface.getX(v));
+  const of = new Set<number>();
+  for (let v = 3 * triangles; v < surface.count; v++) of.add(surface.getX(v));
+  return [...of].sort((p, q) => p - q);
+}
+
+describe('ground that is drawn twice', () => {
+  it.each([
+    ['the later, of two at one height', 0, [2, 3]],
+    ['the later, if it is less than a centimetre lower', 0.008, [2, 3]],
+    ['the higher, if the later is more than a centimetre lower', 0.012, [0, 1]],
+    ['the higher, if the later is far lower', 1, [0, 1]],
+    ['the later, if it is the higher', -1, [2, 3]],
+  ])('has one wall: from %s', (_, by, from) => {
+    const made = withSkirt(mesh([...square, ...lowered(by)]), ring);
+    expect(made.index!.count).toBe(4 * 3 + 4 * 6);
+    expect(coverOf(made).flatMap(({ bare }) => bare)).toEqual([]);
+    expect(hungFrom(made, 4)).toEqual(from);
+  });
+
+  it.each([
+    ['over the ground', [...square, ...square], [2, 3], [0, 1]],
+    ['before the ground', [...square, ...square], [0, 1], [2, 3]],
+    ['above the ground', [...lowered(0.5), ...square], [2, 3], [0, 1]],
+  ] as [string, typeof square, number[], number[]][])(
+    'has an opaque wall where a soft band of the land cover lies %s',
+    (_, triangles, bands, from) => {
+      const made = withSkirt(mesh(triangles, bands), ring);
+      expect(hungFrom(made, 4)).toEqual(from);
+      const fade = made.getAttribute('coverEdge');
+      for (const v of made.index!.array.slice(4 * 3)) expect(fade.getX(v)).toBe(0);
+      expect(made.index!.count).toBe(4 * 3 + 4 * 6);
+    },
+  );
 });
 
 describe('the measure of a skirt', () => {
@@ -194,5 +239,26 @@ describe('the measure of a skirt', () => {
     };
     expect(lower(0.01)).toEqual([0, 0, 0, 0]);
     expect(lower(0.2)).toEqual([20, 20, 20, 20]);
+  });
+  it('counts a wall that fades, faces in or lacks half of itself as none', () => {
+    const bare = (geometry: BufferGeometry) => coverOf(geometry).map((side) => lengthOf(side.bare));
+    const made = withSkirt(mesh(square), ring);
+    const index = [...made.index!.array];
+    const walls = square.length * 3;
+    expect(bare(made)).toEqual([0, 0, 0, 0]);
+
+    const faded = made.clone();
+    const low = faded.getAttribute('coverEdge');
+    for (let v = walls; v < low.count; v++) low.setX(v, 1.2);
+    expect(bare(faded)).toEqual([20, 20, 20, 20]);
+
+    const inward = [...index.slice(0, walls), ...index.slice(walls).reverse()];
+    expect(bare(made.clone().setIndex(inward))).toEqual([20, 20, 20, 20]);
+
+    for (const half of [0, 1]) {
+      const halves = index.filter((_, i) => i < walls || (Math.floor(i / 3) - half) % 2 !== 0);
+      expect(halves.length).toBe(walls + 4 * 3);
+      expect(bare(made.clone().setIndex(halves))).toEqual([20, 20, 20, 20]);
+    }
   });
 });

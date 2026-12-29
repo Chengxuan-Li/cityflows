@@ -2,7 +2,7 @@
 // `edgeCover`), of tiles that bench/globe-bake.mjs made.
 //   node bench/globe-skirt.mjs <baked dir> [14-8549-5695 ...] [--json]
 // For each side of the ring, north, east, south and west, it says how long it is, how many metres of it the
-// ground reaches, and how many of those have no wall; then the stretches without ground and without a wall,
+// ground reaches, and how many of those have no wall, or one that fades (`coverEdge`); then the stretches without ground and without a wall,
 // in metres from the side's first corner, clockwise. The exit code is 1 if ground has no wall somewhere, or a
 // tile could not be read.
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -71,7 +71,15 @@ async function measure(name) {
     [half, half],
     [-half, half],
   ].map(([px, py]) => ({ x: own(px, about.place.x), y: own(py, about.place.y) }));
-  const sides = edgeCover({ position: arrayOf(attributes.position), index: arrayOf(index) }, ring);
+  const { position, coverEdge } = attributes;
+  const sides = edgeCover(
+    {
+      position: arrayOf(position),
+      index: arrayOf(index),
+      fade: coverEdge && arrayOf(coverEdge),
+    },
+    ring,
+  );
   return { triangles: record.triangles, packedBytes: record.packedBytes, sides };
 }
 

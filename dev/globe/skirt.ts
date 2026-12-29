@@ -11,6 +11,10 @@ const ON_RING_M = 0.01;
 /** Two heights less than this apart leave no gap to be seen, metres. */
 const LOW_M = 0.05;
 
+/** Whether ground with this `coverEdge` is a soft band of the land cover, which fades over the ground it
+ * lies on: `cfCoverFade` (land-cover.ts) has the same limit. */
+const fadesAt = (coverEdge: number) => coverEdge >= 0.5;
+
 /** The sides of a ring, each with its first corner and the direction across it. */
 const sidesOf = (ring: readonly Vec2[]) =>
   ring.map((a, i) => {
@@ -20,10 +24,11 @@ const sidesOf = (ring: readonly Vec2[]) =>
   });
 
 /** Adds the skirt to an indexed mesh with y up, cut to the ring, whose x and z are the ring's x and y: a
- * wall down from each edge on the ring, facing out, drawn as the ground over it. */
+ * wall down from each edge on the ring, facing out, drawn as the opaque ground over it. */
 export function withSkirt(geometry: BufferGeometry, ring: readonly Vec2[]) {
   const position = geometry.getAttribute('position'),
-    index = geometry.index!;
+    index = geometry.index!,
+    fade = geometry.attributes.coverEdge;
   const sides = sidesOf(ring);
   /** The sides of the ring a vertex lies on, a bit each. */
   const on = new Uint8Array(position.count);
@@ -42,6 +47,8 @@ export function withSkirt(geometry: BufferGeometry, ring: readonly Vec2[]) {
     // One that lies along a side has no ground: what the cutter leaves there, by the thousand. The
     // ground it lies against has the edge too.
     if (on[corners[0]]! & on[corners[1]]! & on[corners[2]]!) continue;
+    // A soft band fades out over ground that has the same edge: a wall from it would be seen through.
+    if (fade && corners.some((v) => fadesAt(fade.getX(v)))) continue;
     for (let k = 0; k < 3; k++) {
       const a = corners[k]!,
         b = corners[(k + 1) % 3]!;
@@ -98,37 +105,56 @@ export const lengthOf = (stretches: readonly Stretch[]) =>
   stretches.reduce((all, [from, to]) => all + to - from, 0);
 
 /** What of each side of the ring a mesh with a skirt reaches, and what of that has no wall. It reads the
- * triangles alone, so it can be asked of a tile that is stored: a wall is a triangle that stands on the
- * side and is as high as the skirt. One that starts more than `LOW_M` under the ground is none. */
+ * triangles alone, so it can be asked of a tile that is stored. The ring runs as a tile's does, north-west,
+ * north-east, south-east, south-west. A wall is two triangles that stand on the side, as high as the skirt
+ * and facing out, of which no corner fades (`fade` is the mesh's `coverEdge`); one that starts more than
+ * `LOW_M` under the ground is none. */
 export function edgeCover(
-  { position, index }: { position: ArrayLike<number>; index: ArrayLike<number> },
+  {
+    position,
+    index,
+    fade,
+  }: { position: ArrayLike<number>; index: ArrayLike<number>; fade?: ArrayLike<number> },
   ring: readonly Vec2[],
 ): EdgeCover[] {
   type Line = [u: number, high: number, u: number, high: number];
   return sidesOf(ring).map(({ a, nx, ny, longM }) => {
     const ground: Line[] = [],
-      walls: Line[] = [];
+      tops: Line[] = [];
+    /** The lower halves of walls, by where they are. */
+    const feet = new Set<string>();
     for (let t = 0; t < index.length; t += 3) {
       const corners = [0, 1, 2].map((k) => {
-        const v = 3 * index[t + k]!;
-        const x = position[v]! - a.x,
-          y = position[v + 2]! - a.y;
+        const v = index[t + k]!;
+        const x = position[3 * v]! - a.x,
+          y = position[3 * v + 2]! - a.y;
         return {
           on: Math.abs(x * nx + y * ny) < ON_RING_M,
           u: y * nx - x * ny,
-          high: position[v + 1]!,
+          high: position[3 * v + 1]!,
+          fades: fade !== undefined && fadesAt(fade[v]!),
         };
       });
       const on = corners.filter((corner) => corner.on).sort((p, q) => p.u - q.u || q.high - p.high);
       if (on.length < 2) continue;
+      if (on.length === 2) {
+        ground.push([on[0]!.u, on[0]!.high, on[1]!.u, on[1]!.high]);
+        continue;
+      }
       const highs = on.map(({ high }) => high);
-      if (on.length === 2) ground.push([on[0]!.u, on[0]!.high, on[1]!.u, on[1]!.high]);
-      else if (Math.max(...highs) - Math.min(...highs) > SKIRT_M - 1) {
-        // Of a wall's two triangles one has the edge it hangs from: two corners high up.
-        const top = on.filter(({ high }) => high > Math.max(...highs) - SKIRT_M / 2);
-        if (top.length === 2) walls.push([top[0]!.u, top[0]!.high, top[1]!.u, top[1]!.high]);
+      const highest = Math.max(...highs);
+      if (highest - Math.min(...highs) < SKIRT_M - 1 || on.some(({ fades }) => fades)) continue;
+      const [p, q, r] = corners as [(typeof on)[0], (typeof on)[0], (typeof on)[0]];
+      // Seen from outside, `u` runs to the left: its corners go round against the clock.
+      if ((q.u - p.u) * (r.high - p.high) - (q.high - p.high) * (r.u - p.u) >= 0) continue;
+      const top = on.filter(({ high }) => high > highest - SKIRT_M / 2);
+      if (top.length === 2) tops.push([top[0]!.u, top[0]!.high, top[1]!.u, top[1]!.high]);
+      else {
+        const foot = on.filter((corner) => !top.includes(corner));
+        feet.add(`${foot[0]!.u} ${foot[1]!.u}`);
       }
     }
+    const walls = tops.filter(([from, , to]) => feet.has(`${from} ${to}`));
     const at = ([u0, h0, u1, h1]: Line, u: number) =>
       u1 > u0 ? h0 + ((h1 - h0) * (u - u0)) / (u1 - u0) : Math.max(h0, h1);
     const bare = ground.flatMap((line) => {
