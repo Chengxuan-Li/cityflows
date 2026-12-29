@@ -52,7 +52,7 @@ const GOLDEN_IDS: Record<string, string> = {
 
 // TASK-722: the near tile with its building palette (additive: the pins above are unchanged).
 const GOLDEN_PALETTE: Record<string, string> = {
-  near3dPalette: '036470e606e2175d9e5fbc4e84ac26fa66f8c0e057638e6c49ef51b6912e379e',
+  near3dPalette: 'ad43448ca969038c8b060d1fd123bb7b363d38733924777f59c9e3ebcef78d0b',
 };
 
 const lib: GoldenLib = {
@@ -155,11 +155,15 @@ describe('T703: golden vectors', () => {
       GOLDEN_PALETTE,
     );
     const tile = geometry3d.decodeTile3d(cases.near3dPalette!);
-    const { entries, refs } = tile.meta.palette!;
+    const { entries } = tile.meta.palette!;
+    const refs = tile.palette!.refs;
     // Only the entries the meshes use (every third owner's last is not), a few under 256: Uint8.
     expect(entries).toBeLessThan(137);
     expect(tile.palette!.colours.length).toBe(4 * entries);
     expect(refs.length).toBeLessThanOrEqual(32);
+    // Every owner's ref is one the table names: the palette keeps none of its own.
+    expect(tile.meta.palette!.refs).toEqual([]);
+    expect(refs.every((r) => tile.ids!.refs.includes(r))).toBe(true);
     for (const kind of ['buildings', 'detailedBuildings'] as const) {
       const index = tile.meshes[kind]!.attributes.colourIndex!.array;
       expect(index).toBeInstanceOf(Uint8Array);

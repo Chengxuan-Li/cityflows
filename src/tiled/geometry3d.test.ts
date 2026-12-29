@@ -3,11 +3,13 @@ import {
   decodeTile3d,
   encodeTile3d,
   FAR3D_KIND,
+  indexSteps,
   paletteOf,
   planes,
   rangesOf,
   refAt,
   TILE3D_KIND,
+  unindexSteps,
   unplanes,
   welded,
   type MeshSource,
@@ -195,7 +197,12 @@ describe('3D tiles', () => {
       undefined,
       palette,
     );
-    expect(encoded.meta.palette).toEqual({ entries: 4, refs: ['osm:way/1', 'osm:way/2'] });
+    // No table: both owners' refs are the palette's own.
+    expect(encoded.meta.palette).toEqual({
+      entries: 4,
+      owners: 2,
+      refs: ['osm:way/1', 'osm:way/2'],
+    });
     const tile = decodeTile3d(encoded.bytes);
     const q = (v: number) => Math.round(v * 255);
     expect([...tile.palette!.colours]).toEqual([
@@ -232,6 +239,21 @@ describe('3D tiles', () => {
     expect(() => encodeTile3d(TILE3D_KIND, [3, 4], origin, { detailedBuildings: wide })).toThrow(
       /Uint32Array/,
     );
+    // With a table, an owner's ref it names is an index into it; the others the palette's own.
+    const withIds = encodeTile3d(
+      TILE3D_KIND,
+      [3, 4],
+      origin,
+      { detailedBuildings: indexed([1, 2, 5]) },
+      [],
+      { detailedBuildings: [{ ref: 'osm:way/2', first: 0, count: 4 }] },
+      palette,
+    );
+    expect(withIds.meta.palette).toEqual({ entries: 4, owners: 2, refs: ['osm:way/1'] });
+    const back = decodeTile3d(withIds.bytes);
+    expect(back.palette!.refs).toEqual(['osm:way/1', 'osm:way/2']);
+    expect([...back.palette!.first, ...back.palette!.count]).toEqual([1, 3, 2, 1]);
+    expect(back.meshes).toEqual(tile.meshes);
     // An index past the palette is refused.
     expect(() =>
       encodeTile3d(
@@ -244,5 +266,15 @@ describe('3D tiles', () => {
         palette,
       ),
     ).toThrow(/past/);
+  });
+
+  it('TASK-722: stores a colour index as its steps, zigzagged, in byte planes', () => {
+    const index = Uint16Array.from([0, 5, 5, 5, 3, 65535, 1, 300, 300]);
+    const stored = indexSteps(index);
+    // Steps 0, 5, 0, 0, -2, -4 (mod 2^16), 2, 299, 0: zigzagged 0, 10, 0, 0, 3, 7, 4, 598, 0.
+    expect([...unplanes(stored, 2)]).toEqual([0, 10, 0, 0, 3, 7, 4, 598, 0]);
+    expect([...unindexSteps(stored, 70_000)]).toEqual([...index]);
+    expect(unindexSteps(indexSteps([1, 2, 255]), 256)).toBeInstanceOf(Uint8Array);
+    expect([...unindexSteps(indexSteps([1, 2, 255]), 256)]).toEqual([1, 2, 255]);
   });
 });
