@@ -19,7 +19,6 @@ import {
   ColumnReader,
   ColumnWriter,
   flag,
-  isSane,
   json,
   line,
   list,
@@ -34,6 +33,7 @@ import {
   place,
   record,
   text,
+  valuesIn,
   whole,
   type Field,
   type Column,
@@ -132,7 +132,7 @@ const support = record({
 const head = record({ pos: place, middleM: num, turn: num });
 
 /** The most that may be said of a kind of land, in fields: 16 times what was met, and more than
- * schema/city.ts has for a feature. Each feature of the kind has a copy, and takes some twenty bytes. */
+ * schema/city.ts has for a feature. Each feature of the kind has a copy, which counts as so many things. */
 const MOST_SAID = 64;
 /** The least that things in a row may stand apart, metres: they are set one after the other. */
 const LEAST_APART_M = 0.1;
@@ -161,8 +161,11 @@ const feature: Field<ContextFeature> = {
   read(count, from, name) {
     const known = new Map<string, Partial<ContextFeature>>();
     const aboutOf = (text: string) => {
-      const about = known.get(text) ?? (parsed(text) as Partial<ContextFeature> | undefined);
-      must(!!about && Object.keys(about).length <= MOST_SAID && isSane(about), `its ${name}`);
+      const last = known.get(text);
+      if (last) return last;
+      const about = parsed(text) as Partial<ContextFeature> | undefined;
+      must(!!about && Object.keys(about).length <= MOST_SAID, `its ${name}`);
+      must(valuesIn(about) < Infinity, `its ${name}`);
       must(['area', 'line', 'point'].includes(about.kind!), `its ${name}`);
       must(!('spacingM' in about) || Number(about.spacingM) >= LEAST_APART_M, `its ${name}`);
       known.set(text, about);
@@ -171,6 +174,7 @@ const feature: Field<ContextFeature> = {
     return plain.read(count, from, name).map(({ about: text, ref, rings }) => {
       const about = aboutOf(text);
       const [first] = rings;
+      from.make(Object.keys(about).length);
       must(!!first?.length && (about.kind === 'area' || rings.length === 1), `its ${name}`);
       must(about.kind !== 'point' || first.length === 1, `its ${name}`);
       const where =
@@ -184,6 +188,10 @@ const feature: Field<ContextFeature> = {
   },
 };
 
+/** The most bytes of what goes as JSON: some 8 times the plots of Stuttgart's 7 sites, and 12 times the
+ * airport of Frankfurt. */
+const MOST_JSON = { plots: 4e6, airport: 2e6 };
+
 const said = record({
   nodes: list(node),
   roads: list(road),
@@ -193,7 +201,7 @@ const said = record({
   ...{ land: list(feature), waters: list(feature) },
   /** How the ground has laid out each site of allotments, which is a feature of the land: the sheds, fences
    * and plants of the plots stand by the beds that are drawn there. */
-  plots: list(record({ site: whole, layout: json<AllotmentLayout>() })),
+  plots: list(record({ site: whole, layout: json<AllotmentLayout>(MOST_JSON.plots) })),
   /** Parking along a kerb: a tree may hang over it. */
   strips: list(outline),
   /** Car parks, and the stripes of the crossings: nothing grows there. */
@@ -222,8 +230,8 @@ const said = record({
   theme: maybe(named<MarkingThemeId>()),
   supports: list(support),
   heads: list(head),
-  airport: maybe(json<Airport>()),
-  airside: maybe(json<AirsideGraph>()),
+  airport: maybe(json<Airport>(MOST_JSON.airport)),
+  airside: maybe(json<AirsideGraph>(MOST_JSON.airport)),
 });
 export type SummaryRoad = ValueOf<typeof road>;
 export type RoadProfile = ValueOf<typeof profile>;

@@ -4,7 +4,9 @@
 //
 // The reader takes the columns for a stranger's. Before a field makes anything it holds the number of
 // values it is to give against the length of its column, and those are held against the bytes there are: so
-// no more is made than was sent, but for what an object costs. Texts are looked up by their number.
+// no more is made than was sent, but for what an object costs. That is up to a hundred times its bytes (an
+// empty list has none but its length), so the objects are counted, and are no more than `MOST_THINGS`. Texts
+// are looked up by their number.
 import type { Vec2 } from '../../src/geo/vec2';
 
 export function must(holds: boolean, what: string): asserts holds {
@@ -26,6 +28,9 @@ const padded = (n: number) => Math.ceil(n / 8) * 8;
 export const MOST_PLACE = 1e5;
 /** The most that a number may be: the ids of OpenStreetMap have some 1e10. */
 const MOST = 2 ** 53;
+/** The most lists, records, places, and values in JSON or of a feature that are made of a summary: 3.7 times
+ * those of central Tokyo, which has the most of the tiles that were built. They come to some 300 MB. */
+const MOST_THINGS = 2 ** 22;
 
 export class ColumnWriter {
   private readonly columns = new Map<string, Numbers>();
@@ -63,6 +68,7 @@ export class ColumnWriter {
 
 export class ColumnReader {
   private readonly columns = new Map<string, Numbers>();
+  private things = 0;
   constructor(
     bytes: Uint8Array,
     told: readonly Column[],
@@ -88,6 +94,11 @@ export class ColumnReader {
     must(length === undefined || column.length === length, `its ${name}`);
     this.columns.delete(name);
     return column as Numbers<K>;
+  }
+  /** To be asked before so many things more are made. */
+  make(count: number) {
+    this.things += count;
+    must(this.things <= MOST_THINGS, `more than ${MOST_THINGS} things`);
   }
   text(n: number) {
     must(n < this.texts.length, 'a text it does not have');
@@ -148,6 +159,7 @@ export const place: Field<Vec2> = {
   },
   read(count, from, name) {
     const points = from.take(name, 'f64', 2 * count);
+    from.make(count);
     must(
       points.every((n) => Math.abs(n) <= MOST_PLACE),
       `its ${name}`,
@@ -166,6 +178,7 @@ export const list = <T>(of: Field<T>): Field<T[]> => ({
   },
   read(count, from, name) {
     const lengths = from.take(`${name}#`, 'u32', count);
+    from.make(count);
     const all = of.read(sumOf(lengths), from, `${name}[]`);
     let at = 0;
     return Array.from(lengths, (length: number) => all.slice(at, (at += length)));
@@ -212,6 +225,7 @@ export const outline: Field<Vec2[]> = {
     const all = sumOf(lengths);
     const xs = from.take(`${name}~x`, 'i32', all),
       ys = from.take(`${name}~y`, 'i32', all);
+    from.make(short + all);
     const most = MOST_PLACE * STEPS;
     let [at, some, other] = [0, 0, 0];
     return Array.from(isShort, (n: number) => {
@@ -245,6 +259,8 @@ export const numbers: Field<Float64Array> = {
   read(count, from, name) {
     const lengths = from.take(`${name}#`, 'u32', count);
     const all = from.take(name, 'f64', sumOf(lengths));
+    // A column of its own is as much as some lists.
+    from.make(4 * count);
     must(
       all.every((n) => Math.abs(n) <= MOST_PLACE),
       `its ${name}`,
@@ -296,6 +312,7 @@ export function record<S extends Record<string, Field<unknown>>>(shape: S): Fiel
       const columns = fields.map(
         ([key, field]) => [key, field.read(count, from, name ? `${name}.${key}` : key)] as const,
       );
+      from.make(count);
       return Array.from({ length: count }, (_, i) => {
         const made: Record<string, unknown> = {};
         for (const [key, column] of columns) if (column[i] !== undefined) made[key] = column[i];
@@ -307,17 +324,20 @@ export function record<S extends Record<string, Field<unknown>>>(shape: S): Fiel
 
 /** So many things within one another has no value that is sent. */
 const DEEPEST = 16;
-/** Whether a value that was JSON has no number that a generator would never come to the end of. */
-export const isSane = (value: unknown, name = '', depth = 0): boolean => {
+/** How many values what was JSON has in it. Without end if one is a number that a generator would never come to
+ * the end of. */
+export function valuesIn(value: unknown, name = '', depth = 0): number {
   if (typeof value === 'number')
-    return Math.abs(value) <= (/^[xy]$|M$/.test(name) ? MOST_PLACE : MOST);
-  if (typeof value !== 'object' || value === null) return true;
-  return (
-    depth < DEEPEST && Object.entries(value).every(([key, item]) => isSane(item, key, depth + 1))
-  );
-};
-/** A value as JSON, which gives back the same numbers. */
-export const json = <T extends object>(): Field<T> => ({
+    return Math.abs(value) <= (/^[xy]$|M$/.test(name) ? MOST_PLACE : MOST) ? 1 : Infinity;
+  if (typeof value !== 'object' || value === null) return 1;
+  if (depth >= DEEPEST) return Infinity;
+  let count = 1;
+  if (Array.isArray(value)) for (const item of value) count += valuesIn(item, '', depth + 1);
+  else for (const [key, item] of Object.entries(value)) count += valuesIn(item, key, depth + 1);
+  return count;
+}
+/** A value as JSON, which gives back the same numbers. All of a name have `most` bytes together. */
+export const json = <T extends object>(most: number): Field<T> => ({
   write(values, to, name) {
     const texts = values.map((value) => new TextEncoder().encode(JSON.stringify(value)));
     to.add(
@@ -335,10 +355,13 @@ export const json = <T extends object>(): Field<T> => ({
   read(count, from, name) {
     const lengths = from.take(`${name}#`, 'u32', count);
     const all = from.take(name, 'u8', sumOf(lengths));
+    must(all.length <= most, `its ${name} of ${all.length} bytes, of ${most} at most`);
     let at = 0;
     return Array.from(lengths, (length: number) => {
       const value = parsed(all.subarray(at, (at += length)));
-      must(typeof value === 'object' && value !== null && isSane(value), `its ${name}`);
+      const count = valuesIn(value);
+      must(typeof value === 'object' && value !== null && count < Infinity, `its ${name}`);
+      from.make(count);
       return value as T;
     });
   },

@@ -9,6 +9,7 @@ import {
   names,
   saying,
   west,
+  type Columns,
   type Entry,
   type Marked,
   type StoredBuffer,
@@ -16,7 +17,7 @@ import {
 import { inflated, packTile, unpackTile } from '../../dev/globe/cache';
 import type { KeptPart } from '../../dev/globe/job-detail';
 import { fromLinked, linkable, linked, planes, type LinkHead } from '../../dev/globe/linked';
-import { summaryBytes } from '../../dev/globe/near-summary';
+import { readSummary, summaryBytes } from '../../dev/globe/near-summary';
 import { tileFrame, type TileId } from '../../dev/globe/overture';
 import type { BufferRef, PackedLayer } from '../../dev/globe/pack';
 import {
@@ -428,6 +429,8 @@ it('says of its gzips no machine they were made on', async () => {
 });
 
 describe('the file of the summary', () => {
+  /** What a summary may come to, bytes (pack-file.ts `ROOM`). */
+  const MOST = 62e6;
   it('makes no more of its header than there is of it', async () => {
     const file = await summaryFile(made.summary);
     const read = (change: (header: { texts: string[] }) => object) =>
@@ -456,6 +459,80 @@ describe('the file of the summary', () => {
     await expect(readSummaryFile(new Uint8Array(30))).rejects.toThrow(
       'not a summary of a near detail: ',
     );
+  });
+
+  // Each is some 85 kB, and took 3 to 13 s and 0.4 to 4 GB to be read.
+  it.each<[string, (header: { texts: string[] }, columns: Columns) => void]>([
+    [
+      'land of which much is said of each kind',
+      ({ texts }, columns) => {
+        const count = Math.floor(MOST / 29);
+        const about = { kind: 'point', class: 'tree' };
+        const fields = Array.from({ length: 62 }, (_, i) => [`f${i}`, i]);
+        texts.push(JSON.stringify({ ...about, ...(Object.fromEntries(fields) as object) }));
+        columns['land#'] = Uint32Array.of(count);
+        columns['land[].about'] = new Uint32Array(count).fill(texts.length - 1);
+        columns['land[].ref?'] = new Uint8Array(count);
+        columns['land[].ref'] = new Uint32Array();
+        columns['land[].rings#'] = new Uint32Array(count).fill(1);
+        columns['land[].rings[]#'] = new Uint32Array(count).fill(1);
+        columns['land[].rings[][]'] = new Float64Array(2 * count);
+      },
+    ],
+    [
+      'an airport of empty lists',
+      (_, columns) => {
+        const text = new Uint8Array(Buffer.from(`{"a":[[]${',[]'.repeat(MOST / 3 - 5)}]}`));
+        columns['airport?'] = Uint8Array.of(1);
+        columns['airport#'] = Uint32Array.of(text.length);
+        columns.airport = text;
+      },
+    ],
+    [
+      'strips of no corner',
+      (_, columns) => {
+        const count = Math.floor(MOST / 5);
+        columns['strips#'] = Uint32Array.of(count);
+        columns['strips[]~'] = new Uint8Array(count).fill(1);
+        columns['strips[]~#'] = new Uint32Array(count);
+        for (const name of ['strips[]#', 'strips[][]']) columns[name] = columns[name]!.slice(0, 0);
+        for (const name of ['strips[]~x', 'strips[]~y']) columns[name] = new Int32Array();
+      },
+    ],
+    [
+      'an outline of millions of corners',
+      (_, columns) => {
+        const count = Math.floor(MOST / 8);
+        columns['strips#'] = Uint32Array.of(1);
+        columns['strips[]~'] = Uint8Array.of(1);
+        columns['strips[]~#'] = Uint32Array.of(count);
+        for (const name of ['strips[]#', 'strips[][]']) columns[name] = columns[name]!.slice(0, 0);
+        for (const name of ['strips[]~x', 'strips[]~y']) columns[name] = new Int32Array(count);
+      },
+    ],
+  ])('a small file is none that takes far more to read: %s', async (_, change) => {
+    const file = await summaryFile(made.summary);
+    const large = changedSummary(
+      file,
+      (header) => header,
+      (columns, header) => change(header as { texts: string[] }, columns),
+    );
+    expect(large.length).toBeLessThan(400e3);
+    const bytes = new Uint8Array(gunzipSync(large));
+    expect(bytes.length).toBeGreaterThan(MOST * 0.9);
+    // By its file's size; and also where the file is large enough for that.
+    const ways: [() => unknown, RegExp][] = [
+      [() => readSummaryFile(large), /^not a summary of a near detail: a gzip of .* at most/],
+      [() => readSummary(bytes), /^not a summary of a near detail: .*( things| at most)$/],
+    ];
+    for (const [read, why] of ways) {
+      const { maxRSS: before } = process.resourceUsage();
+      const started = performance.now();
+      await expect((async () => read())()).rejects.toThrow(why);
+      expect(performance.now() - started).toBeLessThan(3000);
+      // Kilobytes.
+      expect(process.resourceUsage().maxRSS - before).toBeLessThan(400e3);
+    }
   });
 
   it('gives the summary back, and is looked through before it is used', async () => {

@@ -42,7 +42,7 @@ export const ROOM = {
   /** All arrays of a layer as they are drawn, and what it takes to read the last of them: 2.6 times what the
    * streets of Shinjuku need, which is some 200 MB. */
   drawn: 512 * MB,
-  /** A summary, inflated: 4.6 times that of Shinjuku. */
+  /** A summary, inflated: 4.6 times that of Shinjuku. See `roomFor` too. */
   summary: 64 * MB,
 };
 
@@ -272,7 +272,11 @@ export const summaryFile = (summary: Summary): Promise<Bytes> =>
   gzip(new Uint8Array(summaryBytes(summary)));
 /** Throws where the bytes are of another form, not whole, or come to more than `ROOM`. */
 export const readSummaryFile = (bytes: Bytes): Promise<Summary> =>
-  orNot('a summary of a near detail', async () => readSummary(await inflated(bytes, ROOM.summary)));
+  orNot('a summary of a near detail', async () =>
+    readSummary(await inflated(bytes, roomFor(bytes.length))),
+  );
+/** What a summary may come to by its file, bytes: those of nine tiles came to 2.2 to 4.2 times theirs. */
+const roomFor = (fileBytes: number) => Math.min(ROOM.summary, MB + 10 * fileBytes);
 
 /** What a page's `PackSource` asks of a file besides its size and its hash (`PackSourceOptions.check`). A
  * summary is looked through because its reader holds only its form: that comes after the hash, and does not

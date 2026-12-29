@@ -116,18 +116,18 @@ const kinds = {
   ...{ f64: Float64Array, i32: Int32Array, u32: Uint32Array },
   ...{ i16: Int16Array, u8: Uint8Array },
 };
-type Columns = Record<string, InstanceType<(typeof kinds)[keyof typeof kinds]>>;
-/** A summary's file with another header, or with other numbers in its columns: as many of each. */
+export type Columns = Record<string, InstanceType<(typeof kinds)[keyof typeof kinds]>>;
+/** A summary's file with another header, or with other numbers in its columns, or others of them. */
 export function changedSummary(
   file: Uint8Array,
   change: (header: Record<string, unknown>) => unknown,
-  others?: (columns: Columns) => void,
+  others?: (columns: Columns, header: Record<string, unknown>) => void,
 ) {
   const all = gunzipSync(file);
   const padded = (n: number) => Math.ceil(n / 8) * 8;
   const length = all.readUInt32LE(8);
   const header = JSON.parse(all.subarray(16, 16 + length).toString()) as Record<string, unknown>;
-  const rest = all.subarray(16 + padded(length));
+  let rest = all.subarray(16 + padded(length));
   if (others) {
     let from = 0;
     const columns: Columns = {};
@@ -136,12 +136,16 @@ export function changedSummary(
       columns[name] = new kinds[kind](Uint8Array.from(rest.subarray(from, from + size)).buffer);
       from += padded(size);
     }
-    others(columns);
+    others(columns, header);
     from = 0;
-    for (const { buffer, byteLength } of Object.values(columns)) {
-      rest.set(new Uint8Array(buffer), from);
+    const now = Object.values(columns);
+    rest = Buffer.alloc(now.reduce((sum, { byteLength }) => sum + padded(byteLength), 0));
+    for (const { buffer, byteOffset, byteLength } of now) {
+      rest.set(new Uint8Array(buffer, byteOffset, byteLength), from);
       from += padded(byteLength);
     }
+    for (const column of header.columns as [string, string, number][])
+      column[2] = columns[column[0]]!.length;
   }
   const text = Buffer.from(JSON.stringify(change(header)));
   const head = Buffer.from(all.subarray(0, 16));
