@@ -4,7 +4,6 @@ import {
   distance,
   nearestOnPolyline,
   pointAtDistance,
-  pointInPolygon,
   preparePolygon,
 } from '../geo/polyline';
 import { createRandom } from '../geo/random';
@@ -44,8 +43,6 @@ type Obstacle =
   | { rings: Vec2[][]; parkingBand?: boolean }
   | { pos: Vec2; radius: number }
   | { line: Vec2[]; width: number };
-const inside = (p: Vec2, rings: Vec2[][]) =>
-  pointInPolygon(p, rings[0]!) && !rings.slice(1).some((r) => pointInPolygon(p, r));
 const closed = (ring: Vec2[]) => [...ring, ring[0]!];
 /** `nearestOnPolyline(points, p).away < reach`, to the bit, measuring only the segments whose box
  * `p` lies within `reach` of (with a millimetre against rounding): a road surface's or a water
@@ -70,6 +67,25 @@ function near(points: readonly Vec2[], p: Vec2, reach: number) {
     if (distance(p, { x: a.x + t * dx, y: a.y + t * dy }) < reach) return true;
   }
   return false;
+}
+/** `near` for many points against one line: a long one's segments are found by their boxes. */
+function prepareNear(points: readonly Vec2[]) {
+  if (points.length < 32) return (p: Vec2, reach: number) => near(points, p, reach);
+  const segments = points.slice(1).map((b, i) => [points[i]!, b] as const);
+  const index = new Flatbush(segments.length);
+  for (const [a, b] of segments)
+    index.add(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
+  index.finish();
+  return (p: Vec2, reach: number) => {
+    const r = reach + 1e-3;
+    const found = (i: number) => near(segments[i]!, p, reach);
+    return index.collides(p.x - r, p.y - r, p.x + r, p.y + r, found);
+  };
+}
+/** Whether an area, its outline first and then its holes, holds a point; for many points. */
+function prepareInside(rings: Vec2[][]) {
+  const [outer, ...holes] = rings.map((ring) => preparePolygon(ring));
+  return (p: Vec2) => outer!(p) && !holes.some((hole) => hole(p));
 }
 const ringArea = (ring: Vec2[]) =>
   Math.abs(
@@ -216,12 +232,9 @@ export function vegetationClearance(
       p.y > boxes[i * 4 + 3]!
     )
       return false;
-    if (!prepared[i]) {
-      const [outer, ...holes] = rings.map((ring) => preparePolygon(ring));
-      prepared[i] = (q) => outer!(q) && !holes.some((hole) => hole(q));
-    }
-    return prepared[i](p);
+    return (prepared[i] ??= prepareInside(rings))(p);
   };
+  const edges: ReturnType<typeof prepareNear>[][] = [];
   const clear = (p: Vec2, radius: number, mapped: boolean) => {
     for (const i of index.search(p.x - radius, p.y - radius, p.x + radius, p.y + radius)) {
       const obstacle = obstacles[i];
@@ -236,7 +249,7 @@ export function vegetationClearance(
         if (near(obstacle.line, p, obstacle.width / 2 + radius)) return false;
       } else if (
         inArea(p, i, obstacle.rings) ||
-        (radius > 0 && obstacle.rings.some((r) => near(r, p, radius)))
+        (radius > 0 && (edges[i] ??= obstacle.rings.map(prepareNear)).some((by) => by(p, radius)))
       )
         return false;
     }
@@ -292,17 +305,17 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
     .sort((a, b) => seedOf(a.feature) - seedOf(b.feature) || a.i - b.i);
   const clear = vegetationClearance(city, source);
   // A small dynamic grid bounds Poisson-disc neighbour work, including the 60000-tree case.
-  const cells = new Map<string, Tree[]>();
+  const cells = new Map<number, Tree[]>();
+  const cellOf = (x: number, y: number) => x * 2 ** 21 + y;
   const neighbours = (p: Vec2, radius: number, reject: (t: Tree) => boolean) => {
     for (let y = Math.floor((p.y - radius) / 8); y <= Math.floor((p.y + radius) / 8); y++)
       for (let x = Math.floor((p.x - radius) / 8); x <= Math.floor((p.x + radius) / 8); x++)
-        if (cells.get(`${x},${y}`)?.some(reject)) return true;
+        if (cells.get(cellOf(x, y))?.some(reject)) return true;
     return false;
   };
   /** `spacing`: the least distance to any other tree; `floor`, to any, without it (2 m). */
   const add = (tree: Tree, spacing = 0, floor = 2) => {
-    if (!clear(tree.pos, tree.crownM / 2, tree.source === 'osm' || tree.source === 'row'))
-      return false;
+    // The nearest trees first: in a wood that fills up they turn most away, for the least work.
     if (
       neighbours(
         tree.pos,
@@ -318,6 +331,8 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
       )
     )
       return false;
+    if (!clear(tree.pos, tree.crownM / 2, tree.source === 'osm' || tree.source === 'row'))
+      return false;
     if (tree.source !== 'osm' && generated >= treeCap) {
       capped = true;
       return false;
@@ -325,7 +340,7 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
     trees.push(tree);
     counts[tree.source]++;
     if (tree.source !== 'osm') generated++;
-    const key = `${Math.floor(tree.pos.x / 8)},${Math.floor(tree.pos.y / 8)}`;
+    const key = cellOf(Math.floor(tree.pos.x / 8), Math.floor(tree.pos.y / 8));
     if (!cells.has(key)) cells.set(key, []);
     cells.get(key)!.push(tree);
     return true;
@@ -484,9 +499,10 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
       for (const pos of plots.shrubs) add(plantAt(pos, edgeShrub, rng), 0, 1);
     }
     // A plant stands inside the area, its crown too.
+    const within = prepareInside(feature.rings),
+      edges = feature.rings.map(prepareNear);
     const fits = (tree: Tree) =>
-      inside(tree.pos, feature.rings) &&
-      !feature.rings.some((r) => nearestOnPolyline(r, tree.pos).away < tree.crownM / 2);
+      within(tree.pos) && !edges.some((by) => by(tree.pos, tree.crownM / 2));
     if (type.cover) {
       const before = generated;
       yield* placeCover(feature.rings, type.cover, rng, fits, (tree, spacing, floor) => {
