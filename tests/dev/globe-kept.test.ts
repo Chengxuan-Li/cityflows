@@ -432,6 +432,19 @@ describe('what is kept', () => {
     expectSame(kept, await afresh(edit));
   });
 
+  it('is told of also by a near detail that comes from the store', async () => {
+    await run();
+    const { bytes } = held;
+    made.stored = true;
+    const job = jobOf({ useCache: true });
+    made.posted = [];
+    await detail(job);
+    made.stored = false;
+    expect(made.posted.at(-1)).toMatchObject({
+      ...{ type: 'detail', stats: { cache: 'hit' }, kept: { bytes, used: false } },
+    });
+  });
+
   it('goes with the first job of another tile', async () => {
     await run();
     expect((await run({ tile: elsewhere })).imports).toBe(1);

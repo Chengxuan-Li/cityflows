@@ -72,8 +72,8 @@ export interface DetailMessage {
   id: number;
   tile: TileId;
   stats: DetailTimes;
-  /** What the worker keeps of it for the next edit (kept.ts), and whether this one used that. Nothing of
-   * one from the store. */
+  /** What the worker keeps of the tile for the next edit (kept.ts), and whether this one used that: one
+   * from the store does not. Left out where it keeps nothing. */
   kept?: { bytes: number; used: boolean };
 }
 
@@ -105,6 +105,9 @@ export const keptOf = ({ layer, ...about }: Omit<DetailPart, 'transfer'>): KeptP
   return structuredClone({ layer, offset: { x: x / scale, y: y / scale }, about });
 };
 
+/** What the page hears of what is kept (`DetailMessage`). */
+const keptNow = (used: boolean) => kept.bytes > 0 && { kept: { bytes: kept.bytes, used } };
+
 const wants = ({ layers, blocks }: NearEdit, { name, block }: PartMessage) =>
   layers.includes(name) && blocks.includes(block);
 
@@ -134,7 +137,7 @@ async function postStored(job: DetailJob, keys: readonly string[], start: number
   for (const key of keys) await used(key);
   const none = { stages: {}, totalMs: 0, decodeMs: 0, assembleMs: 0 };
   const stats: DetailTimes = { ...units[0]!.stats, ...none, cache: 'hit', fetchMs: atMs };
-  post({ type: 'detail', id, tile, stats } satisfies DetailMessage);
+  post({ type: 'detail', id, tile, stats, ...keptNow(false) } satisfies DetailMessage);
   return true;
 }
 
@@ -309,6 +312,6 @@ export async function detail(job: DetailJob) {
         return { parts: toStore.filter(({ about }) => about.block === unit), stats };
       });
 
-  const holds = { bytes: kept.bytes, used: known !== undefined };
-  post({ type: 'detail', id: job.id, tile, stats, kept: holds } satisfies DetailMessage);
+  const holds = keptNow(known !== undefined);
+  post({ type: 'detail', id: job.id, tile, stats, ...holds } satisfies DetailMessage);
 }

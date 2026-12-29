@@ -1840,8 +1840,8 @@ export class Tiles {
       completeNearMs: done('completeAt', (t) => t.detail === 'near'),
       completeAllMs: done('completeAt', () => true),
       /** The near detail whose city a worker keeps, how much that is, and whether its last job began
-       * with what was kept. */
-      kept: this.keeper && { tile: tileKey(this.keeper.tile), ...this.keeper.kept },
+       * with what was kept. Not there while the first job of it runs, and where nothing is kept. */
+      kept: this.keeper?.kept && { tile: tileKey(this.keeper.tile), ...this.keeper.kept },
       pending: this.pending(),
       /** Tiles whose near detail is still to come. */
       detailPending: this.plan.pending().near,

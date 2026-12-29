@@ -1033,6 +1033,13 @@ describe('the worker that keeps the city of the near detail', () => {
     expect(tiles.report().kept?.used).toBe(true);
   });
 
+  it('is not told of where it keeps nothing', async () => {
+    FakeWorker.keptBytes = 0;
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    expect(tiles.report().near).toMatchObject([{ state: 'done' }]);
+    expect(tiles.report().kept).toBeUndefined();
+  });
+
   it('is told once the near detail is gone', async () => {
     const tiles = await tilesAt(...FREIBURG, { detail: 1 });
     const [keeper] = who(`detail ${home}`);
