@@ -146,6 +146,9 @@ export interface DetailStats {
   ok: boolean;
   /** Why there is no detail, or what a layer failed with. */
   errors: string[];
+  /** Those of `errors` that say what was left out because the importer stops on these facts: it does so
+   * each time, and the near detail is as whole as it can be. */
+  leftOut?: string[];
   /** Milliseconds a stage, named `layer: what`. Of quarters, the sum. No stage counts what another
    * one within it does, and what is in none is `core: the rest`, so together they are all the work. */
   stages: Record<string, number>;
@@ -282,6 +285,8 @@ const brief = (result: Imported) => {
   const problem = problemOf(result);
   return `${problem?.code}: ${problem?.message.split('\n').slice(0, 2).join(' ').slice(0, 260)}`;
 };
+/** Whether an import that failed ran out of room, and not into something in the facts. */
+const wasFull = (result: Imported) => /RangeError/.test(problemOf(result)?.message ?? '');
 
 /** The work that is in no stage of its own. */
 const REST = 'core: the rest';
@@ -550,7 +555,14 @@ function* blockParts(
     };
     return importContext(data, positions, bounds, [], true);
   };
+  /** What an import went without, after those that stopped. */
+  const leaveOut = (what: string, ...stopped: Imported[]) => {
+    const error = `import: ${what} left out after ${brief(stopped[0]!)}`;
+    errors.push(error);
+    if (!stopped.some(wasFull)) (stats.leftOut ??= []).push(error);
+  };
   let made = yield* cityOf(osm.data);
+  const stopped = [made];
   if (!made.ok && problemOf(made)?.code !== 'osm_no_drivable_ways') {
     // The importer was written for OSM extracts and stops on some tiles. Once more without the
     // car parks (their driveways are the usual cause); failing that, the tile without streets.
@@ -566,10 +578,10 @@ function* blockParts(
       relation: osm.data.relation.filter((relation) => !parking(relation.tag)),
     });
     if (again.ok) {
-      errors.push(`import: car parks left out after ${brief(made)}`);
+      leaveOut('car parks', made);
       count('withoutParking', 1);
       made = again;
-    }
+    } else stopped.push(again);
   }
   let source: City, compiledCity: CompiledCity;
   if (made.ok) {
@@ -577,7 +589,7 @@ function* blockParts(
     compiledCity = made.compiled!;
   } else {
     if (problemOf(made)?.code !== 'osm_no_drivable_ways') {
-      errors.push(`import: streets and rails left out after ${brief(made)}`);
+      leaveOut('streets and rails', ...stopped);
       count('streetless', 1);
     }
     // No street in the block: the land alone.

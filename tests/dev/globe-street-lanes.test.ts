@@ -18,15 +18,17 @@ import { factsOfUnit } from '../../dev/globe/seams';
 import { lanesAt, worldSheet, type Region, type Sheet, type Sheets } from '../../dev/globe/sheets';
 
 /** What the importer was given, and whether it stops on whatever that is. */
-const importer = vi.hoisted(() => ({ stops: false, given: [] as { way: object[] }[] }));
+const importer = vi.hoisted(() => ({
+  stops: undefined as Error | undefined,
+  given: [] as { way: object[] }[],
+}));
 vi.mock('../../src/importers/osm/index', async (original) => {
   const real = await original<typeof import('../../src/importers/osm/index')>();
   return {
     ...real,
     importOsmData: (...args: Parameters<typeof real.importOsmData>) => {
       importer.given.push(args[0]);
-      if (importer.stops)
-        throw new TypeError("Cannot read properties of undefined (reading 'outgoing')");
+      if (importer.stops) throw importer.stops;
       return real.importOsmData(...args);
     },
   };
@@ -44,7 +46,7 @@ vi.mock('../../src/network/compile', async (original) => {
   };
 });
 beforeEach(() => {
-  Object.assign(importer, { stops: false, given: [] });
+  Object.assign(importer, { stops: undefined, given: [] });
   compiled.sides = [];
 });
 
@@ -395,8 +397,10 @@ describe('a tile that the importer stops on', () => {
     expect(triangles({ parts, stats })).toBeGreaterThan(0);
   });
 
+  const outgoing = () => new TypeError("Cannot read properties of undefined (reading 'outgoing')");
+
   it('whatever is left out is built without its streets', () => {
-    importer.stops = true;
+    importer.stops = outgoing();
     const { facts, heightAt } = town(here);
     const { parts, stats } = buildDetail(frame, facts, [], heightAt, {
       ...options,
@@ -410,5 +414,20 @@ describe('a tile that the importer stops on', () => {
     expect(stats.sizes.ground!.triangles).toBeGreaterThan(0);
     // The streets are told all the same: the importer may not stop on another count.
     expect(stats.lanes.length).toBeGreaterThan(0);
+  });
+
+  it('is told from one that may come out whole the next time', () => {
+    // The same facts stop it again.
+    const lots = build(lot()).stats;
+    expect(lots.leftOut).toEqual(lots.errors);
+    importer.stops = outgoing();
+    const streets = build(town(here).facts).stats;
+    expect(streets.errors).toHaveLength(1);
+    expect(streets.leftOut).toEqual(streets.errors);
+    // A worker that has no room now may have it then.
+    importer.stops = new RangeError('Array buffer allocation failed');
+    const full = build(town(here).facts).stats;
+    expect(full.errors).toHaveLength(1);
+    expect(full.leftOut).toBeUndefined();
   });
 });

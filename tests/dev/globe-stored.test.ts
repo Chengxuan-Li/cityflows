@@ -73,6 +73,16 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
       ),
   };
 });
+vi.mock('../../src/importers/osm/index', async (original) => {
+  const real = await original<typeof import('../../src/importers/osm/index')>();
+  return {
+    ...real,
+    importOsmData: (...args: Parameters<typeof real.importOsmData>) => {
+      if (worker.failing === 'importer') throw new TypeError('no way out');
+      return real.importOsmData(...args);
+    },
+  };
+});
 vi.mock('../../src/render3d/water', async (original) => {
   const real = await original<typeof import('../../src/render3d/water')>();
   return {
@@ -725,6 +735,16 @@ describe('the near detail', () => {
     worker.failing = '';
     expect((await run(near())).stats.cache).toBe('miss');
     expect(takeNews()).toMatchObject({ stored: 1, skipped: 0 });
+  });
+
+  it('is stored without what the importer stops on, which it would the next time too', async () => {
+    worker.failing = 'importer';
+    const { stats } = await run(near());
+    expect(stats.errors).toHaveLength(1);
+    expect(takeNews()).toMatchObject({ stored: 1, skipped: 0 });
+    const again = await run(near());
+    // What it lacks is still said.
+    expect(again.stats).toMatchObject({ cache: 'hit', errors: stats.errors });
   });
 
   it('is there although it cannot be stored', async () => {
