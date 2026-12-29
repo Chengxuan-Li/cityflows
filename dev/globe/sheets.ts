@@ -4,7 +4,7 @@
 // patch (patches.ts) wins over both, for the properties it sets.
 import { childSeed, hashText, seedOfRef, unit } from '../../src/geo/seed';
 import { storeyM } from '../../src/render3d/roofs';
-import { laneRows, type LaneSheet } from './lanes';
+import { countOf, laneRows, type LaneSheet, type LaneStreet } from './lanes';
 import { inRange, type LevelRange } from './levels';
 import {
   EXTENT,
@@ -164,6 +164,19 @@ export function scopeAt(sheets: Sheets, lon: number, lat: number): Scope {
     from[key] = region.name;
   }
   return { sheet, from, region: region.name, sheets };
+}
+
+/** The lanes that sheets give a street, both directions together, the count as a sheet has it, and the scope
+ * that says so: what `lanesOf` (lanes.ts) comes to with `scopeAt`, from what is kept of the street. */
+export function lanesAt(
+  { world, region }: Sheets,
+  { rule, oneWay, at: [lon, lat] }: Pick<LaneStreet, 'rule' | 'oneWay' | 'at'>,
+) {
+  const own = region?.sheet[rule];
+  const isIn =
+    own !== undefined && region!.polygon.length > 2 && insideRing(lon, lat, region!.polygon);
+  const { count, holds, lanes } = countOf(rule, isIn ? own : world[rule], oneWay);
+  return { lanes, count, scope: isIn && holds ? region!.name : 'world' };
 }
 
 /** Whether the region's polygon and a tile share ground. */

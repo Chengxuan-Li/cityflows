@@ -5,7 +5,7 @@
 // use, water and infrastructure carry their OSM tags (`source_tags`) and pass through as they are.
 // No DOM, no three.js.
 import type { OsmData } from '../../src/importers/osm/parse';
-import { lanesOf } from './lanes';
+import { lanesOf, type LaneStreet } from './lanes';
 import {
   EXTENT,
   bboxOf,
@@ -13,6 +13,7 @@ import {
   holdsAt,
   jsonOf,
   polygonsOf,
+  refOf,
   unitToLonLat,
   type Props,
   type RawFeature,
@@ -21,7 +22,6 @@ import {
   type TileId,
   type Unit,
 } from './overture';
-import { noteUse, type RuleUse } from './rebuild';
 import { scopeAt, worldSheet, type Sheets } from './sheets';
 
 type Tags = Record<string, string | undefined>;
@@ -55,6 +55,19 @@ export interface OsmCounts {
   snapped: number;
   nodes: number;
 }
+
+/** Degrees to about a centimetre. */
+const rounded = (degrees: number) => Math.round(degrees * 1e7) / 1e7;
+/** Streets without those that are there already: of the pieces that a street is cut into, and of what the
+ * quarters of a tile both read. */
+export const eachOnce = (streets: readonly LaneStreet[]) => [
+  ...new Map(
+    streets.map((street) => [
+      `${street.ref} ${street.at.join()} ${street.rule} ${street.oneWay}`,
+      street,
+    ]),
+  ).values(),
+];
 
 /** A whole number from a string, the same in every session, above every OSM id. */
 export function madeId(text: string) {
@@ -291,16 +304,16 @@ export interface OsmOptions {
   sheets?: Sheets;
 }
 
-/** One tile's facts as OSM-shaped data, what was made of them, and what its streets asked of the lane
- * rules. Features that do not reach the tile (and a margin) are left out. */
+/** One tile's facts as OSM-shaped data, what was made of them, and the streets that a rule gave their
+ * lanes. Features that do not reach the tile (and a margin) are left out. */
 export function tileOsm(
   frame: TileFrame,
   facts: TileFacts,
   options: OsmOptions = {},
-): { data: OsmData; counts: OsmCounts; lanes: RuleUse[] } {
+): { data: OsmData; counts: OsmCounts; streets: LaneStreet[] } {
   const { tile } = frame;
   const sheets = options.sheets ?? { world: worldSheet };
-  const lanes = new Map<string, RuleUse>();
+  const streets: LaneStreet[] = [];
   const margin = 96;
   const [x0, y0, x1, y1] = options.box ?? [
     tile.x * EXTENT - margin,
@@ -447,19 +460,23 @@ export function tileOsm(
         return id;
       });
       const middle = unitToLonLat(...points[points.length >> 1]!);
-      const scope = scopeAt(sheets, middle.lon, middle.lat);
+      // Rounded as it is kept, so that the same is found from what is kept.
+      const at: LaneStreet['at'] = [rounded(middle.lon), rounded(middle.lat)];
+      const scope = scopeAt(sheets, ...at);
+      const { ref } = refOf(segment.props, segment.id, 'segment');
       const closed = ids[0] === ids.at(-1);
       const metres = along.at(-1)! * frame.mPerUnit;
       const bounds = [0, ...cuts, points.length - 1];
       for (let n = 1; n < bounds.length; n++) {
         const from = bounds[n - 1]!,
           to = bounds[n]!;
-        const at = atOf((along[from]! + along[to]!) / 2);
-        const tags = segmentTags(segment.props, at);
+        const place = atOf((along[from]! + along[to]!) / 2);
+        const tags = segmentTags(segment.props, place);
         if (!tags) continue;
-        const lane = lanesOf(segment.props, scope, at);
+        const lane = lanesOf(segment.props, scope, place);
         Object.assign(tags, lane?.tags);
-        if (lane?.why.rule) noteUse(lanes, lane.why.rule, scope, true);
+        if (lane?.street)
+          streets.push({ ref, class: String(segment.props.class), at, ...lane.street });
         // A short one-way ring is a roundabout: Overture does not say so.
         if (
           closed &&
@@ -623,7 +640,7 @@ export function tileOsm(
   return {
     data: { node: byId([...nodes.values()]), way: byId(ways), relation: byId(relations) },
     counts,
-    lanes: [...lanes.values()],
+    streets: eachOnce(streets),
   };
 }
 

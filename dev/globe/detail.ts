@@ -88,12 +88,12 @@ import { buildWaterPlants, waterPlantSpots } from '../../src/render3d/water-plan
 import { cityMarkingTheme } from '../../src/schema/marking-theme';
 import type { City, ContextAreaFeature, ContextFeature } from '../../src/schema/city';
 import type { HeightAt } from './ground';
-import { tileOsm, type OsmCounts, type TileFacts } from './osm';
+import type { LaneStreet } from './lanes';
+import { eachOnce, tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, unitToLonLat, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
 import { treesToEdge } from './past-edge';
 import { cutObject, definite, middleOf, quarterAt } from './quarters';
-import { joinRules, laneUses, type LaneUses } from './rebuild';
 import {
   boundsRound,
   boxOf,
@@ -104,7 +104,7 @@ import {
   settled,
   type Box,
 } from './seams';
-import { worldSheet, type Sheets } from './sheets';
+import type { Sheets } from './sheets';
 import { withSkirt } from './skirt';
 
 // The scene's origin moves (scene-frame.ts): a tree's leaf colour comes from its place in its tile.
@@ -152,8 +152,8 @@ export interface DetailStats {
   totalMs: number;
   osm?: OsmCounts;
   counts: Record<string, number>;
-  /** What gave the streets their lanes. */
-  lanes: LaneUses;
+  /** The streets it was built with that a rule gave their lanes, those past the tile's edge too. */
+  lanes: LaneStreet[];
 }
 
 export interface Density {
@@ -307,7 +307,7 @@ export function* detailParts(
     sizes: {},
     totalMs: 0,
     counts: {},
-    lanes: laneUses(frame.tile, options.sheets ?? { world: worldSheet }),
+    lanes: [],
   };
   const started = performance.now();
   for (const quarter of options.quarters ?? [undefined]) {
@@ -427,7 +427,7 @@ function* blockParts(
   const osm = stage('core: facts as OSM data', () =>
     tileOsm(frame, near, { landCover: options.landCover, box: read, sheets: options.sheets }),
   );
-  joinRules(stats.lanes.rules, osm.lanes);
+  stats.lanes = eachOnce([...stats.lanes, ...osm.streets]);
   const sum = stats.osm as unknown as Record<string, number> | undefined;
   if (sum) for (const [name, n] of Object.entries(osm.counts)) sum[name]! += n as number;
   else stats.osm = osm.counts;

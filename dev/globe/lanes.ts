@@ -164,6 +164,23 @@ export interface Lanes {
    * src/importers/osm/corridors.ts). */
   tags: Record<string, string>;
   why: LaneWhy;
+  /** What there is to know of the street to say which count other sheets give it; none where the map
+   * states one. */
+  street?: Pick<LaneStreet, 'rule' | 'oneWay' | 'lanes'>;
+}
+
+/** A street of a near detail, or a part of one with a row of its own. The row is chosen by facts alone, so
+ * from this and the sheets follows its count (`lanesAt`, sheets.ts). */
+export interface LaneStreet {
+  /** As a building's (`refOf`, overture.ts). Many streets of the map can have one. */
+  ref: string;
+  class: string;
+  /** Longitude and latitude of its middle, which says whether it is in a region. */
+  at: [lon: number, lat: number];
+  oneWay: boolean;
+  rule: LaneRule;
+  /** Those it was drawn with, both directions together. One of a two-way street is shared. */
+  lanes: number;
 }
 
 interface Rule extends Scoped {
@@ -193,11 +210,17 @@ const isCount = (n: number) => Number.isInteger(n) && n >= 1 && n <= mostLanes;
 const tableCounts = new Map<string, LaneCount>(laneRows.map(({ rule, lanes }) => [rule, lanes]));
 /** Whether a rule of a sheet is one for lanes. */
 export const isLaneRule = (rule: string): rule is LaneRule => tableCounts.has(rule);
-/** The count a sheet gives a rule: what it sets, or the table's where it sets none or none that could be
- * read anywhere. Two sheets that give a rule the same draw its streets the same. */
-export function countIn(sheet: Partial<LaneSheet>, rule: LaneRule): LaneCount {
-  const set = sheet[rule];
-  return set !== undefined && (set === 'shared' || isCount(set)) ? set : tableCounts.get(rule)!;
+
+/** Both directions together. */
+const totalOf = (lanes: LaneCount, oneWay: boolean) =>
+  lanes === 'shared' ? 1 : lanes * (oneWay ? 1 : 2);
+/** The count of a row for a street: `set`, what a sheet has for it, or the table's where it has none or one
+ * that the importer would not read, which is passed over as a mapped one is. */
+export function countOf(rule: LaneRule, set: LaneCount | undefined, oneWay: boolean) {
+  const holds =
+    set !== undefined && (set === 'shared' || isCount(set)) && isCount(totalOf(set, oneWay));
+  const count = holds ? set : tableCounts.get(rule)!;
+  return { count, holds, lanes: totalOf(count, oneWay) };
 }
 
 /** The lanes the importer gives a street with no `lanes` tag, both directions together
@@ -247,20 +270,16 @@ export function lanesOf(props: Props, scope: LaneScope, at?: number): Lanes | un
       (r.oneWay === undefined || r.oneWay === oneWay) &&
       (r.belowM === undefined || (!!widthM && widthM < r.belowM)),
   )!;
-  const totalOf = (lanes: LaneCount) => (lanes === 'shared' ? 1 : lanes * (oneWay ? 1 : 2));
-  // A sheet's count that the importer would not read is passed over, as a mapped one is.
-  const set = scope.sheet[row.rule];
-  const counted = countIn(scope.sheet, row.rule);
-  const holds = set === counted && isCount(totalOf(counted));
-  const lanes = holds ? counted : row.lanes;
-  const total = totalOf(lanes);
+  const { rule } = row;
+  const { count, holds, lanes } = countOf(rule, scope.sheet[rule], oneWay);
   return {
-    tags: total === importerTotal(kind, link, oneWay) ? {} : { lanes: String(total) },
+    tags: lanes === importerTotal(kind, link, oneWay) ? {} : { lanes: String(lanes) },
+    street: { rule, oneWay, lanes },
     why: {
-      value: String(lanes),
+      value: String(count),
       source: 'rule',
-      rule: row.rule,
-      scope: (holds && scope.from[row.rule]) || 'world',
+      rule,
+      scope: (holds && scope.from[rule]) || 'world',
       reason: holds ? `a sheet sets it, where the table says: ${row.reason}` : row.reason,
     },
   };

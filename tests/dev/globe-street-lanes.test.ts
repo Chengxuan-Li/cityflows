@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { town } from './globe-town';
 import { buildDetail, type DetailOptions } from '../../dev/globe/detail';
-import { type LaneCount, type LaneRule } from '../../dev/globe/lanes';
+import type { LaneCount } from '../../dev/globe/lanes';
 import { tileOsm } from '../../dev/globe/osm';
 import {
   EXTENT,
@@ -14,8 +14,7 @@ import {
   type RawFeature,
   type Unit,
 } from '../../dev/globe/overture';
-import { joinRules, laneUses, lanesChanged } from '../../dev/globe/rebuild';
-import { worldSheet, type Region, type Sheet, type Sheets } from '../../dev/globe/sheets';
+import { lanesAt, worldSheet, type Region, type Sheet, type Sheets } from '../../dev/globe/sheets';
 
 /** What the importer was given, and whether it stops on whatever that is. */
 const importer = vi.hoisted(() => ({ stops: false, given: [] as { way: object[] }[] }));
@@ -46,9 +45,9 @@ const street = (id: string, y: number, props: Props, from = 200, to = 3900): Raw
 });
 /** Of a tile with these streets, the lanes tag of each. */
 function tagsOf(segments: RawFeature[], sheets?: Sheets) {
-  const { data, lanes } = tileOsm(frame, { ...none, segments, connectors: [] }, { sheets });
+  const { data, streets } = tileOsm(frame, { ...none, segments, connectors: [] }, { sheets });
   const byName = new Map(data.way.map(({ tag }) => [tag.name, tag.lanes]));
-  return { lanes, tags: segments.map(({ props }) => byName.get(String(props['@name']))) };
+  return { streets, tags: segments.map(({ props }) => byName.get(String(props['@name']))) };
 }
 /** A region over the west half of the tile. */
 const west = (sheet: Partial<Sheet>): Region => {
@@ -75,24 +74,30 @@ describe('a tile’s streets as OSM data', () => {
   ];
 
   it('have the lanes the table names, and none where the importer comes to them itself', () => {
-    const { tags, lanes } = tagsOf(segments);
+    const { tags, streets } = tagsOf(segments);
     expect(tags).toEqual(['2', '1', undefined, undefined]);
-    expect(lanes.map(({ rule, scope, read }) => [rule, scope, read])).toEqual([
-      ['lanes.primary.one-way', 'world', 1],
-      ['lanes.minor.narrow', 'world', 1],
-      ['lanes.minor.two-way', 'world', 1],
+    expect(streets).toMatchObject([
+      { rule: 'lanes.primary.one-way', class: 'primary', oneWay: true, lanes: 2 },
+      { rule: 'lanes.minor.narrow', class: 'residential', oneWay: false, lanes: 1 },
+      // It is told with the importer's own count: another sheet may say another.
+      { rule: 'lanes.minor.two-way', class: 'residential', oneWay: false, lanes: 2 },
     ]);
+    const { lon, lat } = unitToLonLat(...at(2050, 500));
+    expect(streets[0]!.ref).toBe('overture:segment/a');
+    expect(streets[0]!.at[0]).toBeCloseTo(lon, 6);
+    expect(streets[0]!.at[1]).toBeCloseTo(lat, 6);
   });
 
   it('have those of the sheet that holds where they are', () => {
     const inEast = street('e', 2100, { ...primary, '@name': 'east' }, 2500, 3900);
     const inWest = street('f', 2500, { ...primary, '@name': 'west' }, 200, 1800);
     const region = west({ 'lanes.primary.one-way': 4 });
-    const { tags, lanes } = tagsOf([inEast, inWest], { world: worldSheet, region });
+    const { tags, streets } = tagsOf([inEast, inWest], { world: worldSheet, region });
     expect(tags).toEqual(['2', '4']);
-    expect(lanes.map(({ rule, scope }) => [rule, scope])).toEqual([
-      ['lanes.primary.one-way', 'world'],
-      ['lanes.primary.one-way', 'west'],
+    const sheets = { world: worldSheet, region };
+    expect(streets.map((street) => lanesAt(sheets, street))).toEqual([
+      { lanes: 2, count: 2, scope: 'world' },
+      { lanes: 4, count: 4, scope: 'west' },
     ]);
     const world = { ...worldSheet, 'lanes.primary.one-way': 3 };
     expect(tagsOf([inEast, inWest], { world }).tags).toEqual(['3', '3']);
@@ -123,21 +128,21 @@ describe('whether an edit gives a street other lanes', () => {
     street('b', 900, { ...primary, '@name': 'east' }, 2500, 3900),
     street('c', 1300, { class: 'residential', '@name': 'side street' }, 200, 1800),
   ];
-  const recordOf = (sheets: Sheets) => {
-    const record = laneUses(here, sheets);
-    joinRules(record.rules, tagsOf(segments, sheets).lanes);
-    return record;
-  };
-  const edited = (from: Sheets, to: Sheets) => lanesChanged(recordOf(from), here, to);
+  /** As tiles.ts finds it, from the streets as they were given their lanes. */
+  const edited = (from: Sheets, to: Sheets) =>
+    tagsOf(segments, from).streets.some((street) => lanesAt(to, street).lanes !== street.lanes);
   const world: Sheets = { world: worldSheet };
   const set = (sheet: Partial<Sheet>): Sheets => ({ world: { ...worldSheet, ...sheet } });
 
-  it('is told by the rules that its streets asked, and by the count they come to', () => {
+  it('is told by its streets and the count that each comes to', () => {
     expect(edited(world, world)).toBe(false);
     expect(edited(world, set({ 'lanes.primary.one-way': 3 }))).toBe(true);
     // What the table says, what the importer would not read, and what no street here asks.
     expect(edited(world, set({ 'lanes.primary.one-way': 2 }))).toBe(false);
     expect(edited(world, set({ 'lanes.primary.one-way': 0 }))).toBe(false);
+    // Of a one-way street that is one lane too.
+    const one = set({ 'lanes.primary.one-way': 1 });
+    expect(edited(one, set({ 'lanes.primary.one-way': 'shared' }))).toBe(false);
     expect(edited(world, set({ 'lanes.secondary.one-way': 3 }))).toBe(false);
     expect(edited(world, set({ 'height.default': 20 }))).toBe(false);
   });
@@ -161,7 +166,7 @@ describe('whether an edit gives a street other lanes', () => {
     expect(edited(side, all)).toBe(false);
   });
 
-  it('is never missed, and with the outline as it was never told for nothing', () => {
+  it('is never missed, and never told for nothing', () => {
     let seed = 7;
     const pick = <T>(list: readonly T[]) => {
       seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
@@ -187,14 +192,10 @@ describe('whether an edit gives a street other lanes', () => {
     let changes = 0;
     for (let n = 0; n < 600; n++) {
       const [from, to] = [sheetsBy(), sheetsBy()];
-      const other =
-        String(tagsOf(segments, from).tags.map(String)) !==
-        String(tagsOf(segments, to).tags.map(String));
-      const told = edited(from, to);
+      const lanesOf = (sheets: Sheets) => tagsOf(segments, sheets).tags.map(String).join();
+      const other = lanesOf(from) !== lanesOf(to);
       if (other) changes++;
-      if (other) expect(told, `edit ${n}`).toBe(true);
-      const same = JSON.stringify(from.region?.polygon) === JSON.stringify(to.region?.polygon);
-      if (same) expect(told, `edit ${n}`).toBe(other);
+      expect(edited(from, to), `edit ${n}`).toBe(other);
     }
     expect(changes).toBeGreaterThan(200);
   });
@@ -215,22 +216,23 @@ describe('the near detail', () => {
       wide = build(town(here).facts, { sheets: { world } });
     expect(plain.stats.errors).toEqual([]);
     expect(wide.stats.errors).toEqual([]);
-    const rules = [expect.objectContaining({ rule: 'lanes.minor.two-way', read: 2 }) as object];
-    expect(plain.stats.lanes).toEqual({ rules });
-    expect(wide.stats.lanes).toEqual({ rules });
-    expect(wide.stats.lanes.rules[0]!.version).not.toBe(plain.stats.lanes.rules[0]!.version);
+    const all = (lanes: number) =>
+      new Array(plain.stats.lanes.length).fill(
+        expect.objectContaining({ rule: 'lanes.minor.two-way', lanes }),
+      ) as object[];
+    expect(plain.stats.lanes.length).toBeGreaterThan(1);
+    expect(plain.stats.lanes).toEqual(all(2));
+    expect(wide.stats.lanes).toEqual(all(4));
     // Each street has a line more to either side of its middle.
     expect(triangles(wide)).toBeGreaterThan(triangles(plain));
   });
 
-  it('says the same of a tile that is built in quarters', () => {
-    const { stats } = build(town(here).facts, { quarters: [0, 1, 2, 3] });
-    const [one, ...others] = stats.lanes.rules;
-    expect(one).toMatchObject({ rule: 'lanes.minor.two-way' satisfies LaneRule });
-    expect(others).toEqual([]);
-    expect(stats.lanes.outline).toBeUndefined();
-    const sheets = { world: worldSheet, region: west({}) };
-    expect(build(town(here).facts, { sheets }).stats.lanes.outline).toBeDefined();
+  it('tells each street once of a tile that is built in quarters', () => {
+    const names = ({ stats }: ReturnType<typeof build>) =>
+      stats.lanes.map(({ ref, at }) => `${ref} ${at.join()}`).sort();
+    const whole = names(build(town(here).facts));
+    expect(new Set(whole).size).toBe(whole.length);
+    expect(names(build(town(here).facts, { quarters: [0, 1, 2, 3] }))).toEqual(whole);
   });
 });
 
@@ -285,7 +287,7 @@ describe('a tile that the importer stops on', () => {
     expect(stats.errors[0]).toMatch(/^import: streets and rails left out after .*'outgoing'/s);
     expect(parts.map(({ name }) => name)).toEqual(expect.arrayContaining(['ground', 'trees']));
     expect(stats.sizes.ground!.triangles).toBeGreaterThan(0);
-    // The rules were asked all the same: another count may be one that the importer does not stop on.
-    expect(stats.lanes.rules).toHaveLength(1);
+    // The streets are told all the same: the importer may not stop on another count.
+    expect(stats.lanes.length).toBeGreaterThan(0);
   });
 });

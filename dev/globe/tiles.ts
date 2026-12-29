@@ -32,15 +32,17 @@ import {
 import { explain, type Picked } from './explain';
 import { overviewOf, reportOf, type TileReport } from './patch-report';
 import type { PatchSet, TilePatches } from './patches';
+import type { LaneStreet } from './lanes';
 import { NEAR_WAIT_MS, type Programs } from './programs';
 import { nearEdit, type NearEdit } from './near-rebuild';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
-import { changeOf, lanesChanged, readAlike } from './rebuild';
+import { changeOf, readAlike } from './rebuild';
 import type { Unfit } from './replace';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
 import {
+  lanesAt,
   nearKey,
   paintKey,
   regionTouches,
@@ -1289,7 +1291,8 @@ export class Tiles {
       return shows && near(shows);
     };
     const now = near({ sheets: this.sheets, patches: this.patchesAt(tile, 'N')?.patches });
-    if (lanesChanged(detail.stats.lanes, tile, now.sheets)) return 'streets';
+    const isOther = (street: LaneStreet) => lanesAt(now.sheets, street).lanes !== street.lanes;
+    if (detail.stats.lanes.some(isOther)) return 'streets';
     const edit = nearEdit(this.frameOf(slot), detail.stats, picks, was, now);
     const layers = edit?.layers.filter((name) => this.settings.layers.includes(name));
     return edit && layers?.length ? { ...edit, layers } : undefined;
