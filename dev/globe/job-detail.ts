@@ -285,7 +285,7 @@ export async function detail(job: DetailJob) {
   for (; !step.done; step = steps.next()) {
     if (step.value) {
       const { transfer, ...part } = step.value;
-      // The page has it, and no edit changes it: it comes with a block's first part, whichever that is.
+      // The page has it, and no edit changes it: it comes with a block's buildings.
       if (only) delete part.density;
       if (import.meta.env.DEV)
         for (const what of nowhereIn(part.layer))

@@ -72,6 +72,18 @@ vi.mock('../../src/render/walk-geometry', async (original) => {
     },
   };
 });
+/** How often a near detail asked what plants give way to. */
+const clearances = vi.hoisted(() => ({ made: 0 }));
+vi.mock('../../src/render/vegetation', async (original) => {
+  const real = await original<typeof import('../../src/render/vegetation')>();
+  return {
+    ...real,
+    vegetationClearance: (...asked: Parameters<typeof real.vegetationClearance>) => {
+      clearances.made++;
+      return real.vegetationClearance(...asked);
+    },
+  };
+});
 
 const loads = vi.hoisted(() => ({
   /** What the job asked for again, and how much it had posted by then. */
@@ -170,7 +182,36 @@ describe('the parts of a tile’s near detail', () => {
   });
 });
 
+describe('the built density of a tile', () => {
+  it('comes with its buildings, whatever else is made', () => {
+    const { frame, facts, features, heightAt } = townAt(here);
+    const densities = (layers: readonly DetailLayer[], quarters?: number[]) =>
+      buildDetail(frame, facts, features, heightAt, { ...options, layers, quarters }).parts.flatMap(
+        ({ name, block, density }) => (density ? [{ name, block, density }] : []),
+      );
+    const [whole, ...none] = densities(detailLayers);
+    expect(none).toEqual([]);
+    expect(whole).toMatchObject({ name: 'buildings', block: 0 });
+    expect(whole!.density.data.some((value) => value > 0)).toBe(true);
+    // It is the same picture of the whole tile, also with one layer, and with each quarter.
+    expect(densities(['buildings'])).toEqual([whole]);
+    expect(densities(['streets', 'greenery'])).toEqual([]);
+    expect(densities(['buildings', 'streets'], [2, 1]).map(({ block }) => block)).toEqual([2, 1]);
+  });
+});
+
 describe('what a tile costs', () => {
+  it('what plants give way to is worked out only for a layer that has some', () => {
+    const { frame, facts, features } = townAt(here);
+    const madeFor = (...layers: DetailLayer[]) => {
+      clearances.made = 0;
+      buildDetail(frame, facts, features, heightAt, { ...options, layers });
+      return clearances.made;
+    };
+    expect(madeFor('streets', 'buildings', 'water', 'bridges')).toBe(0);
+    expect(madeFor('greenery')).toBe(1);
+  });
+
   it('its footpaths are computed once, whoever draws from them', () => {
     footpaths.length = 0;
     const { frame, facts, features } = townAt(here);

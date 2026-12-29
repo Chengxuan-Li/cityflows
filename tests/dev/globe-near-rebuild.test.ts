@@ -119,7 +119,7 @@ function build(
   return { parts, picks: made.picks, stats, uses };
 }
 const nameOf = ({ name, block, rest }: DetailPart) => `${name} ${block}${rest ? ' rest' : ''}`;
-/** The first part of a block has its built density (job-detail.ts sends none with an edit). */
+/** A block's buildings have its built density with them (job-detail.ts sends none with an edit). */
 const densities = (parts: readonly DetailPart[]) => parts.flatMap(({ density }) => density ?? []);
 /** What a part draws, as text. */
 const bytesOf = ({ layer, place: spot }: DetailPart) =>

@@ -189,7 +189,7 @@ export interface DetailPart {
   place: PartPlace;
   /** Bytes it holds on the GPU. */
   bytes: number;
-  /** With a block's first part. */
+  /** With a block's buildings: it is a picture of where the tile's own stand. */
   density?: Density;
 }
 
@@ -901,14 +901,14 @@ function* blockParts(
     made.castShadow = shadow;
     return made;
   };
-  // Of the tile's own buildings: it is a picture of the tile's ground.
+  // Of the tile's own buildings: it is a picture of the tile's ground. Low plants keep off it too.
   const others = new Set(beside.map(({ ref }) => ref));
-  const density = attempt('greenery: built density', () =>
-    builtDensity(features.filter((f) => !(f.kind === 'area' && others.has(f.ref)))),
-  );
-  const texture = density?.texture.image as
-    { data: Uint8Array; width: number; height: number } | undefined;
-  let sent = 0;
+  const density =
+    wanted.has('buildings') || wanted.has('greenery')
+      ? attempt('greenery: built density', () =>
+          builtDensity(features.filter((f) => !(f.kind === 'area' && others.has(f.ref)))),
+        )
+      : undefined;
   /** A layer that is made. */
   const part = (name: DetailLayer, packer: Packer): DetailPart => {
     const { layer, transfer } = stage('core: hand-over', () => packer.done());
@@ -924,17 +924,11 @@ function* blockParts(
       transfer,
       place,
       bytes: size?.bytes ?? 0,
-      ...(!sent++ &&
-        density &&
-        texture && {
-          density: {
-            data: texture.data.slice(),
-            width: texture.width,
-            height: texture.height,
-            rect: density.rect,
-          },
-        }),
     };
+  };
+  const pictureOf = ({ texture, rect }: NonNullable<typeof density>): Density => {
+    const { data, width, height } = texture.image as Omit<Density, 'rect'>;
+    return { data: data.slice(), width, height, rect };
   };
 
   // What is driven on is ready, and goes ahead of what takes longer.
@@ -1130,7 +1124,11 @@ function* blockParts(
       );
       if (doors) packer.add('buildings', doors.group);
     }
-    if (context !== undefined) yield part('buildings', packer);
+    if (context !== undefined)
+      yield {
+        ...part('buildings', packer),
+        ...(density && { density: pictureOf(density) }),
+      };
   }
 
   let water: ReturnType<typeof buildWater> | undefined;
@@ -1171,7 +1169,9 @@ function* blockParts(
         treesToEdge(city, treeContext(mapped), toTile, toOwn, frame.sideM / 2, inTile),
       )
     : undefined;
-  const clearance = stage('trees: placement', () => vegetationClearance(city, source, true));
+  const clearance = needsTrees
+    ? stage('trees: placement', () => vegetationClearance(city, source, true))
+    : () => true;
   const clear = (p: Vec2, radius: number, mappedTree = false) =>
     clearance(p, radius, mappedTree) && !rail.inCutting(p) && !tunnels.open(p);
   const look: TreeLook = {
