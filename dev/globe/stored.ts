@@ -31,11 +31,11 @@ export const versions = {
   /** How buffers are laid out, and all that is not named here. */
   layout: GENERATOR,
   /** A tile's own view (job-build.ts), and that its buildings are kept beside it (facts.ts). */
-  view: '2',
+  view: '3',
   /** Coarse tiles but for their boxes, which are never stored (job-coarse.ts). */
   coarse: '1',
   /** The near detail (detail.ts, and job-detail.ts with what it reads). */
-  detail: '8',
+  detail: '9',
 };
 
 /** The versions of what makes a tile of a level: part of its key, and of its record (rebuild.ts). */
