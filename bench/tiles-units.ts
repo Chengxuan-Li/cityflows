@@ -15,11 +15,13 @@ import { builderVersion, optionsOf } from './tiles-pool';
 //   node --experimental-transform-types --import ./bench/register.ts bench/tiles-units.ts \
 //     --projects <dir of units> --out <dir> [--root <dir>] [--place a2] [--parallel 6]
 //     [--worker-gb 30] [--workers <per unit>] [--osm-date 2026-12-15] [--only z11-1077-692,...]
-//     [--layers <list>] [--heap-gb <GB>]
+//     [--layers <list>] [--heap-gb <GB>] [--facts-out <dir>]
 // --worker-gb: the memory a unit's process (or each of its workers) is counted at; --workers: a
 // pool for each unit's steps (its parent opens the unit too while the unit's facts are not cached).
 // --layers: the layers' step builds these (bench/tiles-build-layers.ts --layers), as the default
 // set and the optional `vegetation-lite`, so that each unit is packed once with all of them.
+// --facts-out (TASK-712): each unit's facts and footprints (bench/tiles-build-3d.ts `blockFacts`)
+// copied into this folder as it is packed; the release joins it (bench/tiles-pack.ts --facts).
 
 const node = process.execPath;
 
@@ -140,6 +142,8 @@ async function main() {
               version,
               '--pack-only',
               ...(option('osm-date') ? ['--osm-date', option('osm-date')!] : []),
+              // TASK-712: the units' facts and footprints into one folder, for the release.
+              ...(option('facts-out') ? ['--facts-out', option('facts-out')!] : []),
             ],
             `${unit.name} pack`,
           );
