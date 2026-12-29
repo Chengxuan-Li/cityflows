@@ -812,6 +812,8 @@ interface Vehicle {
   delayedBy?: string;
   /** When a tug let go of its aircraft: it has the aircraft's 20 s pause to drive clear. */
   detachedS: number;
+  /** TASK-715 (`passHeld`): times it turned round from an aircraft holding it. */
+  turnedBack: number;
 }
 
 export interface GroundVehicleMetrics {
@@ -845,6 +847,8 @@ export interface GroundVehicleMetrics {
   queueRetries: number;
   /** TASK-591 (`stuckLeaveS`): vehicles that left the simulation after standing still that long. */
   stuckLeft: number;
+  /** TASK-715 (`passHeld`): vehicles that turned round from an aircraft holding them. */
+  turnedBack: number;
   /** Dropped visits by cause: no room at the stand for the position (`no-room`), no way to the
    * stand (`no-way`), or the cause that stopped the vehicle getting there. */
   droppedBy: Record<string, number>;
@@ -935,6 +939,11 @@ export interface GroundVehicleOptions {
 
 /** TASK-715 (`passHeld`): an aircraft on the ground standing still this long is held. */
 const STILL_S = 30;
+/** TASK-715 (`passHeld`): a vehicle held by an aircraft this long turns round (`turnBack`), at
+ * most `TURN_BACK_MAX` times on its way, and avoids the lanes this far ahead of it. */
+const TURN_BACK_S = 90;
+const TURN_BACK_MAX = 2;
+const TURN_BACK_AHEAD_M = 60;
 
 export function createGroundVehicles(
   compiled: CompiledCity,
@@ -995,6 +1004,7 @@ export function createGroundVehicles(
     queueRelief: 0,
     queueRetries: 0,
     stuckLeft: 0,
+    turnedBack: 0,
     droppedBy: {} as Record<string, number>,
     missingTugsBy: {} as Record<string, number>,
     lateTugsBy: {} as Record<string, number>,
@@ -1712,6 +1722,7 @@ export function createGroundVehicles(
       reason: '',
       lookReason: '',
       detachedS: -Infinity,
+      turnedBack: 0,
     };
     // A base inside a zone: the vehicle starts committed to it.
     for (const z of path.zones) if (z.fromM <= 0.5) vehicle.committedS = z.toM;
@@ -2596,6 +2607,18 @@ export function createGroundVehicles(
         withdraw(vehicle);
         continue;
       }
+      // TASK-715: held by an aircraft for 90 s, or queued behind one so held, it turns round
+      // where its road allows.
+      if (
+        passHeld &&
+        vehicle.stoppedS > 0 &&
+        waited > TURN_BACK_S * (vehicle.turnedBack + 1) &&
+        vehicle.turnedBack < TURN_BACK_MAX &&
+        travelCause(queueHead(vehicle)) === 'aircraft-hold'
+      ) {
+        if (turnBack(vehicle)) continue;
+        vehicle.turnedBack++;
+      }
       // TASK-591: stuck (a hold no rule orders, as a junction's in a jam): it leaves.
       if (vehicle.stoppedS > 0 && waited > stuckLeaveS) {
         counts.stuckLeft++;
@@ -2611,6 +2634,98 @@ export function createGroundVehicles(
       clearOut();
       breakQueueCycles();
     }
+  }
+
+  /** TASK-715: the vehicle at the head of the queue a vehicle stands in (itself if none). */
+  function queueHead(vehicle: Vehicle) {
+    let head = vehicle;
+    for (let i = 0; i < 30 && head.blockedBy >= 0 && head.stoppedS > 0; i++) {
+      const next = vehicles.find((o) => o.id === head.blockedBy);
+      if (!next || next === vehicle) break;
+      head = next;
+    }
+    return head;
+  }
+
+  /** TASK-715 (`passHeld`): a vehicle on a lane held by an aircraft turns round onto its road's
+   * other lane and takes the shortest way that keeps off the lanes ahead of it (60 m): on to its
+   * stand's access and its way in, or (on its way back) to a base. False where its road has no
+   * other lane or no such way is found. */
+  function turnBack(vehicle: Vehicle) {
+    const path = vehicle.path;
+    const e = elementOf(vehicle);
+    if (!e || e.key < 0) return false;
+    if (path.reverse && vehicle.s >= path.reverse[0] - 1) return false;
+    const lane = compiled.lanes[e.key]!;
+    const at: ServicePoint = {
+      lane: e.key,
+      positionM: Math.min(lane.lengthM, e.offsetM + (vehicle.s - e.fromS)),
+      pos: vehicle.pos,
+    };
+    const back = turned(at);
+    if (!back) return false;
+    const avoid = new Set<number>([e.key]);
+    for (const x of path.elements) {
+      if (x.toS < vehicle.s || x.fromS > vehicle.s + TURN_BACK_AHEAD_M) continue;
+      if (x.key >= 0) avoid.add(x.key);
+      else if (x.key > -1e5) avoid.add(network!.links[-x.key - 1]!.to);
+    }
+    avoid.delete(back.lane);
+    const builder = new PathBuilder();
+    const h = headingAtDistance(
+      lane.polyline,
+      lane.cumulative,
+      Math.min(at.positionM, lane.lengthM - 1e-3),
+    );
+    const d = { x: Math.cos(h), y: Math.sin(h) };
+    const mid = {
+      x: (at.pos.x + back.pos.x) / 2 + d.x * 3,
+      y: (at.pos.y + back.pos.y) / 2 + d.y * 3,
+    };
+    addOwn(
+      builder,
+      [at.pos, { x: at.pos.x + d.x * 1.5, y: at.pos.y + d.y * 1.5 }, mid, back.pos],
+      -1,
+      LINK_MPS,
+    );
+    // It waits for the other lane before it pulls out.
+    builder.holds.push({
+      kind: 'merge',
+      lane: back.lane,
+      laneM: back.positionM,
+      atS: vehicle.lengthM / 2,
+      untilS: builder.lengthM,
+      wide: true,
+    });
+    if (vehicle.phase === 'in') {
+      const access = vehicle.turn?.access;
+      const entryS = path.holds.find((x) => x.kind === 'stand' && x.atS > vehicle.s)?.atS;
+      if (!access || entryS === undefined) return false;
+      const steps = serviceRoute(compiled, network!, back, access, avoid);
+      if (!steps) return false;
+      addRoute(builder, steps);
+      builder.addSlice(path, entryS, path.lengthM);
+    } else {
+      let best: ServiceStep[] | null = null,
+        bestM = Infinity;
+      for (const depot of homeDepots!) {
+        const steps = serviceRoute(compiled, network!, back, depot, avoid);
+        const m = steps ? routeLength(network!, steps) : Infinity;
+        if (m < bestM) [best, bestM] = [steps, m];
+      }
+      if (!best) return false;
+      addRoute(builder, best);
+    }
+    replacePath(vehicle, builder.build());
+    vehicle.s = 0;
+    vehicle.v = 0;
+    vehicle.lookS = 0;
+    vehicle.stoppedS = 0;
+    vehicle.committedS = -1;
+    vehicle.turnedBack++;
+    counts.turnedBack++;
+    place(vehicle);
+    return true;
   }
 
   /** TASK-715 (diagnostics, `inspect`): the aircraft whose space (`swept`) or coming through a

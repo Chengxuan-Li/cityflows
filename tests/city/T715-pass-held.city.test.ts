@@ -80,3 +80,56 @@ test(
     expect((await morning(null)).fleetHash).toBe(run.fleetHash);
   },
 );
+
+test(
+  'Boston: a vehicle held by an aircraft turns round and takes another way, clear of all',
+  { timeout: limit(300_000) },
+  async () => {
+    const project = await openBundled('boston-logan');
+    const result = compile(project.city);
+    if (!result.ok || !result.compiled.airside) throw new Error('Boston must compile');
+    const startS = 7 * 3600;
+    const run = (passHeld: boolean) => {
+      const fleet = createAircraftFleet(result.compiled.airside!, 1);
+      const operations = createFlightOperations(fleet, 1, startS);
+      const ground = createGroundVehicles(
+        result.compiled,
+        {
+          snapshot: () => fleet.snapshot(),
+          movementSpace: () => fleet.movementSpace(),
+          drainTurnarounds: () => operations.drainTurnarounds(),
+        },
+        { passHeld },
+      );
+      let withAircraft = 0,
+        withVehicles = 0;
+      for (let tick = 0; tick < 36_000; tick++) {
+        const timeS = startS + tick * 0.1;
+        operations.step(timeS);
+        fleet.step(timeS);
+        ground.step(timeS);
+        if (tick % 10) continue;
+        const found = groundOverlaps(ground.snapshot(), fleet.snapshot());
+        withAircraft += found.withAircraft.length;
+        withVehicles += found.withVehicles.length;
+      }
+      return { metrics: ground.metrics(), withAircraft, withVehicles };
+    };
+    const before = run(false);
+    const after = run(true);
+    console.info({
+      turnedBack: after.metrics.turnedBack,
+      served: [before.metrics.served, after.metrics.served],
+      stuck: [before.metrics.stuck, after.metrics.stuck],
+      aircraftHold: [
+        before.metrics.droppedBy['aircraft-hold'],
+        after.metrics.droppedBy['aircraft-hold'],
+      ],
+      overlaps: [before.withAircraft, after.withAircraft, before.withVehicles, after.withVehicles],
+    });
+    expect(before.metrics.turnedBack).toBe(0);
+    expect(after.metrics.turnedBack).toBeGreaterThan(0);
+    expect(after.withAircraft).toBeLessThanOrEqual(before.withAircraft);
+    expect(after.withVehicles).toBeLessThanOrEqual(before.withVehicles);
+  },
+);

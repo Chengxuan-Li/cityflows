@@ -452,13 +452,15 @@ export const routeLength = (network: ServiceNetwork, steps: readonly ServiceStep
   );
 
 /** The shortest way over the network from one point to another, lane stretches and the links
- * between them; null when there is none. */
+ * between them; null when there is none. TASK-715: `avoid`, lanes it may not enter. */
 export function serviceRoute(
   compiled: CompiledCity,
   network: ServiceNetwork,
   from: ServicePoint,
   to: ServicePoint,
+  avoid?: ReadonlySet<number>,
 ): ServiceStep[] | null {
+  if (avoid?.has(to.lane)) return null;
   if (from.lane === to.lane && to.positionM >= from.positionM)
     return [{ kind: 'lane', lane: from.lane, fromM: from.positionM, toM: to.positionM }];
   // Costs at each lane's start; the first lane is entered at `from.positionM`.
@@ -468,6 +470,7 @@ export function serviceRoute(
   const relax = (laneEndCost: number, lane: number) => {
     for (const l of network.out.get(lane) ?? []) {
       const link = network.links[l]!;
+      if (avoid?.has(link.to)) continue;
       const c = laneEndCost + link.lengthM;
       if (c < (cost.get(link.to) ?? Infinity)) {
         cost.set(link.to, c);
