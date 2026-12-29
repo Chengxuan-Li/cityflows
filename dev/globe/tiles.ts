@@ -98,6 +98,8 @@ type Message =
       id: number;
       trees?: Float32Array;
       patches?: TileReport;
+      /** Of `complete`: something did not come that may yet (`Slot.short`). */
+      short?: boolean;
     })
   | PartMessage
   | DetailMessage
@@ -176,9 +178,10 @@ const grounds: readonly Level[] = ['L1', 'L1-plain', 'L2', 'L3', 'L4', 'L5'];
 
 /** A click finds buildings to this distance, metres: farther out the globe takes over (handover.ts). */
 const PICK_M = 200_000;
-/** Nothing that is built stands higher over the ground, metres; and no ground is higher. */
-const TALLEST_M = 400;
+/** No ground is higher, metres. */
 const HIGHEST_M = 9000;
+/** A click this far over a roof still counts for it, metres: a step of the ray is 2 m. */
+const TOP_M = 3;
 /** How a click's ray goes on over ground that nothing holds, metres. */
 const NO_GROUND_STEP_M = 20;
 
@@ -288,6 +291,11 @@ export class Tiles {
   private readonly details = new DetailLayers(this.parts, () => this.programs);
   /** What of a tile waits for its programs, in the order it came (`stage`). */
   private readonly lines = new WeakMap<TileSlot, object[]>();
+  /** Workers that have answered, and those that broke before they did, with what was said. */
+  private readonly spoke = new WeakSet<Worker>();
+  private readonly dead = new WeakMap<Worker, string>();
+  /** The jobs of which an answer could not be used here, and why, until their last answer. */
+  private readonly unusable = new Map<number, string>();
   /** Something joined the scene in this frame. */
   private joined = false;
   /** By slot name. */
@@ -377,9 +385,14 @@ export class Tiles {
       sources: (slot) => this.sourcesFor(slot),
       rules: (tile, level) => this.rulesOf(tile, level),
       start: (worker, id, slot) => {
-        if (slot.level === 'N') this.detailAsked.set(slot.name, performance.now());
+        if (slot.level === 'N') {
+          this.detailAsked.set(slot.name, performance.now());
+          this.detailStats.delete(slot.name);
+        }
         this.sent.set(slot, this.rulingAt(slot.tile));
         worker.postMessage(this.jobOf(slot, id));
+        const dead = this.dead.get(worker);
+        if (dead !== undefined) queueMicrotask(() => this.plan.broke(worker, dead));
         const isPart = this.editOf(slot, id) !== undefined;
         if (isPart) this.partJobs.add(id);
         // It was to be a part, of a view that has gone since: the near detail's with its tile's own.
@@ -403,13 +416,18 @@ export class Tiles {
         if (old) this.dispose(old);
         this.before.delete(slot.name);
       },
+      bytesOf: (_, layer) => this.details.bytesOf(layer),
       draw: (drawn) => this.draw(drawn),
       failed: (name, reason) => {
         console.error(name.startsWith('N ') ? 'detail' : 'tile', name, reason);
         this.settleChange(name);
         this.onChange();
       },
-      dropped: (name) => this.settleChange(name),
+      dropped: (name) => {
+        this.detailAsked.delete(name);
+        this.detailStats.delete(name);
+        this.settleChange(name);
+      },
     });
   }
 
@@ -538,12 +556,26 @@ export class Tiles {
 
   private openWorker() {
     const worker = this.makeWorker();
-    worker.onmessage = (event) => this.received(worker, event.data as Message);
+    worker.onmessage = (event) => {
+      this.spoke.add(worker);
+      this.received(worker, event.data as Message);
+    };
+    // Else its job would be waited for until it counts as stuck.
+    worker.onerror = ({ message }) => this.broke(worker, message);
+    worker.onmessageerror = () => this.broke(worker, 'an answer that cannot be read');
     return worker;
   }
 
+  private broke(worker: Worker, message: string) {
+    if (this.spoke.has(worker)) return this.plan.broke(worker, `its worker broke: ${message}`);
+    // It never began. Another in its place at once would do no better, and so on without end: the next
+    // job that it is given fails, and is tried again later.
+    this.dead.set(worker, `its worker broke: ${message || 'its code did not load'}`);
+    if (this.plan.isBusy(worker)) this.plan.broke(worker, this.dead.get(worker)!);
+  }
+
   private renewWorker(stuck: Worker) {
-    stuck.onmessage = null;
+    stuck.onmessage = stuck.onerror = stuck.onmessageerror = null;
     stuck.terminate();
     const worker = this.openWorker();
     for (const [id, ask] of this.cacheAsks) {
@@ -671,6 +703,7 @@ export class Tiles {
       release: settings.release,
       useCache: settings.useCache,
       texturePx: texturePx(level),
+      ...(slot.short && slot.madeWith === slot.rules && { whole: true }),
     };
   }
 
@@ -687,10 +720,26 @@ export class Tiles {
     // More of the same job is to come.
     const more = message.type === 'first' || message.type === 'part';
     const slot = more ? this.plan.current(message.id) : this.plan.finish(worker, message.id);
-    if (slot) this.take(slot, message);
-    // A tile that is no longer wanted: its result is not used.
-    else if ('bitmap' in message) message.bitmap?.close();
-    if (!more) this.plan.pump();
+    const { id } = message;
+    let why = this.unusable.get(id);
+    // A tile that is no longer wanted: its result is not used. Nor is what comes after an answer that
+    // could not be.
+    if (!slot || why !== undefined) {
+      if ('bitmap' in message) message.bitmap?.close();
+    } else
+      try {
+        this.take(slot, message);
+      } catch (error) {
+        this.unusable.set(id, (why = String(error)));
+      }
+    if (more) return;
+    this.unusable.delete(id);
+    if (slot && why !== undefined) {
+      this.plan.unstage(slot);
+      if (this.partJobs.delete(id)) this.buildWhole(slot, 'failed', why);
+      else this.plan.fail(slot, why);
+    }
+    this.plan.pump();
   }
 
   /** Adds what the browser's store did, and says once of each cause what went wrong. */
@@ -709,7 +758,7 @@ export class Tiles {
     if (message.type === 'error') {
       // What was to be a part of it is built whole: that may go well, or fails as it ever did.
       if (isPart) this.buildWhole(slot, 'failed', message.message);
-      else this.plan.fail(slot, message.message, message.late);
+      else this.plan.fail(slot, message.message, message);
     } else if (isPart && !this.editOf(slot, message.id)) {
       // Of a view that is gone, or for an edit that another has taken the place of: a part of what is
       // wanted now is no use, and is not all of it either.
@@ -734,7 +783,10 @@ export class Tiles {
       );
     void this.plan.need(worker, job, { theme, tile }).then(
       (data) => have({ data: data?.slice(0) }),
-      (error: unknown) => have({ refused: String((error as Error)?.message ?? error) }),
+      (error: unknown) => {
+        const { message, permanent } = (error ?? {}) as Partial<Error & { permanent: boolean }>;
+        have({ refused: String(message ?? error), ...(permanent && { gone: true }) });
+      },
     );
   }
 
@@ -973,7 +1025,7 @@ export class Tiles {
   /** The rest of it: the roads painted on the ground, and the plain trees. */
   private takeRest(
     slot: TileSlot,
-    { bitmap, trees, stats }: TileResult & { trees?: Float32Array },
+    { bitmap, trees, stats, short = false }: TileResult & { trees?: Float32Array; short?: boolean },
   ) {
     const { rules } = slot;
     const layer = this.arriving.get(slot);
@@ -993,7 +1045,7 @@ export class Tiles {
           if (trees) this.layers.plant(layer, grown);
           this.details.apply(layer);
           layer.stats = stats;
-          this.plan.complete(slot, rules);
+          this.plan.complete(slot, rules, undefined, short);
         },
         discard: () => {
           bitmap?.close();
@@ -1475,12 +1527,17 @@ export class Tiles {
   }
 
   /** The building a ray meets first: stepped along the ray, from where it comes to within
-   * `TALLEST_M` of the ground down to the ground, over the footprints (the meshes' own arrays are
+   * the height of the tallest building down to the ground, over the footprints (the meshes' own arrays are
    * gone once the GPU has them). With its ref, and where it is in each mesh that draws it (ids.ts). */
   pick(
     origin: { x: number; y: number; z: number },
     direction: { x: number; y: number; z: number },
   ) {
+    // By what is drawn: rules, patches and the map set no bound that is of use.
+    let tallest = 0;
+    for (const { slot } of this.plan.drawn.values())
+      for (const { topM } of slot.made.picks) tallest = Math.max(tallest, topM);
+    tallest += TOP_M;
     // 2 m a step, and farther out about a third of a pixel's width.
     let step: number;
     for (let t = 5; t < PICK_M; t += step) {
@@ -1494,9 +1551,9 @@ export class Tiles {
         continue;
       }
       if (y < ground - 1) return undefined;
-      const above = y - ground - TALLEST_M;
+      const above = y - ground - tallest;
       if (above > 0) {
-        if (direction.y >= 0 && y > HIGHEST_M + TALLEST_M) return undefined;
+        if (direction.y >= 0 && y > HIGHEST_M + tallest) return undefined;
         // Neither the ray nor the ground is steeper than 45 degrees and straight up: half of what
         // is between them is surely clear.
         step = Math.max(step, above / 2);
@@ -1515,7 +1572,7 @@ export class Tiles {
           for (const pick of slot.made.picks) {
             if (lx < pick.box[0] || ly < pick.box[1] || lx > pick.box[2] || ly > pick.box[3])
               continue;
-            if (y > ground + pick.topM + 3) continue;
+            if (y > ground + pick.topM + TOP_M) continue;
             let inside = false;
             const ring = pick.ring;
             for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
@@ -1712,6 +1769,8 @@ export class Tiles {
           /** How many shader programs it is drawn with, its near detail and its shadows included. */
           programs: made && this.programs?.programsOf(made.group),
           error: this.plan.failureOf(slot),
+          /** It is drawn without something that did not come: how often it was tried. */
+          short: slot.short?.n,
           detailState:
             told?.state ??
             (near && (done ? 'done' : near.state === 'first' ? 'building' : near.state)),
@@ -1762,6 +1821,8 @@ export class Tiles {
       programs: this.programs?.report(),
       /** What each level holds, and how much coarser than its rule the load makes the view. */
       levels: this.levels(),
+      /** Why the release can be read no more, if so (fetcher.ts). */
+      gone: this.fetcher.gone,
       factor: this.plan.budget.factor,
       /** What was stored, read, missed and refused by the browser's store since the page was opened. */
       store: structuredClone(this.store),

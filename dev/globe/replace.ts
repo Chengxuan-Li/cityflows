@@ -1,6 +1,6 @@
 // Prototype (not for main): some buildings of a tile's own view made anew and put in the place of what
 // they were, in the buffers the tile has. The worker makes them alone (`replacementOf`), the page
-// writes them (`putInPlace`, tile-layer.ts): what is drawn then is what a build of all would draw.
+// writes them (tile-layer.ts `putIn`): what is drawn then is what a build of all would draw.
 //
 // A building's vertices are ranges of the mesh (ids.ts), its triangles are a stretch of the index for
 // each, and its surfaces (layout.ts) and rows of colours (palette.ts) are its own. All of that is its
@@ -344,7 +344,9 @@ export function writeStretches(
   }
 }
 
-/** Puts buildings in place in a mesh that is all at hand. */
+/** Puts buildings in place in a mesh that is all at hand. Tests alone use it, to compare what comes of
+ * a replacement with a build of the whole, byte by byte: on the page the numbers are the GPU's, and
+ * `TileLayers.putIn` sends it the same stretches. */
 export function putInPlace(
   { attributes, index, surfaces, painting }: Packed,
   replacement: Replacement,

@@ -1,3 +1,5 @@
+// Prototype (not for main): the near details of tiles, or of quarters of one, side by side: they join
+// without a step along the edge they share, and draw nothing twice (dev/globe/seams.ts).
 import { Box3, InstancedMesh, Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import './globe-town';

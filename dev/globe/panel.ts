@@ -5,6 +5,7 @@ import { detailLayers, type DetailLayer } from './detail';
 import { esc } from './esc';
 import type { Picked } from './explain';
 import type { Globe } from './globe';
+import { morph } from './morph';
 import { endedLine } from './near-mark';
 import type { PatchFile } from './patches';
 import type { StoreCounts } from './stored';
@@ -37,6 +38,8 @@ export interface PanelState {
   refusedPatches: readonly string[];
   /** The tile the last visit was building near detail for when it ended, not in order (near-mark.ts). */
   endedAt?: string;
+  /** Why the globe's map can read the release no more, if so. */
+  goneOnMap?: string;
 }
 
 /** What main.ts lends the sections. */
@@ -60,20 +63,37 @@ export interface PanelApp {
   setSplit(share: number): void;
 }
 
+const parseHtml = (html: string): Node => {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  return template.content;
+};
+
 export class Panel {
+  private html = '';
+
   constructor(
     private readonly element: HTMLElement,
     readonly sections: readonly Section[],
+    private readonly parse = parseHtml,
   ) {
     for (const type of ['change', 'input', 'click'])
       element.addEventListener(type, (event) => {
+        // A control may stand elsewhere now than was written last.
+        this.html = '';
         for (const section of sections) section.on(event);
       });
   }
 
+  /** Called up to every 120 ms while tiles arrive: only what says something else than before is changed, so
+   * that a control can be used meanwhile (morph.ts). */
   render(report: Report) {
-    const html = this.sections.map((section) => section.html(report));
-    this.element.innerHTML = `\n    ${html.join('\n    ')}\n  `;
+    const html = this.sections
+      .map((section) => `<div data-section="${section.id}">${section.html(report)}</div>`)
+      .join('');
+    if (html === this.html) return;
+    this.html = html;
+    morph(this.element, this.parse(html));
   }
 }
 
@@ -132,6 +152,8 @@ export const placeSection = (app: PanelApp): Section => ({
       void view.changeLook(target.value === 'plain' ? 'plain' : 'model').then(app.render);
     if (action === 'place' && target.value) {
       const chosen = places[Number(target.value)]!;
+      // The list is one of things to do: the same place can be chosen again.
+      target.value = '';
       state.place = chosen;
       if (state.mode === 'view') app.enter(chosen.lon, chosen.lat, chosen.name);
       else if (app.flyTo) app.flyTo(chosen.lon, chosen.lat, chosen.name);
@@ -141,6 +163,16 @@ export const placeSection = (app: PanelApp): Section => ({
       }
     }
   },
+});
+
+/** That the release is gone from Overture's server: the page is bare then, and not since the world is. */
+export const goneSection = (app: PanelApp): Section => ({
+  id: 'gone',
+  html({ gone = app.state.goneOnMap }) {
+    if (!gone) return '';
+    return `<p class="result"><b>Release ${esc(app.settings.release)} cannot be read any more:</b> ${esc(gone)}. Only what this browser has kept of it is drawn. Overture takes a release off its server some weeks after it came out; open the page with <code>?release=</code> and the name of a newer one.</p>`;
+  },
+  on() {},
 });
 
 /** The shader programs: how many there are, and what did not go as it should (warm.ts `report`). */
@@ -222,12 +254,20 @@ const levelNames: Record<string, string> = {
   L5: 'Zoom 6',
 };
 
+/** So many tiles that failed for one reason are named. */
+const FAILED = 3;
+
 /** What each level of the ground holds, and what the load did to it. */
 export const levelsSection = (app: PanelApp): Section => ({
   id: 'levels',
   html({ levels, factor, tiles }) {
     if (app.state.mode !== 'view') return '';
-    const failed = tiles.filter((tile) => tile.error);
+    // One reason may fail them all.
+    const failed = new Map<string, string[]>();
+    for (const { level, tile, error } of tiles)
+      if (error) failed.set(error, [...(failed.get(error) ?? []), `${level} ${tile}`]);
+    const named = (names: readonly string[]) =>
+      `${names.slice(0, FAILED).join(', ')}${names.length > FAILED ? ` and ${names.length - FAILED} more` : ''}`;
     return `<h2>Levels</h2>
     <table class="levels">
       <tr><td></td><td>wanted</td><td>ready</td><td>drawn</td><td></td></tr>
@@ -244,7 +284,7 @@ export const levelsSection = (app: PanelApp): Section => ({
         ? `Drawn ${factor.toFixed(1)} times coarser than the rule asks, to stay within the memory set aside.`
         : 'As fine as the rule asks.'
     }</p>
-    ${failed.map((tile) => `<p class="muted">${tile.level} ${esc(tile.tile)}: ${esc(tile.error)}</p>`).join('')}`;
+    ${[...failed].map(([error, names]) => `<p class="muted">${esc(named(names))}: ${esc(error)}</p>`).join('')}`;
   },
   on() {},
 });
@@ -358,7 +398,7 @@ export const rulesSection = (app: PanelApp): Section => {
   return {
     id: 'rules',
     html() {
-      const { editing, mode, sheets } = state;
+      const { editing, sheets } = state;
       const sheet = current();
       const shares = sheet['roof.shape'];
       return `<h2>Rules</h2>
@@ -386,7 +426,7 @@ export const rulesSection = (app: PanelApp): Section => {
       <tr><td>Storey height</td><td><input type="number" min="2" max="6" step="0.1" data-rule="storey.height" value="${sheet['storey.height']}"/></td><td>m</td></tr>
     </table>
     <p class="row">
-      <button data-do="apply" ${mode === 'view' ? '' : 'disabled'}>Apply</button>
+      <button data-do="apply">Apply</button>
       <button data-do="reset">Reset rules</button>
     </p>`;
     },
@@ -400,8 +440,7 @@ export const rulesSection = (app: PanelApp): Section => {
             world: structuredClone(worldSheet),
             ...(region && { region: { ...region, sheet: {} } }),
           };
-          if (state.mode === 'view') app.apply();
-          else app.render();
+          app.apply();
         }
       }
       if (event.type !== 'change') return;
@@ -415,7 +454,12 @@ export const rulesSection = (app: PanelApp): Section => {
         });
         app.render();
       } else if (target.dataset.rule) {
-        edit(target.dataset.rule as 'height.default' | 'storey.height', Number(target.value));
+        const rule = target.dataset.rule as 'height.default' | 'storey.height';
+        const { value, min, max } = target as HTMLInputElement;
+        // The box holds a typed number to neither end, and an empty one is not 0.
+        if (value.trim() && Number.isFinite(Number(value)))
+          edit(rule, Math.min(Number(max), Math.max(Number(min), Number(value))));
+        target.value = String(current()[rule]);
         app.render();
       }
     },
@@ -439,7 +483,7 @@ export const previewSection = (id: () => string | undefined): Section => ({
 export const changeSection = (app: PanelApp): Section => ({
   id: 'change',
   html({ lastChange: change }) {
-    if (!change) return '';
+    if (!change || app.state.mode !== 'view') return '';
     const { view } = app;
     const { inPlace, layers, nearWhole } = change;
     // It is not in the time, which is that of the tiles' own views.
@@ -454,7 +498,10 @@ export const changeSection = (app: PanelApp): Section => ({
   },
   on(event) {
     const { target, action } = controlOf(event);
-    if (event.type === 'input' && action === 'split') app.setSplit(Number(target.value));
+    if (event.type !== 'input' || action !== 'split') return;
+    // It moves without a render, and the next one compares with what is written here (morph.ts).
+    target.setAttribute('value', target.value);
+    app.setSplit(Number(target.value));
   },
 });
 
@@ -484,7 +531,10 @@ export const regionSection = (app: PanelApp): Section => ({
     }
     if (event.type !== 'change') return;
     if (action === 'region' && target.value) {
-      if (target.value === 'here') {
+      const { value } = target;
+      // Its first line names the region that is there.
+      target.value = '';
+      if (value === 'here') {
         const centre = state.place ?? globe.centre();
         const dLat = 1 / 111.32,
           dLon = dLat / Math.cos((centre.lat * Math.PI) / 180);
@@ -499,7 +549,7 @@ export const regionSection = (app: PanelApp): Section => ({
           sheet: {},
         });
       } else {
-        const chosen = regions[Number(target.value)]!;
+        const chosen = regions[Number(value)]!;
         app.setRegion({ name: chosen.name, polygon: chosen.polygon, sheet: {} });
       }
       app.render();

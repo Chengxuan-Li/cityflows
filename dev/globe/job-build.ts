@@ -34,6 +34,7 @@ import {
   baseFor,
   decodedMs,
   heightAt,
+  isLate,
   loadBase,
   loadBuildings,
   loadHeights,
@@ -53,6 +54,9 @@ export interface BuildJob {
   release: string;
   useCache: boolean;
   texturePx: number;
+  /** It is drawn already, but for something that did not come: nothing is sent if that does not come now
+   * either, and the job fails. */
+  whole?: boolean;
 }
 
 export interface Packed {
@@ -239,6 +243,13 @@ export const copyOf = (packed: Packed): Packed => {
   };
 };
 
+/** The tiles beside one whose buildings its own reach into. None is past the date line, as for the near
+ * detail (overture.ts `tilesRound`): a building that is cut there stays cut. */
+export const neighboursOf = (tile: TileId, own: TileBuildings): TileId[] =>
+  neighboursNeeded(tile, own)
+    .map(([dx, dy]) => ({ z: tile.z, x: tile.x + dx, y: tile.y + dy }))
+    .filter(({ z, x, y }) => Math.min(x, y) >= 0 && Math.max(x, y) < 2 ** z);
+
 /** Makes a tile's own view and posts it in two steps, `first` and `complete`. */
 export async function build(job: BuildJob) {
   const start = performance.now();
@@ -279,7 +290,7 @@ export async function build(job: BuildJob) {
         },
         transfer,
       );
-      post({ type: 'complete', id: job.id, tile, trees: hit.trees, stats }, [
+      post({ type: 'complete', id: job.id, tile, trees: hit.trees, stats, short: false }, [
         hit.trees.buffer as ArrayBuffer,
       ]);
       await used(key);
@@ -292,23 +303,26 @@ export async function build(job: BuildJob) {
   const decodedBefore = decodedMs();
   /** False once something the tile is made of could not be read: it is drawn, and not stored. */
   let whole = true;
-  const roads = request(job.id, 'transportation', tile).catch(() => {
-    whole = false;
-    return undefined;
-  });
+  /** It may come later: the page asks for the tile again. */
+  let short = false;
+  const without =
+    <T>(nothing: T) =>
+    (error: unknown) => {
+      if (job.whole) throw error;
+      whole = false;
+      short ||= isLate(error);
+      return nothing;
+    };
+  const roads = request(job.id, 'transportation', tile).catch(without(undefined));
   const [own, base] = await Promise.all([
     loadBuildings(job.id, tile),
     loadBase(job.id, parent),
     loadHeights(tile),
+    ...(job.whole ? [roads] : []),
   ]);
   const neighbours = await Promise.all(
-    neighboursNeeded(tile, own).map(([dx, dy]) =>
-      loadBuildings(job.id, { z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch(
-        (): TileBuildings => {
-          whole = false;
-          return { buildings: [], parts: [] };
-        },
-      ),
+    neighboursOf(tile, own).map((beside) =>
+      loadBuildings(job.id, beside).catch(without<TileBuildings>({ buildings: [], parts: [] })),
     ),
   );
   await checkpoint(job.id);
@@ -457,7 +471,7 @@ export async function build(job: BuildJob) {
   const { trees } = planted;
   const store = key && whole && kept && groundKept;
   const treesKept = store ? trees.slice() : trees;
-  post({ type: 'complete', id: job.id, tile, bitmap, trees, stats }, [
+  post({ type: 'complete', id: job.id, tile, bitmap, trees, stats, short }, [
     bitmap,
     trees.buffer as ArrayBuffer,
   ]);

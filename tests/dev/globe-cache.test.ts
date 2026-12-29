@@ -234,6 +234,10 @@ describe('a stored tile', () => {
   it('refuses what it cannot give back', async () => {
     for (const odd of [new Map([[1, 2]]), new Set([1]), new ArrayBuffer(8), new Date(0), () => 1])
       await expect(packTile(tile, { stats: { odd } })).rejects.toThrow('cannot store a');
+    const bare = Object.create(null) as object;
+    await expect(packTile(tile, { stats: { bare } })).rejects.toThrow(
+      'cannot store an object without a prototype',
+    );
   });
 
   it('keeps the corners on the source lattice, the tile edge among them, to the bit', async () => {

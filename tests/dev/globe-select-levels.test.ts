@@ -50,6 +50,14 @@ function look(
   };
 }
 
+/** Mulberry32: a seeded generator. */
+const random = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+};
+
 const own = <T extends Wanted>(wanted: T[]) => wanted.filter((w) => w.level !== 'N');
 const levels = (wanted: Wanted[]) => new Set(wanted.map((w) => w.level));
 const keys = (wanted: Wanted[]) => wanted.map((w) => `${w.level} ${tileKey(w.tile)}`).sort();
@@ -132,6 +140,38 @@ describe('selectLevels', () => {
           }
         expect(points).toBeGreaterThan(100);
       }
+  });
+
+  it('covers it also from what the view before was given', () => {
+    const next = random(17);
+    let previous: Wanted[] = [],
+      points = 0,
+      kept = 0;
+    for (let step = 0; step < 120; step++) {
+      // From 100 m to 400 km: a few steps in one neighbourhood, then elsewhere.
+      const distance = 100 * 4000 ** (step % 6 ? next() : 0.3);
+      const at: [number, number] = [
+        freiburg[0] + (next() - 0.5) * 60_000,
+        freiburg[1] + (next() - 0.5) * 60_000,
+      ];
+      const view = look(at, distance, 5 + next() * 80, next() * 360, {
+        budget: 1 + next() * 7,
+        detail: Math.floor(next() * 5),
+      });
+      const wanted = selectLevels(view, previous);
+      if (String(keys(wanted)) !== String(keys(selectLevels(view)))) kept++;
+      expect(new Set(keys(wanted)).size).toBe(wanted.length);
+      for (let i = 0; i < 150; i++) {
+        const point = ground(view, next() * 2 - 1, next() * 2 - 1);
+        if (!point) continue;
+        points++;
+        expect(holding(wanted, ...point), `step ${step}`).toHaveLength(1);
+      }
+      previous = wanted;
+    }
+    expect(points).toBeGreaterThan(5000);
+    // The one before made a difference, or this would be the test above.
+    expect(kept).toBeGreaterThan(20);
   });
 
   it('wants a margin of one tile round the view', () => {
@@ -413,13 +453,6 @@ describe('drawSet', () => {
   });
 
   it('never has a hole or a double, whatever is ready', () => {
-    /** Mulberry32: a seeded generator. */
-    const random = (seed: number) => () => {
-      seed = (seed + 0x6d2b79f5) | 0;
-      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-    };
     const views = [
       look(freiburg, 300, 8, 20),
       look(freiburg, 5_000, 38, 200),

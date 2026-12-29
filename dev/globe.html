@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CityFlows globe prototype</title>
+    <link rel="icon" href="data:," />
     <link rel="stylesheet" href="./globe/globe.css" />
   </head>
   <body>
@@ -12,9 +13,25 @@
     <div id="divider" hidden></div>
     <aside id="panel"></aside>
     <footer id="credit">
-      © OpenStreetMap · © Overture Maps Foundation · terrain © Mapterhorn<span
-        id="patch-credit"
-      ></span>
+      ©
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+        >OpenStreetMap contributors</a
+      >
+      · ©
+      <a href="https://docs.overturemaps.org/attribution" target="_blank" rel="noopener"
+        >Overture Maps Foundation</a
+      >
+      · terrain ©
+      <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">Mapterhorn</a> ·
+      <a href="https://esa-worldcover.org" target="_blank" rel="noopener"
+        >© ESA WorldCover project 2020</a
+      >
+      / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium (<a
+        href="https://creativecommons.org/licenses/by/4.0/"
+        target="_blank"
+        rel="noopener"
+        >CC BY 4.0</a
+      >)<span id="patch-credit"></span>
       · prototype, tiles are kept in this browser only
     </footer>
     <script type="module" src="./globe/main.ts"></script>

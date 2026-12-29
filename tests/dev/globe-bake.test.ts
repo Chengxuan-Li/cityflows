@@ -366,7 +366,7 @@ describe('what is asked for', () => {
   it('is what the page builds by itself', () => {
     expect(mainText).toContain(`params.get('release') ?? '${pageRelease}'`);
     expect(pageOptions).toEqual({
-      cells: Number(/number\('cells', (\d+)\)/.exec(mainText)?.[1]),
+      cells: Number(/count\('cells', (\d+),/.exec(mainText)?.[1]),
       // On, or a kit's, only where the address says so.
       landCover: !mainText.includes("landCover: params.get('cover') === '1',"),
       crowns: /params\.get\('crowns'\) === 'kit' \? .* : \('(\w+)' as const\)/.exec(mainText)?.[1],

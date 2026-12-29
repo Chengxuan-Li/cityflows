@@ -17,87 +17,19 @@ import {
   FETCH_MS,
   MAX_FETCHES,
   OutOfTime,
-  Queue,
   RequestQueue,
   Unwanted,
   bytesFor,
   priorityOf,
-  rank,
   retryAfter,
-  workOf,
   type Fetched,
   type Source,
   type TileRequest,
-  type Waiting,
 } from '../../dev/globe/queue';
 import type { Level } from '../../dev/globe/select';
 
 const centre: TileId = { z: 14, x: 8549, y: 5695 };
 const at = (dx: number, dy = 0): TileId => ({ z: 14, x: centre.x + dx, y: centre.y + dy });
-
-describe('the order the page uses today', () => {
-  const slot = (tile: TileId, rest: Partial<Waiting> = {}): Waiting => ({
-    tile,
-    detail: 'near',
-    state: 'queued',
-    ...rest,
-  });
-
-  it('ranks by rings from the centre, a plain tile ten rings later', () => {
-    expect(rank(slot(centre), centre)).toBe(0);
-    expect(rank(slot(at(-2, 1)), centre)).toBe(2);
-    expect(rank(slot(at(1, 1), { detail: 'far' }), centre)).toBe(11);
-  });
-
-  it('gives the queued builds in order, and near detail only when none waits', () => {
-    const far = slot(at(1), { detail: 'far' }),
-      near = slot(at(2)),
-      first = slot(centre),
-      building = slot(at(0, 1), { state: 'building' }),
-      done = slot(at(0, 2), { state: 'complete', layer: {} });
-    const wanted = vi.fn(() => [done]);
-    expect(workOf([far, near, building, first, done], centre, wanted)).toEqual([
-      { type: 'build', slot: first },
-      { type: 'build', slot: near },
-      { type: 'build', slot: far },
-    ]);
-    expect(wanted).not.toHaveBeenCalled();
-    expect(workOf([building, done], centre, wanted)).toEqual([{ type: 'detail', slot: done }]);
-  });
-
-  it('gives near detail only to complete tiles that have none, nor are at it', () => {
-    const complete = (layer?: Waiting['layer']) => slot(centre, { state: 'complete', layer });
-    const open = complete({}),
-      again = complete({ detailState: 'queued' });
-    const slots = [
-      slot(centre, { state: 'first', layer: {} }),
-      complete(),
-      complete({ detail: {} }),
-      complete({ detailState: 'building' }),
-      complete({ detailState: 'failed' }),
-      open,
-      again,
-    ];
-    expect(workOf([], centre, () => slots).map((work) => work.slot)).toEqual([open, again]);
-  });
-
-  it('hands work to free workers, and frees a worker only for the job it is on', () => {
-    const queue = new Queue<string>();
-    queue.workers.push('a', 'b');
-    const started: string[] = [];
-    const start = (worker: string, id: number, work: string) =>
-      started.push(`${worker}${id}${work}`);
-    queue.pump(['x', 'y', 'z'], start);
-    expect(started).toEqual(['a1x', 'b2y']);
-    queue.done('a', 2);
-    queue.pump(['z'], start);
-    expect(started).toHaveLength(2);
-    queue.done('b', 2);
-    queue.pump(['z'], start);
-    expect(started[2]).toBe('b3z');
-    expect(queue.nextId()).toBe(4);
-  });
-});
 
 const view = { ux: (centre.x + 0.5) * EXTENT, uy: (centre.y + 0.5) * EXTENT, heightM: 0 };
 const ask = (
@@ -125,6 +57,7 @@ function rig(options: { workers?: string[]; cached?: (source: Source) => boolean
   const sent: Sent[] = [];
   const started: { worker: string; id: number; key: string }[] = [];
   const cancelled: { worker: string; id: number }[] = [];
+  const lost: string[] = [];
   const queue = new RequestQueue<TileRequest, string>({
     workers: options.workers ?? [],
     cached: options.cached,
@@ -146,9 +79,10 @@ function rig(options: { workers?: string[]; cached?: (source: Source) => boolean
       }),
     start: (worker, id, item) => started.push({ worker, id, key: item.key }),
     cancel: (worker, id) => cancelled.push({ worker, id }),
+    lost: ({ key }, error) => lost.push(`${key}: ${error.message}`),
   });
   const names = () => sent.map((s) => s.name);
-  return { queue, sent, started, cancelled, names };
+  return { queue, sent, started, cancelled, lost, names };
 }
 
 beforeEach(() => void vi.useFakeTimers());
@@ -333,15 +267,42 @@ describe('RequestQueue', () => {
     expect(sent).toHaveLength(5);
   });
 
-  it('takes a 404 as final, and builds the tile without it', async () => {
-    const { queue, sent, started } = rig({ workers: ['a'] });
-    queue.want([ask('L1')], view);
-    await sent[0]!.fail(Object.assign(new Error('404'), { permanent: true }));
-    expect(started).toHaveLength(1);
-    queue.want([], view);
+  const gone = () => Object.assign(new Error('the archive is gone'), { permanent: true });
+
+  it('gives up a tile whose archive is gone, says so, and builds nothing of it', async () => {
+    const { queue, sent, started, lost } = rig({ workers: ['a'] });
+    // Both are made of it.
+    const [one, two] = ['L1', 'L1-plain'].map((level) =>
+      ask(level as Level, centre, { sources: [{ theme: 'buildings', tile: centre }] }),
+    );
+    queue.want([one!, two!], view);
+    await sent[0]!.fail(gone());
+    expect(lost).toEqual([one!, two!].map(({ key }) => `${key}: the archive is gone`));
+    expect(queue.stats().tiles).toBe(0);
+    // Wanted again, whenever that is, it is given up at once, and the host is not asked.
     await vi.advanceTimersByTimeAsync(600000);
-    queue.want([ask('L1')], view);
+    queue.want([one!], view);
+    expect(lost).toHaveLength(3);
     expect(sent).toHaveLength(1);
+    expect(started).toEqual([]);
+  });
+
+  it('refuses a job what is of an archive that is gone, then and later', async () => {
+    const { queue, sent, started } = rig({ workers: ['a'] });
+    const beside = { theme: 'buildings', tile: at(1) };
+    queue.want([ask('N', centre, { sources: [{ ...beside, ahead: true }] })], view);
+    await sent[0]!.fail(gone());
+    // It was fetched ahead only: the job says what comes of it.
+    const { worker, id } = started[0]!;
+    const refused = { permanent: true, message: 'the archive is gone' };
+    await expect(queue.need(worker, id, beside)).rejects.toMatchObject(refused);
+    const asked = expect(queue.need(worker, id, { ...beside, tile: at(2) })).rejects.toMatchObject(
+      refused,
+    );
+    await sent[1]!.fail(gone());
+    await asked;
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(sent).toHaveLength(2);
   });
 
   it('hands a tile to a worker once all its sources are in, the best first', async () => {
@@ -672,7 +633,7 @@ describe('Fetcher', () => {
   const tile: TileId = { z: 0, x: 0, y: 0 };
   let calls: { range: string; signal?: AbortSignal }[];
   /** What the host does with the next requests; served when it runs out. */
-  let faults: ('fail' | 'missing' | 'hang')[];
+  let faults: ('fail' | 404 | 410 | 'hang')[];
 
   beforeEach(() => {
     vi.useRealTimers();
@@ -685,7 +646,7 @@ describe('Fetcher', () => {
       calls.push({ range, signal });
       const fault = faults.shift();
       if (fault === 'fail') return Promise.reject(new TypeError('Failed to fetch'));
-      if (fault === 'missing') return Promise.resolve(new Response('', { status: 404 }));
+      if (typeof fault === 'number') return Promise.resolve(new Response('', { status: fault }));
       if (fault === 'hang')
         return new Promise((_resolve, reject) =>
           signal!.addEventListener('abort', () => reject(signal!.reason as Error)),
@@ -811,13 +772,30 @@ describe('Fetcher', () => {
     expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
   });
 
-  it('marks a 404 as final, and no other failure', async () => {
+  it.each([404, 410] as const)(
+    'takes a %i for an archive that is gone, for good',
+    async (status) => {
+      const fetcher = new Fetcher('2026-12-16.0');
+      faults = [status];
+      const said = `the archive "base" of Overture's release 2026-12-16.0 is gone (${status})`;
+      expect(fetcher.gone).toBeUndefined();
+      const failure = { permanent: true, message: said };
+      await expect(fetcher.get('base', tile)).rejects.toMatchObject(failure);
+      expect(fetcher.gone).toBe(said);
+      // Every other tile of it is refused without a request.
+      const asked = calls.length;
+      await expect(fetcher.get('base', { z: 3, x: 1, y: 1 })).rejects.toMatchObject(failure);
+      expect(calls).toHaveLength(asked);
+      await expect(fetcher.get('buildings', tile)).resolves.toBeDefined();
+    },
+  );
+
+  it('takes no other failure for that', async () => {
     const fetcher = new Fetcher('test');
-    faults = ['missing'];
-    await expect(fetcher.get('base', tile)).rejects.toMatchObject({ permanent: true });
     faults = ['fail'];
-    const failure = await new Fetcher('test').get('base', tile).catch((e: unknown) => e);
+    const failure = await fetcher.get('base', tile).catch((e: unknown) => e);
     expect(failure).not.toHaveProperty('permanent');
+    expect(fetcher.gone).toBeUndefined();
   });
 
   it('gives nothing for a tile the archive does not hold', async () => {

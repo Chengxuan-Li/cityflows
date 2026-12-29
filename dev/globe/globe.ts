@@ -11,12 +11,20 @@ import {
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { Protocol } from 'pmtiles';
+import { goneStatus } from './fetcher';
 import { FOV_DEG, mapOfPose, poseOfMap, type GeoPose, type Side } from './handover';
 
 setWorkerUrl(mapWorkerUrl);
 addProtocol('pmtiles', new Protocol().tile);
 
-const attribution = '© OpenStreetMap · © Overture Maps Foundation';
+/** Whom the data is from, as `dev/globe.html` has it in its footer. The page draws Overture's land cover,
+ * which is made from ESA WorldCover of 2020. */
+const attribution =
+  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>' +
+  ' · © <a href="https://docs.overturemaps.org/attribution" target="_blank" rel="noopener">Overture Maps Foundation</a>' +
+  ' · <a href="https://esa-worldcover.org" target="_blank" rel="noopener">© ESA WorldCover project 2020</a>' +
+  ' / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium' +
+  ' (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>)';
 
 function styleOf(release: string): StyleSpecification {
   const source = (theme: string) => ({
@@ -56,7 +64,8 @@ function styleOf(release: string): StyleSpecification {
         encoding: 'terrarium',
         tileSize: 512,
         maxzoom: 12,
-        attribution: '© Mapterhorn',
+        attribution:
+          'terrain © <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">Mapterhorn</a>',
       },
       region: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
     },
@@ -239,7 +248,11 @@ export class Globe implements Side {
   constructor(
     readonly element: HTMLElement,
     release: string,
-    private readonly events: { onRegion: (polygon: [number, number][]) => void },
+    private readonly events: {
+      onRegion: (polygon: [number, number][]) => void;
+      /** The release is not there any more: with the server's status. */
+      onGone?: (status: string) => void;
+    },
   ) {
     this.map = new Map({
       container: element,
@@ -253,6 +266,12 @@ export class Globe implements Side {
     });
     this.map.setVerticalFieldOfView(FOV_DEG);
     this.map.on('idle', () => (this.ready = true));
+    // With a listener the map says nothing of an error itself.
+    this.map.on('error', ({ error }) => {
+      console.error('globe map', error);
+      const status = goneStatus(error);
+      if (status) this.events.onGone?.(status);
+    });
     this.map.on('click', (event) => {
       if (!this.drawing) return;
       this.points.push([event.lngLat.lng, event.lngLat.lat]);

@@ -59,17 +59,26 @@ export interface HaveMessage {
   id: number;
   data?: ArrayBuffer;
   refused?: string;
+  /** Refused for good: the archive is not there any more. */
+  gone?: boolean;
 }
 
-/** A tile did not come: its fetch failed, or it is no longer wanted. */
-export class Refused extends Error {}
+/** A tile did not come: its fetch failed, or it is no longer wanted; or never will (`gone`). */
+export class Refused extends Error {
+  constructor(
+    why: string,
+    readonly gone = false,
+  ) {
+    super(why);
+  }
+}
 
 /** The main thread's answer to a request. */
-export function answered({ id, data, refused }: HaveMessage) {
+export function answered({ id, data, refused, gone }: HaveMessage) {
   const asked = waiting.get(id);
   waiting.delete(id);
   if (refused === undefined) asked?.resolve(data);
-  else asked?.reject(new Refused(refused));
+  else asked?.reject(new Refused(refused, gone));
 }
 
 /** Milliseconds this worker has spent decoding tiles, and the bytes of those tiles, unpacked. */
@@ -206,6 +215,12 @@ export const loadStreets = (job: number, tile: TileId) =>
 
 // The coarse levels (coarse.ts): tiles at other zooms, only what a level draws of each.
 
+/** Whether a coarse tile draws a feature of a base layer: areas, and the lines of the rivers, that say
+ * what they are. `type`: of its geometry, as vector tiles number them. */
+export const isCoarseBase = (layer: string, type: number, props: RawFeature['props']) =>
+  (type === 3 || (type === 2 && layer === 'water')) &&
+  (props.class !== undefined || props.subtype !== undefined);
+
 /** The base layers of a coarse tile, without what is smaller than a pixel of its picture or does
  * not say what it is. */
 const coarseBases = remembered<BaseLayers & { kept: number; skipped: number }>(1);
@@ -236,9 +251,7 @@ export const loadCoarseBase = (job: number, tile: TileId, level: CoarseLevel) =>
         const { features, skipped } = decodeCoarse(
           layer,
           tile,
-          (type, props) =>
-            (type === 3 || (type === 2 && name === 'water')) &&
-            (props.class !== undefined || props.subtype !== undefined),
+          (type, props) => isCoarseBase(name, type, props),
           pixelU(tile),
         );
         base[into[name]] = features;
@@ -270,34 +283,28 @@ const ancestor = ({ z, x, y }: TileId, zoom: number): TileId => ({
   y: y >> (z - zoom),
 });
 
+type SegmentLayer = Parameters<typeof segmentKeys>[0];
 const segmentTiles = remembered<ReturnType<typeof decodeSegments>>(1);
 const keyTiles = remembered<ReturnType<typeof segmentKeys>>(6);
 /** What `linesFor` reads for a tile: the segments, and the numbers of those in the coarser tiles
  * that tell their class. */
 export async function loadLines(job: number, tile: TileId, level: CoarseLevel) {
   const { thinning } = coarseLevels[level];
+  /** The segments of the tile over it at a zoom, as `take` gives them; `none` where there are none. */
+  const read = async <T>(home: TileId, none: T, take: (layer: SegmentLayer) => T) => {
+    const data = await request(job, 'transportation', home);
+    if (!data) return none;
+    return timed(data, () => {
+      const layer = readTile(data).layers.segment;
+      return layer ? take(layer) : none;
+    });
+  };
+  const home = ancestor(tile, thinning.at(-1)!.zoom);
   const [segments, ...seen] = await Promise.all([
-    (() => {
-      const home = ancestor(tile, thinning.at(-1)!.zoom);
-      return segmentTiles(tileKey(home), async () => {
-        const data = await request(job, 'transportation', home);
-        if (!data) return [];
-        return timed(data, () => {
-          const layer = readTile(data).layers.segment;
-          return layer ? decodeSegments(layer, home) : [];
-        });
-      });
-    })(),
+    segmentTiles(tileKey(home), () => read(home, [], (layer) => decodeSegments(layer, home))),
     ...thinning.slice(0, -1).map(({ zoom }) => {
-      const home = ancestor(tile, zoom);
-      return keyTiles(tileKey(home), async () => {
-        const data = await request(job, 'transportation', home);
-        if (!data) return new Set<number>();
-        return timed(data, () => {
-          const layer = readTile(data).layers.segment;
-          return layer ? segmentKeys(layer) : new Set<number>();
-        });
-      });
+      const over = ancestor(tile, zoom);
+      return keyTiles(tileKey(over), () => read(over, new Set<number>(), segmentKeys));
     }),
   ]);
   return { segments, seen };
@@ -310,6 +317,9 @@ const RASTER_MS = 20_000;
 /** The network gave no answer that can be used: too late, cut off, or a server's error. The same job
  * may well succeed later, so it is worth another try (tile-plan.ts `fail`). */
 export class NetworkFailure extends Error {}
+/** Whether a job failed for the network alone, and may succeed later. */
+export const isLate = (error: unknown) =>
+  error instanceof NetworkFailure || (error instanceof Refused && !error.gone);
 
 /** The bytes of a height tile, or null where there is none. */
 async function fetchRaster(z: number, x: number, y: number) {
@@ -363,15 +373,20 @@ export async function loadCoarseHeights(tile: TileId) {
 
 // The near levels read zoom 12, whose pixels are 32 units.
 const PIXEL_U = (EXTENT * 4) / RASTER;
+/** Of them round the Earth. */
+const RASTERS = 2 ** 12;
 const rasters = new Map<string, Float32Array | null>();
 const rasterLoads = new Map<string, Promise<void>>();
+/** Beside the date line `x` is past the end: the tile is that of the other side, under the place it is
+ * read at. */
 function loadRaster(x: number, y: number) {
   const key = `${x}/${y}`;
   let load = rasterLoads.get(key);
   if (!load) {
     load = (async () => {
       try {
-        rasters.set(key, await readRaster(12, x, y));
+        const isPastPole = y < 0 || y >= RASTERS;
+        rasters.set(key, isPastPole ? null : await readRaster(12, (x + RASTERS) % RASTERS, y));
       } catch (error) {
         // Not the sea: the tile fails and is asked for again, rather than being built at height 0.
         rasterLoads.delete(key);
