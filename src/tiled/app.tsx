@@ -24,6 +24,7 @@ import { FollowWhat } from '../ui/follow-panel';
 import { TopBar } from '../ui/top-bar';
 import { shownVehicleLabels } from '../render/vehicle-labels';
 import type { Credit } from './release';
+import { VALUE_FIELDS, type BuildingPick, type ValueSource } from './building-pick';
 import {
   createTiledView,
   exposeTiled,
@@ -143,6 +144,8 @@ export function TiledMap({
   const [credits, setCredits] = useState<Credit[]>([]);
   /** TASK-710: the selected vehicle as the view last drew it. */
   const [ridden, setRidden] = useState<VehicleWords | null>(null);
+  /** TASK-712: the building picked in the 3D view, with its facts. */
+  const [building, setBuilding] = useState<BuildingPick | null>(null);
   const [status, setStatus] = useState<{ loading: boolean; error: string | null }>({
     loading: true,
     error: null,
@@ -155,6 +158,8 @@ export function TiledMap({
       vehicleLabels: vehicleLabelsRef.current!,
       // TASK-710: a click on a vehicle selects it (the follow panel offers to follow it).
       onPick: (target) => useAppStore.getState().select(target),
+      // TASK-712: a click on a building shows what it is; on the ground, closes that.
+      onBuilding: setBuilding,
     });
     setView(view);
     let live = true;
@@ -280,6 +285,7 @@ export function TiledMap({
         </div>
       )}
       <TiledFollowPanel ridden={ridden} />
+      {building && view && <BuildingPanel picked={building} onClose={() => view.closeBuilding()} />}
       <div className="map-corner start">
         <DayTime view={view} />
         {carsOff && (
@@ -325,6 +331,132 @@ export function TiledMap({
         )}
       </div>
     </>
+  );
+}
+
+/** TASK-712: a value's words (metres to the decimetre, a roof by its shape and what is mapped of
+ * it). */
+function valueWords(field: string, value: unknown): string {
+  if (typeof value === 'number')
+    return field === 'levels' ? String(value) : `${Math.round(value * 10) / 10} m`;
+  if (field === 'roof' && value && typeof value === 'object') {
+    const roof = value as NonNullable<BuildingPick['values']['roof']>;
+    const parts: string[] = [roof.shape];
+    if (roof.heightM !== undefined) parts.push(`${Math.round(roof.heightM * 10) / 10} m`);
+    if (roof.levels !== undefined)
+      parts.push(`${roof.levels} ${roof.levels === 1 ? 'level' : 'levels'}`);
+    if (roof.orientation) parts.push(roof.orientation);
+    if (roof.directionDeg !== undefined) parts.push(`${roof.directionDeg}°`);
+    return parts.join(', ');
+  }
+  return String(value);
+}
+
+const FIELD_NAMES: Record<string, string> = {
+  name: 'Name',
+  sub: 'Type',
+  heightM: 'Height',
+  levels: 'Levels',
+  minHeightM: 'Starts at',
+  roof: 'Roof',
+  'roof.colour': 'Roof colour',
+  'roof.material': 'Roof material',
+  colour: 'Colour',
+  material: 'Material',
+};
+
+/** A value's source in a line: its name, how it was got and its date; the licence and the
+ * attribution on hover. */
+function SourceWords({ source }: { source: ValueSource | undefined }) {
+  if (!source) return null;
+  const words = [source.name, source.how, source.date].filter(Boolean).join(' · ');
+  const title = [source.attribution, source.licence].filter(Boolean).join(' · ');
+  return (
+    <span className="facts-source" title={title} data-source={source.key}>
+      {words}
+      {source.confidence !== undefined && ` (${Math.round(source.confidence * 100)} %)`}
+    </span>
+  );
+}
+
+/** TASK-712: over the map's top while a building is picked in the 3D view: its name or ref, each
+ * value the map stores and where each came from, as the follow panel; Close or Escape closes it. */
+function BuildingPanel({ picked, onClose }: { picked: BuildingPick; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const { values, sources } = picked;
+  const rows: [string, unknown][] = [];
+  for (const field of VALUE_FIELDS) {
+    if (field === 'name' || values[field] === undefined) continue;
+    rows.push([field, values[field]]);
+    if (field === 'roof') {
+      if (values.roof?.colour) rows.push(['roof.colour', values.roof.colour]);
+      if (values.roof?.material) rows.push(['roof.material', values.roof.material]);
+    }
+  }
+  const osm = /^osm:(node|way|relation)\/(\d+)/.exec(picked.ref);
+  return (
+    <div
+      className="map-follow map-facts"
+      role="region"
+      aria-label="Building"
+      data-ref={picked.ref}
+      data-tile={picked.tile ?? ''}
+    >
+      <div className="facts-head">
+        <strong>{values.name ?? (picked.parent ? 'Building part' : 'Building')}</strong>{' '}
+        {osm ? (
+          <a
+            className="facts-ref"
+            href={`https://www.openstreetmap.org/${osm[1]}/${osm[2]}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {picked.ref}
+          </a>
+        ) : (
+          <span className="facts-ref">{picked.ref}</span>
+        )}
+        <CloseButton label="Close" onClick={onClose} />
+      </div>
+      {values.name && (
+        <div className="facts-note">
+          <SourceWords source={sources.name} />
+        </div>
+      )}
+      {picked.parent && (
+        <div className="facts-note">
+          Part of {picked.parent.values.name ?? 'a building'}{' '}
+          <span className="facts-ref">{picked.parent.ref}</span>
+        </div>
+      )}
+      {rows.length > 0 ? (
+        <dl className="facts-values">
+          {rows.map(([field, value]) => (
+            <div key={field} data-field={field}>
+              <dt>{FIELD_NAMES[field] ?? field}</dt>
+              <dd>
+                {field.endsWith('colour') && (
+                  <span className="facts-swatch" style={{ background: String(value) }} />
+                )}
+                {valueWords(field, value)} <SourceWords source={sources[field]} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <div className="facts-note">
+          {picked.missing === 'no-facts'
+            ? 'This release has no building facts.'
+            : picked.missing === 'not-found'
+              ? 'No facts for this building in its tile.'
+              : 'Nothing mapped beyond its outline: the map draws it by rule.'}
+        </div>
+      )}
+    </div>
   );
 }
 

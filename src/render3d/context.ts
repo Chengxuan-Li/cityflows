@@ -95,6 +95,7 @@ import {
 } from './elevators';
 import { footbridgeSize } from './footbridges';
 import { buildingBase, plinthWalls } from './footing';
+import { buildingIds, pieceRef } from './building-ids';
 import { structureOutlines } from '../render/structures';
 import type { WalkGraph } from '../network';
 import { groundTier, setGroundTier } from './ground-depth';
@@ -902,6 +903,8 @@ export function* buildContextSteps(
     detailed: BufferGeometry[] = [],
     ground: BufferGeometry[] = [];
   const roofs: RoofSource[] = [];
+  // TASK-712: which building drew which triangles of the two building meshes.
+  const ids = buildingIds(buildings, detailed);
   const drawnAsStructure = structureOutlines(features);
   const plinths = { positions: [] as number[], seeds: [] as number[] };
   const roofStats = {
@@ -974,6 +977,7 @@ export function* buildContextSteps(
         facade: theme.theme.facade,
       };
       for (const piece of pieces) {
+        ids.begin(pieceRef(feature, piece));
         const canopy = piece.sub === 'roof';
         const minimum = piece.minHeightM ?? (canopy ? 3 : 0);
         const landings =
@@ -1019,6 +1023,7 @@ export function* buildContextSteps(
         if (terrain?.grid && !canopy && minimum <= 0) {
           const from = plinths.positions.length;
           plinthWalls(piece.rings, base, terrain, plinths.positions);
+          ids.plinth(pieceRef(feature, piece), from, plinths.positions.length);
           plinths.seeds.length = plinths.positions.length / 3;
           plinths.seeds.fill(buildingSeed(feature), from / 3);
         }
@@ -1117,6 +1122,7 @@ export function* buildContextSteps(
           roofStats.fallbacks[roof.fallbackReason] =
             (roofStats.fallbacks[roof.fallbackReason] ?? 0) + 1;
       }
+      ids.end();
       continue;
     }
     groundCount++;
@@ -1168,8 +1174,9 @@ export function* buildContextSteps(
       surfaces.add(edge.length, surfaceIndex, axis, edge);
     }
   }
+  let plinth: BufferGeometry | null = null;
   if (plinths.positions.length) {
-    const plinth = new BufferGeometry().setAttribute(
+    plinth = new BufferGeometry().setAttribute(
       'position',
       new Float32BufferAttribute(plinths.positions, 3),
     );
@@ -1183,6 +1190,7 @@ export function* buildContextSteps(
     detailed.push(plinth);
   }
   yield 'context';
+  const buildingRuns = ids.runs(plinth);
   const legacy = windowInfo(yield* mergedSteps(buildings));
   yield 'merge buildings';
   const details = yield* mergedSteps(detailed);
@@ -1201,6 +1209,8 @@ export function* buildContextSteps(
     ground: groundGeometry,
     buildingCount,
     groundCount,
+    /** TASK-712: the triangles of `buildings` and `detailedBuildings` each building drew. */
+    buildingRuns,
   };
 }
 

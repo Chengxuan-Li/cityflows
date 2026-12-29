@@ -36,6 +36,10 @@ export type Summary = Record<string, unknown>;
 export interface Built {
   raw: Uint8Array;
   summary: Summary;
+  /** TASK-712: files a tile writes beside its own in the build cache (the near 3D blocks' facts
+   * and footprints), by name, before gzip; listed in its record, not in its entry (which the
+   * archives' metadata take). Not written to a folder sink. */
+  files?: Record<string, Uint8Array>;
 }
 export interface Entry extends Summary {
   bytes: number;
@@ -91,6 +95,25 @@ export function cached(sink: Extract<Sink, { kind: 'cache' }>, builder: string, 
   return record.entry ? { entry: record.entry, file: `${path}.gz` } : null;
 }
 
+/** TASK-712: the files a cached tile wrote beside it (`Built.files`): each name's gz file. */
+export function cachedFiles(
+  sink: Extract<Sink, { kind: 'cache' }>,
+  builder: string,
+  key: string,
+): Record<string, { file: string; bytes: number; sha256: string }> {
+  const path = cachePath(sink.dir, builder, tileHash(sink.prefix, key));
+  if (!existsSync(`${path}.json`)) return {};
+  const record = JSON.parse(readFileSync(`${path}.json`, 'utf8')) as {
+    files?: Record<string, { bytes: number; sha256: string }>;
+  };
+  return Object.fromEntries(
+    Object.entries(record.files ?? {}).map(([name, f]) => [
+      name,
+      { ...f, file: `${path}.${name}.gz` },
+    ]),
+  );
+}
+
 /** Writes a tile where its sink says; its entry, or null when empty. */
 function write(sink: Sink, builder: string, key: string, built: Built | null): Entry | null {
   if (sink.kind === 'folder') {
@@ -112,7 +135,18 @@ function write(sink: Sink, builder: string, key: string, built: Built | null): E
     writeFileSync(`${path}.gz.tmp`, gz);
     renameSync(`${path}.gz.tmp`, `${path}.gz`);
   }
-  writeFileSync(`${path}.json.tmp`, JSON.stringify({ key, entry }));
+  // TASK-712: its side files, each whole, before its record names them.
+  const files: Record<string, { bytes: number; sha256: string }> = {};
+  for (const [name, raw] of Object.entries(built?.files ?? {})) {
+    const gz = gzipSync(raw, { level: 9 });
+    writeFileSync(`${path}.${name}.gz.tmp`, gz);
+    renameSync(`${path}.${name}.gz.tmp`, `${path}.${name}.gz`);
+    files[name] = { bytes: gz.length, sha256: sha256(gz) };
+  }
+  writeFileSync(
+    `${path}.json.tmp`,
+    JSON.stringify({ key, entry, ...(Object.keys(files).length && { files }) }),
+  );
   renameSync(`${path}.json.tmp`, `${path}.json`);
   return entry;
 }

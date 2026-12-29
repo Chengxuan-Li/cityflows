@@ -8,7 +8,7 @@ import { placeCredits } from '../src/importers/terrain-sources';
 import { openingDetail } from '../src/network/detail';
 import { compileOpened } from '../src/project/fit-connectors';
 import { openProject } from '../src/project/open';
-import { tileFocus, TILE_M } from '../src/render/focus';
+import { ownsBox, tileBox, tileFocus, TILE_M } from '../src/render/focus';
 import { withRoundaboutIslands } from '../src/render/islands';
 import { withTerminals } from '../src/render/terminals';
 import { paintedCity } from '../src/render/road-paint';
@@ -20,6 +20,8 @@ import { buildGeometrySteps } from '../src/render3d/geometry';
 import { cityHeights } from '../src/render3d/heights';
 import { finish } from '../src/render3d/steps';
 import type { CompiledCity } from '../src/network';
+import type { Vec2 } from '../src/geo/vec2';
+import type { City, ContextFeature } from '../src/schema';
 import { TILED_FORMAT_VERSION } from '../src/tiled/format';
 import {
   encodeTile3d,
@@ -31,7 +33,25 @@ import {
 import { cutFarLayer } from '../src/tiled/three-adapter';
 import { coarseContent, COARSE_LAYER } from '../src/tiled/coarse';
 import { buildCoarse, coarsePlace, type CoarsePlace } from '../src/tiled/coarse-build';
-import { BLOCK_ZOOM, globalGrid, SHARD_ZOOM, sizeAt, tileAt } from '../src/tiled/grid';
+import {
+  BLOCK_ZOOM,
+  globalGrid,
+  localFrame,
+  NEAR_ZOOM,
+  SHARD_ZOOM,
+  sizeAt,
+  tileAt,
+  tileSquare,
+  type GlobalGrid,
+} from '../src/tiled/grid';
+import {
+  factsFile,
+  factsJson,
+  factsOf,
+  footprintsFile,
+  footprintsJson,
+  type FactsTile,
+} from '../src/tiled/facts';
 import { encodeLayerTile } from '../src/tiled/layers/format';
 import {
   batches,
@@ -205,7 +225,94 @@ export function buildTile3d(
     if (meshes[kind].getAttribute('position')?.count) smoothFacadeNormals(meshes[kind]);
   built.context.ground.dispose();
   built.places.dispose();
-  return { meshes, piers: built.piers };
+  // TASK-712: which building drew which triangles (smoothing the normals keeps the triangles).
+  return { meshes, piers: built.piers, ids: built.context.buildingRuns };
+}
+
+/** TASK-712: the frame and grid the facts files name (the global grid only). */
+interface FactsCtx {
+  grid: GlobalGrid;
+  frame: string;
+  /** The building outlines with a ref, by the near block that owns them (`<i>,<j>`), and by
+   * the z16 tile that does; made once. */
+  blocks?: Map<string, { feature: ContextFeature; z16: string }[]>;
+}
+
+/** The middle of a ring's box. */
+function middleOf(ring: readonly Vec2[]) {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of ring) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+}
+
+/**
+ * TASK-712: the facts and footprints (src/tiled/facts.ts) of the buildings near block (i, j) owns,
+ * a file of each for each of its z16 tiles that owns any: `facts-<x>-<y>` and `footprints-<x>-<y>`,
+ * the canonical text (gzipped by the cache). An outline is the block's as the build draws it (the
+ * middle of its first ring's box in the block's square: render/focus.ts `inFocus`), and the z16
+ * tile's by the same middle; its parts go with it. Values are the City's (`factsOf`), never filled
+ * in. Only the buildings, which this layer draws: the points (trees, lamps, masts) are drawn by
+ * other layers (and the importer gives a lamp and its mast one node's ref, which the format
+ * refuses: the decision note).
+ */
+export function blockFacts(
+  source: CityGeometry,
+  facts: FactsCtx,
+  origin: { x: number; y: number },
+  i: number,
+  j: number,
+  sizeM: number,
+): Record<string, Uint8Array> {
+  if (!facts.blocks) {
+    facts.blocks = new Map();
+    for (const feature of source.context?.features ?? []) {
+      if (feature.kind !== 'area' || feature.class !== 'building' || !feature.ref) continue;
+      const m = middleOf(feature.rings[0]!);
+      const block = `${Math.floor((m.x - origin.x) / sizeM)},${Math.floor((m.y - origin.y) / sizeM)}`;
+      const t = tileAt(facts.grid, NEAR_ZOOM, m.x, m.y);
+      const list = facts.blocks.get(block) ?? facts.blocks.set(block, []).get(block)!;
+      list.push({ feature, z16: `${t.x}-${t.y}` });
+    }
+  }
+  const own = tileBox(origin, i, j, sizeM);
+  // The block's outlines by the build's own rule (the grouping's neighbours too: a middle on an
+  // edge may round either way).
+  const mine = [-1, 0, 1]
+    .flatMap((dj) => [-1, 0, 1].flatMap((di) => facts.blocks!.get(`${i + di},${j + dj}`) ?? []))
+    .filter(({ feature }) => {
+      const m = middleOf((feature as Extract<ContextFeature, { kind: 'area' }>).rings[0]!);
+      return ownsBox(own, m.x, m.y, m.x, m.y);
+    });
+  const { objects, footprints } = factsOf(
+    { context: { features: mine.map((b) => b.feature) } } as Pick<City, 'context'>,
+    () => true,
+  );
+  const tileOf = new Map<string, string>(mine.map((b) => [b.feature.ref!, b.z16]));
+  for (const o of objects)
+    if (o.class === 'building' && o.parent !== undefined) tileOf.set(o.ref, tileOf.get(o.parent)!);
+  const out: Record<string, Uint8Array> = {};
+  const encoder = new TextEncoder();
+  for (const key of [...new Set(tileOf.values())].sort()) {
+    const [x, y] = key.split('-').map(Number) as [number, number];
+    const s = tileSquare(facts.grid, NEAR_ZOOM, x, y);
+    const tile = {
+      frame: facts.frame,
+      tile: { z: NEAR_ZOOM, x, y, square: [s.minX, s.minY, s.maxX, s.maxY] as FactsTile['square'] },
+    };
+    const owned = objects.filter((o) => tileOf.get(o.ref) === key);
+    const prints = footprints.filter((f) => tileOf.get(f.ref) === key);
+    out[`facts-${key}`] = encoder.encode(factsJson(factsFile(source as City, tile, owned)));
+    out[`footprints-${key}`] = encoder.encode(footprintsJson(footprintsFile(tile, prints)));
+  }
+  return out;
 }
 
 interface Ctx3d {
@@ -221,6 +328,8 @@ interface Ctx3d {
   coarseM?: number;
   box?: PlaceInfo['box'];
   coarse?: CoarsePlace;
+  /** TASK-712: the facts files' frame and grid (global grid only: no facts on a place's own). */
+  facts?: FactsCtx;
 }
 
 const summary = (meta: Tile3dMeta) => ({
@@ -234,7 +343,7 @@ const nearBuilder: PoolBuilder<Ctx3d> = {
   name: '3d',
   grid: 'near',
   tile(ctx, i, j) {
-    const { meshes, piers } = buildTile3d(
+    const { meshes, piers, ids } = buildTile3d(
       ctx.compiled,
       ctx.source,
       ctx.heights,
@@ -258,9 +367,17 @@ const nearBuilder: PoolBuilder<Ctx3d> = {
       corner,
       { ...meshes, buildings: ctx.plainBuildings ? meshes.buildings : undefined },
       piers,
+      // TASK-712: the table ref -> triangles (the runs on a mesh not written are dropped).
+      ids,
     );
     for (const g of Object.values(meshes)) g.dispose();
-    return { raw: bytes, summary: { sourceVertices, ...summary(meta) } };
+    // TASK-712: on the global grid, the facts and footprints of what its z16 tiles own.
+    const files = ctx.facts && blockFacts(ctx.source, ctx.facts, ctx.origin, i, j, ctx.tileM);
+    return {
+      raw: bytes,
+      summary: { sourceVertices, ...summary(meta) },
+      ...(files && Object.keys(files).length && { files }),
+    };
   },
 };
 
@@ -344,6 +461,7 @@ async function context(
         plainBuildings,
         coarseM: sizeAt(plan.grid, 12),
         box: info.box,
+        facts: { grid: plan.grid, frame: JSON.stringify(localFrame(info.geo).id) },
       } satisfies Ctx3d,
       info,
     };

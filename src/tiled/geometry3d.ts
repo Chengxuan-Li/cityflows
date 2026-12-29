@@ -20,6 +20,9 @@ import { decodeTiled, encodeTiled, type TiledArray, type TiledFile } from './for
  *   that one, through an index (Uint16 under 65,536 vertices, else Uint32). The triangles are
  *   unchanged, in order. The index is stored a byte plane after another (all its values' low
  *   bytes, then the next ones'): gzip finds the slowly rising numbers there, a third of their size.
+ * - TASK-712 (additive, no version bump): optionally, which object drew which triangles, per mesh
+ *   (`Tile3dMeta.ids`, `<mesh>:ids`): the objects' refs, and runs of triangles a ref. A reader that
+ *   does not know the field reads the tile as before; a tile without it has no `ids`.
  *
  * Neither the encoder nor the decoder needs three: a mesh is given and returned as plain arrays
  * (`MeshSource`, which a three `BufferGeometry` is by its fields; `PlainMesh`). three-adapter.ts
@@ -98,6 +101,110 @@ export interface Tile3dMeta {
   piers: number;
   /** The box of every position, world metres, y up; absent for an empty tile. */
   box?: { min: [number, number, number]; max: [number, number, number] };
+  /** TASK-712: which object drew which triangles; absent when the build gave none. `refs` are
+   * the objects' refs in code-unit order; `ranges`, by mesh, how many runs `<mesh>:ids` holds,
+   * the runs in triangle order and apart: n Uint32 values each of the runs' ref indices, then of
+   * the triangles before each run since the last one ended (0 where they meet), then of their
+   * triangle counts, stored a byte plane after another (as the index: all the values' low bytes,
+   * then the next ones'). Triangles in no run are no object's. */
+  ids?: { refs: string[]; ranges: Record<string, number> };
+}
+
+/** TASK-712: `count` triangles from `first` of a mesh (in its triangle order) drawn by `ref`. */
+export interface RefRange {
+  ref: string;
+  first: number;
+  count: number;
+}
+/** The runs of each mesh, as a build gives them (any order; runs of a ref that meet are joined). */
+export type RefRanges = Partial<Record<MeshKind, readonly RefRange[]>>;
+
+/** A decoded tile's table (`Tile3dMeta.ids`): the refs, and each mesh's runs: n ref indices, n
+ * first triangles, n triangle counts. */
+export interface Tile3dIds {
+  refs: string[];
+  ranges: Partial<Record<MeshKind, Uint32Array>>;
+}
+
+/** The ref that drew triangle `triangle` of `mesh`, or null (no table, or no object's). */
+export function refAt(ids: Tile3dIds | undefined, mesh: MeshKind, triangle: number) {
+  const runs = ids?.ranges[mesh];
+  if (!runs) return null;
+  const n = runs.length / 3;
+  // The last run starting at or before it.
+  let lo = 0,
+    hi = n - 1,
+    at = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (runs[n + mid]! <= triangle) {
+      at = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  if (at < 0 || triangle >= runs[n + at]! + runs[2 * n + at]!) return null;
+  return ids!.refs[runs[at]!] ?? null;
+}
+
+/** The runs a ref drew in each mesh: `[first, count]` pairs. */
+export function rangesOf(ids: Tile3dIds | undefined, ref: string) {
+  const out: Partial<Record<MeshKind, [number, number][]>> = {};
+  const k = ids?.refs.indexOf(ref) ?? -1;
+  if (k < 0) return out;
+  for (const [mesh, runs] of Object.entries(ids!.ranges) as [MeshKind, Uint32Array][]) {
+    const n = runs.length / 3;
+    for (let r = 0; r < n; r++)
+      if (runs[r] === k) (out[mesh] ??= []).push([runs[n + r]!, runs[2 * n + r]!]);
+  }
+  return out;
+}
+
+/** The table's refs and each mesh's runs, sorted and joined; throws on runs that overlap or pass
+ * the mesh's triangles. */
+function idsTable(ranges: RefRanges, triangles: Record<string, number>) {
+  const byMesh: [string, RefRange[]][] = [];
+  const refs = new Set<string>();
+  for (const [mesh, given] of Object.entries(ranges)) {
+    const total = triangles[mesh];
+    if (total === undefined || !given?.length) continue;
+    const runs = given.filter((r) => r.count > 0).sort((a, b) => a.first - b.first);
+    const joined: RefRange[] = [];
+    for (const run of runs) {
+      const last = joined.at(-1);
+      if (!Number.isInteger(run.first) || !Number.isInteger(run.count) || run.first < 0)
+        throw new Error(`geometry3d: ${mesh} run ${run.first}+${run.count} is not whole`);
+      if (last && run.first < last.first + last.count)
+        throw new Error(`geometry3d: ${mesh} runs overlap at triangle ${run.first}`);
+      if (run.first + run.count > total)
+        throw new Error(`geometry3d: ${mesh} run ${run.first}+${run.count} passes ${total}`);
+      if (last && last.ref === run.ref && last.first + last.count === run.first)
+        last.count += run.count;
+      else joined.push({ ...run });
+    }
+    if (!joined.length) continue;
+    for (const run of joined) refs.add(run.ref);
+    byMesh.push([mesh, joined]);
+  }
+  if (!byMesh.length) return null;
+  const sorted = [...refs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const index = new Map(sorted.map((ref, k) => [ref, k]));
+  const arrays: Record<string, Uint8Array> = {};
+  const counts: Record<string, number> = {};
+  for (const [mesh, runs] of byMesh) {
+    const n = runs.length;
+    const out = new Uint32Array(3 * n);
+    let end = 0;
+    runs.forEach((run, r) => {
+      out[r] = index.get(run.ref)!;
+      out[n + r] = run.first - end;
+      out[2 * n + r] = run.count;
+      end = run.first + run.count;
+    });
+    // Gaps of 0 and byte planes: a third of the bytes gzipped of absolute firsts in place.
+    arrays[`${mesh}:ids`] = planes(out);
+    counts[mesh] = n;
+  }
+  return { meta: { refs: sorted, ranges: counts }, arrays };
 }
 
 /** A geometry's attributes and index as plain arrays: a three BufferGeometry (by its fields:
@@ -227,13 +334,16 @@ export function welded(mesh: MeshSource, origin: { x: number; z: number }): Plai
   return { attributes, index };
 }
 
-/** A tile's file (before gzip): its meshes by kind (empty ones left out), and its piers. */
+/** A tile's file (before gzip): its meshes by kind (empty ones left out), and its piers; with
+ * `ids` (TASK-712), which object drew which triangles of them (runs on a mesh left out are
+ * dropped; none left: no table). */
 export function encodeTile3d(
   kind: typeof TILE3D_KIND | typeof FAR3D_KIND,
   tile: [number, number],
   origin: { x: number; z: number },
   meshes: Partial<Record<MeshKind, MeshSource>>,
   piers: readonly { x: number; y: number; height: number; base: number }[] = [],
+  ids?: RefRanges,
 ): { bytes: Uint8Array; meta: Tile3dMeta } {
   const arrays: Record<string, TiledArray> = {};
   const meta: Tile3dMeta = { origin, tile, meshes: {}, piers: piers.length };
@@ -266,6 +376,16 @@ export function encodeTile3d(
   if (piers.length)
     arrays.piers = new Float32Array(piers.flatMap((p) => [p.x, p.y, p.height, p.base]));
   if (min[0] <= max[0]) meta.box = { min, max };
+  const table =
+    ids &&
+    idsTable(
+      ids,
+      Object.fromEntries(Object.entries(meta.meshes).map(([name, m]) => [name, m.triangles])),
+    );
+  if (table) {
+    meta.ids = table.meta;
+    Object.assign(arrays, table.arrays);
+  }
   return { bytes: encodeTiled(kind, meta, arrays), meta };
 }
 
@@ -290,10 +410,28 @@ export function decodeTile3d(file: TiledFile | Uint8Array) {
     meshes[name as MeshKind] = mesh;
   }
   const piers = tiled.arrays.piers;
+  // TASK-712: the table, where the tile has one.
+  let ids: Tile3dIds | undefined;
+  if (meta.ids) {
+    ids = { refs: meta.ids.refs, ranges: {} };
+    for (const [name, n] of Object.entries(meta.ids.ranges)) {
+      const stored = tiled.arrays[`${name}:ids`];
+      if (!(stored instanceof Uint8Array) || stored.length !== 12 * n)
+        throw new Error(`3D tile: no table for ${name}`);
+      const runs = unplanes(stored, 4) as Uint32Array;
+      // The gaps back to first triangles.
+      for (let r = 0, end = 0; r < n; r++) {
+        runs[n + r]! += end;
+        end = runs[n + r]! + runs[2 * n + r]!;
+      }
+      ids.ranges[name as MeshKind] = runs;
+    }
+  }
   return {
     kind: tiled.kind,
     meta,
     meshes,
     piers: piers instanceof Float32Array ? piers : new Float32Array(0),
+    ...(ids && { ids }),
   };
 }

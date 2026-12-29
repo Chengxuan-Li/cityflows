@@ -4,6 +4,8 @@ import {
   encodeTile3d,
   FAR3D_KIND,
   planes,
+  rangesOf,
+  refAt,
   TILE3D_KIND,
   unplanes,
   welded,
@@ -65,5 +67,80 @@ describe('3D tiles', () => {
     expect(far.kind).toBe(FAR3D_KIND);
     expect(far.meshes).toEqual({});
     expect(far.meta.box).toBeUndefined();
+    // TASK-712: no table given, none written or read.
+    expect(tile.ids).toBeUndefined();
+    expect(tile.meta.ids).toBeUndefined();
+  });
+
+  it('TASK-712: keeps which ref drew which triangles, per mesh', () => {
+    const origin = { x: 1000, z: 2000 };
+    const two = (x: number): MeshSource => {
+      const a = quad(x, 2000),
+        b = quad(x + 20, 2000);
+      const join = (name: string) => {
+        const p = a.attributes[name]!.array as Float32Array,
+          q = b.attributes[name]!.array as Float32Array;
+        const out = new Float32Array(p.length + q.length);
+        out.set(p);
+        out.set(q, p.length);
+        return { array: out, itemSize: a.attributes[name]!.itemSize, normalized: false };
+      };
+      return {
+        attributes: { position: join('position'), normal: join('normal'), color: join('color') },
+        index: null,
+      };
+    };
+    const encoded = encodeTile3d(
+      TILE3D_KIND,
+      [3, 4],
+      origin,
+      { detailedBuildings: two(1000) },
+      [],
+      {
+        // Out of order, a run that meets one of its ref (joined), an empty one, and a mesh not
+        // written (dropped).
+        detailedBuildings: [
+          { ref: 'osm:way/2', first: 2, count: 1 },
+          { ref: 'osm:way/1', first: 0, count: 1 },
+          { ref: 'osm:way/1', first: 1, count: 1 },
+          { ref: 'osm:way/9', first: 3, count: 0 },
+        ],
+        slabs: [{ ref: 'osm:way/7', first: 0, count: 2 }],
+      },
+    );
+    expect(encoded.meta.ids).toEqual({
+      refs: ['osm:way/1', 'osm:way/2'],
+      ranges: { detailedBuildings: 2 },
+    });
+    const tile = decodeTile3d(encoded.bytes);
+    expect([...tile.ids!.ranges.detailedBuildings!]).toEqual([0, 1, 0, 2, 2, 1]);
+    expect([0, 1, 2, 3, 4].map((t) => refAt(tile.ids, 'detailedBuildings', t))).toEqual([
+      'osm:way/1',
+      'osm:way/1',
+      'osm:way/2',
+      null,
+      null,
+    ]);
+    expect(refAt(tile.ids, 'buildings', 0)).toBeNull();
+    expect(rangesOf(tile.ids, 'osm:way/1')).toEqual({ detailedBuildings: [[0, 2]] });
+    // The meshes are those of the tile without the table.
+    const plain = decodeTile3d(
+      encodeTile3d(TILE3D_KIND, [3, 4], origin, { detailedBuildings: two(1000) }).bytes,
+    );
+    expect(tile.meshes).toEqual(plain.meshes);
+    // Runs that overlap or pass the mesh are refused.
+    expect(() =>
+      encodeTile3d(TILE3D_KIND, [3, 4], origin, { slabs: quad(1000, 2000) }, [], {
+        slabs: [
+          { ref: 'a:b/1', first: 0, count: 2 },
+          { ref: 'a:b/2', first: 1, count: 1 },
+        ],
+      }),
+    ).toThrow(/overlap/);
+    expect(() =>
+      encodeTile3d(TILE3D_KIND, [3, 4], origin, { slabs: quad(1000, 2000) }, [], {
+        slabs: [{ ref: 'a:b/1', first: 1, count: 2 }],
+      }),
+    ).toThrow(/passes/);
   });
 });

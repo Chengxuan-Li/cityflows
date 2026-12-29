@@ -352,6 +352,57 @@ export function goldenCases(
   return out;
 }
 
+/**
+ * TASK-712: the near 3D tile with its table ref -> triangle runs (geometry3d.ts `Tile3dMeta.ids`,
+ * additive), apart from `goldenCases` so those still run on the encoders of the live release, which
+ * have no table. The same meshes and piers as `near3d`; runs on both building kinds, a ref in both,
+ * a part's ref with its `#` suffix, and triangles in no run.
+ */
+export function goldenIdsCases(lib: Pick<GoldenLib, 'geometry3d'>): Record<string, Uint8Array> {
+  const { encodeTile3d, TILE3D_KIND } = lib.geometry3d;
+  const buildingAttributes = {
+    normal: 3,
+    color: 3,
+    windowInfo: 3,
+    windowSeed: 1,
+    facade: 4,
+    smoothNormal: 3,
+    uv: 2,
+  };
+  // 120 quads (240 triangles) and 30 quads (60 triangles), as `near3d`'s.
+  const runs = (refs: string[], quads: number) => {
+    const out: { ref: string; first: number; count: number }[] = [];
+    for (let q = 0, k = 0; q < quads; k++) {
+      const n = Math.min(1 + (k % 5), quads - q);
+      // Every seventh building's triangles are no object's (a city wall, a plinth with no ref).
+      if (k % 7 !== 6) out.push({ ref: refs[k % refs.length]!, first: 2 * q, count: 2 * n });
+      q += n;
+    }
+    return out;
+  };
+  const refs = Array.from({ length: 23 }, (_, k) =>
+    k % 6 === 5 ? `osm:way/${4000 + k}#part/${k}` : `osm:way/${1000 + 37 * k}`,
+  );
+  return {
+    near3dIds: encodeTile3d(
+      TILE3D_KIND,
+      [3, 4],
+      ORIGIN,
+      {
+        surfaces: mesh(1, 60, { normal: 3, uv: 2 }),
+        markings: mesh(2, 20, { normal: 3, color: 3, paintLine: 3 }),
+        buildings: mesh(3, 120, buildingAttributes),
+        detailedBuildings: mesh(4, 30, buildingAttributes),
+      },
+      [
+        { x: 10.5, y: 20.25, height: 6, base: 1.5 },
+        { x: -3, y: 7, height: 4.75, base: 0 },
+      ],
+      { buildings: runs(refs, 120), detailedBuildings: runs(refs.slice(3, 9), 30) },
+    ).bytes,
+  };
+}
+
 /** What a page reads of a release through a source: the shape both copies' sources share. */
 interface SourceLike {
   json<T>(path: string): Promise<T | null>;
