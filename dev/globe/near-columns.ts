@@ -31,6 +31,10 @@ const MOST = 2 ** 53;
 /** The most lists, records, places, and values in JSON or of a feature that are made of a summary: 3.7 times
  * those of central Tokyo, which has the most of the tiles that were built. They come to some 300 MB. */
 const MOST_THINGS = 2 ** 22;
+/** The longest that a line or a ring may be, and all of a summary together, metres: 13 times the longest that
+ * was met, and 4.4 times what central Tokyo has. */
+const MOST_LINE_M = 1e5;
+const MOST_LINES_M = 1e7;
 
 export class ColumnWriter {
   private readonly columns = new Map<string, Numbers>();
@@ -69,6 +73,7 @@ export class ColumnWriter {
 export class ColumnReader {
   private readonly columns = new Map<string, Numbers>();
   private things = 0;
+  private metres = 0;
   constructor(
     bytes: Uint8Array,
     told: readonly Column[],
@@ -99,6 +104,16 @@ export class ColumnReader {
   make(count: number) {
     this.things += count;
     must(this.things <= MOST_THINGS, `more than ${MOST_THINGS} things`);
+  }
+  /** To be asked of each line, and says how long it is. A maker that goes along it step by step is to come to its
+   * end. */
+  along(points: readonly Vec2[], name: string) {
+    let m = 0;
+    for (let i = 1; i < points.length; i++)
+      m += Math.hypot(points[i]!.x - points[i - 1]!.x, points[i]!.y - points[i - 1]!.y);
+    must(m <= MOST_LINE_M, `its ${name} of ${m.toFixed(0)} m`);
+    this.metres += m;
+    must(this.metres <= MOST_LINES_M, `lines of more than ${MOST_LINES_M} m`);
   }
   text(n: number) {
     must(n < this.texts.length, 'a text it does not have');
@@ -184,7 +199,15 @@ export const list = <T>(of: Field<T>): Field<T[]> => ({
     return Array.from(lengths, (length: number) => all.slice(at, (at += length)));
   },
 });
-export const line = list(place);
+const places = list(place);
+export const line: Field<Vec2[]> = {
+  write: (values, to, name) => places.write(values, to, name),
+  read(count, from, name) {
+    const lines = places.read(count, from, name);
+    for (const points of lines) from.along(points, name);
+    return lines;
+  },
+};
 
 /** So many whole steps are a metre where a place needs no more. */
 const STEPS = 100;
@@ -231,12 +254,14 @@ export const outline: Field<Vec2[]> = {
     return Array.from(isShort, (n: number) => {
       if (n !== 1) return others[other++]!;
       let [x, y] = [0, 0];
-      return Array.from({ length: lengths[some++]! }, () => {
+      const points = Array.from({ length: lengths[some++]! }, () => {
         x += xs[at]!;
         y += ys[at++]!;
         must(Math.abs(x) <= most && Math.abs(y) <= most, `its ${name}`);
         return { x: x / STEPS, y: y / STEPS };
       });
+      from.along(points, name);
+      return points;
     });
   },
 };

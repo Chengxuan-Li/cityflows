@@ -102,6 +102,8 @@ function build(summary: Summary) {
   expect(ok ? parts : errors.length).toBeGreaterThan(0);
   return { ok, errors, parts };
 }
+const zigzag = (count: number, m: number) =>
+  Array.from({ length: count }, (_, i): [number, number] => [i % 2 ? m : -m, i / 10]);
 /** What a summary has as JSON in a column of its own. */
 const jsonNames = ['airport', 'airside', 'plots[].layout'];
 /** Changes the first value of such a column. */
@@ -276,6 +278,73 @@ const buildBy = async (change: Parameters<typeof changedSummary>[2]) =>
   build(
     await readSummaryFile(changedSummary(await summaryFile(all.summary), (own) => own, change)),
   );
+
+/** Gives a feature of the land, of one line or ring and called so by its kind, another one. */
+function redrawn(columns: Columns, texts: string[], kind: RegExp, points: [number, number][]) {
+  const about = columns['land[].about']!,
+    rings = columns['land[].rings#']!,
+    counts = columns['land[].rings[]#']!;
+  const at = about.findIndex((text) => kind.test(texts[text]!));
+  expect(at).toBeGreaterThan(-1);
+  const sum = (some: typeof rings) => [...some].reduce((all, n) => all + n, 0);
+  const ring = sum(rings.slice(0, at)),
+    places = columns['land[].rings[][]']!;
+  const from = 2 * sum(counts.slice(0, ring));
+  columns['land[].rings[][]'] = Float64Array.of(
+    ...places.subarray(0, from),
+    ...new Float64Array(2 * points.length),
+    ...places.subarray(from + 2 * counts[ring]!),
+  );
+  points.forEach((point, i) => columns['land[].rings[][]']!.set(point, from + 2 * i));
+  counts[ring] = points.length;
+}
+
+describe('what no maker would come to the end of', () => {
+  const row = /"class":"tree_row"/,
+    wood = /"kind":"area".*"sub":"wood"/;
+  it.each<[string, RegExp, [number, number][], string]>([
+    ['a row of trees to and fro', row, zigzag(20_000, 9e4), 'its land'],
+    [
+      'a wood without end',
+      wood,
+      [
+        [0, 0],
+        [9e4, 0],
+        [9e4, 9e4],
+        [0, 0],
+      ],
+      'its land',
+    ],
+  ])('is no summary: %s', async (_, kind, points, what) => {
+    const made = buildBy((columns, { texts }) => redrawn(columns, texts as string[], kind, points));
+    await expect(made).rejects.toThrow(`not a summary of a near detail: ${what}`);
+  });
+
+  it('nor is one with a path that is longer than its line', async () => {
+    const made = buildBy((columns) => (columns['walkLinks[].lengthM']![0]! += 9000));
+    await expect(made).rejects.toThrow('not a summary of a near detail: its paths');
+  });
+
+  it('nor many lines, each no longer than one may be', async () => {
+    const count = 200;
+    const made = buildBy((columns) => {
+      columns['paths#']![0] = count;
+      columns['paths[].line#'] = new Uint32Array(count).fill(2);
+      columns['paths[].line[]'] = Float64Array.from({ length: 4 * count }, (_, i) =>
+        i % 4 === 2 ? 9e4 : 0,
+      );
+      columns['paths[].kind'] = new Uint32Array(count).fill(columns['paths[].kind']![0]!);
+    });
+    await expect(made).rejects.toThrow('not a summary of a near detail: lines of more than');
+  });
+
+  it('but a row of some kilometres is one, and grows', async () => {
+    const { ok, errors } = await buildBy((columns, { texts }) =>
+      redrawn(columns, texts as string[], row, zigzag(20, 900)),
+    );
+    expect({ ok, errors }).toEqual({ ok: true, errors: [] });
+  });
+});
 
 describe('what is no more than well written', () => {
   it.each(names)('roads may be called %s', async (name) => {

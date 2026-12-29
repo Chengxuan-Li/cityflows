@@ -6,6 +6,7 @@ import type { AirsideGraph } from '../../src/network/airside';
 import type { AllotmentLayout } from '../../src/render/allotments';
 import type { StreetLamp, AccessSign } from '../../src/render/street';
 import { createTerrain, type Terrain } from '../../src/render3d/terrain';
+import { polylineLength } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { Airport } from '../../src/schema/airport';
 import type {
@@ -40,7 +41,7 @@ import {
   type ValueOf,
 } from './near-columns';
 import { FORM } from './near-form';
-import type { Box, Region } from './units';
+import { boxOf, type Box, type Region } from './units';
 
 // --- What it says ---------------------------------------------------------------------------------
 //
@@ -134,8 +135,12 @@ const head = record({ pos: place, middleM: num, turn: num });
 /** The most that may be said of a kind of land, in fields: 16 times what was met, and more than
  * schema/city.ts has for a feature. Each feature of the kind has a copy, which counts as so many things. */
 const MOST_SAID = 64;
-/** The least that things in a row may stand apart, metres: they are set one after the other. */
-const LEAST_APART_M = 0.1;
+/** The least that things in a row may stand apart, metres: they are set one after the other. The map says it of
+ * none, and the trees of a generated town stand 4 m apart at least. */
+const LEAST_APART_M = 1;
+/** The most ground that the land may cover, the box of each area for itself, square metres: 19 times what was
+ * met. Woods and fields are planted by their size. */
+const MOST_LAND_M2 = 2e8;
 /** A feature of the land. All but its place and its ref many have alike: that is said once, as JSON. */
 const plain = record({ about: text, ref: maybe(text), rings: list(line) });
 const feature: Field<ContextFeature> = {
@@ -171,12 +176,18 @@ const feature: Field<ContextFeature> = {
       known.set(text, about);
       return about;
     };
+    let covered = 0;
     return plain.read(count, from, name).map(({ about: text, ref, rings }) => {
       const about = aboutOf(text);
       const [first] = rings;
       from.make(Object.keys(about).length);
       must(!!first?.length && (about.kind === 'area' || rings.length === 1), `its ${name}`);
       must(about.kind !== 'point' || first.length === 1, `its ${name}`);
+      if (about.kind === 'area') {
+        const { minX, minY, maxX, maxY } = boxOf(first);
+        covered += (maxX - minX) * (maxY - minY);
+        must(covered <= MOST_LAND_M2, `its ${name} of more than ${MOST_LAND_M2} m2`);
+      }
       const where =
         about.kind === 'area'
           ? { rings }
@@ -419,7 +430,8 @@ function airborne({ airside }: Told) {
   );
 }
 
-/** What names another thing by its number names one that is there. */
+/** What names another thing by its number names one that is there. And what is said to be so long is no longer
+ * than its line. */
 function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told) {
   const isIn = (n: number | undefined, list: readonly unknown[]) =>
     n === undefined || n < list.length;
@@ -433,8 +445,16 @@ function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told
     roads.every(({ id }) => mapped.has(id)),
     'its roads',
   );
+  const isWithin = (m: number, line: readonly Vec2[]) => m >= 0 && m <= polylineLength(line) + 1;
   must(
-    roads.every(({ height }) => !height || (height.along.length > 1 && height.lift?.length !== 1)),
+    roads.every(
+      ({ height }) =>
+        !height ||
+        (height.along.length > 1 &&
+          height.lift?.length !== 1 &&
+          isWithin(height.startM, height.along) &&
+          isWithin(height.lengthM, height.along)),
+    ),
     'its roads',
   );
   must(
@@ -447,12 +467,13 @@ function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told
   );
   must(
     walkLinks.every(
-      ({ from, to, road, node, line, lift, spans }) =>
+      ({ from, to, road, node, line, lengthM, lift, spans }) =>
         isIn(from, walkNodes) &&
         isIn(to, walkNodes) &&
         isIn(road, roads) &&
         isIn(node, nodes) &&
         line.length > 1 &&
+        isWithin(lengthM, line) &&
         lift?.length !== 1 &&
         spans?.length !== 1,
     ),
