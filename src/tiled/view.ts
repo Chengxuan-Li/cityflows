@@ -961,8 +961,10 @@ export function createTiledView(
   }
   async function showBuilding(picked: BuildingPick | null | undefined) {
     if (picked === undefined) return;
-    await view3d?.showBuilding(picked);
-    options.onBuilding?.(picked);
+    // A surface met with no building found for it shows nothing (the scripts still see it).
+    const shown = picked?.ref ? picked : null;
+    await view3d?.showBuilding(shown);
+    options.onBuilding?.(shown);
   }
 
   /** 2D or 3D; the other view takes over the centre and the scale (px a metre). */
@@ -1168,11 +1170,15 @@ declare global {
        * the selected one is drawn and what it is. */
       pickVehicle: (x: number, y: number) => FollowTarget | null;
       /** TASK-712: the building the 3D view draws at a canvas point (CSS px), its tile, values
-       * and their sources, or null; shown in the panel as a click would. */
+       * and their sources, or null where no building surface is there (`ref` empty where one
+       * is but no building was found for it); shown in the panel as a click would. */
       pickBuilding: (
         x: number,
         y: number,
-      ) => Promise<Pick<BuildingPick, 'ref' | 'tile' | 'values' | 'sources'> | null>;
+      ) => Promise<Pick<
+        BuildingPick,
+        'ref' | 'tile' | 'values' | 'sources' | 'surface' | 'missing' | 'point'
+      > | null>;
       followState: () => ReturnType<TiledView['peekFollow']>;
     };
   }

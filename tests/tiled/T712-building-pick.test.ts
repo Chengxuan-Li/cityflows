@@ -1,7 +1,19 @@
-import { BoxGeometry, Mesh, PerspectiveCamera, type BufferGeometry } from 'three';
+import {
+  BoxGeometry,
+  BufferGeometry,
+  Float32BufferAttribute,
+  Mesh,
+  PerspectiveCamera,
+} from 'three';
 import { describe, expect, it } from 'vitest';
 import { createBuildingPicker, type PickContext } from '../../src/tiled/building-pick';
-import { encodeFacts, factsFile, factsOf } from '../../src/tiled/facts';
+import {
+  encodeFacts,
+  encodeFootprints,
+  factsFile,
+  factsOf,
+  footprintsFile,
+} from '../../src/tiled/facts';
 import {
   decodeTile3d,
   encodeTile3d,
@@ -18,6 +30,20 @@ import type { City, ContextFeature } from '../../src/schema';
 /** A box `w` x `d`, `h` high, at (x, z), as a builder writes it (no index). */
 function box(x: number, z: number, w: number, d: number, h: number) {
   const g = new BoxGeometry(w, h, d).translate(x + w / 2, h / 2, z + d / 2).toNonIndexed();
+  return g;
+}
+/** The boxes as one three geometry (no index). */
+function mergedGeometry(parts: BufferGeometry[]) {
+  const m = merged(parts);
+  const g = new BufferGeometry();
+  g.setAttribute(
+    'position',
+    new Float32BufferAttribute(m.attributes.position!.array as Float32Array, 3),
+  );
+  g.setAttribute(
+    'normal',
+    new Float32BufferAttribute(m.attributes.normal!.array as Float32Array, 3),
+  );
   return g;
 }
 function merged(parts: BufferGeometry[]): MeshSource {
@@ -86,7 +112,7 @@ const city = {
   context: { features },
 } as unknown as City;
 
-function setup(options: { hill?: boolean; facts?: boolean } = {}) {
+function setup(options: { hill?: boolean; facts?: boolean; above?: boolean } = {}) {
   const tri = (g: BufferGeometry) => g.getAttribute('position').count / 3;
   const encoded = encodeTile3d(
     TILE3D_KIND,
@@ -110,9 +136,15 @@ function setup(options: { hill?: boolean; facts?: boolean } = {}) {
   mesh.position.set(corner.x, 0, corner.z);
   mesh.updateMatrixWorld(true);
   const camera = new PerspectiveCamera(45, 1, 0.1, 2000);
-  // South of the near box, at 10 m, looking north at it.
-  camera.position.set(corner.x + 15, 10, corner.z + 60);
-  camera.lookAt(corner.x + 15, 10, corner.z + 15);
+  if (options.above) {
+    // Over the near box, looking down on its guessed roof.
+    camera.position.set(corner.x + 15, 120, corner.z + 25.01);
+    camera.lookAt(corner.x + 15, 0, corner.z + 25);
+  } else {
+    // South of the near box, at 10 m, looking north at it.
+    camera.position.set(corner.x + 15, 10, corner.z + 60);
+    camera.lookAt(corner.x + 15, 10, corner.z + 15);
+  }
   camera.updateMatrixWorld(true);
   const all = factsOf(city, () => true);
   const file = factsFile(
@@ -120,11 +152,30 @@ function setup(options: { hill?: boolean; facts?: boolean } = {}) {
     { frame: 'test', tile: { z: 16, x: 200, y: 400, square: [10000, 20000, 10050, 20050] } },
     all.objects,
   );
+  const prints = footprintsFile(
+    { frame: 'test', tile: { z: 16, x: 200, y: 400, square: [10000, 20000, 10050, 20050] } },
+    all.footprints,
+  );
+  // The roofs layer: a guessed roof over the near box (z 20 to 30 m in, 20 m up) and one over
+  // no building (x 40 to 48 m in); its own raycast off, as the view makes it.
+  const roofs = new Mesh(
+    mergedGeometry([
+      box(corner.x + 9, corner.z + 19, 12, 12, 4),
+      box(corner.x + 40, corner.z + 20, 8, 10, 4),
+    ]),
+  );
+  roofs.geometry.translate(0, 20, 0);
+  roofs.name = 'guessed-roofs';
+  roofs.raycast = () => {};
+  roofs.updateMatrixWorld(true);
   let shown: unknown = null;
   const ctx: PickContext = {
     camera,
     canvas: { clientWidth: 100, clientHeight: 100 },
-    tiles: () => [{ key: `n:${BLOCK.x}_${BLOCK.y}`, meshes: [mesh] }],
+    tiles: () => [
+      { key: `n:${BLOCK.x}_${BLOCK.y}`, meshes: [mesh] },
+      ...(options.above ? [{ key: `L:roofs:${BLOCK.x}_${BLOCK.y}`, meshes: [roofs] }] : []),
+    ],
     tileBytes: async () => encoded.bytes,
     decode: async (raw) => decodeTile3d(raw),
     // A hill 30 m high between the camera and the box (z between 35 and 45 m in).
@@ -133,6 +184,7 @@ function setup(options: { hill?: boolean; facts?: boolean } = {}) {
     grid: () => ({ tileM: 50, origin: { x: 0, y: 0 } }),
     hasFacts: () => options.facts !== false,
     factsBytes: async (path) => {
+      if (path === 'facts/16/200-400.footprints.json.gz') return encodeFootprints(prints);
       if (path !== 'facts/16/200-400.facts.json.gz') throw new Error(`404 ${path}`);
       return encodeFacts(file);
     },
@@ -187,5 +239,27 @@ describe('T712: the building picker', () => {
   it('gives the ref alone where the release has no facts', async () => {
     const picked = await setup({ facts: false }).picker.pick(50, 50);
     expect(picked).toMatchObject({ ref: 'osm:way/1', tile: null, values: {}, missing: 'no-facts' });
+  });
+
+  it('resolves a guessed roof over the box by the footprint under it, and none over nothing', async () => {
+    const { picker, shown } = setup({ above: true });
+    // Straight down onto the roof over the near box.
+    const picked = await picker.pick(50, 50);
+    expect(picked).toMatchObject({
+      ref: 'osm:way/1',
+      surface: 'roofs',
+      tile: '16/200/400',
+      key: 'n:100_200',
+      values: { sub: 'office' },
+    });
+    expect(picked!.point.y).toBeCloseTo(24, 3);
+    await picker.show(picked);
+    expect((shown() as Mesh).geometry.getAttribute('position').count).toBe(36);
+    // The roof over no building: met, but no building found for it.
+    expect(await picker.pick(86, 50)).toMatchObject({
+      ref: '',
+      surface: 'roofs',
+      missing: 'not-found',
+    });
   });
 });

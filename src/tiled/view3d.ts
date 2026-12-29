@@ -2245,9 +2245,11 @@ export function createView3d(
   const buildingPicker = createBuildingPicker({
     camera,
     canvas,
-    tiles: () => [...inScene.values()].filter((t) => !t.far),
-    tileBytes: (name) => source!.bytes(`3d/${name}.bin.gz`, () => 0),
-    decode: (gz) => decoder.decode('near3d', gz, { priority: -1 }).then((d) => d.value),
+    tiles: () => inScene.values(),
+    tileBytes: (key) =>
+      source!.bytes(`${key.startsWith('f:') ? 'far' : '3d'}/${key.slice(2)}.bin.gz`, () => 0),
+    decode: (gz, far) =>
+      decoder.decode(far ? 'far3d' : 'near3d', gz, { priority: -1 }).then((d) => d.value),
     groundAt: (x, z) => ground.at(x, z),
     grid: () => source?.grid ?? null,
     hasFacts: () => !!source?.joined('facts'),

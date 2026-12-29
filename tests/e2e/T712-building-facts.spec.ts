@@ -60,6 +60,16 @@ test('T712 a click on a building shows its facts, and Escape, the ground or a dr
   await page.waitForFunction(() => !!window.cityflowsTiled?.stats?.().view3d, null, {
     timeout: 180_000,
   });
+  // Frames go on in the headless page (the view shows what it staged on a frame).
+  await page.addStyleTag({
+    content:
+      '@keyframes t712{from{opacity:.99}to{opacity:1}} #t712-tick{position:fixed;left:0;top:0;width:1px;height:1px;animation:t712 .1s infinite alternate}',
+  });
+  await page.evaluate(() => {
+    const d = document.createElement('div');
+    d.id = 't712-tick';
+    document.body.appendChild(d);
+  });
   // The Hauptwache, looking west down the Zeil (unit z11-1073-693).
   await page.evaluate(() => window.cityflowsTiled!.setView3D({ x: -80, y: -420 }, 7, 72, 250));
   await expect
@@ -84,16 +94,24 @@ test('T712 a click on a building shows its facts, and Escape, the ground or a dr
       >;
     } | null = null;
     let ground: { x: number; y: number } | null = null;
-    for (let y = canvas.height * 0.3; y < canvas.height * 0.9 && !(hit && ground); y += 40)
-      for (let x = 40; x < canvas.width && !(hit && ground); x += 40) {
+    let roof: { x: number; y: number; ref: string } | null = null;
+    for (let y = canvas.height * 0.1; y < canvas.height * 0.9 && !(hit && ground && roof); y += 40)
+      for (let x = 40; x < canvas.width && !(hit && ground && roof); x += 40) {
         const picked = await window.cityflowsTiled!.pickBuilding(x, y);
         if (!picked) ground ??= { x, y };
-        else if (!hit && picked.tile && Object.keys(picked.values).length) hit = { x, y, picked };
+        else if (picked.surface === 'roofs' && picked.tile) roof ??= { x, y, ref: picked.ref };
+        else if (
+          !hit &&
+          picked.surface === 'near' &&
+          picked.tile &&
+          Object.keys(picked.values).length
+        )
+          hit = { x, y, picked };
       }
-    return hit && ground && { ...hit, ground };
+    return hit && ground && roof && { ...hit, ground, roof };
   });
   expect(found).not.toBeNull();
-  const { x, y, picked, ground } = found!;
+  const { x, y, picked, ground, roof } = found!;
   expect(picked.ref).toMatch(/^osm:(way|relation)\/\d+/);
   expect(picked.tile).toMatch(/^16\/\d+\/\d+$/);
   // Every value has its source, the import's or a named one with how it was got.
@@ -125,6 +143,11 @@ test('T712 a click on a building shows its facts, and Escape, the ground or a dr
   await page.mouse.click(box.x + x, box.y + y);
   await expect(panel).toHaveAttribute('data-ref', picked.ref, { timeout: 30_000 });
   await page.mouse.click(box.x + ground.x, box.y + ground.y);
+  await expect(panel).toHaveCount(0);
+  // A click on a guessed roof (the roofs layer, over the near tile's walls) opens its building.
+  await page.mouse.click(box.x + roof.x, box.y + roof.y);
+  await expect(panel).toHaveAttribute('data-ref', roof.ref, { timeout: 30_000 });
+  await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
   expect(errors).toEqual([]);
 });

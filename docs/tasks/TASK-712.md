@@ -33,7 +33,8 @@ release extension.
   `app.tsx`): `facts` registered (fetched on demand, never in an opening bundle). A click (not a
   drag) on the 3D view that finds no vehicle casts a ray at the near tiles' building meshes (their
   files read again and decoded in the workers: the view keeps no arrays), maps the triangle to its
-  ref, reads the facts of the z16 tile that owns it, outlines the building lightly and shows a
+  ref (a guessed roof, roof prop, structure or far building by the footprint under the hit),
+  reads the facts of the z16 tile that owns it, outlines the building lightly and shows a
   panel of its values and each value's source (`City.sources`, or the import, with `how`). Esc or
   a click on empty ground closes it. `window.cityflowsTiled.pickBuilding(x, y)` gives
   `{ ref, tile, values, sources }` or null.
@@ -72,11 +73,12 @@ release extension.
   building triangles have a ref; the table adds under 5 % to a tile and changes none of its meshes.
 - `tests/tiled/T712-building-pick.test.ts`: the picker on a tile of two boxes: the nearer box, its
   values and their sources (a named source with how and confidence, the import), its highlight;
-  nothing in the sky or behind a hill; the ref alone without facts.
+  nothing in the sky or behind a hill; the ref alone without facts; a guessed roof over the box
+  resolved by the footprint under it, and one over no building met but not resolved.
 - `tests/e2e/T712-building-facts.spec.ts`: on a tiles root on disk (`CITYFLOWS_TILED_ROOT`; the A2
   tiles are not in the repository, so it is skipped without one): a click on a building shows its
-  ref and values with their sources, Escape closes it, a drag picks nothing, a click on the sky
-  closes it, `pickBuilding` agrees.
+  ref and values with their sources, Escape closes it, a drag picks nothing, a click on the ground
+  closes it, a click on a guessed roof opens its building, `pickBuilding` agrees.
 - Trial (outside the repository, `a2/r2/712`): units `z11-1073-693` and `z11-1072-694` rebuilt
   near-3D with the table and facts into a root of their own; clicks resolved at 3 poses; bytes
   added; pictures, triangles, load and the car and seam probes against the a2-r6 root.
