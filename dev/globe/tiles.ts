@@ -178,9 +178,10 @@ const grounds: readonly Level[] = ['L1', 'L1-plain', 'L2', 'L3', 'L4', 'L5'];
 
 /** A click finds buildings to this distance, metres: farther out the globe takes over (handover.ts). */
 const PICK_M = 200_000;
-/** Nothing that is built stands higher over the ground, metres; and no ground is higher. */
-const TALLEST_M = 400;
+/** No ground is higher, metres. */
 const HIGHEST_M = 9000;
+/** A click this far over a roof still counts for it, metres: a step of the ray is 2 m. */
+const TOP_M = 3;
 /** How a click's ray goes on over ground that nothing holds, metres. */
 const NO_GROUND_STEP_M = 20;
 
@@ -1519,12 +1520,17 @@ export class Tiles {
   }
 
   /** The building a ray meets first: stepped along the ray, from where it comes to within
-   * `TALLEST_M` of the ground down to the ground, over the footprints (the meshes' own arrays are
+   * the height of the tallest building down to the ground, over the footprints (the meshes' own arrays are
    * gone once the GPU has them). With its ref, and where it is in each mesh that draws it (ids.ts). */
   pick(
     origin: { x: number; y: number; z: number },
     direction: { x: number; y: number; z: number },
   ) {
+    // By what is drawn: rules, patches and the map set no bound that is of use.
+    let tallest = 0;
+    for (const { slot } of this.plan.drawn.values())
+      for (const { topM } of slot.made.picks) tallest = Math.max(tallest, topM);
+    tallest += TOP_M;
     // 2 m a step, and farther out about a third of a pixel's width.
     let step: number;
     for (let t = 5; t < PICK_M; t += step) {
@@ -1538,9 +1544,9 @@ export class Tiles {
         continue;
       }
       if (y < ground - 1) return undefined;
-      const above = y - ground - TALLEST_M;
+      const above = y - ground - tallest;
       if (above > 0) {
-        if (direction.y >= 0 && y > HIGHEST_M + TALLEST_M) return undefined;
+        if (direction.y >= 0 && y > HIGHEST_M + tallest) return undefined;
         // Neither the ray nor the ground is steeper than 45 degrees and straight up: half of what
         // is between them is surely clear.
         step = Math.max(step, above / 2);
@@ -1559,7 +1565,7 @@ export class Tiles {
           for (const pick of slot.made.picks) {
             if (lx < pick.box[0] || ly < pick.box[1] || lx > pick.box[2] || ly > pick.box[3])
               continue;
-            if (y > ground + pick.topM + 3) continue;
+            if (y > ground + pick.topM + TOP_M) continue;
             let inside = false;
             const ring = pick.ring;
             for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {

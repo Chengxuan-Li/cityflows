@@ -66,6 +66,8 @@ class FakeWorker {
   static short = false;
   /** The jobs of own views that are to be whole. */
   static whole: Tile[] = [];
+  /** How high its building is, metres. */
+  static topM = 12;
   /** How many buildings a tile has colours for. */
   static buildings = 1;
   /** Set: how long a tile takes, milliseconds. */
@@ -147,7 +149,7 @@ class FakeWorker {
           ref: REF,
           box: [-h, -h, h, h],
           ring: [-h, -h, h, -h, h, h, -h, h],
-          topM: 12,
+          topM: FakeWorker.topM,
           drawn: '12||flat',
           facts: { heightM: 12 },
           why: {},
@@ -336,6 +338,7 @@ beforeEach(() => {
   FakeWorker.short = false;
   FakeWorker.whole = [];
   FakeWorker.all = [];
+  FakeWorker.topM = 12;
   vi.useFakeTimers();
 });
 afterEach(() => vi.useRealTimers());
@@ -387,6 +390,18 @@ describe('a click on a building', () => {
       }
     // Into the sky.
     expect(tiles.pick({ x, y: 400, z }, { x: 0, y: 0.6, z: 0.8 })).toBeUndefined();
+  });
+
+  // The rules and a patch allow of 1,200 m, and of 250 floors of 20 m.
+  it.each([12, 390, 1200, 5000])('is found at the top of one of %i m', async (topM) => {
+    FakeWorker.topM = topM;
+    const tiles = await tilesAt(...FREIBURG);
+    const frame = tileFrame(tileOfUnit(...lonLatToUnit(...FREIBURG)));
+    const { x, z } = tiles.toScene(frame.cx, frame.cy);
+    const level = { x: 0, y: 0, z: -1 };
+    const y = GROUND_M + topM;
+    expect(tiles.pick({ x, y: y - 5, z: z + 900 }, level)?.ref).toBe(REF);
+    expect(tiles.pick({ x, y: y + 5, z: z + 900 }, level)).toBeUndefined();
   });
 });
 
