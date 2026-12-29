@@ -112,7 +112,10 @@ export function saying(bytes: Uint8Array<ArrayBuffer>, size: number) {
   return other;
 }
 
-const kinds = { f64: Float64Array, u32: Uint32Array, i16: Int16Array, u8: Uint8Array };
+const kinds = {
+  ...{ f64: Float64Array, i32: Int32Array, u32: Uint32Array },
+  ...{ i16: Int16Array, u8: Uint8Array },
+};
 type Columns = Record<string, InstanceType<(typeof kinds)[keyof typeof kinds]>>;
 /** A summary's file with another header, or with other numbers in its columns: as many of each. */
 export function changedSummary(

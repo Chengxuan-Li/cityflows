@@ -25,6 +25,7 @@ import { cityMarkingTheme } from '../../src/schema/marking-theme';
 import type { ContextFeature } from '../../src/schema/city';
 import type { Ground, RoadProfile, SummaryRoad, Told, WalkLink, WalkNode } from './near-summary';
 import { cliffBox } from './near-buildings';
+import { toStep } from './near-columns';
 import { boxOf, meets, type Region } from './units';
 
 export type Heights = ReturnType<typeof cityHeights>;
@@ -106,6 +107,29 @@ const BESIDE_M = 10;
  * `stairEnds`: 2.5). */
 const LANDING_M = 3;
 
+/** The boxes of the pieces of some lines, to be asked for those near a thing. */
+function piecesOf(lines: readonly Vec2[][]) {
+  const boxes = lines.flatMap((line) => line.slice(1).map((b, i) => boxOf([line[i]!, b])));
+  const index = new Flatbush(Math.max(1, boxes.length));
+  for (const { minX, minY, maxX, maxY } of boxes) index.add(minX, minY, maxX, maxY);
+  if (!boxes.length) index.add(Infinity, Infinity, Infinity, Infinity);
+  index.finish();
+  return (points: readonly Vec2[]) => {
+    if (!points.length) return false;
+    const { minX, minY, maxX, maxY } = boxOf(points);
+    const by = BESIDE_M;
+    return index.search(minX - by, minY - by, maxX + by, maxY + by).length > 0;
+  };
+}
+
+/** An outline to the centimetre, which takes a sixth of the bytes. Corners that fall together are one; what
+ * is too small for that stays as it is. */
+export function rounded(points: Vec2[]): Vec2[] {
+  const all = points.map(({ x, y }) => ({ x: toStep(x), y: toStep(y) }));
+  const kept = all.filter(({ x, y }, i) => !i || x !== all[i - 1]!.x || y !== all[i - 1]!.y);
+  return kept.length < Math.min(3, points.length) ? points : kept;
+}
+
 /** The paths of which something is made besides their paving (footbridges.ts `model`): those on a bridge,
  * stairs with a handrail, covered ways, and those that dip under a deck or climb to one; with all that they
  * meet, by its place in the city. The paths that go on from what they meet are here too, for how two that
@@ -124,15 +148,7 @@ function pathsRound(city: CompiledCity, source: CityGeometry, heights: Heights) 
       heights.rampLinks.has(link.idx)
     );
   });
-  const pieces = made.flatMap(({ line }) => line.slice(1).map((b, i) => boxOf([line[i]!, b])));
-  const index = new Flatbush(Math.max(1, pieces.length));
-  for (const { minX, minY, maxX, maxY } of pieces) index.add(minX, minY, maxX, maxY);
-  if (!pieces.length) index.add(Infinity, Infinity, Infinity, Infinity);
-  index.finish();
-  const isNear = (points: readonly Vec2[], by = BESIDE_M) => {
-    const { minX, minY, maxX, maxY } = boxOf(points);
-    return index.search(minX - by, minY - by, maxX + by, maxY + by).length > 0;
-  };
+  const isNear = piecesOf(made.map(({ line }) => line));
   const beside = links.filter(({ line }) => line.some((b, i) => i && isNear([line[i - 1]!, b])));
   const kept = new Set(
     beside.flatMap(({ from, to }) => [...nodes[from]!.links, ...nodes[to]!.links]),
@@ -183,7 +199,7 @@ function pathsRound(city: CompiledCity, source: CityGeometry, heights: Heights) 
       ...(span && { spans: spanOf(span, lengthM) }),
     };
   });
-  return { walkNodes, walkLinks, isMet };
+  return { walkNodes, walkLinks, isMet, isBeside: piecesOf(mine.map(({ line }) => line)) };
 }
 
 /** The heights that a footbridge's span goes straight between. */
@@ -215,7 +231,9 @@ export function summaryOf(
   const { origin, scale } = source.geo!;
   const { terrain } = heights;
   const land = source.context?.features ?? [];
-  const { walkNodes, walkLinks, isMet } = pathsRound(city, source, heights);
+  const { walkNodes, walkLinks, isMet, isBeside } = pathsRound(city, source, heights);
+  // A path ends where a road begins, and the canopy over a footbridge is a building that goes by both.
+  const drawn = (outline: Vec2[]) => (isBeside(outline) ? outline : rounded(outline));
   const streets = Object.values(source.roads ?? {});
   const surfaceAt = (road: number, p: Vec2) =>
     roadSurfaceAt(city.roads[road]!, heights.roads[road]!, p);
@@ -238,16 +256,17 @@ export function summaryOf(
     ground: groundOf(city, terrain),
     ...{ land: [...land], waters: [...waters] },
     nodes: city.nodes.map(({ pos, grade, outline }, i) => ({
-      ...{ pos, grade, outline, heightM: heights.nodes[i]! },
+      ...{ pos, grade, outline: drawn(outline), heightM: heights.nodes[i]! },
     })),
     roads: city.roads.map((road): SummaryRoad => {
       const { id, idx, roadClass, corridorId, from, to, grade, surface, lanes } = road;
       const goesBy = planted.has(roadClass) || corridorId !== null;
       return {
-        ...{ id, class: roadClass, from, to, grade, surface },
+        ...{ id, class: roadClass, from, to, grade },
+        surface: isMet(road) ? surface : drawn(surface),
         widthM: lanes.reduce((sum, i) => sum + city.lanes[i]!.widthM, 0),
         ...(corridorId !== null && { corridor: corridorId }),
-        ...(goesBy && { lane: city.lanes[lanes[0]!]!.polyline }),
+        ...(goesBy && { lane: rounded(city.lanes[lanes[0]!]!.polyline) }),
         ...(isMet(road) && { height: profileOf(road, heights.roads[idx]!) }),
       };
     }),
@@ -261,8 +280,8 @@ export function summaryOf(
         ...(node !== undefined && { node }),
       };
     }),
-    strips: (city.strips ?? []).map(({ polygon }) => polygon),
-    shut: [...lots, ...stripes],
+    strips: (city.strips ?? []).map(({ polygon }) => rounded(polygon)),
+    shut: [...lots, ...stripes].map(rounded),
     entrances: city.connectors.flatMap(({ parking, lane: idx, positionM }) => {
       if (parking !== undefined && city.parking[parking]!.kind === 'roadside') return [];
       const { polyline, cumulative, road } = city.lanes[idx]!;

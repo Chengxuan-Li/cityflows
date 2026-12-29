@@ -42,8 +42,8 @@ export const ROOM = {
   /** All arrays of a layer as they are drawn, and what it takes to read the last of them: 2.6 times what the
    * streets of Shinjuku need, which is some 200 MB. */
   drawn: 512 * MB,
-  /** A summary, inflated: 16 times. */
-  summary: 16 * MB,
+  /** A summary, inflated: 4.6 times that of Shinjuku. */
+  summary: 64 * MB,
 };
 
 /** Of a normal's two numbers the bits, and how far one may turn to be one that the triangles foretell. */

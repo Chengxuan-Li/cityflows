@@ -521,7 +521,10 @@ describe('from a summary', () => {
   });
 
   describe('bytes that are damaged are refused, before room is made for what they say', () => {
-    const kinds = { f64: Float64Array, u32: Uint32Array, i16: Int16Array, u8: Uint8Array };
+    const kinds = {
+      ...{ f64: Float64Array, i32: Int32Array, u32: Uint32Array },
+      ...{ i16: Int16Array, u8: Uint8Array },
+    };
     type Kind = keyof typeof kinds;
     type Columns = Record<string, InstanceType<(typeof kinds)[Kind]>>;
     const NOTHING = Symbol('no header');
@@ -607,6 +610,8 @@ describe('from a summary', () => {
       ],
       ['a place at the end of the world', at('nodes[].pos', 0, 1e12)],
       ['a place that is no number', at('nodes[].pos', 0, NaN)],
+      ['an outline that runs off', other('strips[]~x', (column) => column.fill(2 ** 31 - 1))],
+      ['an outline longer than its places', at('roads[].surface~#', 0, 0xffffffff)],
       ['a node of no height', at('nodes[].heightM', 0, Infinity)],
       ['a road from no node', at('roads[].from', 0, 0xffffffff)],
       ['a path without an end', at('walkLinks[].lengthM', 0, 1e15)],

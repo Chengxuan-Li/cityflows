@@ -28,6 +28,7 @@ import {
   must,
   num,
   numbers,
+  outline,
   parsed,
   place,
   record,
@@ -44,6 +45,9 @@ import type { Box, Region } from './units';
 //
 // All of it lies in the block's own frame but for the region, and in the order of the city it was made of:
 // many a maker goes by that. Numbers that name a road, a node or a link are places in the lists here.
+//
+// What is an `outline` is given to the centimetre where no building goes by it (near-live.ts `rounded`): it
+// says where trees may stand, and that is most of the summary. All else is as the city has it.
 
 const named = <T extends string>() => text as unknown as Field<T>;
 
@@ -59,17 +63,17 @@ const profile = record({
 });
 
 const node = record({
-  ...{ pos: place, grade: num, outline: line },
+  ...{ pos: place, grade: num, outline },
   /** Of its surface. */
   heightM: num,
 });
 const road = record({
   ...{ id: text, class: named<RoadClass>(), corridor: maybe(text) },
-  ...{ from: whole, to: whole, grade: num, surface: line },
+  ...{ from: whole, to: whole, grade: num, surface: outline },
   /** All its lanes together. */
   widthM: num,
   /** The middle of its first lane, where a street's trees go by it. */
-  lane: maybe(line),
+  lane: maybe(outline),
   height: maybe(profile),
 });
 /** A road as it is mapped. */
@@ -187,9 +191,9 @@ const said = record({
    * bridges go: whole where the land has only a piece. */
   ...{ land: list(feature), waters: list(feature) },
   /** Parking along a kerb: a tree may hang over it. */
-  strips: list(line),
+  strips: list(outline),
   /** Car parks, and the stripes of the crossings: nothing grows there. */
-  shut: list(line),
+  shut: list(outline),
   /** Where a drive leaves a road. */
   entrances: list(record({ pos: place, road: whole })),
   /** The mapped paths, all of them. */

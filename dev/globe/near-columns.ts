@@ -11,7 +11,10 @@ export function must(holds: boolean, what: string): asserts holds {
   if (!holds) throw new Error(`not a summary of a near detail: ${what}`);
 }
 
-const kinds = { f64: Float64Array, u32: Uint32Array, i16: Int16Array, u8: Uint8Array };
+const kinds = {
+  ...{ f64: Float64Array, i32: Int32Array, u32: Uint32Array },
+  ...{ i16: Int16Array, u8: Uint8Array },
+};
 type Kind = keyof typeof kinds;
 type Numbers<K extends Kind = Kind> = InstanceType<(typeof kinds)[K]>;
 /** A column as the header names it. */
@@ -36,7 +39,7 @@ export class ColumnWriter {
       return [name, kind, column.length];
     });
   }
-  add(name: string, column: Float64Array | Uint32Array | Int16Array | Uint8Array) {
+  add(name: string, column: Float64Array | Int32Array | Uint32Array | Int16Array | Uint8Array) {
     if (this.columns.has(name)) throw new Error(`two columns are called ${name}`);
     this.columns.set(name, column as Numbers);
   }
@@ -169,6 +172,60 @@ export const list = <T>(of: Field<T>): Field<T[]> => ({
   },
 });
 export const line = list(place);
+
+/** So many whole steps are a metre where a place needs no more. */
+const STEPS = 100;
+export const toStep = (m: number) => Math.round(m * STEPS) / STEPS + 0;
+/** A line, which is short if all its places are whole centimetres: each as its steps from the one before it,
+ * the first from the middle of the block. Any other is written as it is. */
+export const outline: Field<Vec2[]> = {
+  write(values, to, name) {
+    const isShort = values.map((points) =>
+      points.every(({ x, y }) => x === toStep(x) && y === toStep(y)),
+    );
+    to.add(`${name}~`, Uint8Array.from(isShort, Number));
+    const some = values.filter((_, i) => isShort[i]);
+    line.write(
+      values.filter((_, i) => !isShort[i]),
+      to,
+      name,
+    );
+    to.add(
+      `${name}~#`,
+      Uint32Array.from(some, ({ length }) => length),
+    );
+    for (const axis of ['x', 'y'] as const) {
+      const steps = some.flatMap((points) =>
+        points.map((p, i) => {
+          const before = i ? points[i - 1]![axis] : 0;
+          return Math.round(p[axis] * STEPS) - Math.round(before * STEPS);
+        }),
+      );
+      to.add(`${name}~${axis}`, Int32Array.from(steps));
+    }
+  },
+  read(count, from, name) {
+    const isShort = from.take(`${name}~`, 'u8', count);
+    const short = isShort.filter((n) => n === 1).length;
+    const others = line.read(count - short, from, name);
+    const lengths = from.take(`${name}~#`, 'u32', short);
+    const all = sumOf(lengths);
+    const xs = from.take(`${name}~x`, 'i32', all),
+      ys = from.take(`${name}~y`, 'i32', all);
+    const most = MOST_PLACE * STEPS;
+    let [at, some, other] = [0, 0, 0];
+    return Array.from(isShort, (n: number) => {
+      if (n !== 1) return others[other++]!;
+      let [x, y] = [0, 0];
+      return Array.from({ length: lengths[some++]! }, () => {
+        x += xs[at]!;
+        y += ys[at++]!;
+        must(Math.abs(x) <= most && Math.abs(y) <= most, `its ${name}`);
+        return { x: x / STEPS, y: y / STEPS };
+      });
+    });
+  },
+};
 
 /** Metres that stay in a column of their own. */
 export const numbers: Field<Float64Array> = {
