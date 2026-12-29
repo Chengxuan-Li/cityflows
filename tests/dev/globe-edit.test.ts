@@ -339,8 +339,8 @@ const buffersOf = (geometry: BufferGeometry) => ({
   index: geometry.index?.array,
 });
 /** All that a tile draws of its buildings, its near detail with them. */
-function drawn(tiles: Page) {
-  const layer = slotOf(tiles, 'L1').made!;
+function drawn(tiles: Page, tile = home) {
+  const layer = slotOf(tiles, 'L1', tile).made!;
   const { buildings, painting, surfaces, picks, uses, detail } = layer;
   return {
     own: buffersOf(buildings!.geometry),
@@ -1682,8 +1682,8 @@ describe('a near detail that is no longer asked for', () => {
 
 describe('two near details side by side', () => {
   const east = { ...home, x: home.x + 1 };
-  const openTwo = (sheets = world) =>
-    open(sheets, 'tile', patchSet([]), allLayers, { near: 1, detail: 2 });
+  const openTwo = (sheets = world, patches = patchSet([])) =>
+    open(sheets, 'tile', patches, allLayers, { near: 1, detail: 2 });
 
   it('are built each for the lanes of its own streets, and of those over the edge between them', async () => {
     page.twin = true;
@@ -1721,5 +1721,36 @@ describe('two near details side by side', () => {
     await settle(tiles);
     expect(done().sort()).toEqual([`detail ${key}`, `detail ${tileKey(east)}`]);
     expect(did(tiles)).toEqual({ nearWhole: { streets: 2 } });
+  });
+
+  it('have one city kept, of the one built last, and each edit draws what a new page does', async () => {
+    page.twin = true;
+    const tiles = await openTwo();
+    look(tiles, 0.2);
+    await settle(tiles);
+    expect(tiles.report().kept).toMatchObject({ tile: tileKey(east) });
+    // The first edit of the other one takes its place, and the next one there uses it.
+    const taken = [];
+    for (const height of [17, 18]) {
+      tiles.setSheets(world, flat({ height }));
+      await settle(tiles);
+      taken.push(tiles.report().kept);
+    }
+    expect(taken).toMatchObject([
+      { tile: key, used: false },
+      { tile: key, used: true },
+    ]);
+    // A rule that reaches both imports for both: each takes the other's place.
+    const blue = withRule('wall.colour', { '#2255cc': 1 });
+    sent = [];
+    tiles.setSheets(blue, flat({ height: 18 }));
+    await settle(tiles);
+    expect(done().filter((job) => job.startsWith('detail'))).toHaveLength(2);
+    expect(tiles.report().kept).toMatchObject({ used: false });
+    const fresh = await openTwo(blue, flat({ height: 18 }));
+    look(fresh, 0.2);
+    await settle(fresh);
+    for (const tile of [home, east])
+      expect(drawn(tiles, tile).near).toEqual(drawn(fresh, tile).near);
   });
 });
