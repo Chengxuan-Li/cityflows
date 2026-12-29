@@ -911,8 +911,14 @@ describe('on the page', () => {
     expect(reportOf(tiles)).toMatchObject({
       detailState: 'failed',
       detailError: 'import: osm_invalid_bbox',
+      detailStats: { totalMs: 1 },
     });
     expect(drawn(tiles)).toMatchObject({ ground: 'whole', buildings: true, trees: true });
+    // By other rules it is asked for again, and what the one that failed measured is no news.
+    tiles.setSheets(nearOnly(14));
+    await frames(tiles, 4);
+    expect(FakeWorker.details).toHaveLength(2);
+    expect(reportOf(tiles).detailStats).toBeUndefined();
   });
 
   it('quarters: a layer of the tile’s own goes once all four have theirs', async () => {

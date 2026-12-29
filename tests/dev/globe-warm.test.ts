@@ -51,12 +51,16 @@ type Scope = Record<string, Value | ((...args: never[]) => Value)>;
 /** Reads a piece of the shaders' GLSL, to run on numbers: statements over floats, vectors and
  * booleans, with the names of a scope (uniforms, varyings, functions), which it changes. `defined`:
  * the names its `#ifdef`s find. Enough for the code that these tests compare; it throws at the
- * rest. */
+ * rest, but for a division of whole numbers, which it does not cut to one as GLSL does. */
 function readGlsl(source: string, defined: readonly string[] = []) {
   const open: { on: boolean; taken: boolean }[] = [];
+  const directives = [/^(ifdef)\s+(\w+)$/, /^(if|elif)\s+defined\((\w+)\)$/, /^(else|endif)$/];
   const lines = source.replace(/\/\/.*/g, '').split('\n');
   const code = lines.filter((line) => {
-    const [, word, name = ''] = /^\s*#(\w+)\s*(?:defined\()?(\w*)/.exec(line) ?? [];
+    const directive = /^\s*#\s*(.*?)\s*$/.exec(line)?.[1];
+    const [, word, name = ''] =
+      directives.map((at) => at.exec(directive ?? '')).find(Boolean) ?? [];
+    if (directive !== undefined && !word) throw new Error(`#${directive} is not known`);
     const last = open.at(-1);
     if (word === 'ifdef' || word === 'if') {
       const on = defined.includes(name);
@@ -308,6 +312,16 @@ class Compiler {
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
+
+describe('the reader of these tests', () => {
+  it('goes by the directives it knows, and throws at any other', () => {
+    const read = (source: string) => readGlsl(source, ['A'])({ x: 0 }).x;
+    expect(read('#ifdef A\nx = 1.0;\n#else\nx = 2.0;\n#endif')).toBe(1);
+    expect(read('#if defined(B)\nx = 1.0;\n#elif defined(A)\nx = 2.0;\n#endif')).toBe(2);
+    for (const line of ['ifndef A', 'if defined(A) && defined(B)', 'if A > 1', 'define A 1'])
+      expect(() => read(`#${line}\nx = 1.0;\n#endif`)).toThrow('is not known');
+  });
+});
 
 describe('the registry', () => {
   const setup = () => {
@@ -775,6 +789,11 @@ describe('a tile in the scene', () => {
       return mesh.material as Material;
     };
     const { image } = coverUniforms().landCoverTable.value;
+    /** `texelFetch` of the table. */
+    const texel = (_table: Value, at: number[]) => {
+      const i = 4 * (at[1]! * covers.width + at[0]!);
+      return [...covers.data.slice(i, i + 4)];
+    };
     const covers = image as { data: Float32Array; width: number; height: number };
     const cover = (surface: number) => {
       const row = 4 * (Math.floor(surface - COVER_SURFACE + 0.5) * covers.width + 1);
@@ -796,7 +815,7 @@ describe('a tile in the scene', () => {
           cfLawn: lawn.toArray(),
           surfaceIndex,
           landCoverTable: 0,
-          texelFetch: () => [...cover(surfaceIndex), 1],
+          texelFetch: texel,
           vColour: colour,
           vHomes: 0,
         };
@@ -1084,7 +1103,8 @@ describe('a tile in the scene', () => {
       const shader = { ...ShaderLib.lambert, uniforms: {} };
       quick.onBeforeCompile(shader as never, undefined as never);
       const [windows] = /#ifdef CF_DRAWN[\s\S]*?#else/.exec(shader.fragmentShader)!;
-      const functions = readGlsl(windows, ['CF_DRAWN']);
+      // The macros are taken apart below.
+      const functions = readGlsl(windows.replace(/^\s*#define .*/gm, ''), ['CF_DRAWN']);
       const macros = [...windows.split('#else')[0]!.matchAll(/#define (\w+) (.*)/g)].map(
         ([, name, value]) => [name!, readGlsl(`vec4 seen = ${value};`)] as const,
       );

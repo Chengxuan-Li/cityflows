@@ -385,7 +385,10 @@ export class Tiles {
       sources: (slot) => this.sourcesFor(slot),
       rules: (tile, level) => this.rulesOf(tile, level),
       start: (worker, id, slot) => {
-        if (slot.level === 'N') this.detailAsked.set(slot.name, performance.now());
+        if (slot.level === 'N') {
+          this.detailAsked.set(slot.name, performance.now());
+          this.detailStats.delete(slot.name);
+        }
         this.sent.set(slot, this.rulingAt(slot.tile));
         worker.postMessage(this.jobOf(slot, id));
         const dead = this.dead.get(worker);
@@ -420,7 +423,11 @@ export class Tiles {
         this.settleChange(name);
         this.onChange();
       },
-      dropped: (name) => this.settleChange(name),
+      dropped: (name) => {
+        this.detailAsked.delete(name);
+        this.detailStats.delete(name);
+        this.settleChange(name);
+      },
     });
   }
 
