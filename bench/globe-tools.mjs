@@ -7,8 +7,11 @@
 //     pictures=<folder>                 a picture before the first call, and after each preview and each
 //                                       drop, once it is all drawn
 // Calls:
-//     read                              the rules and patches, and their version
-//     where=height.default              the buildings a rule wins on, by tile
+//     read                              the rules and patches, and their version. Of a patch file it gives
+//                                       the first few patches
+//     file=<id>                         the same with one patch file alone, whole. One that is proposed takes
+//                                       the place of the file of its id: begin from this
+//     where=height.default              the buildings a rule wins on, by tile; for `lanes.` the streets
 //     propose=<edit>                    whether an edit can be taken
 //     preview=<edit>                    draws it, and counts what changes
 //     compare=<edit>                    whether it changes what it was not meant to
@@ -44,12 +47,13 @@ for (const arg of process.argv.slice(2)) {
   const cut = arg.indexOf('='),
     [key, value] = cut < 0 ? [arg, undefined] : [arg.slice(0, cut), arg.slice(cut + 1)];
   if (value === undefined && (key === 'read' || key === 'drop')) calls.push({ call: key });
+  else if (value && key === 'file') calls.push({ call: 'read', file: value });
   else if (value && key === 'where') calls.push({ call: key, rule: value });
   else if (value && withEdit.includes(key)) calls.push({ call: key, edit: editOf(value) });
   else if (value !== undefined && Object.hasOwn(options, key)) options[key] = value;
   else usage(`not a call or an option: ${arg.slice(0, 80)}`);
 }
-if (!calls.length) usage('no call: read, where=, propose=, preview=, compare= or drop');
+if (!calls.length) usage('no call: read, file=, where=, propose=, preview=, compare= or drop');
 
 const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
 const view = options.view.split('|').map((part) => (part.trim() ? Number(part) : NaN));
@@ -59,9 +63,10 @@ const [lon, lat, dist, pitch, bearing] = view;
 const url = `${base}/dev/globe.html?lat=${lat}&lon=${lon}&dist=${dist}&pitch=${pitch}&bearing=${bearing}&${options.query}`;
 
 /** In the page. */
-const makeCall = ({ call, rule, edit, version }) => {
+const makeCall = ({ call, rule, file, edit, version }) => {
   const { tools } = window.globe;
-  if (call === 'read' || call === 'drop') return tools[call]();
+  if (call === 'read') return tools.read(undefined, file);
+  if (call === 'drop') return tools.drop();
   if (call === 'where') return tools.where(rule);
   const proposal = tools.propose(edit, version || tools.read().readVersion);
   return call === 'propose' || proposal.status !== 'accepted' ? proposal : tools[call](proposal);

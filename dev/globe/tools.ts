@@ -6,12 +6,21 @@ import { z } from 'zod';
 import { hashText } from '../../src/geo/seed';
 import { storeyM } from '../../src/render3d/roofs';
 import { roofBy, type Pick as Picked } from './assemble';
-import { laneRows, type LaneRule } from './lanes';
-import { tileFrame, tileKey, unitToLonLat, type TileFrame, type TileId } from './overture';
+import { isLaneRule, laneRows, type LaneRule, type LaneStreet } from './lanes';
+import {
+  EXTENT,
+  lonLatToUnit,
+  tileFrame,
+  tileKey,
+  unitToLonLat,
+  type TileFrame,
+  type TileId,
+} from './overture';
 import { patchSet, readPatchFile, wallMaterials, type PatchFile, type PatchSet } from './patches';
 import { askedBy, resolvedBy, wonBy, type Uses } from './rebuild';
 import type { Level } from './select';
 import {
+  lanesAt,
   roofChoices,
   rulingVersion,
   sheetsAt,
@@ -30,13 +39,17 @@ export interface HeldTile {
   tile: TileId;
   level: Level;
   drawn: boolean;
-  /** It does not show the rules and patches in force yet. */
+  /** It does not show the rules and patches in force yet, it or the near detail over it. */
   rebuilding: boolean;
+  /** It does not show them, and what was to is given up, or is tried again later: not to be waited for. */
+  failed?: boolean;
   /** Its buildings; none of a coarse tile, which does not tell them. Of these the tools read what the map
    * says. Why each is drawn as it is they work out themselves, since that is of older rules at times. */
   picks?: readonly Picked[];
   /** What a coarse tile was built by. */
   uses?: Uses;
+  /** The streets of its near detail, if it has one: nothing else is drawn with lanes. */
+  streets?: readonly LaneStreet[];
 }
 
 /** All rules and patches. */
@@ -87,8 +100,8 @@ const refs = z.array(z.string().min(1));
 const selectSchema = z
   .strictObject({ refs: refs.optional(), classes: refs.optional() })
   .refine(({ refs, classes }) => refs ?? classes, 'names neither refs nor classes');
-/** The objects that a proposal is meant to change: those named, and those of a class
- * (`BuildingFacts.sub`; `yes` where the map says none). */
+/** The objects that a proposal is meant to change: those named, and those of a class: of a building
+ * `BuildingFacts.sub`, or `yes` where the map says none; of a street `street:` and what the map has it as. */
 export type Selection = z.infer<typeof selectSchema>;
 
 const sheetEditSchema = z.strictObject({
@@ -100,8 +113,8 @@ const sheetEditSchema = z.strictObject({
         rule: z.enum(ruleNames),
         /** Null takes the rule away. */
         value: z.unknown().refine((value) => value !== undefined, 'is missing'),
-        /** Buildings on the page by their refs: those the rule has to win on in this scope, and those
-         * it must not win on. */
+        /** Buildings on the page, or streets, by their refs: those the rule has to win on in this scope,
+         * and those it must not win on. */
         examples: z.strictObject({ match: refs.optional(), noMatch: refs.optional() }).optional(),
       }),
     )
@@ -114,7 +127,7 @@ export type Edit = SheetEdit | PatchEdit;
 
 export interface Problem {
   /** `match`, `noMatch`: an example of a rule that does not hold. `example-not-here`: one that no tile
-   * on the page has, so that it could not be tried. */
+   * on the page has, or as a street no near detail, so that it could not be tried. */
   code: 'schema' | 'match' | 'noMatch' | 'example-not-here';
   message: string;
   /** Where in the edit. */
@@ -332,7 +345,7 @@ function eachBy<T>(
     );
   });
 }
-const objectsBy = (tiles: readonly Zoom14[], rules: Rules) =>
+const buildingsBy = (tiles: readonly Zoom14[], rules: Rules) =>
   eachBy(tiles, rules, (pick, resolved, scope, frame): StyledObject => ({
     ...{ ref: pick.ref, tile: tileKey(frame.tile), class: classOf(pick) },
     at: middleOf(frame, pick),
@@ -341,6 +354,28 @@ const objectsBy = (tiles: readonly Zoom14[], rules: Rules) =>
       askName(rule, scope.from[rule] ?? 'world'),
     ),
   }));
+
+const streetClass = (street: LaneStreet) => `street:${street.class}`;
+/** The streets of a tile's near detail, each with the lanes that sheets give it. The near details of tiles
+ * side by side both have those near the edge between them: a street is told of the tile its middle is in. */
+function streetsBy({ tile, streets = [] }: HeldTile, sheets: Sheets) {
+  const near = sheetsAt(sheets, 'N');
+  const isOwn = ({ at }: LaneStreet) => {
+    const [x, y] = lonLatToUnit(...at);
+    return Math.floor(x / EXTENT) === tile.x && Math.floor(y / EXTENT) === tile.y;
+  };
+  return streets.filter(isOwn).map((street) => ({ street, by: lanesAt(near, street) }));
+}
+/** All that the tiles tell of: their buildings, and the streets of those that have near detail. */
+const objectsBy = (tiles: readonly Zoom14[], rules: Rules): StyledObject[] => [
+  ...buildingsBy(tiles, rules),
+  ...tiles.flatMap((one) =>
+    streetsBy(one, rules.sheets).map(({ street, by }) => ({
+      ...{ ref: street.ref, tile: tileKey(one.tile), class: streetClass(street) },
+      ...{ at: street.at, values: { lanes: by.lanes }, asks: [askName(street.rule, by.scope)] },
+    })),
+  ),
+];
 
 /** The rules that gave a building's drawn values, once each, with the scope and what each gave. Parts with
  * floors alone are so high a storey, which the building's own reasons do not say. */
@@ -359,11 +394,12 @@ function winsOf({ partFloors }: Picked, { why }: Resolved, { sheet, from }: Scop
 /** What the buildings of a tile ask of each rule. */
 type Tally = Map<Property, { read: number; won: { at: number; scope: string; value: string }[] }>;
 /** The tallies of tiles by the rules in force. It costs as much as to resolve the tile, so that is done
- * once for each of the last two rulings: the rules, and a preview over them. It goes by the tile's list of
- * buildings: an edit puts others in their places there, and what the map says of them stays. */
+ * once for the rules, and once for the last preview over them. It goes by the tile's list of buildings: an
+ * edit puts others in their places there, and what the map says of them stays. `below`: the version of the
+ * rules without a preview. */
 function talliesOf() {
   const kept = new WeakMap<readonly Picked[], Map<string, Tally>>();
-  return (one: Zoom14, rules: Rules, version: string) => {
+  return (one: Zoom14, rules: Rules, version: string, below: string) => {
     let of = kept.get(one.picks);
     if (!of) kept.set(one.picks, (of = new Map()));
     const key = `${one.level} ${version}`;
@@ -382,7 +418,7 @@ function talliesOf() {
       for (const rule of asks) entryOf(rule).read++;
       for (const { rule, scope, value } of wins) entryOf(rule).won.push({ at, scope, value });
     });
-    if (of.size > 1) of.delete([...of.keys()][0]!);
+    for (const old of of.keys()) if (old !== `${one.level} ${below}`) of.delete(old);
     of.set(key, tally);
     return tally;
   };
@@ -495,6 +531,14 @@ function tryExamples(
     for (const name of new Set([ref, wholeRef(ref)]))
       wins.set(name, new Set([...(wins.get(name) ?? []), ...won]));
   });
+  // Of the parts of a street with one ref each can have another row.
+  for (const one of withBuildings(held))
+    for (const { street, by } of streetsBy(one, after.sheets))
+      if (named.has(street.ref))
+        wins.set(
+          street.ref,
+          new Set([...(wins.get(street.ref) ?? []), askName(street.rule, by.scope)]),
+        );
   return rules.flatMap(({ rule, examples = {} }) =>
     (['match', 'noMatch'] as const).flatMap((code) =>
       (examples[code] ?? []).flatMap((ref): Problem[] => {
@@ -503,7 +547,7 @@ function tryExamples(
           return [
             {
               ...{ code: 'example-not-here', rule, ref },
-              message: `${ref} is in no zoom-14 tile on the page, so ${rule} cannot be tried on it`,
+              message: `${ref} is in no ${isLaneRule(rule) ? 'near detail' : 'zoom-14 tile'} on the page, so ${rule} cannot be tried on it`,
             },
           ];
         const does = won.has(askName(rule, scope));
@@ -520,8 +564,8 @@ function tryExamples(
 }
 
 /** The objects a proposal is meant to change, and what says so: its own `select`; else of patches the
- * buildings they name, and of rules the buildings that ask them in the scope that is edited, before or
- * after. */
+ * buildings they name, and of rules the buildings and streets that ask them in the scope that is edited,
+ * before or after. */
 function selectionOf(edit: Edit): {
   by: 'select' | 'refs' | 'asks';
   isSelected: (object: StyledObject) => boolean;
@@ -544,7 +588,7 @@ function selectionOf(edit: Edit): {
 
 // --- The tools ------------------------------------------------------------------------------------
 
-/** A building that a rule wins on. */
+/** A building, or a street, that a rule wins on. */
 export interface WonObject extends Pick<StyledObject, 'ref' | 'class' | 'at'> {
   /** What the rule gave, as a person reads it. */
   value: string;
@@ -559,16 +603,21 @@ export interface Where {
   readVersion: string;
   /** The preview whose rules these are, if one is on: counts, settings and samples are by it. */
   preview: string | null;
-  /** Buildings that it gives a drawn value, and those that ask it. */
+  /** Buildings that it gives a drawn value, and those that ask it. Streets, of a rule for lanes: each is
+   * asked of one row, which wins. */
   won: number;
   read: number;
-  /** Tiles that are not drawn by these rules yet. */
+  /** Tiles that are not drawn by these rules yet, and those that will not be, or not soon (`HeldTile`). */
   rebuilding: number;
-  /** The zoom-14 tiles whose buildings ask it. */
+  failed: number;
+  /** What a rule for lanes cannot tell. */
+  note?: string;
+  /** The zoom-14 tiles whose buildings, or streets, ask it. */
   tiles: {
     tile: string;
     drawn: boolean;
     rebuilding: boolean;
+    failed?: boolean;
     won: number;
     read: number;
     /** `won` by scope. */
@@ -583,9 +632,11 @@ export type Previewed = {
   status: 'previewed';
   id: string;
   readVersion: string;
-  /** Zoom-14 tiles that were asked, and the buildings in them. */
+  /** Zoom-14 tiles that were asked, and the buildings and streets in them. */
   looked: Count;
   sample: Difference[];
+  /** What it cannot tell of rules for lanes. */
+  note?: string;
   /** How many of its patches are of a ref that no tile on the page has, with the first of those. */
   notHere?: { count: number; refs: string[] };
 } & Changes;
@@ -597,14 +648,19 @@ export type Compared = Comparison & {
   /** What said which objects were meant (`selectionOf`). */
   selection: 'select' | 'refs' | 'asks';
   /** Whether `ok` could have been false. Without a `select` it cannot be for an edit of rules: a rule
-   * changes the buildings that ask it, and those are the ones that were meant. */
+   * changes what asks it, and that is what was meant. */
   canFail: boolean;
-  /** What to do about that. */
+  /** What to do about that, and what cannot be told of rules for lanes. */
   note?: string;
 };
 
 const cannotFail =
-  'ok says nothing here: a rule changes only the buildings that ask it, and without a select those are the ones that were meant. Give a select (refs, classes) for a real check.';
+  'ok says nothing here: a rule changes only what asks it, and without a select that is what was meant. Give a select (refs, classes) for a real check.';
+/** Lanes are drawn in near details alone, and those alone tell their streets. */
+const ofLanes = (tiles: readonly HeldTile[]) =>
+  `lanes are drawn, and so told, in near details alone: ${tiles.filter(({ streets }) => streets).length} of the ${tiles.length} zoom-14 tiles held have one`;
+const setsLanes = (edit: Edit) =>
+  'rules' in edit && edit.rules.some(({ rule }) => isLaneRule(rule));
 
 /** The tools over a page. */
 export function agentTools(host: ToolsHost) {
@@ -676,16 +732,28 @@ export function agentTools(host: ToolsHost) {
   return {
     /** The rules and patches without a preview, for whoever edits them (main.ts). Not JSON. */
     base,
+    /** The id of the preview that is on, for the panel: `read` tells it too, at the cost of all rules. */
+    previewed: () => preview()?.id,
 
     /** What there is to propose edits of, with its version, and the id of the preview over it. Of each
-     * patch file it tells how many patches it has, and up to `most` of them. */
-    read(most = SAMPLE) {
+     * patch file it tells how many patches it has, and up to `most` of them. `file`: that file alone, by
+     * its id, with all its patches; a file that is proposed takes the place of the one of its id, so this is
+     * what to begin from. */
+    read(most = SAMPLE, file?: string) {
       const now = base();
+      const { files } = now.patches;
+      if (file !== undefined && !files.some(({ header }) => header.id === file))
+        throw new Error(
+          `There is no patch file "${file}". ${files.length ? `The files are ${files.map(({ header }) => header.id).join(', ')}.` : 'No patch file is in force.'}`,
+        );
       const { sheets, patches } = structuredClone({
         sheets: now.sheets,
-        patches: now.patches.files.map(({ header, patches }) => ({
-          ...{ header, count: patches.length, patches: patches.slice(0, most) },
-        })),
+        patches: files
+          .filter(({ header }) => file === undefined || header.id === file)
+          .map(({ header, patches }) => ({
+            ...{ header, count: patches.length },
+            patches: file === undefined ? patches.slice(0, most) : patches,
+          })),
       });
       const { world, region } = sheets;
       return {
@@ -696,8 +764,9 @@ export function agentTools(host: ToolsHost) {
       };
     },
 
-    /** The buildings that a rule wins on, by tile, with up to `most` of each: by the rules in force, a
-     * preview included, also where a tile is still drawn by those before (`rebuilding`). */
+    /** The buildings, or for lanes the streets, that a rule wins on, by tile, with up to `most` of each: by
+     * the rules in force, a preview included, also where a tile is still drawn by those before
+     * (`rebuilding`). */
     where(rule: string, most = 3): Where {
       if (!ruleNames.includes(rule as Property))
         throw new Error(`There is no rule "${rule}". The rules are ${ruleNames.join(', ')}.`);
@@ -708,28 +777,44 @@ export function agentTools(host: ToolsHost) {
         now = { sheets, patches },
         version = versionOf(now),
         over = preview();
+      const below = over ? versionOf(over.under) : version;
       const sum = (list: readonly number[]) => list.reduce((all, n) => all + n, 0);
-      const tiles = withBuildings(held).flatMap((one) => {
-        const use = tallyOf(one, now, version).get(name);
-        if (!use) return [];
-        const { read, won } = use,
-          frame = tileFrame(one.tile),
+      /** What a tile's buildings, or its streets, ask of the rule, and how one that it wins on is told. */
+      const useIn = (
+        one: Zoom14,
+      ): { read: number; won: { scope: string; tell(): WonObject }[] } => {
+        if (isLaneRule(name)) {
+          const won = streetsBy(one, sheets).flatMap(({ street, by: { count, scope } }) => {
+            const { ref, at, oneWay, rule } = street;
+            const value =
+              count === 'shared' && !oneWay
+                ? 'one lane for both directions'
+                : `${count === 'shared' ? 1 : count} ${oneWay ? 'one way' : 'a direction'}`;
+            const told = { ref, class: streetClass(street), at, value, scope };
+            return rule === name ? [{ scope, tell: () => told }] : [];
+          });
+          return { read: won.length, won };
+        }
+        const { read, won } = tallyOf(one, now, version, below).get(name) ?? { read: 0, won: [] };
+        const frame = tileFrame(one.tile);
+        const tell = ({ at, value, scope }: (typeof won)[number]) => {
+          const pick = one.picks[at]!;
+          return { ref: pick.ref, class: classOf(pick), at: middleOf(frame, pick), value, scope };
+        };
+        return { read, won: won.map((by) => ({ scope: by.scope, tell: () => tell(by) })) };
+      };
+      const all = withBuildings(held);
+      const tiles = all.flatMap((one) => {
+        const { read, won } = useIn(one);
+        if (!read && !won.length) return [];
+        const { drawn, rebuilding, failed } = one,
           scopes: Record<string, number> = {};
         for (const { scope } of won) scopes[scope] = (scopes[scope] ?? 0) + 1;
         return [
           {
-            ...{ tile: tileKey(one.tile), drawn: one.drawn, rebuilding: one.rebuilding },
+            ...{ tile: tileKey(one.tile), drawn, rebuilding, ...(failed && { failed }) },
             ...{ won: won.length, read, scopes },
-            sample: spread(won, most).map(({ at, value, scope }) => {
-              const pick = one.picks[at]!;
-              return {
-                ref: pick.ref,
-                class: classOf(pick),
-                at: middleOf(frame, pick),
-                value,
-                scope,
-              };
-            }),
+            sample: spread(won, most).map(({ tell }) => tell()),
           },
         ];
       });
@@ -740,11 +825,13 @@ export function agentTools(host: ToolsHost) {
           world: world[name] ?? null,
           ...(region && { region: { name: region.name, value: region.sheet[name] ?? null } }),
         }),
-        readVersion: over ? versionOf(over.under) : version,
+        readVersion: below,
         preview: over?.id ?? null,
         won: sum(tiles.map(({ won }) => won)),
         read: sum(tiles.map(({ read }) => read)),
         rebuilding: held.filter(({ rebuilding }) => rebuilding).length,
+        failed: held.filter(({ failed }) => failed).length,
+        ...(isLaneRule(name) && { note: ofLanes(all) }),
         tiles,
         coarse: held
           .filter(
@@ -763,7 +850,7 @@ export function agentTools(host: ToolsHost) {
     },
 
     /** Has the page drawn by a proposal, in the place of any other preview, and tells what that changes
-     * of the buildings in the zoom-14 tiles on the page. The tiles are built after it has answered. */
+     * of the buildings and streets in the zoom-14 tiles on the page. The tiles are built after it has answered. */
     preview(proposal: unknown): Previewed | Rejected {
       const checked = open(proposal);
       if ('rejected' in checked) return checked.rejected;
@@ -790,11 +877,12 @@ export function agentTools(host: ToolsHost) {
         looked: { objects: now.length, tiles: tiles.length },
         ...changesOf(found),
         sample: spread(found, SAMPLE),
+        ...(setsLanes(edit) && { note: ofLanes(tiles) }),
         ...(missing && { notHere: { count: missing.length, refs: missing.slice(0, SAMPLE) } }),
       };
     },
 
-    /** Whether a proposal changes any building on the page that it was not meant to (`selectionOf`). It
+    /** Whether a proposal changes anything on the page that it was not meant to (`selectionOf`). It
      * works everything out by the facts and draws nothing. */
     compare(proposal: unknown): Compared | Rejected {
       const checked = open(proposal);
@@ -804,9 +892,13 @@ export function agentTools(host: ToolsHost) {
       const tiles = withBuildings(host.held());
       const { by, isSelected } = selectionOf(edit);
       const canFail = by !== 'asks';
+      const notes = [
+        ...(canFail ? [] : [cannotFail]),
+        ...(setsLanes(edit) ? [ofLanes(tiles)] : []),
+      ];
       return {
         ...{ status: 'compared', id, readVersion, selection: by, canFail },
-        ...(!canFail && { note: cannotFail }),
+        ...(notes.length && { note: notes.join(' Also: ') }),
         ...compareSets(objectsBy(tiles, before), objectsBy(tiles, after), isSelected),
       };
     },

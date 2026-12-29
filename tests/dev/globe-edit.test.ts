@@ -1193,4 +1193,75 @@ describe('a preview of a proposal', () => {
     for (const rule of ['height.default', 'wall.colour'])
       expect(tools.where(rule)).toEqual(fresh.where(rule));
   });
+
+  it('of lanes is drawn as an edit is, and leaves nothing behind', async () => {
+    const tiles = await open();
+    const tools = toolsOf(tiles);
+    const before = structuredClone(seenOf(tiles)),
+      where = tools.where('lanes.minor.two-way');
+    expect(where.won).toBeGreaterThan(0);
+    const { ref } = where.tiles[0]!.sample[0]!;
+    const examples = { match: [ref], noMatch: ['osm:way/200'] };
+    const proposal = proposed(tools, {
+      rules: [{ rule: 'lanes.minor.two-way', value: 2, examples }],
+    });
+    expect(tools.compare(proposal)).toMatchObject({ ok: true, inside: { objects: where.won } });
+    expect(tools.preview(proposal)).toMatchObject({
+      ...{ objects: where.won, byProperty: { lanes: { objects: where.won } } },
+    });
+    expect(tools.where('lanes.minor.two-way')).toMatchObject({ won: where.won, rebuilding: 1 });
+    await settle(tiles);
+    expect(did(tiles)).toEqual({ nearWhole: { streets: 1 } });
+    expect(tools.where('lanes.minor.two-way')).toMatchObject({ won: where.won, rebuilding: 0 });
+    expect(seenOf(tiles)).toEqual(seenOf(await open(withRule('lanes.minor.two-way', 2))));
+    tools.drop();
+    await settle(tiles);
+    expect(seenOf(tiles)).toEqual(before);
+    expect(tools.where('lanes.minor.two-way')).toEqual(where);
+  });
+
+  it('is not all drawn while a near detail is of the rules before', async () => {
+    const tiles = await open();
+    const tools = toolsOf(tiles);
+    tools.preview(proposed(tools, rules('wall.colour', { '#2255cc': 1 })));
+    const { ref } = tools.where('wall.colour').tiles[0]!.sample[0]!;
+    const seen = new Set<string>();
+    // The tile is painted at once, and its near detail waits for a job.
+    for (let i = 0; i < 3000 && tools.where('wall.colour').rebuilding; i++) {
+      if (slotOf(tiles, 'L1').state === 'complete' && !isInPaint(tiles)) seen.add('near alone');
+      if (tiles.explain(ref)?.rebuilding) seen.add('explained');
+      tiles.tick(performance.now());
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect([...seen].sort()).toEqual(['explained', 'near alone']);
+    expect(tools.where('wall.colour')).toMatchObject({ rebuilding: 0, failed: 0 });
+    // So that a picture may be taken now.
+    expect(tiles.explain(ref)?.rebuilding).toBeFalsy();
+    expect(seenOf(tiles)).toEqual(seenOf(await open(tiles.sheets)));
+  });
+
+  it('says of a tile that failed that it did, and not that it is to come', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tiles = await open();
+    const tools = toolsOf(tiles);
+    Object.assign(page, { fails: 'build', always: true });
+    // All of the tile is built for it: the outline is on its ground.
+    const [from, to] = [unitToLonLat(...at(1000, 1000)), unitToLonLat(...at(3000, 3000))];
+    const polygon: Region['polygon'] = [
+      [from.lon, from.lat],
+      [to.lon, from.lat],
+      [to.lon, to.lat],
+      [from.lon, to.lat],
+    ];
+    tiles.setSheets({ ...world, region: { name: 'r', polygon, sheet: { 'height.default': 5 } } });
+    expect(tools.where('height.default')).toMatchObject({ rebuilding: 1, failed: 0 });
+    for (let i = 0; i < 3000 && slotOf(tiles, 'L1').state !== 'failed'; i++) {
+      tiles.tick(performance.now());
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    expect(tools.where('height.default')).toMatchObject({
+      ...{ rebuilding: 0, failed: 1, tiles: [{ rebuilding: false, failed: true }] },
+    });
+    error.mockRestore();
+  });
 });

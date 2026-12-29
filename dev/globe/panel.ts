@@ -422,6 +422,19 @@ export const rulesSection = (app: PanelApp): Section => {
   };
 };
 
+/** That what is drawn is not by the rules above alone: an agent tries an edit (tools.ts). `id`: the preview's,
+ * if one is on. */
+export const previewSection = (id: () => string | undefined): Section => ({
+  id: 'preview',
+  html() {
+    const on = id();
+    return on
+      ? `<p class="result">A preview of the agent tools is on (${esc(on)}): it goes when they drop it, or with an edit here.</p>`
+      : '';
+  },
+  on() {},
+});
+
 /** What the last change of the rules did, with the cut between before and after. */
 export const changeSection = (app: PanelApp): Section => ({
   id: 'change',
