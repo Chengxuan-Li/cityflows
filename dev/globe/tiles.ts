@@ -32,6 +32,7 @@ import {
 import { explain, type Picked } from './explain';
 import { overviewOf, reportOf, type TileReport } from './patch-report';
 import type { PatchSet, TilePatches } from './patches';
+import type { LaneStreet } from './lanes';
 import type { HeldTile } from './tools';
 import { NEAR_WAIT_MS, type Programs } from './programs';
 import { nearEdit, type NearEdit } from './near-rebuild';
@@ -42,6 +43,7 @@ import type { Unfit } from './replace';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
 import {
+  lanesAt,
   nearKey,
   paintKey,
   regionTouches,
@@ -104,11 +106,12 @@ type Message =
 
 /** Why an edit has all of a tile built, or all of its near detail. Found before any job is sent: `coarse`
  * does not tell its buildings, on another `outline` of a region the ground is another, `unmade` was not
- * there yet or not all of it, and the near detail goes with the view `under` it that is built whole.
+ * there yet or not all of it, the near detail goes with the view `under` it that is built whole, and
+ * where some of its `streets` get other lanes nearly every layer of it may be another.
  * Found after a job for a part was sent: the facts are not those it was built of (`read`), or not as many
  * buildings (`count`); the job `failed` or got `stuck`; or the view it was for is gone (`behind`). */
 const whys = [
-  ...(['coarse', 'outline', 'unmade', 'under'] as const),
+  ...(['coarse', 'outline', 'unmade', 'under', 'streets'] as const),
   ...(['read', 'count', 'failed', 'stuck', 'behind'] as const),
 ];
 type Why = (typeof whys)[number];
@@ -1260,13 +1263,13 @@ export class Tiles {
       }
       const near = this.nearChange(slot, layer);
       if (near) {
-        if (near !== 'all') {
+        if (typeof near === 'object') {
           this.edits.set(slot, { rules, layer, near });
           // It is found from what is drawn. What came for older rules would be drawn over that.
           this.plan.unstage(slot);
           const arrival = this.nearing.get(slot);
           if (arrival) arrival.lost = true;
-        } else whole.set(slot, 'read');
+        } else whole.set(slot, near);
         continue;
       }
       this.plan.keep(slot, rules);
@@ -1275,10 +1278,11 @@ export class Tiles {
     return whole;
   }
 
-  /** What of a near detail the rules and patches in force change: nothing if undefined. */
-  private nearChange(slot: TileSlot, { detail, picks, uses }: Layer): NearEdit | 'all' | undefined {
+  /** What of a near detail the rules and patches in force change: nothing if undefined, all of it for a
+   * reason. */
+  private nearChange(slot: TileSlot, { detail, picks, uses }: Layer): NearEdit | Why | undefined {
     // Where a neighbour did not come for the tile's own view, that has other buildings.
-    if (!detail?.stats?.uses || detail.stats.uses.known !== uses?.read?.known) return 'all';
+    if (!detail?.stats?.uses || detail.stats.uses.known !== uses?.read?.known) return 'read';
     const { tile } = slot;
     const near = ({ sheets, patches }: Ruling) => ({ sheets: sheetsAt(sheets, 'N'), patches });
     const parts = [...detail.parts.values()].filter(({ name }) => name === 'buildings');
@@ -1288,6 +1292,8 @@ export class Tiles {
       return shows && near(shows);
     };
     const now = near({ sheets: this.sheets, patches: this.patchesAt(tile, 'N')?.patches });
+    const isOther = (street: LaneStreet) => lanesAt(now.sheets, street).lanes !== street.lanes;
+    if (detail.stats.lanes.some(isOther)) return 'streets';
     const edit = nearEdit(this.frameOf(slot), detail.stats, picks, was, now);
     const layers = edit?.layers.filter((name) => this.settings.layers.includes(name));
     return edit && layers?.length ? { ...edit, layers } : undefined;
@@ -1318,12 +1324,13 @@ export class Tiles {
       }
       return counts;
     };
-    const near = [...this.plan.wanted()].filter((name) => {
-      const slot = this.plan.slots.get(name);
-      return slot?.level === 'N' && slot.rules !== this.rulesOf(slot.tile, 'N');
-    });
-    const nearWhole = countWhole(near);
+    const near = [...this.plan.slots.values()].flatMap(({ name, tile, level, rules }) =>
+      level === 'N' && rules !== this.rulesOf(tile, 'N') ? [name] : [],
+    );
     const { changed, kept } = this.plan.setRules();
+    // Those that are not asked for are let go of and not built.
+    const wanted = this.plan.wanted();
+    const nearWhole = countWhole(near.filter((name) => wanted.has(name)));
     // Those that went meanwhile will not show it.
     this.changing = new Set(changed.filter((name) => this.plan.slots.has(name)));
     const waited = new Map(this.unpainted.map(({ slot, since }) => [slot, since]));
@@ -1554,12 +1561,53 @@ export class Tiles {
       const drawn = this.plan.drawn.has(name),
         key = tileKey(tile);
       if (tiles.has(key) && !drawn) continue;
+      const streets = made.detail?.stats?.lanes,
+        near = this.nearOf(tile);
       tiles.set(key, {
-        ...{ tile, level, drawn, rebuilding: !this.isUpToDate(slot, made) },
+        ...{ tile, level, drawn, ...this.behind(slot, made) },
         ...(tile.z === 14 ? { picks: made.picks } : made.uses && { uses: made.uses }),
+        ...(streets && { streets }),
+        ...(near && { near }),
       });
     }
     return [...tiles.values()];
+  }
+
+  /** How the near detail of a tile stands to the rules in force, if it is asked for. */
+  private nearOf(tile: TileId): HeldTile['near'] {
+    const slot = this.plan.slots.get(nameOf({ tile, level: 'N' }));
+    if (!slot) return undefined;
+    if (slot.state === 'failed') {
+      const reason = this.plan.failureOf(slot);
+      return { state: 'failed', errors: reason ? [reason] : [] };
+    }
+    const isBuilt = slot.state === 'complete' && slot.madeWith === slot.rules;
+    const errors = (isBuilt && slot.made?.detail?.stats?.errors) || [];
+    return { state: isBuilt ? 'built' : 'awaited', errors: [...errors] };
+  }
+
+  /** Whether anything that is drawn of a tile is of older rules or patches, its near detail too: `rebuilding`
+   * while others are to come, `failed` where they did not. A near detail that is not asked for is never of
+   * older ones (`TilePlan`), and one that failed is told also where the tile is drawn without it. */
+  private behind(slot: TileSlot, made: Layer) {
+    const near = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'N' }));
+    const isOld = (part: NearPart) => {
+      const shows = this.partShows.get(part);
+      return shows !== undefined && shows.rules !== near?.rules;
+    };
+    const old = [
+      ...(this.isUpToDate(slot, made) ? [] : [slot]),
+      ...(near &&
+      (near.state === 'failed' ||
+        (near.made === made &&
+          (near.madeWith !== near.rules || [...(made.detail?.parts.values() ?? [])].some(isOld))))
+        ? [near]
+        : []),
+    ];
+    const failed = old.some(({ state }) => state === 'failed');
+    // Where the tile's own view failed, its near detail cannot begin.
+    const waits = old.some((one) => one.state !== 'failed') && old[0]!.state !== 'failed';
+    return { rebuilding: waits, ...(failed && { failed }) };
   }
 
   /** Whether a tile shows the rules and patches in force, colours included. */

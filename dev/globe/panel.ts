@@ -422,15 +422,34 @@ export const rulesSection = (app: PanelApp): Section => {
   };
 };
 
+/** That what is drawn is not by the rules below alone: an agent tries an edit (tools.ts). `id`: the preview's,
+ * if one is on. */
+export const previewSection = (id: () => string | undefined): Section => ({
+  id: 'preview',
+  html() {
+    const on = id();
+    return on
+      ? `<p class="result">A preview of the agent tools is on (${esc(on)}): it goes when they drop it, or with an edit here.</p>`
+      : '';
+  },
+  on() {},
+});
+
 /** What the last change of the rules did, with the cut between before and after. */
 export const changeSection = (app: PanelApp): Section => ({
   id: 'change',
   html({ lastChange: change }) {
     if (!change) return '';
     const { view } = app;
-    const { inPlace, layers } = change;
+    const { inPlace, layers, nearWhole } = change;
+    // It is not in the time, which is that of the tiles' own views.
+    const { streets } = nearWhole;
+    const lanes = streets
+      ? ` The near detail of ${streets} tile${streets > 1 ? 's' : ''} is built anew, for other lanes.`
+      : '';
+    const time = change.tiles || !streets ? ` Redrawn in ${fmt(change.ms)}.` : '';
     const alone = inPlace + layers && ` (${inPlace + layers} of them in their buildings alone)`;
-    return `<p class="result">${change.buildings.toLocaleString()} buildings changed in ${change.tiles} tiles${alone || ''}; ${change.kept} tiles were left alone. Redrawn in ${fmt(change.ms)}.</p>
+    return `<p class="result">${change.buildings.toLocaleString()} buildings changed in ${change.tiles} tiles${alone || ''}; ${change.kept} tiles were left alone.${time}${lanes}</p>
     <p class="row"><label>Before <input type="range" min="0" max="1" step="0.01" data-do="split" value="${view.split}"/> After</label></p>`;
   },
   on(event) {

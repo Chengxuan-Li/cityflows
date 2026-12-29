@@ -359,6 +359,9 @@ export function boundsRound(
   return [lon - dLon, lat - dLat, lon + dLon, lat + dLat];
 }
 
+/** Where a street is said to be: the point in the middle of its line's points. */
+const middleOf = (line: readonly Unit[]) => line[line.length >> 1]!;
+
 /** What a unit imports of the facts round its tile (`factsRound`), and the box round it. */
 export function factsOfUnit(
   frame: TileFrame,
@@ -388,7 +391,7 @@ export function factsOfUnit(
     const box = bboxOf(geometry);
     if (!meets(box, region.near) && !meets(box, region.read)) return [];
     const wheeled = isStreet(props) || isFootbridge(props) || props.subtype === 'rail';
-    const kept = geometry.flatMap((line) => {
+    const kept = geometry.map((line) => {
       const runs: Unit[][] = [];
       let from = 0,
         open = false;
@@ -406,7 +409,8 @@ export function factsOfUnit(
       }
       return runs;
     });
-    return kept.length ? [{ ...segment, geometry: kept }] : [];
+    const middles = kept.flatMap((runs, i) => runs.map(() => middleOf(geometry[i]!)));
+    return middles.length ? [{ ...segment, geometry: kept.flat(), middles }] : [];
   });
   // Land is the tile's own to its edge; of a quarter, to the quarter's margin.
   const { near } = region,

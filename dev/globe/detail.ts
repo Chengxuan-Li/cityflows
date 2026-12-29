@@ -88,7 +88,8 @@ import { buildWaterPlants, waterPlantSpots } from '../../src/render3d/water-plan
 import { cityMarkingTheme } from '../../src/schema/marking-theme';
 import type { City, ContextAreaFeature, ContextFeature } from '../../src/schema/city';
 import type { HeightAt } from './ground';
-import { tileOsm, type OsmCounts, type TileFacts } from './osm';
+import type { LaneStreet } from './lanes';
+import { eachOnce, tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, unitToLonLat, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
 import { treesToEdge } from './past-edge';
@@ -103,6 +104,7 @@ import {
   settled,
   type Box,
 } from './seams';
+import type { Sheets } from './sheets';
 import { withSkirt } from './skirt';
 
 // The scene's origin moves (scene-frame.ts): a tree's leaf colour comes from its place in its tile.
@@ -134,6 +136,9 @@ export interface DetailOptions {
   /** Builds the tile in quarters (`quarterAt`), one after the other in this order; without it, the
    * tile at once. */
   quarters?: readonly number[];
+  /** The rules, as they hold at the near detail (`sheetsAt`), for the lanes of the streets: `buildings`
+   * are drawn by them already. Without them the world's. */
+  sheets?: Sheets;
 }
 
 export interface DetailStats {
@@ -147,6 +152,8 @@ export interface DetailStats {
   totalMs: number;
   osm?: OsmCounts;
   counts: Record<string, number>;
+  /** The streets it was built with that a rule gave their lanes, those past the tile's edge too. */
+  lanes: LaneStreet[];
 }
 
 export interface Density {
@@ -300,6 +307,7 @@ export function* detailParts(
     sizes: {},
     totalMs: 0,
     counts: {},
+    lanes: [],
   };
   const started = performance.now();
   for (const quarter of options.quarters ?? [undefined]) {
@@ -417,8 +425,9 @@ function* blockParts(
 
   // Facts to a city.
   const osm = stage('core: facts as OSM data', () =>
-    tileOsm(frame, near, { landCover: options.landCover, box: read }),
+    tileOsm(frame, near, { landCover: options.landCover, box: read, sheets: options.sheets }),
   );
+  stats.lanes = eachOnce([...stats.lanes, ...osm.streets]);
   const sum = stats.osm as unknown as Record<string, number> | undefined;
   if (sum) for (const [name, n] of Object.entries(osm.counts)) sum[name]! += n as number;
   else stats.osm = osm.counts;

@@ -1,21 +1,28 @@
 // Prototype (not for main): one tile of Overture's layers as the OSM-shaped data the app's own
 // importer reads (src/importers/osm). Streets and rails come from the transportation tile, whose
-// segments carry a class and flags but none of OSM's tags, so their tags are rebuilt here and
-// lane counts are left for the importer to guess. Land, land use, water and infrastructure carry
-// their OSM tags (`source_tags`) and pass through as they are. No DOM, no three.js.
+// segments carry a class and flags but none of OSM's tags, so their tags are rebuilt here; lane
+// counts, which they do not have either, come from a table and the sheets (lanes.ts). Land, land
+// use, water and infrastructure carry their OSM tags (`source_tags`) and pass through as they are.
+// No DOM, no three.js.
 import type { OsmData } from '../../src/importers/osm/parse';
+import { lanesOf, type LaneStreet } from './lanes';
 import {
   EXTENT,
   bboxOf,
   geometrySource,
+  holdsAt,
+  jsonOf,
   polygonsOf,
+  refOf,
   unitToLonLat,
   type Props,
   type RawFeature,
+  type Scoped,
   type TileFrame,
   type TileId,
   type Unit,
 } from './overture';
+import { scopeAt, worldSheet, type Sheets } from './sheets';
 
 type Tags = Record<string, string | undefined>;
 
@@ -49,14 +56,18 @@ export interface OsmCounts {
   nodes: number;
 }
 
-const json = <T>(value: unknown, fallback: T): T => {
-  if (typeof value !== 'string') return fallback;
-  try {
-    return JSON.parse(value) as T;
-  } catch {
-    return fallback;
-  }
-};
+/** Degrees to about a centimetre. */
+const rounded = (degrees: number) => Math.round(degrees * 1e7) / 1e7;
+/** Streets without those that are there already: of the pieces that a street is cut into, and of what the
+ * quarters of a tile both read. */
+export const eachOnce = (streets: readonly LaneStreet[]) => [
+  ...new Map(
+    streets.map((street) => [
+      `${street.ref} ${street.at.join()} ${street.rule} ${street.oneWay}`,
+      street,
+    ]),
+  ).values(),
+];
 
 /** A whole number from a string, the same in every session, above every OSM id. */
 export function madeId(text: string) {
@@ -79,9 +90,6 @@ function osmSource(props: Props) {
   return match ? { type: match[1]!, id: Number(match[2]) } : undefined;
 }
 
-interface Scoped {
-  between?: [number, number];
-}
 interface Flags extends Scoped {
   values?: string[];
 }
@@ -102,14 +110,6 @@ interface Access extends Scoped {
   access_type?: string;
   when?: { heading?: string; mode?: string[]; recognized?: string[]; using?: string[] };
 }
-
-/** Whether a rule holds at a place along a segment; `at` undefined: the place is unknown, and a
- * rule holds if it covers most of the segment. */
-const holds = (rule: Scoped, at: number | undefined) => {
-  if (!rule.between) return true;
-  const [a, b] = rule.between;
-  return at === undefined ? b - a >= 0.5 : at >= a - 1e-6 && at <= b + 1e-6;
-};
 
 const roadClasses = new Set([
   'motorway',
@@ -146,8 +146,8 @@ function segmentTags(props: Props, at: number | undefined): Tags | undefined {
   const tags: Tags = {};
   const flagsOf = (key: string) =>
     new Set(
-      json<Flags[]>(props[key], [])
-        .filter((rule) => holds(rule, at))
+      jsonOf<Flags[]>(props[key], [])
+        .filter((rule) => holdsAt(rule, at))
         .flatMap((rule) => rule.values ?? []),
     );
   const subclass = typeof props.subclass === 'string' ? props.subclass : '';
@@ -177,7 +177,9 @@ function segmentTags(props: Props, at: number | undefined): Tags | undefined {
     if (flags.has('is_bridge')) tags.bridge = 'yes';
     if (flags.has('is_tunnel')) tags.tunnel = 'yes';
     else if (flags.has('is_covered')) tags.covered = 'yes';
-    const access = json<Access[]>(props.access_restrictions, []).filter((rule) => holds(rule, at));
+    const access = jsonOf<Access[]>(props.access_restrictions, []).filter((rule) =>
+      holdsAt(rule, at),
+    );
     for (const rule of access) {
       const when = rule.when ?? {};
       if (rule.access_type !== 'denied') {
@@ -189,19 +191,19 @@ function segmentTags(props: Props, at: number | undefined): Tags | undefined {
       else if (!when.heading && !when.mode && !when.using && !when.recognized) tags.access = 'no';
       else if (!when.heading && when.mode?.includes('motor_vehicle')) tags.motor_vehicle = 'no';
     }
-    const speed = json<Speed[]>(props.speed_limits, []).find(
-      (rule) => holds(rule, at) && !rule.when && rule.max_speed?.value,
+    const speed = jsonOf<Speed[]>(props.speed_limits, []).find(
+      (rule) => holdsAt(rule, at) && !rule.when && rule.max_speed?.value,
     )?.max_speed;
     if (speed?.value)
       tags.maxspeed = speed.unit === 'mph' ? `${speed.value} mph` : String(speed.value);
-    const surface = json<Surface[]>(props.road_surface, []).find((rule) => holds(rule, at));
+    const surface = jsonOf<Surface[]>(props.road_surface, []).find((rule) => holdsAt(rule, at));
     if (surface?.value) tags.surface = surface.value;
-    const width = json<Width[]>(props.width_rules, []).find((rule) => holds(rule, at));
+    const width = jsonOf<Width[]>(props.width_rules, []).find((rule) => holdsAt(rule, at));
     if (width?.value) tags.width = String(width.value);
-    const route = json<{ ref?: string }[]>(props.routes, [])[0];
+    const route = jsonOf<{ ref?: string }[]>(props.routes, [])[0];
     if (route?.ref) tags.ref = route.ref;
   } else return undefined;
-  const level = json<Level[]>(props.level_rules, []).find((rule) => holds(rule, at))?.value;
+  const level = jsonOf<Level[]>(props.level_rules, []).find((rule) => holdsAt(rule, at))?.value;
   if (level) tags.layer = String(level);
   if (typeof props['@name'] === 'string') tags.name = props['@name'];
   return tags;
@@ -298,16 +300,20 @@ export interface OsmOptions {
   box?: readonly [number, number, number, number];
   /** Also the land cover from satellite, as the lowest layer. */
   landCover?: boolean;
+  /** The rules that hold at the near detail (`sheetsAt`), for the lanes; without them the world's. */
+  sheets?: Sheets;
 }
 
-/** One tile's facts as OSM-shaped data, and what was made of them. Features that do not reach
- * the tile (and a margin) are left out. */
+/** One tile's facts as OSM-shaped data, what was made of them, and the streets that a rule gave their
+ * lanes. Features that do not reach the tile (and a margin) are left out. */
 export function tileOsm(
   frame: TileFrame,
   facts: TileFacts,
   options: OsmOptions = {},
-): { data: OsmData; counts: OsmCounts } {
+): { data: OsmData; counts: OsmCounts; streets: LaneStreet[] } {
   const { tile } = frame;
+  const sheets = options.sheets ?? { world: worldSheet };
+  const streets: LaneStreet[] = [];
   const margin = 96;
   const [x0, y0, x1, y1] = options.box ?? [
     tile.x * EXTENT - margin,
@@ -383,7 +389,10 @@ export function tileOsm(
   for (const segment of facts.segments) {
     if (segment.type !== 2 || !reaches(segment.geometry)) continue;
     if (segment.props.subtype !== 'road' && segment.props.subtype !== 'rail') continue;
-    const connectors = json<{ connector_id?: string; at?: number }[]>(segment.props.connectors, []);
+    const connectors = jsonOf<{ connector_id?: string; at?: number }[]>(
+      segment.props.connectors,
+      [],
+    );
     const own = new Set(connectors.map((c) => c.connector_id ?? ''));
     // One a segment passes twice does not say where.
     const listed = connectors.flatMap(({ connector_id: id = '', at = 0 }) => {
@@ -391,11 +400,11 @@ export function tileOsm(
       return p && connectors.filter((c) => c.connector_id === id).length === 1 ? [{ p, at }] : [];
     });
     const source = osmSource(segment.props);
-    const sources = json<unknown[]>(segment.props.sources, []);
+    const sources = jsonOf<unknown[]>(segment.props.sources, []);
     const breaks = [
-      ...json<Scoped[]>(segment.props.road_flags, []),
-      ...json<Scoped[]>(segment.props.rail_flags, []),
-      ...json<Scoped[]>(segment.props.level_rules, []),
+      ...jsonOf<Scoped[]>(segment.props.road_flags, []),
+      ...jsonOf<Scoped[]>(segment.props.rail_flags, []),
+      ...jsonOf<Scoped[]>(segment.props.level_rules, []),
     ].flatMap((rule) => rule.between ?? []);
     segment.geometry.forEach((line, part) => {
       const points = line.filter((p, i) => i === 0 || keyOf(p) !== keyOf(line[i - 1]!));
@@ -450,14 +459,25 @@ export function tileOsm(
         if (!streetNodes.has(key)) streetNodes.set(key, id);
         return id;
       });
+      // Of the whole street, so that the quarters of a tile find the same.
+      const middle = unitToLonLat(...(segment.middles?.[part] ?? points[points.length >> 1]!));
+      // Rounded as it is kept, so that the same is found from what is kept.
+      const at: LaneStreet['at'] = [rounded(middle.lon), rounded(middle.lat)];
+      const scope = scopeAt(sheets, ...at);
+      const { ref } = refOf(segment.props, segment.id, 'segment');
       const closed = ids[0] === ids.at(-1);
       const metres = along.at(-1)! * frame.mPerUnit;
       const bounds = [0, ...cuts, points.length - 1];
       for (let n = 1; n < bounds.length; n++) {
         const from = bounds[n - 1]!,
           to = bounds[n]!;
-        const tags = segmentTags(segment.props, atOf((along[from]! + along[to]!) / 2));
+        const place = atOf((along[from]! + along[to]!) / 2);
+        const tags = segmentTags(segment.props, place);
         if (!tags) continue;
+        const lane = lanesOf(segment.props, scope, place);
+        Object.assign(tags, lane?.tags);
+        if (lane?.street)
+          streets.push({ ref, class: String(segment.props.class), at, ...lane.street });
         // A short one-way ring is a roundabout: Overture does not say so.
         if (
           closed &&
@@ -542,7 +562,7 @@ export function tileOsm(
       const sea = layer === 'water' && feature.type === 3 && feature.props.subtype === 'ocean';
       const tags = sea
         ? { natural: 'water', water: 'sea' }
-        : json<Tags | undefined>(feature.props.source_tags, undefined);
+        : jsonOf<Tags | undefined>(feature.props.source_tags, undefined);
       if (!tags || !reaches(feature.geometry)) continue;
       for (const [k, v] of Object.entries(tags)) if (typeof v !== 'string') tags[k] = String(v);
       const source = osmSource(feature.props);
@@ -621,6 +641,7 @@ export function tileOsm(
   return {
     data: { node: byId([...nodes.values()]), way: byId(ways), relation: byId(relations) },
     counts,
+    streets: eachOnce(streets),
   };
 }
 

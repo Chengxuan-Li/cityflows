@@ -337,6 +337,10 @@ export class TilePlan<M, W> {
     const asked = new Set(keys.map(({ key }) => key));
     for (const slot of [...this.slots.values()]) {
       if (asked.has(slot.name)) continue;
+      if (slot.level === 'N' && this.staysOld(slot)) {
+        this.drop(slot.name);
+        continue;
+      }
       // Its job, if it has one, is cancelled (`offer`). What it made so far is kept only while it is
       // drawn: it will never be complete.
       if (slot.arrived) continue;
@@ -348,6 +352,13 @@ export class TilePlan<M, W> {
     this.improve();
     this.drawing = true;
     this.offer();
+  }
+
+  /** Whether a near detail that is not asked for is of older rules than those in force: nothing would build
+   * it again, and the tile beside it may be drawn by the new ones. One whose job is done joins yet. */
+  private staysOld({ tile, level, rules, madeWith, arrived }: Slot<M>) {
+    const now = this.rulesOf(tile, level);
+    return rules !== now || (!arrived && madeWith !== now);
   }
 
   /** Once all else is done, a tile that would come out better is made again, one at a time. */
@@ -732,7 +743,8 @@ export class TilePlan<M, W> {
       const slot = this.madeFor(item);
       if (slot) drawn.set(slot.name, { slot, mask: item.mask ?? 0 });
     }
-    // Near detail stays while its tile is drawn in full, wanted or not, until its bytes are needed.
+    // Near detail stays while its tile is drawn in full, wanted or not, until its bytes are needed or the
+    // rules are others (`staysOld`).
     for (const slot of this.slots.values())
       if (slot.level === 'N' && slot.made && drawn.has(nameOf({ tile: slot.tile, level: 'L1' })))
         drawn.set(slot.name, { slot: slot as DrawnSlot<M>['slot'], mask: 0 });

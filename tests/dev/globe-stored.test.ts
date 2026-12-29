@@ -233,6 +233,9 @@ describe.each<[string, (more?: { sheets?: Sheets; release?: string }) => BuildJo
       expect((await visit(job())).cache).toBe('miss');
       versions[name] = was;
     }
+    // Neither a tile's own view nor a coarse tile has lanes.
+    const lanes: Sheets = { world: { ...worldSheet, 'lanes.minor.two-way': 2 } };
+    expect((await visit(job({ sheets: lanes }))).cache).toBe('hit');
     // The version of its own code, and not that of the others.
     const own = job().type === 'coarse' ? 'coarse' : 'view';
     for (const name of ['view', 'coarse', 'detail'] as const) {
@@ -653,6 +656,7 @@ describe('the near detail', () => {
       { release: '2027-01-20.0' },
       { sheets: taller },
       { sheets: blue },
+      { sheets: { world: { ...worldSheet, 'lanes.minor.two-way': 2 } } },
       { cells: 80 },
       { landCover: true },
       { crowns: 'model' },

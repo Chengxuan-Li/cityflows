@@ -2,8 +2,10 @@
 // made-up tiles, without a page. What a preview does to a page is tested in globe-edit.test.ts.
 import { describe, expect, it } from 'vitest';
 import { assembleBuildings } from '../../dev/globe/assemble';
+import type { LaneRule, LaneStreet } from '../../dev/globe/lanes';
 import { tileFrame, tileKey, type TileId } from '../../dev/globe/overture';
-import type { PatchSet } from '../../dev/globe/patches';
+import { changeSection, previewSection, type PanelApp } from '../../dev/globe/panel';
+import { patchSet, type PatchSet } from '../../dev/globe/patches';
 import { usesOf } from '../../dev/globe/rebuild';
 import {
   rulingVersion,
@@ -51,7 +53,11 @@ const buildingsOf = (tile: TileId, count: number) => {
 };
 
 /** A page that shows an edit at once: 48 buildings, 8 more in the tile beside, and a coarse tile. */
-function pageOf(sheets: Sheets = { world: worldSheet }, patches?: PatchSet) {
+function pageOf(
+  sheets: Sheets = { world: worldSheet },
+  patches?: PatchSet,
+  streets?: readonly LaneStreet[],
+) {
   const force = { sheets, patches };
   const puts: string[] = [];
   const zoom14 = (tile: TileId, count: number, drawn: boolean): HeldTile => {
@@ -67,7 +73,10 @@ function pageOf(sheets: Sheets = { world: worldSheet }, patches?: PatchSet) {
     return { tile, level: 'L1', drawn, rebuilding: false, picks };
   };
   const held = (): HeldTile[] => {
-    const [first, second] = [zoom14(here, 48, true), zoom14(beside, 8, false)];
+    const [first, second] = [
+      { ...zoom14(here, 48, true), ...(streets && { streets }) },
+      zoom14(beside, 8, false),
+    ];
     const coarse = usesOf(
       tileFrame(over),
       first.picks!,
@@ -237,6 +246,26 @@ describe('where a rule wins', () => {
     expect(where('height.default')).toBe(0);
     expect(tools.drop()).toMatchObject({ dropped: true });
     expect(where('height.default')).toBe(0);
+    // The rules below stay known through any number of previews, one over the other.
+    for (const value of [13, 14, 15]) {
+      tools.preview(accepted(tools, rule('height.default', value)));
+      expect(where('height.default')).toBeGreaterThan(0);
+    }
+    tools.drop();
+    expect(where('height.default')).toBe(0);
+  });
+
+  it('tells a tile that failed apart from one that is to come', () => {
+    const { held, force } = pageOf();
+    const [second, first, coarse] = held();
+    const tools = agentTools({
+      inForce: () => force,
+      held: () => [{ ...second!, failed: true }, { ...first!, rebuilding: true }, coarse!],
+      put: () => undefined,
+    });
+    const { rebuilding, failed, tiles } = tools.where('height.default');
+    expect([rebuilding, failed]).toEqual([1, 1]);
+    expect(tiles.map((tile) => tile.failed ?? false)).toEqual([false, true]);
   });
 
   it('says which preview it tells of', () => {
@@ -463,6 +492,32 @@ describe('a preview', () => {
     );
   });
 
+  it('can be made of a whole file, which is read by its id', () => {
+    const file = patchFile(0, { height: 14 });
+    for (let i = 0; i < 40; i++)
+      file.patches.push({ ...file.patches[0]!, ref: `osm:way/${9000 + i}` });
+    const { tools, force } = pageOf();
+    tools.preview(accepted(tools, file));
+    const page = pageOf(
+      force.sheets,
+      patchSet([...force.patches!.files, ...patched(here, { 1: { height: 9 } }).files]),
+    );
+    const read = page.tools.read(undefined, 'agent');
+    isPlain(read);
+    expect(read).toMatchObject({ readVersion: page.tools.read().readVersion });
+    expect(read.patches).toHaveLength(1);
+    const [{ header, count, patches }] = read.patches as [(typeof read.patches)[0]];
+    expect([count, patches.length]).toEqual([41, 41]);
+    // Proposed again as it was read it changes nothing, and with one patch less that one building.
+    const select = { refs: [] };
+    const again = accepted(page.tools, { header, patches, select });
+    expect(page.tools.compare(again)).toMatchObject({ ok: true, inside: { objects: 0 } });
+    const less = accepted(page.tools, { header, patches: patches.slice(1), select });
+    expect(page.tools.compare(less)).toMatchObject({ ok: false, outside: { objects: 1 } });
+    expect(() => page.tools.read(12, 'agnet')).toThrow(/"agnet".*agent/);
+    expect(() => tools.read(12, 'agent')).toThrow(/No patch file is in force/);
+  });
+
   it('that says what the map says changes nothing', () => {
     const { tools } = pageOf();
     // The flats have this colour on the map.
@@ -661,5 +716,221 @@ describe('the comparison of a proposal', () => {
     const before = tools.compare(proposal);
     tools.preview(accepted(tools, rule('height.default', 30)));
     expect(tools.compare(proposal)).toEqual(before);
+  });
+});
+
+describe('a rule for lanes', () => {
+  /** Streets by the houses of these numbers, as a near detail tells them. */
+  const lane = (i: number, rule: LaneRule, more: Partial<LaneStreet> = {}): LaneStreet => {
+    const [lon, lat] = placeOf(here, i);
+    return {
+      ...{ ref: `osm:way/${7000 + i}`, class: 'primary', at: [lon, lat] },
+      ...{ oneWay: true, rule, lanes: 2, ...more },
+    };
+  };
+  const past = placeOf(beside, 0);
+  const streets = [
+    lane(0, 'lanes.primary.one-way'),
+    lane(1, 'lanes.primary.one-way'),
+    // Another part of that street, where it is two-way.
+    lane(1, 'lanes.primary.two-way', { oneWay: false }),
+    lane(3, 'lanes.minor.two-way', { class: 'residential', oneWay: false }),
+    // Read past the edge: the tile beside is to tell it.
+    lane(4, 'lanes.primary.one-way', { at: [past[0], past[1]] }),
+  ];
+  const page = (region?: Region) =>
+    pageOf({ world: worldSheet, ...(region && { region }) }, undefined, streets);
+  const note = expect.stringMatching(
+    /near details alone: 1 of the 2 zoom-14 tiles held have one\. A street whose middle is in a tile without one is not counted/,
+  ) as string;
+
+  it('is asked where it wins, of the streets of the near details', () => {
+    const { tools } = page(oldTown({ 'lanes.primary.one-way': 3 }));
+    const found = tools.where('lanes.primary.one-way');
+    expect(found).toMatchObject({
+      ...{ settings: { world: null, region: { value: 3 } }, won: 2, read: 2, coarse: [], note },
+      tiles: [{ tile: '14/8549/5695', won: 2, read: 2, scopes: { 'old town': 1, world: 1 } }],
+    });
+    expect(found.tiles[0]!.sample).toEqual(
+      [
+        { ...streets[0], class: 'street:primary', value: '3 one way', scope: 'old town' },
+        { ...streets[1], class: 'street:primary', value: '2 one way', scope: 'world' },
+      ].map(({ ref, class: kind, at, value, scope }) => ({ ref, class: kind, at, value, scope })),
+    );
+    isPlain(found);
+    expect(tools.where('lanes.minor.two-way').tiles[0]!.sample[0]!.value).toBe('1 a direction');
+    expect(tools.where('lanes.motorway')).toMatchObject({ won: 0, tiles: [], note });
+    expect(tools.where('height.default')).not.toHaveProperty('note');
+  });
+
+  it('is proposed with a count that the importer reads, and with examples', () => {
+    const { tools } = page();
+    const problems = (rule: LaneRule, value: unknown, examples?: object) =>
+      refused(tools, { rules: [{ rule, value, ...(examples && { examples }) }] });
+    for (const value of [0, 17, 1.5, '2', { 2: 1 }])
+      expect(problems('lanes.primary.one-way', value)).toMatchObject([{ code: 'schema' }]);
+    expect(
+      problems('lanes.primary.one-way', 3, {
+        match: ['osm:way/7001', 'osm:way/7003', 'osm:way/7004'],
+        noMatch: ['osm:way/7000', 'osm:way/7003'],
+      }),
+    ).toMatchObject([
+      { code: 'match', ref: 'osm:way/7003' },
+      { code: 'example-not-here', ref: 'osm:way/7004' },
+      { code: 'noMatch', ref: 'osm:way/7000' },
+    ]);
+    const examples = { match: ['osm:way/7001'], noMatch: ['osm:way/7003'] };
+    accepted(tools, rule('lanes.primary.one-way', 3, { examples }));
+    accepted(tools, rule('lanes.minor.two-way', 'shared'));
+  });
+
+  it('is previewed and dropped: what changes is counted by streets', () => {
+    const { tools, force } = page();
+    const before = structuredClone(tools.read());
+    const proposal = accepted(tools, rule('lanes.primary.one-way', 3));
+    const preview = tools.preview(proposal);
+    expect(preview).toMatchObject({
+      ...{ status: 'previewed', looked: { objects: 60, tiles: 2 }, objects: 2, tiles: 1, note },
+      byProperty: { lanes: { objects: 2, tiles: 1 } },
+    });
+    expect((preview as { sample: object[] }).sample[0]).toMatchObject({
+      ...{ ref: 'osm:way/7000', class: 'street:primary', changed: ['lanes'] },
+      ...{ before: { lanes: 2 }, after: { lanes: 3 } },
+    });
+    isPlain(preview);
+    expect(tools.where('lanes.primary.one-way')).toMatchObject({
+      ...{ preview: proposal.id, settings: { world: 3 } },
+    });
+    tools.drop();
+    expect(tools.read()).toEqual(before);
+    expect(force.sheets.world).not.toHaveProperty(['lanes.primary.one-way']);
+    // What the table says already changes no street, and taking away what is not set neither.
+    for (const value of [2, null])
+      expect(tools.preview(accepted(tools, rule('lanes.primary.one-way', value)))).toMatchObject({
+        objects: 0,
+      });
+  });
+
+  it('is compared: a street that was not meant is found', () => {
+    const { tools } = page();
+    const compare = (select?: object) =>
+      tools.compare(
+        accepted(tools, { ...rule('lanes.primary.one-way', 3), ...(select && { select }) }),
+      );
+    expect(compare()).toMatchObject({
+      ok: true,
+      canFail: false,
+      selected: 2,
+      inside: { objects: 2 },
+    });
+    expect((compare() as { note: string }).note).toMatch(/ok says nothing.*near details alone/s);
+    expect(compare({ classes: ['street:primary'] })).toMatchObject({
+      ok: true,
+      canFail: true,
+      note,
+    });
+    // The class of a street is not that of a house by it.
+    for (const select of [{ refs: ['osm:way/7000'] }, { classes: ['primary', 'house'] }])
+      expect(compare(select)).toMatchObject({ ok: false, canFail: true });
+    expect(compare({ refs: ['osm:way/7000'] })).toMatchObject({
+      outside: { objects: 1, sample: [{ ref: 'osm:way/7001', changed: ['lanes'] }] },
+    });
+  });
+});
+
+describe('what near details lack', () => {
+  type Near = NonNullable<HeldTile['near']>;
+  const built = (...errors: string[]): Near => ({ state: 'built', errors });
+  /** Tools over two tiles whose near details stand as they are set to. */
+  const page = (...near: (Near | undefined)[]) => {
+    const { held, force } = pageOf();
+    const tiles = [here, beside].map(tileKey);
+    const tools = agentTools({
+      inForce: () => ({ ...force }),
+      held: () =>
+        held().map((one) => {
+          const at = near[tiles.indexOf(tileKey(one.tile))];
+          return { ...one, ...(at && { near: at }) };
+        }),
+      put: (sheets, patches) => void Object.assign(force, { sheets, patches }),
+    });
+    return { tools, near };
+  };
+
+  it('is told by tile, with the layers and the first line of what went wrong', () => {
+    const { tools } = page(
+      built(
+        'import: car parks left out after import_failed: TypeError: no such lane     at f (a.ts:1)',
+        'streets: kerbs: x',
+        'streets: parking: y',
+      ),
+      { state: 'failed', errors: ['no answer for 60 s'] },
+    );
+    const { nearDetail } = tools.where('height.default');
+    expect(nearDetail).toEqual({
+      ...{ built: 1, awaited: 0 },
+      lacking: [
+        {
+          ...{ tile: tileKey(here), layers: ['car parks', 'streets'] },
+          error: 'import: car parks left out after import_failed: TypeError: no such lane',
+        },
+        { tile: tileKey(beside), layers: ['all'], error: 'no answer for 60 s' },
+      ],
+    });
+    isPlain(nearDetail);
+  });
+
+  it('is held against a proposal only of what was there before', () => {
+    const { tools, near } = page(built('trees: x'), undefined);
+    const proposal = accepted(tools, rule('height.default', 17));
+    tools.preview(proposal);
+    // The second one comes into view while the preview is on.
+    Object.assign(near, [built('trees: x', 'rail: y'), built('water: z')]);
+    const compared = tools.compare(proposal);
+    expect(compared).toMatchObject({
+      ok: false,
+      nearDetail: {
+        lacking: [{ layers: ['trees', 'rail'] }, { layers: ['water'] }],
+        lost: [{ tile: tileKey(here), layers: ['rail'], error: 'rail: y' }],
+        note: expect.stringMatching(/^Of 1 of those/) as string,
+      },
+    });
+    isPlain(compared);
+    // Another preview in its place is held against the same.
+    const other = accepted(tools, rule('height.default', 18));
+    tools.preview(other);
+    expect(tools.compare(other)).toMatchObject({ ok: false, nearDetail: { lost: [{}] } });
+    near[0] = built('trees: x');
+    expect(tools.compare(other)).toMatchObject({ ok: true, canFail: true });
+  });
+});
+
+describe('the panel', () => {
+  it('says of an edit of lanes what is built for it, and gives no time that leaves that out', () => {
+    const line = (tiles: number, streets: number) => {
+      const lastChange = {
+        ...{ buildings: 3 * tiles, tiles, inPlace: 0, layers: 0, kept: 5, ms: 1200 },
+        nearWhole: { streets },
+      };
+      const app = { view: { split: 0.5 } } as PanelApp;
+      return changeSection(app).html({ lastChange } as never);
+    };
+    expect(line(0, 1)).toMatch(/left alone\. The near detail of 1 tile is built anew, for other/);
+    expect(line(2, 2)).toMatch(/Redrawn in 1\.20 s\. The near detail of 2 tiles is/);
+    expect(line(2, 0)).toMatch(/Redrawn in 1\.20 s\.<\/p>/);
+  });
+
+  it('says in a line that a preview is on, until it is dropped or an edit ends it', () => {
+    const { tools, force } = pageOf();
+    const line = () => previewSection(() => tools.previewed()).html(undefined as never);
+    expect(line()).toBe('');
+    const proposal = accepted(tools, rule('height.default', 12));
+    tools.preview(proposal);
+    expect(line()).toMatch(new RegExp(`^<p.*preview.*${proposal.id}.*</p>$`));
+    tools.drop();
+    expect(line()).toBe('');
+    tools.preview(proposal);
+    force.sheets = { world: { ...worldSheet, 'height.default': 9 } };
+    expect(line()).toBe('');
   });
 });

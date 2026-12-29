@@ -736,6 +736,33 @@ describe('what is said of the near detail', () => {
     }
   });
 
+  it('lets go of one of older rules for which there is no room any more', async () => {
+    const { plan, log, rules, step, settle } = world({ select: 'levels', detail: 2 }, { N: 130e6 });
+    plan.see(viewOf(FREIBURG, 900));
+    await settle();
+    const [first, second] = plan.nearDetail().map(({ tile }) => `N ${tile}`) as [string, string];
+    rules.of = { N: 'b' };
+    plan.setRules();
+    expect([...log.drawn.keys()]).toEqual(expect.arrayContaining([first, second]));
+    await settle(({ name }) => name === second, undefined, 40).catch(() => undefined);
+    expect(plan.slots.get(first)!.madeWith).toBe('b');
+    expect(plan.slots.get(second)).toMatchObject({ rules: 'b', madeWith: 'a' });
+    // The first came out larger; of the second a part is here: all is held, but it would be too much.
+    plan.weigh(plan.slots.get(first)!, 170e6);
+    plan.weigh(plan.slots.get(second)!, 120e6, 140e6);
+    plan.reconsider();
+    for (let i = 0; i < 20; i++) await step(({ name }) => name === second);
+    expect(plan.nearDetail().map(({ state }) => state)).toEqual(['done', 'no room']);
+    expect(log.drawn.has(first)).toBe(true);
+    expect(log.drawn.has(second)).toBe(false);
+    expect(log.drawn.has(second.replace('N', 'L1'))).toBe(true);
+    // Its bytes are given back, and what it came to is remembered.
+    expect([plan.budget.held(first), plan.budget.held(second)]).toEqual([170e6, 0]);
+    expect(plan.budget.report().N.held).toBe(170e6);
+    expect(plan.budget.bytesOf(second, 'N')).toBe(140e6);
+    expect(log.discarded.filter((made) => made.startsWith(second))).toHaveLength(1);
+  });
+
   it('gives the reason of one that failed though there is no room for it now', async () => {
     const { plan, log, settle, step } = world({ select: 'levels', detail: 2 }, { N: 331e6 });
     plan.see(viewOf(FREIBURG, 900));

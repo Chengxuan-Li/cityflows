@@ -25,6 +25,7 @@ import {
   mb,
   patchesSection,
   placeSection,
+  previewSection,
   regionSection,
   rulesSection,
   tilesSection,
@@ -240,8 +241,6 @@ function setPatches(files: readonly PatchFile[]) {
   const set = patchSet(files);
   state.patchFiles = set.files;
   state.refusedPatches = [];
-  // Whom the files name is said where the map's sources are.
-  document.querySelector('#patch-credit')!.textContent = creditOf(set.files);
   tiles.clearBefore();
   // The sheets the tiles have, without a preview's: the panel's may hold an edit that is not applied.
   tiles.setSheets(tools.base().sheets, set);
@@ -325,6 +324,8 @@ const app: PanelApp = {
 // The panel, top to bottom.
 const panel = new Panel(document.querySelector<HTMLElement>('#panel')!, [
   placeSection(app),
+  // High up, where it is seen without scrolling.
+  previewSection(() => tools.previewed()),
   tilesSection(app),
   levelsSection(app),
   detailSection(app),
@@ -339,6 +340,10 @@ function render() {
   // A new rule or patch shows in the explanation when it shows in the building.
   if (state.picked) state.picked = tiles.explain(state.picked.explanation.ref) ?? state.picked;
   panel.render(tiles.report());
+  // Whom the patch files name that are drawn, a preview's too, is said where the map's sources are.
+  const credit = creditOf(tiles.inForce().patches?.files ?? []);
+  const element = document.querySelector('#patch-credit')!;
+  if (element.textContent !== credit) element.textContent = credit;
   divider.hidden = !(state.mode === 'view' && tiles.hasBefore && view.split > 0);
   divider.style.left = `${view.split * canvas.clientWidth}px`;
 }

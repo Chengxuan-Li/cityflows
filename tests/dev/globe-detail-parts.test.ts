@@ -767,15 +767,15 @@ describe('on the page', () => {
     expect(tiles['plan'].slots.has('N 14/8549/5695')).toBe(false);
   });
 
-  it('old near detail with no new part over it stays whole', async () => {
+  it('old near detail with no new part over it goes as well: it would be of the old rules for good', async () => {
     const tiles = await madeAgain();
-    const old = ORDER.map((name) => `${name}:1`).sort();
     // It waits to join when the camera goes on (rules that are set are looked at in no frame).
     sendPart('streets', 'streets:2');
     toTheEast(tiles);
     tiles.setSheets(nearOnly(14));
     await frames(tiles, 20);
-    expect(drawn(tiles).names).toEqual(old);
+    expect(drawn(tiles)).toEqual(plain);
+    expect(tiles['plan'].slots.has('N 14/8549/5695')).toBe(false);
     expect([...tiles.parts.keys()].filter(({ name }) => name === 'streets:2')).toEqual([]);
   });
 

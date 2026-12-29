@@ -16,6 +16,7 @@ import {
 } from './cache';
 import { inTime } from './in-time';
 import type { DetailOptions } from './detail';
+import { lanesVersion } from './lanes';
 import type { TileId } from './overture';
 import type { TilePatches } from './patches';
 import { zoomOf, type Level } from './select';
@@ -34,14 +35,14 @@ export const versions = {
   /** Coarse tiles but for their boxes, which are never stored (job-coarse.ts). */
   coarse: '1',
   /** The near detail (detail.ts, and job-detail.ts with what it reads). */
-  detail: '6',
+  detail: '8',
 };
 
 /** The versions of what makes a tile of a level: part of its key, and of its record (rebuild.ts). */
 export function generatorsOf(level: Level): Record<string, string> {
   const { facts, layout, view, coarse, detail } = versions;
   const own: Record<string, string> =
-    level === 'N' ? { detail } : zoomOf(level) < 14 ? { coarse } : { view };
+    level === 'N' ? { detail, lanes: lanesVersion } : zoomOf(level) < 14 ? { coarse } : { view };
   return { facts, layout, ...own, heights: HEIGHTS, three: REVISION };
 }
 
