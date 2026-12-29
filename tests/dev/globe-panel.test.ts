@@ -91,6 +91,11 @@ describe('tiles that are drawn without what did not come', () => {
     expect(html([1, 6].map((short) => ({ ...whole, short })))).toContain(
       '2 tiles are drawn without',
     );
+    // Nothing is promised of those that had their tries.
+    const both = html([1, 4, 4].map((short) => ({ ...whole, short, stays: short === 4 })));
+    expect(both).toContain('1 tile is drawn without something that did not come over the network');
+    expect(both).toContain('2 tiles stay without something that could not be had');
+    expect(html([{ ...whole, short: 4, stays: true }])).not.toContain('made again');
   });
 });
 

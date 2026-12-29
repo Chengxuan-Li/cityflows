@@ -1778,6 +1778,8 @@ export class Tiles {
           error: this.plan.failureOf(slot),
           /** It is drawn without something that did not come: how often it was tried. */
           short: slot.short?.n,
+          /** It is not made again for that: it had its tries, or what it lacks is gone. */
+          stays: slot.short?.at === Infinity || undefined,
           detailState:
             told?.state ??
             (near && (done ? 'done' : near.state === 'first' ? 'building' : near.state)),

@@ -642,10 +642,20 @@ describe('a tile that is drawn without something that did not come', () => {
     expect(plan.slots.get(L1)!.short).toBeUndefined();
   });
 
+  it('is asked for still where but one of its tries failed for another reason', async () => {
+    const { plan, tries, run } = await short({ detail: 0 }, (_, n) =>
+      n < 6 ? 'fails' : n === 6 ? 'hangs' : 'whole',
+    );
+    await run(16 * 60_000);
+    expect(tries).toHaveLength(7);
+    expect(madeOf(plan)).toBe('whole 7');
+  });
+
   it('stays as it is after four tries where not the network is at fault', async () => {
     const { plan, log, tries, run } = await short({ detail: 0 }, () => 'hangs');
     await run(15 * 60_000);
     expect(tries).toHaveLength(4);
+    expect(plan.slots.get(L1)!.short!.at).toBe(Infinity);
     expect(madeOf(plan)).toBe('short 1');
     expect(log.drawn.has(L1)).toBe(true);
     expect(plan.slots.get(L1)!.state).toBe('complete');

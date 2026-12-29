@@ -91,8 +91,9 @@ export interface Slot<M> {
   /** Complete, but for these layers, with the reason of each. */
   lacks?: string;
   /** Complete, but for something that did not come and may yet: how often it was tried, and when it is
-   * made again to have it (page clock; `Infinity`: never). It is drawn as it is till then. */
-  short?: { n: number; at: number };
+   * made again to have it (page clock; `Infinity`: never). `faults`: how often another cause than the
+   * network kept it from that. It is drawn as it is till then. */
+  short?: { n: number; at: number; faults: number };
   /** Page clock: asked for, first drawn, complete. */
   asked: number;
   firstAt?: number;
@@ -438,14 +439,16 @@ export class TilePlan<M, W> {
   }
 
   /** The job that was to mend a tile did not: it stays drawn as it is, and is tried again later: without
-   * end where it was only `late`, else if it has tries left. False for any other job. */
+   * end where it was only `late`, else until it failed so as often as a tile may. False for any other job. */
   private staysShort(slot: Slot<M>, { late = false, forGood = false } = {}) {
     const { short, made, madeWith, rules, partly } = slot;
     if (!short || made === undefined || madeWith !== rules || partly) return false;
     this.unstage(slot);
     const n = short.n + 1;
-    const final = forGood || (!late && n >= TRIES);
-    slot.short = { n, at: final ? Infinity : performance.now() + pauseAfter(n) };
+    const faults = short.faults + Number(!late);
+    // The first of its tries was the one that made it.
+    const final = forGood || faults >= TRIES - 1;
+    slot.short = { n, faults, at: final ? Infinity : performance.now() + pauseAfter(n) };
     Object.assign(slot, { arrived: true, state: 'complete' });
     this.offering = true;
     return true;
@@ -485,7 +488,7 @@ export class TilePlan<M, W> {
     } else if (slot.rules !== rules) {
       Object.assign(slot, { rules, arrived: false, state: 'queued', sources: undefined });
       Object.assign(slot, { asked: now, firstAt: undefined, completeAt: undefined });
-      if (slot.short) slot.short = { ...slot.short, n: 0 };
+      if (slot.short) slot.short = { ...slot.short, n: 0, faults: 0 };
     }
     if (!slot.arrived) {
       const failure = this.failures.get(keyOf(slot));
@@ -677,7 +680,8 @@ export class TilePlan<M, W> {
     slot.completeAt = performance.now();
     if (short !== undefined) {
       const n = (slot.short?.n ?? 0) + 1;
-      slot.short = short ? { n, at: performance.now() + pauseAfter(n) } : undefined;
+      const faults = slot.short?.faults ?? 0;
+      slot.short = short ? { n, faults, at: performance.now() + pauseAfter(n) } : undefined;
     }
     this.failures.delete(keyOf(slot));
     this.hung.delete(keyOf(slot));
