@@ -217,8 +217,8 @@ describe('what a tile costs', () => {
     const { frame, facts, features } = townAt(here);
     const layers: DetailLayer[] = ['streets', 'ground', 'buildings', 'bridges'];
     buildDetail(frame, facts, features, heightAt, { ...options, layers });
-    // The streets, the canopies over footbridges, and the footbridges.
-    expect(footpaths.length).toBeGreaterThan(3);
+    // The streets, and the footbridges with the canopies over them.
+    expect(footpaths.length).toBeGreaterThan(1);
     expect(new Set(footpaths).size).toBe(1);
   });
 

@@ -18,7 +18,7 @@ import {
 import type { Vec2 } from '../../src/geo/vec2';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { EXTENT, type TileId } from './overture';
-import { boxOf, type Limits } from './seams';
+import { boxOf, type Limits } from './units';
 
 /** The quarter of a tile a point of the tile's frame lies in: 0 north-west, 1 north-east, 2 south-
  * west, 3 south-east. Each point lies in one, those past the tile's edge too. */
