@@ -22,20 +22,22 @@ the approved plan (PLAN-r6b, 3b: "Frankfurt adopts it in the same rebuild as 3a"
   ref runs and TASK-713's owner runs in the stepped build, `scene.ts` both sides' changes.
 - **Core, the near 3D format** (`src/tiled/geometry3d.ts`; additive, no version bump): a tile may
   carry a palette, `Tile3dMeta.palette` and the arrays `palette` (Uint8 RGBA an entry, entry 0
-  none) and `palette:owners` (each owner's first entry and count), the owners' refs in the meta.
-  Its building meshes then carry `colourIndex` (Uint8 under 256 entries, else Uint16) in place of
-  `color`. The encoder keeps only the entries the written meshes use. `decodeTile3d` returns it as
+  none) and `palette:owners` (each owner's ref, as an index into TASK-712's ref table, its first
+  entry and count). Its building meshes then carry `colourIndex` (Uint8 under 256 entries, else
+  Uint16; stored as zigzagged steps in byte planes) in place of `color`. The encoder keeps only
+  the entries the written meshes use. `decodeTile3d` returns it as
   `palette`; a tile without one reads as before, with its vertex colours. A golden vector pins a
   tile with a palette; the old pins are unchanged.
 - **The bake** (`bench/tiles-build-3d.ts`): the near build passes the context build's palette and
   owners (by their outline's ref) to the encoder. The far layer keeps its vertex colours (its own
   builder, far.ts, which TASK-713 does not change; no refs).
-- **The view** (`src/tiled/view3d.ts`, small hunks; `render3d/context.ts`'s `buildingMaterial` takes
-  a shared uniform): each near tile with a palette gets an RGBA8 palette texture, set on the
-  building material before the tile's mesh draws.
+- **The view** (`src/tiled/view3d.ts`, small hunks; `src/tiled/tile-palette.ts`, new;
+  `render3d/context.ts`'s `buildingMaterial` takes a shared uniform): the near tiles' palettes go
+  in one RGBA8 atlas texture the building material reads, each tile's index moved to its place
+  there as the tile is made.
 - **The highlight** (`src/tiled/building-pick.ts`): the facts panel's building is lightened by
-  writing its owner's entries in its tile's palette texture (no geometry), restored when the panel
-  closes or another building is picked; tiles without a palette keep TASK-712's overlay.
+  writing its owner's entries in the atlas (no geometry), restored when the panel closes or
+  another building is picked; tiles without a palette keep TASK-712's overlay.
 
 ## In scope
 
@@ -43,7 +45,10 @@ the approved plan (PLAN-r6b, 3b: "Frankfurt adopts it in the same rebuild as 3a"
   `tests/tiled/T703-golden.test.ts` (its pin)
 - `bench/tiles-build-3d.ts`, `src/render3d/context.ts`, `src/render3d/scene.ts` (the merge),
   `src/render3d/building-palette.ts` (TASK-713's, as merged)
-- `src/tiled/view3d.ts` (small hunks), `src/tiled/building-pick.ts`
+- `src/tiled/view3d.ts` (small hunks), `src/tiled/building-pick.ts`, `src/tiled/tile-palette.ts`
+  (new)
+- `src/tiled/layers/roofs/build.ts` (one line: its tiles keep no colour index),
+  `tests/tiled/tiled-3d.test.ts` (the bake's tiles carry the index)
 - `tests/tiled/T722-palette.test.ts` (new), tests TASK-712 and TASK-713 added where the merge
   needs them
 - `docs/tasks/TASK-722.md`, `docs/decisions/2026-12-29-colour-lookup-a2.md`
