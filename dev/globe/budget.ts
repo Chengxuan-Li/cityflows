@@ -48,13 +48,16 @@ export interface BudgetTile {
 interface Held {
   level: Level;
   bytes: number;
+  /** It is still being made, and this much is here of what it will be. */
+  soFar?: number;
 }
 
 /** What is held, by key, the least recently wanted first. */
 export class Budget {
   private readonly tiles = new Map<string, Held>();
   /** What each tile came to, kept when it is let go: a tile dropped for its size must not be taken
-   * for a lighter one, wanted again and built again. */
+   * for a lighter one, wanted again and built again. Of one that was stopped, what had come of it if that
+   * was more than expected; never what was only expected. */
   private readonly sizes = new Map<string, number>();
   private wanted: readonly BudgetTile[] = [];
   /** The keys that must stay: those wanted, and those drawn until the wanted ones are ready. */
@@ -114,14 +117,17 @@ export class Budget {
    * this much of it is here; until it is all there it counts for no less than it did, or than a tile
    * of its level is expected to. Returns the keys to let go of. */
   hold(key: string, level: Level, bytes: number, soFar?: number): string[] {
-    const size = soFar === undefined ? bytes : Math.max(soFar, this.bytesOf(key, level));
+    const was = this.bytesOf(key, level);
+    const isMeasured = soFar === undefined || soFar > (this.sizes.get(key) ?? this.expected(level));
     this.tiles.delete(key);
-    this.tiles.set(key, { level, bytes });
+    this.tiles.set(key, { level, bytes, soFar });
+    if (isMeasured) {
+      this.sizes.delete(key);
+      this.sizes.set(key, soFar ?? bytes);
+      if (this.sizes.size > REMEMBERED) this.sizes.delete(this.sizes.keys().next().value!);
+    }
     // What the view comes to is known better now.
-    if (this.sizes.get(key) !== size) this.failed = 0;
-    this.sizes.delete(key);
-    this.sizes.set(key, size);
-    if (this.sizes.size > REMEMBERED) this.sizes.delete(this.sizes.keys().next().value!);
+    if (this.bytesOf(key, level) !== was) this.failed = 0;
     return this.evict();
   }
 
@@ -157,7 +163,7 @@ export class Budget {
       if (!none.has(key)) {
         // The first that holds anything is let through whatever it comes to.
         const first = bytes === 0;
-        bytes += this.sizes.get(key) ?? expected;
+        bytes += this.sizeOf(key, expected);
         if (bytes > this.limits.N && !first) break;
       }
       n++;
@@ -172,7 +178,13 @@ export class Budget {
 
   /** What a tile holds or held, else what one of its level is expected to. */
   bytesOf(key: string, level: Level) {
-    return this.sizes.get(key) ?? this.expected(level);
+    return this.sizeOf(key, this.expected(level));
+  }
+
+  private sizeOf(key: string, expected: number) {
+    const held = this.tiles.get(key);
+    if (held && held.soFar === undefined) return held.bytes;
+    return Math.max(held?.soFar ?? 0, this.sizes.get(key) ?? expected);
   }
 
   /** Bytes by group: held, held by wanted tiles, and wanted (as last seen, or expected). */
@@ -193,7 +205,7 @@ export class Budget {
     const expected = new Map<Level, number>();
     for (const { key, level } of tiles) {
       if (!expected.has(level)) expected.set(level, this.expected(level));
-      sums[groupOf(level)] += this.sizes.get(key) ?? expected.get(level)!;
+      sums[groupOf(level)] += this.sizeOf(key, expected.get(level)!);
     }
     return sums;
   }
@@ -204,12 +216,12 @@ export class Budget {
     return Math.max(L1 / this.limits.L1, coarse / this.limits.coarse);
   }
 
-  /** The mean of the tiles of a level that are held, with the table's figure as one of them. */
+  /** The mean of the tiles of a level that are held and whole, with the table's figure as one of them. */
   private expected(level: Level) {
     let sum = EXPECTED_BYTES[level],
       n = 1;
     for (const held of this.tiles.values())
-      if (held.level === level) {
+      if (held.level === level && held.soFar === undefined) {
         sum += held.bytes;
         n++;
       }
