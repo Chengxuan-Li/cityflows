@@ -47,7 +47,9 @@ release extension.
   `bench/tiles-pool.ts`, `bench/tiles-pack.ts`
 - `src/tiled/extensions.ts`, `src/tiled/building-pick.ts` (new), small hunks in `src/tiled/view3d.ts`
   and `src/tiled/view.ts`, `src/tiled/app.tsx`, `src/ui/app.css` (the panel)
-- `tests/tiled/T712-ids-facts.test.ts` (new), `e2e/T712-building-facts.spec.ts` (new)
+- `src/render3d/building-ids.ts` (new), `bench/tiles-units.ts` (`--facts-out` passed on)
+- `tests/tiled/T712-table.test.ts`, `T712-ids-facts.test.ts`, `T712-building-pick.test.ts` (new),
+  `tests/e2e/T712-building-facts.spec.ts` (new)
 - `docs/tasks/TASK-712.md`, `docs/decisions/2026-12-28-ids-facts.md`
 
 ## Out of scope
@@ -62,12 +64,19 @@ release extension.
 - `src/tiled/geometry3d.test.ts`: a tile with a table reads back its ranges, `refAt` finds each
   triangle's ref (and none between ranges), a tile without one has no `ids`.
 - `tests/tiled/T703-golden.test.ts`: the old pins unchanged; `near3dIds` pinned.
-- `tests/tiled/T712-ids-facts.test.ts`: the context build's ranges cover each building's triangles
-  exactly, in both meshes; the near build of a bundled city's tile writes a table whose every ref
-  has facts in one of the block's z16 files, and the files check; the worker handler hands the
-  table over.
-- `e2e/T712-building-facts.spec.ts`: on a small fixture release, a click on a building shows its
-  ref and values with their sources, Esc closes it, a drag picks nothing, `pickBuilding` agrees.
+- `tests/tiled/T712-table.test.ts`: the worker handler decodes the table and hands its runs over;
+  the main-thread fallback gives the same.
+- `tests/tiled/T712-ids-facts.test.ts`: Lübeck's old town on the global grid, four blocks: the
+  facts files check (and their footprints against them), each a z16 tile of its block, and hold
+  every ref the block's table names; a ref's triangles lie in its own box and over 95 % of the
+  building triangles have a ref; the table adds under 5 % to a tile and changes none of its meshes.
+- `tests/tiled/T712-building-pick.test.ts`: the picker on a tile of two boxes: the nearer box, its
+  values and their sources (a named source with how and confidence, the import), its highlight;
+  nothing in the sky or behind a hill; the ref alone without facts.
+- `tests/e2e/T712-building-facts.spec.ts`: on a tiles root on disk (`CITYFLOWS_TILED_ROOT`; the A2
+  tiles are not in the repository, so it is skipped without one): a click on a building shows its
+  ref and values with their sources, Escape closes it, a drag picks nothing, a click on the sky
+  closes it, `pickBuilding` agrees.
 - Trial (outside the repository, `a2/r2/712`): units `z11-1073-693` and `z11-1072-694` rebuilt
   near-3D with the table and facts into a root of their own; clicks resolved at 3 poses; bytes
   added; pictures, triangles, load and the car and seam probes against the a2-r6 root.
