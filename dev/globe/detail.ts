@@ -258,12 +258,13 @@ const KERB_M = 10;
 const PIER_COLOUR = 0x95a29c;
 const KERB_COLOUR = 0xc9c9bb;
 
-/** Takes out the places the importer makes of land use for the simulation's demand (buildings.ts), and
- * the garages it makes up for them. A mapped car park that one of them owns stays, as nobody's. */
-export function dropLandUsePlaces(city: City) {
+/** Takes out the places the importer makes up for the simulation's demand (`addBuildings`), of land use
+ * and of building outlines alike, each for a street block or a group of buildings, and the garages it
+ * makes up for them. A mapped car park that one of them owns stays, as nobody's. */
+export function dropDemandPlaces(city: City) {
   const gone = new Set<string>();
   for (const { id, provenance } of Object.values(city.places))
-    if (provenance.inferred?.includes('footprintCoverage')) {
+    if (provenance.inferred?.includes('blockAggregation')) {
       delete city.places[id];
       gone.add(id);
     }
@@ -526,7 +527,7 @@ function* blockParts(
     if (!imported.ok) return imported;
     const { city } = imported;
     // They are drawn over street blocks that depend on where the block's edge falls: not alike beside it.
-    dropLandUsePlaces(city);
+    dropDemandPlaces(city);
     furnish(city);
     let compiled = stage('core: network compile', () => compile(city));
     if (!compiled.ok) {

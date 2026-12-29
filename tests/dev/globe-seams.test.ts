@@ -1,7 +1,7 @@
 import { Box3, InstancedMesh, Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import './globe-town';
-import { buildDetail, dropLandUsePlaces, type DetailOptions } from '../../dev/globe/detail';
+import { buildDetail, dropDemandPlaces, type DetailOptions } from '../../dev/globe/detail';
 import { tileOsm, type TileFacts } from '../../dev/globe/osm';
 import {
   EXTENT,
@@ -950,7 +950,7 @@ describe('the trees on steep ground', () => {
   }, 60_000);
 });
 
-describe('the places the importer makes of land use', () => {
+describe('the places the importer makes up for demand', () => {
   const [cx, cy] = MIDDLE;
   const area = (id: string, tags: object, [w, n, e, s]: readonly number[]): RawFeature => ({
     ...{ id: `gers-${id}`, type: 3, crosses: false },
@@ -968,6 +968,8 @@ describe('the places the importer makes of land use', () => {
   const homes = area('w80', { landuse: 'residential' }, [-300, -190, 200, 100]);
   const shops = area('w81', { landuse: 'retail' }, [1200, 1200, 1500, 1500]);
   const school = area('w82', { amenity: 'school' }, [300, 50, 600, 350]);
+  // Its tags alone say that it is a building: the importer guesses who lives in it.
+  const house = area('w84', { building: 'yes' }, [-1500, -1500, -1400, -1400]);
   // Round a yard: the importer makes a place of a car park only where it has no hole.
   const deck = area(
     'r83',
@@ -977,7 +979,7 @@ describe('the places the importer makes of land use', () => {
   const yard = area('r83', {}, [-220, -135, -180, -115]).geometry[0]!.reverse();
   const garage = { ...deck, geometry: [...deck.geometry, yard] };
   const town = streetsRound(MIDDLE);
-  const base = { landUse: [homes, shops, school], infrastructure: [garage] };
+  const base = { landUse: [homes, shops, school, house], infrastructure: [garage] };
 
   it('are taken out, and the car parks they own stay, as nobody’s', () => {
     const { city } = imported(town, { tile: here }, base);
@@ -988,13 +990,13 @@ describe('the places the importer makes of land use', () => {
         .sort();
     const garages = () => Object.values(city.parking ?? {}).filter(({ kind }) => kind === 'garage');
     const others = () => Object.values(city.parking ?? {}).length - garages().length;
-    expect(kinds()).toEqual(['residential', 'retail', 'school']);
+    expect(kinds()).toEqual(['residential', 'residential', 'retail', 'school']);
     const mapped = garages().find(({ provenance }) => provenance.source === 'osm')!;
     expect(city.places[mapped.placeId!]!.kind).toBe('residential');
     expect(garages().length).toBeGreaterThan(1);
     const along = others();
 
-    dropLandUsePlaces(city);
+    dropDemandPlaces(city);
     expect(kinds()).toEqual(['school']);
     // Those made up for the places are gone with them, or the city would not compile.
     expect(garages()).toEqual([mapped]);
