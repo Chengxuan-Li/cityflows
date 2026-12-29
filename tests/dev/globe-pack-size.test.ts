@@ -1,24 +1,33 @@
-// Prototype (not for main): the stored forms that Task 4C weighs (dev/globe/pack-size.ts) give a mesh
-// back within the error they state, triangle by triangle, and the same bytes for the same mesh.
+// Prototype (not for main): the stored forms that Task 4C weighs (dev/globe/linked.ts, and
+// pack-size.ts) give a mesh back within the error they state, triangle by triangle, and the same bytes
+// for the same mesh.
 import { createHash } from 'node:crypto';
+import {
+  BufferAttribute,
+  BufferGeometry,
+  InstancedMesh,
+  Mesh,
+  MeshLambertMaterial,
+  type Object3D,
+} from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   chained,
-  columns,
-  fromColumns,
   fromLinked,
   fromOct,
   fromPlanes,
+  linkable,
   linked,
   planes,
   toOct,
-  type ColumnOptions,
   type DrawnMesh,
   type Fineness,
   type LinkOptions,
   type PlainMesh,
   type Stored,
-} from '../../dev/globe/pack-size';
+} from '../../dev/globe/linked';
+import { columns, fromColumns, type ColumnOptions } from '../../dev/globe/pack-size';
+import { Packer } from '../../dev/globe/pack';
 import { createRandom } from '../../src/geo/random';
 
 const sideM = 1637;
@@ -352,11 +361,11 @@ describe('the form proposed', () => {
   for (const [name, options] of Object.entries(variants))
     for (const [kind, mesh] of Object.entries(meshes))
       it(`${name}: ${kind}`, () => {
-        const stored = linked(mesh, options);
+        const stored = linked(mesh, options)!;
         const drawn = fromLinked(carried(stored));
         // Half a degree, or what the bits round away.
         expectSame(mesh, drawn, options.fine, options.bendDeg || 0.06);
-        expect(digest(linked(mesh, options))).toBe(digest(stored));
+        expect(digest(linked(mesh, options)!)).toBe(digest(stored));
       });
 
   it('decodes a place on the edge alike from both sides', () => {
@@ -366,7 +375,7 @@ describe('the form proposed', () => {
     const { array } = east.attributes.position!;
     for (let i = 0; i < array.length; i += 3) array[i]! -= 2 * half;
     const line = (mesh: PlainMesh, x: number) => {
-      const { position } = fromLinked(linked(mesh, variants['coarser steps']!));
+      const { position } = fromLinked(linked(mesh, variants['coarser steps']!)!);
       const found: string[] = [];
       for (let i = 0; i < position.length; i += 3)
         if (position[i] === Math.fround(x)) found.push(`${position[i + 1]} ${position[i + 2]}`);
@@ -377,7 +386,7 @@ describe('the form proposed', () => {
   });
 
   it('throws where a stream is cut short', () => {
-    const { head, streams } = linked(meshes.ground, variants['fine steps']!);
+    const { head, streams } = linked(meshes.ground, variants['fine steps']!)!;
     for (let i = 0; i < streams.length; i++) {
       if (streams[i]!.length < 2) continue;
       const cut = streams.map((stream, k) => (k === i ? stream.slice(0, -1) : stream));
@@ -385,14 +394,158 @@ describe('the form proposed', () => {
     }
   });
 
-  it('refuses a place that is none', () => {
-    const mesh = soup(5);
-    mesh.attributes.position!.array[4] = NaN;
-    expect(() => linked(mesh, variants['fine steps']!)).toThrow();
+  it('leaves a mesh to the form of cache.ts where a place is none, or beyond all steps', () => {
+    for (const place of [NaN, Infinity, -Infinity, 1e9]) {
+      const mesh = soup(5);
+      mesh.attributes.position!.array[4] = place;
+      expect(linked(mesh, variants['fine steps']!), String(place)).toBeUndefined();
+    }
   });
 
   it('takes an empty mesh', () => {
     const none = { attributes: { position: { array: new Float32Array(0), itemSize: 3 } } };
-    expect(fromLinked(linked(none, variants['fine steps']!)).position).toHaveLength(0);
+    expect(fromLinked(linked(none, variants['fine steps']!)!).position).toHaveLength(0);
+  });
+});
+
+/** The first `kind` of each triangle drawn, in the order drawn, of those at `at`. */
+const kindsAt = (drawn: DrawnMesh, at: (x: number, z: number) => boolean) => {
+  const kinds: number[] = [];
+  for (let i = 0; i < drawn.index!.length; i += 3) {
+    const corners = [0, 1, 2].map((k) => drawn.index![i + k]!);
+    const [x, z] = [0, 2].map(
+      (c) => corners.reduce((sum, v) => sum + drawn.position[v * 3 + c]!, 0) / 3,
+    );
+    if (at(x!, z!)) kinds.push(drawn.rest.kind![corners[0]!]!);
+  }
+  return kinds;
+};
+
+// The ground draws one triangle twice with two looks, and the depth test lets the later one win.
+describe('triangles in one place', () => {
+  const options: LinkOptions = { fine, octBits: 10, bendDeg: 0.5 };
+  /** A strip of triangles, and over it coats of the same triangles, told from other corners on and
+   * each coat in an order of its own. A triangle's `kind` is its coat's number. */
+  const coated = (coats: number, seed: number): PlainMesh => {
+    const random = createRandom(seed);
+    const strip = Array.from({ length: 40 }, (_, t): Point[] => {
+      const at = (i: number): Point => [i * 2, 10, i % 2 ? 3 : 0];
+      return t % 2 ? [at(t + 1), at(t), at(t + 2)] : [at(t), at(t + 1), at(t + 2)];
+    });
+    const position: number[] = [],
+      kind: number[] = [];
+    for (let coat = 0; coat < coats; coat++) {
+      const left = [...strip];
+      while (left.length) {
+        const [triangle] = left.splice(Math.floor(random.next() * left.length), 1);
+        const first = Math.floor(random.next() * 3);
+        for (let k = 0; k < 3; k++) {
+          position.push(...triangle![(first + k) % 3]!);
+          kind.push(coat);
+        }
+      }
+    }
+    return {
+      attributes: {
+        position: { array: new Float32Array(position), itemSize: 3 },
+        kind: { array: new Float32Array(kind), itemSize: 1 },
+      },
+    };
+  };
+
+  it('stay in the order they came', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const drawn = fromLinked(linked(coated(3, seed), options)!);
+      expect(drawn.index).toHaveLength(3 * 40 * 3);
+      for (let t = 0; t < 40; t++)
+        expect(kindsAt(drawn, (x) => Math.abs(x - (t + 1) * 2) < 0.01)).toEqual([0, 1, 2]);
+    }
+  });
+
+  it('stay so where only the steps bring them into one place', () => {
+    const mesh = coated(2, 4);
+    const { array } = mesh.attributes.position!;
+    // The upper coat less than half a step below the lower.
+    for (let i = array.length / 2; i < array.length; i += 3) array[i + 1]! -= 0.0004;
+    const drawn = fromLinked(linked(mesh, options)!);
+    for (let t = 0; t < 40; t++)
+      expect(kindsAt(drawn, (x) => Math.abs(x - (t + 1) * 2) < 0.01)).toEqual([0, 1]);
+  });
+
+  // Triangles that overlap and are not the same three corners, wound alike, may change their order:
+  // only `asTheyCame` keeps it.
+  it('all stay in their order with `asTheyCame`, those that overlap in part too', () => {
+    const position: number[] = [],
+      kind: number[] = [];
+    for (let i = 0; i < 60; i++) {
+      const x = (i * 7) % 20;
+      position.push(x, 10, 0, x, 10, 5, x + 6, 10, 0);
+      kind.push(i, i, i);
+    }
+    const mesh = {
+      attributes: {
+        position: { array: new Float32Array(position), itemSize: 3 },
+        kind: { array: new Float32Array(kind), itemSize: 1 },
+      },
+    };
+    const drawn = fromLinked(linked(mesh, { ...options, asTheyCame: true })!);
+    expect(kindsAt(drawn, () => true)).toEqual(Array.from({ length: 60 }, (_, i) => i));
+  });
+});
+
+describe('which meshes of a layer take the form', () => {
+  const geometry = () => {
+    const { attributes, index } = meshes.ground;
+    const made = new BufferGeometry();
+    for (const [name, { array, itemSize }] of Object.entries(attributes))
+      made.setAttribute(name, new BufferAttribute(array.slice(), itemSize));
+    return made.setIndex(new BufferAttribute(index!.slice(), 1));
+  };
+  const material = () => new MeshLambertMaterial();
+  const layerOf = (...objects: Object3D[]) => {
+    const packer = new Packer();
+    for (const object of objects) packer.add('ground', object);
+    return packer.layer;
+  };
+  const taken = (...objects: Object3D[]) => {
+    const layer = layerOf(...objects);
+    expect(layer.objects).toHaveLength(objects.length);
+    return layer.objects.map((_, i) => linkable(layer, i));
+  };
+
+  it('takes a plain one, with all it carries', () => {
+    expect(taken(new Mesh(geometry(), material()))).toEqual([meshes.ground]);
+  });
+
+  it('takes none whose ranges of vertices say what it was made from', () => {
+    const mesh = new Mesh(geometry(), material());
+    mesh.userData.sources = [{ ref: 'building 1', start: 0, count: 300 }];
+    const layer = layerOf(mesh);
+    expect(layer.objects[0]!.ids?.unit).toBe('vertex');
+    expect(linkable(layer, 0)).toBeUndefined();
+  });
+
+  it('takes none that something else says about by number, or places otherwise', () => {
+    const grouped = geometry();
+    grouped.addGroup(0, 300, 0);
+    const moved = new Mesh(geometry(), material());
+    moved.position.x = 5;
+    const bytes = geometry();
+    bytes.setAttribute('kind', new BufferAttribute(new Uint8Array(625), 1, true));
+    const glass = new MeshLambertMaterial({ transparent: true });
+    const unsorted = new MeshLambertMaterial({ depthWrite: false });
+    const shared = geometry();
+    expect(
+      taken(
+        new Mesh(grouped, material()),
+        moved,
+        new Mesh(bytes, material()),
+        new Mesh(geometry(), glass),
+        new Mesh(geometry(), unsorted),
+        new InstancedMesh(geometry(), material(), 2),
+        new Mesh(shared, material()),
+        new Mesh(shared, material()),
+      ),
+    ).toEqual(Array.from({ length: 8 }, () => undefined));
   });
 });

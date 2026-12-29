@@ -1,6 +1,6 @@
 // Prototype (not for main): how small a street pack can be. Reads tiles that bench/globe-bake.mjs made
 // (branch globe/task-4A), stores the meshes of their streets, ground, rail and bridges in other forms
-// (dev/globe/pack-size.ts), and says of each what it weighs, how long it takes to read, and what it
+// (dev/globe/linked.ts, the one proposed, and pack-size.ts), and says of each what it weighs, how long it takes to read, and what it
 // changes in the picture.
 //   node bench/globe-pack-size.mjs <baked dir> <out.json> [--tiles 14-8549-5695,...] [--runs 5] [--hard]
 // `--hard` also tries the slowest compressors (a minute or more a tile). A tile's folder is named
@@ -56,6 +56,7 @@ await build({
       input: {
         cache: 'dev/globe/cache.ts',
         overture: 'dev/globe/overture.ts',
+        linked: 'dev/globe/linked.ts',
         forms: 'dev/globe/pack-size.ts',
       },
       output: { entryFileNames: '[name].mjs' },
@@ -65,7 +66,8 @@ await build({
 const load = (name) => import(pathToFileURL(join(built, `${name}.mjs`)).href);
 const { packTile, unpackTile } = await load('cache');
 const { tileFrame } = await load('overture');
-const { columns, fromColumns, linked, fromLinked, toSteps } = await load('forms');
+const { columns, fromColumns } = await load('forms');
+const { linked, fromLinked, linkable, inOrder, toSteps } = await load('linked');
 rmSync(built, { recursive: true, force: true });
 
 // --- Forms ---
@@ -80,7 +82,9 @@ const byLinks = (options) => ({
 });
 const today = { tileBits: 21, heightStep: 1 / 1024 },
   coarser = { tileBits: 20, heightStep: 1 / 512 };
-const RECOMMENDED = 'linked, 20 bits';
+const RECOMMENDED = 'linked, 21 bits';
+/** Read back and compared triangle by triangle. */
+const CHECKED = [RECOMMENDED, 'linked, 20 bits'];
 const forms = {
   // What cache.ts makes, mesh by mesh: must weigh what the file does.
   'as today': byColumns({}),
@@ -93,19 +97,19 @@ const forms = {
   'normals in two bytes': byColumns({ octBits: 8 }),
   'numbers of rows': byColumns({ rows: true }),
   'uv from the place': byColumns({ flatUv: true }),
-  'all of these': {
-    ...byColumns({ shared: true, ordered: true, octBits: 8, rows: true, flatUv: true }),
-    grid: coarser,
-  },
-  'linked, 21 bits': byLinks({}),
-  [RECOMMENDED]: { ...byLinks({}), grid: coarser },
+  'shared, in order, short normals, rows, uv': byColumns({
+    shared: true,
+    ordered: true,
+    octBits: 8,
+    rows: true,
+    flatUv: true,
+  }),
+  [RECOMMENDED]: byLinks({}),
+  'linked, 20 bits': { ...byLinks({}), grid: coarser },
   'linked, 19 bits': { ...byLinks({}), grid: { tileBits: 19, heightStep: 1 / 256 } },
-  'linked, 20 bits, every normal stored': { ...byLinks({ bendDeg: 0 }), grid: coarser },
-  'linked, 20 bits, order kept': { ...byLinks({ asTheyCame: true }), grid: coarser },
-  'linked, 20 bits, normals 8 bits, 1 degree': {
-    ...byLinks({ octBits: 8, bendDeg: 1 }),
-    grid: coarser,
-  },
+  'linked, 21 bits, every normal stored': byLinks({ bendDeg: 0 }),
+  'linked, 21 bits, order kept': byLinks({ asTheyCame: true }),
+  'linked, 21 bits, normals 8 bits, 1 degree': byLinks({ octBits: 8, bendDeg: 1 }),
 };
 
 const brotli = (quality, size) => (bytes) =>
@@ -151,54 +155,60 @@ async function open(tile, bytes) {
   // Of the rest: what is alike in every tile (textures, materials with their shader texts), and how
   // built up the ground is, which the streets' file carries but which comes from the buildings.
   let alike = 0,
-    density = 0;
+    density = 0,
+    left = 0;
   for (const { layer, about } of value.parts) {
     if (about.density) density += weigh(about.density.data);
     alike += weigh(JSON.stringify(layer.materials));
     for (const { data } of layer.textures)
       if (data) alike += weigh(new Uint8Array(layer.buffers[data.buffer], data.offset));
-    const users = new Map();
-    for (const { geometry } of layer.objects) users.set(geometry, (users.get(geometry) ?? 0) + 1);
+    // Of the layer as it came, before geometries are emptied.
+    const own = layer.objects.map((_, i) => linkable(layer, i));
     const taken = new Set();
-    for (const object of layer.objects) {
+    layer.objects.forEach((object, i) => {
+      if (!own[i]) return;
       const geometry = layer.geometries[object.geometry];
-      const still = object.matrix.every((v, i) => v === (i % 5 ? 0 : 1));
-      if (object.kind !== 'mesh' || !still || users.get(object.geometry) > 1) continue;
-      const view = ({ type, buffer, offset, length }) =>
-        new globalThis[type](layer.buffers[buffer], offset, length);
       meshes.push({
+        layer: object.layer,
         name: object.name || object.element || `mesh ${object.geometry}`,
-        mesh: {
-          attributes: Object.fromEntries(
-            Object.entries(geometry.attributes).map(([name, { array, itemSize }]) => [
-              name,
-              { array: view(array), itemSize },
-            ]),
-          ),
-          ...(geometry.index && { index: view(geometry.index.array) }),
-        },
+        mesh: own[i],
       });
       for (const { array } of Object.values(geometry.attributes)) taken.add(array.buffer);
       if (geometry.index) taken.add(geometry.index.array.buffer);
       geometry.attributes = {};
       delete geometry.index;
-    }
+    });
+    left += own.filter((mesh, i) => !mesh && layer.objects[i].kind === 'mesh').length;
     layer.buffers = layer.buffers.map((buffer, i) => (taken.has(i) ? new ArrayBuffer(0) : buffer));
   }
-  return { meshes, rest: gunzipSync(await packTile(tile, value)), alike, density };
+  return { meshes, rest: gunzipSync(await packTile(tile, value)), alike, density, left };
 }
 
+const headsOf = (stored) =>
+  Buffer.from(
+    JSON.stringify(
+      stored.map(({ head, streams }) => [head, streams.map((stream) => stream.length)]),
+    ),
+  );
 /** A file: the rest as today, then what is to be said of each mesh, then the meshes' streams. */
 const fileOf = (rest, stored) =>
-  Buffer.concat([
-    rest,
-    Buffer.from(
-      JSON.stringify(
-        stored.map(({ head, streams }) => [head, streams.map((stream) => stream.length)]),
-      ),
-    ),
-    ...stored.flatMap(({ streams }) => streams),
-  ]);
+  Buffer.concat([rest, headsOf(stored), ...stored.flatMap(({ streams }) => streams)]);
+
+/** Reads such a file from its packed bytes to arrays, all that a page would do and as it would: the
+ * rest by `unpackTile`, which wants it gzipped, so it comes to it as a gzip that packs nothing. */
+async function readWhole(packed, restLength, headsLength, plainRest) {
+  const inflated = new Uint8Array(
+    await new Response(
+      new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip')),
+    ).arrayBuffer(),
+  );
+  let at = restLength + headsLength;
+  const heads = JSON.parse(new TextDecoder().decode(inflated.subarray(restLength, at)));
+  const drawn = heads.map(([head, sizes]) =>
+    fromLinked({ head, streams: sizes.map((size) => inflated.subarray(at, (at += size))) }),
+  );
+  return [drawn, await unpackTile(plainRest)];
+}
 
 const sizeOf = (arrays) => sum(arrays.filter(Boolean).map((array) => array.byteLength));
 const drawnBytes = ({ position, normal, uv, rest, index }) =>
@@ -226,7 +236,8 @@ function offBy(meshes, fine) {
 }
 
 /** Compares a mesh with what came back, triangle by triangle: those that are missing or too many, and
- * how far the normals turned. */
+ * how far the normals turned; colours and what else a vertex carries, to the bit, and `uv`. Triangles in
+ * one place are taken in the order drawn: the first must be the first again. */
 function compare(mesh, drawn, fine) {
   const known = new Map();
   const number = (steps, v) => {
@@ -250,7 +261,7 @@ function compare(mesh, drawn, fine) {
     }
     return list;
   };
-  const { position, normal } = mesh.attributes;
+  const { position, normal, uv, ...rest } = mesh.attributes;
   const wanted = triangles(position.array, mesh.index),
     found = new Map();
   let missing = 0,
@@ -273,44 +284,95 @@ function compare(mesh, drawn, fine) {
     const chord = Math.hypot(...[0, 1, 2].map((k) => a[k] / la - b[k] / lb));
     return (2 * Math.asin(chord / 2) * 180) / Math.PI;
   };
+  const bits = ({ buffer, byteOffset, length }) => new Int32Array(buffer, byteOffset, length);
+  const kept = Object.entries(rest).map(([name, { array, itemSize }]) => [
+    bits(array),
+    bits(drawn.rest[name]),
+    itemSize,
+  ]);
+  let rows = 0,
+    uvOff = 0,
+    twins = 0;
   for (const { key, corners } of wanted) {
     const same = found.get(key);
-    // Of several in one place, the one that fits best.
-    if (!same) missing++;
-    else if (normal)
-      turn = Math.max(
-        turn,
-        Math.min(...same.map((other) => Math.max(...corners.map((v, k) => angle(v, other[k]))))),
-      );
+    const match = same?.shift();
+    if (!match) {
+      missing++;
+      continue;
+    }
+    if (same.length) twins++;
+    corners.forEach((v, k) => {
+      const w = match[k];
+      if (normal) turn = Math.max(turn, angle(v, w));
+      for (const [before, now, size] of kept)
+        for (let c = 0; c < size; c++)
+          if (before[v * size + c] !== now[w * size + c]) {
+            rows++;
+            break;
+          }
+      if (uv)
+        for (let c = 0; c < 2; c++)
+          uvOff = Math.max(uvOff, Math.abs(uv.array[v * 2 + c] - drawn.uv[w * 2 + c]));
+    });
   }
+  // A shader takes what it reads `flat` from one corner, and the form turns corners round.
+  const { coverAxis } = rest;
+  let uneven = 0,
+    unevenMost = 0;
+  if (coverAxis)
+    for (const { corners } of wanted) {
+      const own = corners.map((v) => coverAxis.array[v]);
+      const apart = Math.max(...own) - Math.min(...own);
+      if (apart) uneven++;
+      unevenMost = Math.max(unevenMost, apart);
+    }
   const extra = list.length + missing - wanted.length;
-  return { triangles: wanted.length, missing, extra, turnDeg: turn, unlit };
+  return {
+    triangles: wanted.length,
+    missing,
+    extra,
+    turnDeg: turn,
+    unlit,
+    otherRows: rows,
+    uvOff,
+    twins,
+    uneven,
+    unevenMost,
+  };
 }
 
-/** How the layers a few mm apart keep their order: at the middle of a triangle of every mesh (one in
- * seven), the height over the triangles of the other meshes right there, as it was and on each grid.
- * `apart` are those 2 to 15 mm apart, `level` those nearer, which are one plane to the depth buffer as
- * it is. Only what is flat enough to walk on. */
+/** Which of two triangles is seen where one lies less than 15 mm over the other, as it was and in each
+ * form: looked at in the middle of a triangle of every mesh (one in seven). `apart` are those 2 mm and
+ * more apart; `level` those nearer. The higher one is seen; of two at one height (to 0.01 mm) the one
+ * drawn later, which between meshes is taken to be the later in the files. `between` two meshes; and
+ * `within` one, where the two have other colours or surfaces. `ground`: of those between meshes, those
+ * with the ground under them, which a polygon offset settles whatever their heights. */
 function order(meshes, sideM, grids) {
   const CELL = 4,
-    EVERY = 7;
-  const parts = meshes.map(({ mesh }) => {
+    EVERY = 7,
+    LEVEL = 0.01;
+  const parts = meshes.map(({ layer, mesh }) => {
     const { array } = mesh.attributes.position;
+    const { position, normal, uv, ...rest } = mesh.attributes;
     const index = mesh.index ?? Uint32Array.from({ length: array.length / 3 }, (_, i) => i);
-    const places = [
-      array,
-      ...Object.values(grids).map((grid) => {
-        const step = sideM / 2 ** grid.tileBits;
-        return Float64Array.from(
-          toSteps(array, { sideM, ...grid }),
-          (v, i) => v * (i % 3 === 1 ? grid.heightStep : step),
-        );
-      }),
-    ];
+    const forms = Object.values(grids).map((grid) => {
+      const fine = { sideM, tileBits: grid.tileBits, heightStep: grid.heightStep },
+        step = sideM / 2 ** grid.tileBits;
+      const places = Float64Array.from(
+        toSteps(array, fine),
+        (v, i) => v * (i % 3 === 1 ? grid.heightStep : step),
+      );
+      if (!grid.linked) return { places };
+      // When each triangle is drawn.
+      const ranks = new Uint32Array(index.length / 3);
+      const { order: corners } = inOrder(mesh, fine);
+      for (let i = 0; i < corners.length; i += 3) ranks[corners[i] / 3] = i / 3;
+      return { places, ranks };
+    });
     const cells = new Map(),
       flat = [];
     for (let i = 0; i < index.length; i += 3) {
-      const v = [index[i] * 3, index[i + 1] * 3, index[i + 2] * 3];
+      const v = [index[i] * 3, index[i + 1] * 3, index[i + 2] * 3, i / 3];
       const [ux, uy, uz, wx, wy, wz] = [1, 2].flatMap((k) =>
         [0, 1, 2].map((c) => array[v[k] + c] - array[v[0] + c]),
       );
@@ -318,7 +380,7 @@ function order(meshes, sideM, grids) {
       if (Math.abs(up) < 1e-3) continue;
       if (Math.abs(up) < 0.7 * Math.hypot(uy * wz - uz * wy, up, ux * wy - uy * wx)) continue;
       flat.push(v);
-      const [x, z] = [v.map((k) => array[k]), v.map((k) => array[k + 2])];
+      const [x, z] = [0, 2].map((c) => [0, 1, 2].map((k) => array[v[k] + c]));
       const cell = (value) => Math.floor(value / CELL);
       for (let c = cell(Math.min(...x)); c <= cell(Math.max(...x)); c++)
         for (let r = cell(Math.min(...z)); r <= cell(Math.max(...z)); r++) {
@@ -327,7 +389,15 @@ function order(meshes, sideM, grids) {
           else cells.set(c * 65536 + r, [v]);
         }
     }
-    return { places, cells, flat };
+    const looks = Object.values(rest);
+    /** Whether two triangles of the mesh look other, by their first corners. */
+    const unlike = (v, w) =>
+      looks.some(({ array: a, itemSize: n }) => {
+        for (let c = 0; c < n; c++)
+          if (a[(v[0] / 3) * n + c] !== a[(w[0] / 3) * n + c]) return true;
+        return false;
+      });
+    return { layer, forms: [{ places: array }, ...forms], cells, flat, unlike };
   });
   /** The height of a triangle at a place inside it. */
   const under = (from, [i, j, k], x, z) => {
@@ -345,35 +415,79 @@ function order(meshes, sideM, grids) {
   };
   const middle = (from, v) =>
     [0, 1, 2].map((k) => (from[v[0] + k] + from[v[1] + k] + from[v[2] + k]) / 3);
-  const found = { apart: 0, level: 0, leastMm: Infinity, grids: {} };
+  const none = () => ({ apart: 0, level: 0, ground: 0 });
+  const found = { places: { between: none(), within: none() }, grids: {} };
   for (const grid of Object.keys(grids))
-    found.grids[grid] = { leastMm: Infinity, swapped: 0, levelSwapped: 0 };
-  for (const upper of parts)
+    found.grids[grid] = { leastMm: Infinity, between: none(), within: none() };
+  parts.forEach((upper, a) => {
     for (let i = 0; i < upper.flat.length; i += EVERY) {
       const v = upper.flat[i];
-      const [x, y, z] = middle(upper.places[0], v);
-      for (const lower of parts) {
-        if (lower === upper) continue;
-        const key = Math.floor(x / CELL) * 65536 + Math.floor(z / CELL);
-        for (const triangle of lower.cells.get(key) ?? []) {
-          const gap = (y - under(lower.places[0], triangle, x, z)) * 1000;
-          if (!(gap >= 0 && gap < 15)) continue;
-          const apart = gap >= 2;
-          found[apart ? 'apart' : 'level']++;
-          if (apart) found.leastMm = Math.min(found.leastMm, gap);
+      const [x, y, z] = middle(upper.forms[0].places, v);
+      const key = Math.floor(x / CELL) * 65536 + Math.floor(z / CELL);
+      parts.forEach((lower, b) => {
+        const pair = a === b ? 'within' : 'between';
+        const settled = a !== b && (upper.layer === 'ground') !== (lower.layer === 'ground');
+        for (const w of lower.cells.get(key) ?? []) {
+          if (a === b && w[3] === v[3]) continue;
+          const gap = (y - under(lower.forms[0].places, w, x, z)) * 1000;
+          if (!(gap > -LEVEL && gap < 15) || (a === b && !upper.unlike(v, w))) continue;
+          const seen = (mm, form) => {
+            if (Math.abs(mm) > LEVEL) return mm > 0;
+            if (a !== b) return a > b;
+            const { ranks } = upper.forms[form];
+            return ranks ? ranks[v[3]] > ranks[w[3]] : v[3] > w[3];
+          };
+          const kind = gap >= 2 ? 'apart' : 'level';
+          const add = (count) => {
+            count[pair][kind]++;
+            if (settled && kind === 'level') count[pair].ground++;
+          };
+          add(found.places);
           Object.values(found.grids).forEach((own, n) => {
-            const [x2, y2, z2] = middle(upper.places[n + 1], v);
-            const now = (y2 - under(lower.places[n + 1], triangle, x2, z2)) * 1000;
+            const { places } = upper.forms[n + 1];
+            const [x2, y2, z2] = middle(places, v);
+            const now = (y2 - under(lower.forms[n + 1].places, w, x2, z2)) * 1000;
             if (Number.isNaN(now)) return;
-            if (apart) {
-              own.leastMm = Math.min(own.leastMm, now);
-              if (now <= 0) own.swapped++;
-            } else if (now < 0) own.levelSwapped++;
+            if (kind === 'apart') own.leastMm = Math.min(own.leastMm, now);
+            if (seen(now, n + 1) !== seen(gap, 0)) add(own);
           });
         }
-      }
+      });
     }
+  });
   return found;
+}
+
+/** The edge to the north: how many of its places the tile beyond puts on another step, having worked
+ * them out on its own. Its side is a little shorter, so its numbers are other floats. Made up from the
+ * places baked, each moved by less than half of today's step, as the generators had them. */
+function northward(meshes, { x, y, z }, grids) {
+  const { sideM } = tileFrame({ x, y, z }),
+    beyond = tileFrame({ x, y: y - 1, z }).sideM;
+  const places = new Set();
+  for (const { mesh } of meshes) {
+    const { array } = mesh.attributes.position;
+    for (let i = 0; i < array.length; i += 3)
+      if (Math.abs(array[i + 2] + sideM / 2) < 1e-3) places.add(array[i]);
+  }
+  const step = sideM / 2 ** today.tileBits;
+  const moved = [...places].map((at, i) => at + (((i * 0.6180339887) % 1) - 0.5) * step);
+  const apart = (list, bits) =>
+    list.filter(
+      (at) =>
+        Math.round(Math.fround(at) / (sideM / 2 ** bits)) !==
+        Math.round(Math.fround((at * beyond) / sideM) / (beyond / 2 ** bits)),
+    ).length;
+  return {
+    places: places.size,
+    otherStep: Object.fromEntries(
+      Object.entries(grids).map(([name, { tileBits }]) => [name, apart(moved, tileBits)]),
+    ),
+    // Taken from today's files instead: already rounded.
+    otherStepFromFiles: Object.fromEntries(
+      Object.entries(grids).map(([name, { tileBits }]) => [name, apart([...places], tileBits)]),
+    ),
+  };
 }
 
 /** Places that two tiles side by side have in common on their edge, and how many of them still are the
@@ -447,7 +561,7 @@ for (const name of names) {
       await unpackTile(file);
       whole.push(performance.now() - start);
     }
-    const { meshes, rest, alike, density } = await open(tile, file);
+    const { meshes, rest, alike, density, left } = await open(tile, file);
     all.push(...meshes);
     if (layer === 'streets' || layer === 'ground') (opened[name] ??= {})[layer] = meshes;
     const own = {
@@ -459,13 +573,13 @@ for (const name of names) {
       restBytes: gzipSync(rest).length,
       alikeBytes: alike,
       densityBytes: density,
+      meshesLeft: left,
       forms: {},
     };
     for (const [form, { store, read, grid }] of Object.entries(forms)) {
       const fine = fineOf({ grid });
-      const { value: stored, ms: storeMs } = timed(() =>
-        meshes.map(({ mesh }) => store(mesh, fine)),
-      );
+      let stored;
+      const storeMs = medianOf(() => (stored = meshes.map(({ mesh }) => store(mesh, fine))), 3);
       const bytes = fileOf(rest, stored);
       const packed = gzipSync(bytes);
       let drawn;
@@ -491,8 +605,18 @@ for (const name of names) {
           const { head, streams } = stored[i];
           return { mesh, head, streams: streams.map((stream) => gzipSync(stream).length) };
         });
-        own.compared = meshes.map(({ mesh }, i) => compare(mesh, drawn[i], fine));
+        const plainRest = gzipSync(rest, { level: 0 }),
+          { length } = headsOf(stored);
+        const times = [];
+        for (let i = 0; i < runs; i++) {
+          const start = performance.now();
+          await readWhole(packed, rest.length, length, plainRest);
+          times.push(performance.now() - start);
+        }
+        own.forms[form].wholeMs = median(times);
       }
+      if (CHECKED.includes(form))
+        (own.compared ??= {})[form] = meshes.map(({ mesh }, i) => compare(mesh, drawn[i], fine));
     }
     report.layers[layer] = own;
   }
@@ -505,11 +629,12 @@ for (const name of names) {
       }),
     );
   report.order = order(all, sideM, {
-    '21 bits, 1/1024 m': today,
-    '20 bits, 1/512 m': coarser,
-    '19 bits, 1/256 m': { tileBits: 19, heightStep: 1 / 256 },
+    'linked, 21 bits, 1/1024 m': { ...today, linked: true },
+    'linked, 20 bits, 1/512 m': { ...coarser, linked: true },
+    'linked, 19 bits, 1/256 m': { tileBits: 19, heightStep: 1 / 256, linked: true },
     '16 bits, 1/1024 m': { ...today, tileBits: 16 },
   });
+  report.north = northward(all, tile, { '21 bits': today, '20 bits': coarser });
   result.tiles[name] = report;
   print(name, report);
 }
@@ -541,21 +666,23 @@ if (result.edge) {
 mkdirSync(dirname(resolve(out)), { recursive: true });
 writeFileSync(out, JSON.stringify(result, null, 1));
 
-function print(name, { layers: own, compressors: tried, order: found }) {
+function print(name, { layers: own, compressors: tried, order: found, north }) {
   const kB = (bytes) => (bytes / 1000).toFixed(0).padStart(8);
   const ms = (value) => value.toFixed(0).padStart(6);
-  console.log(`\n${name}: kB by gzip 6 (${layers.join(', ')}, all), ms to inflate and to read`);
+  console.log(
+    `\n${name}: kB by gzip 6 (${layers.join(', ')}, all), ms to inflate, and to read the meshes alone`,
+  );
   const files = layers.map((layer) => own[layer].file);
   const total = (of) => sum(layers.map((layer) => of(own[layer])));
   const line = (label, sizes, inflate, read, off) =>
     console.log(
-      `  ${label.padEnd(44)}${sizes.map(kB).join('')}${kB(sum(sizes))}${((100 * sum(sizes)) / sum(files)).toFixed(0).padStart(5)} %${ms(inflate)}${ms(read)}  ${off}`,
+      `  ${label.padEnd(44)}${sizes.map(kB).join('')}${kB(sum(sizes))}${((100 * sum(sizes)) / sum(files)).toFixed(0).padStart(5)} %${ms(inflate)}${read}  ${off}`,
     );
   line(
     'the files',
     files,
     total(({ inflateMs }) => inflateMs),
-    total(({ wholeMs, inflateMs }) => wholeMs - inflateMs),
+    ''.padStart(6),
     '',
   );
   for (const form of Object.keys(forms)) {
@@ -564,29 +691,44 @@ function print(name, { layers: own, compressors: tried, order: found }) {
       form,
       of('bytes'),
       sum(of('inflateMs')),
-      sum(of('readMs')),
+      ms(sum(of('readMs'))),
       `${Math.max(...of('acrossMm')).toFixed(2)} / ${Math.max(...of('upMm')).toFixed(2)} mm, drawn ${kB(sum(of('drawnBytes'))).trim()} kB`,
     );
   }
   console.log(
-    `  no mesh (texts, textures, instances): ${kB(total((l) => l.restBytes)).trim()} kB, of it alike in every tile ${kB(total((l) => l.alikeBytes)).trim()}, built density ${kB(total((l) => l.densityBytes)).trim()}`,
+    `  the whole file, inflated and read: today ${ms(total((l) => l.wholeMs)).trim()} ms, ${RECOMMENDED} ${ms(total((l) => l.forms[RECOMMENDED].wholeMs)).trim()} ms`,
+  );
+  console.log(
+    `  no mesh (texts, textures, instances): ${kB(total((l) => l.restBytes)).trim()} kB, of it alike in every tile ${kB(total((l) => l.alikeBytes)).trim()}, built density ${kB(total((l) => l.densityBytes)).trim()}; meshes that stay as today: ${total((l) => l.meshesLeft)}`,
   );
   for (const [what, list] of Object.entries(tried))
     for (const [kind, { bytes, packMs, readMs }] of Object.entries(list))
       console.log(`  ${`${what}, ${kind}`.padEnd(44)}${kB(bytes)} kB${ms(packMs)}${ms(readMs)}`);
-  for (const layer of layers) {
-    const compared = own[layer].compared;
-    if (!compared.length) continue;
-    const all = (key) => sum(compared.map((one) => one[key]));
-    console.log(
-      `  ${layer} read back: ${all('triangles')} triangles, ${all('missing')} missing, ${all('extra')} too many, normals turned ${Math.max(...compared.map(({ turnDeg }) => turnDeg)).toFixed(3)} degrees at most, ${all('unlit')} corners had none; made again, the bytes are ${own[layer].sameTwice ? 'the same' : 'OTHERS'}`,
-    );
-  }
+  for (const form of CHECKED)
+    for (const layer of layers) {
+      const compared = own[layer].compared[form];
+      if (!compared.length) continue;
+      const all = (key) => sum(compared.map((one) => one[key]));
+      const most = (key) => Math.max(...compared.map((one) => one[key]));
+      console.log(
+        `  ${form}, ${layer} read back: ${all('triangles')} triangles, ${all('missing')} missing, ${all('extra')} too many, normals turned ${most('turnDeg').toFixed(3)} degrees at most, ${all('unlit')} corners had none, ${all('otherRows')} corners with other colours, uv off by ${most('uvOff').toFixed(4)}, ${all('twins')} with another after it in the same place, ${all('uneven')} with corners of unlike coverAxis (by ${most('unevenMost').toPrecision(2)})`,
+      );
+    }
   console.log(
-    `  meshes 2 to 15 mm over another at ${found.apart} places, least ${found.leastMm.toFixed(2)} mm; nearer at ${found.level}`,
+    `  made again, the bytes are ${layers.every((layer) => own[layer].sameTwice) ? 'the same' : 'OTHERS'}`,
   );
-  for (const [grid, { leastMm, swapped, levelSwapped }] of Object.entries(found.grids))
+  const say = ({ between, within }) =>
+    `between meshes ${between.apart} of 2 to 15 mm, ${between.level} nearer (${between.ground} with the ground); within a mesh ${within.apart}, ${within.level}`;
+  console.log(`  places where one triangle lies over another: ${say(found.places)}`);
+  for (const [grid, { leastMm, ...counts }] of Object.entries(found.grids))
     console.log(
-      `    ${grid}: least ${leastMm.toFixed(2)} mm, ${swapped} change places; of those nearer ${levelSwapped}`,
+      `    ${grid}: the other one seen: ${say(counts)}; least gap left of 2 mm and more: ${leastMm.toFixed(2)} mm`,
     );
+  const list = (counts) =>
+    Object.entries(counts)
+      .map(([bits, n]) => `${n} at ${bits}`)
+      .join(', ');
+  console.log(
+    `  northern edge: of ${north.places} places the tile beyond has on another step ${list(north.otherStep)}; packed from today's files ${list(north.otherStepFromFiles)}`,
+  );
 }
