@@ -98,6 +98,8 @@ type Message =
       id: number;
       trees?: Float32Array;
       patches?: TileReport;
+      /** Of `complete`: something did not come that may yet (`Slot.short`). */
+      short?: boolean;
     })
   | PartMessage
   | DetailMessage
@@ -671,6 +673,7 @@ export class Tiles {
       release: settings.release,
       useCache: settings.useCache,
       texturePx: texturePx(level),
+      ...(slot.short && slot.madeWith === slot.rules && { whole: true }),
     };
   }
 
@@ -976,7 +979,7 @@ export class Tiles {
   /** The rest of it: the roads painted on the ground, and the plain trees. */
   private takeRest(
     slot: TileSlot,
-    { bitmap, trees, stats }: TileResult & { trees?: Float32Array },
+    { bitmap, trees, stats, short = false }: TileResult & { trees?: Float32Array; short?: boolean },
   ) {
     const { rules } = slot;
     const layer = this.arriving.get(slot);
@@ -996,7 +999,7 @@ export class Tiles {
           if (trees) this.layers.plant(layer, grown);
           this.details.apply(layer);
           layer.stats = stats;
-          this.plan.complete(slot, rules);
+          this.plan.complete(slot, rules, undefined, short);
         },
         discard: () => {
           bitmap?.close();
@@ -1715,6 +1718,8 @@ export class Tiles {
           /** How many shader programs it is drawn with, its near detail and its shadows included. */
           programs: made && this.programs?.programsOf(made.group),
           error: this.plan.failureOf(slot),
+          /** It is drawn without something that did not come: how often it was tried. */
+          short: slot.short?.n,
           detailState:
             told?.state ??
             (near && (done ? 'done' : near.state === 'first' ? 'building' : near.state)),

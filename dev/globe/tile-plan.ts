@@ -85,6 +85,9 @@ export interface Slot<M> {
   sources?: readonly Source[] | 'asked';
   /** Complete, but for these layers, with the reason of each. */
   lacks?: string;
+  /** Complete, but for something that did not come and may yet: how often it was tried, and when it is
+   * made again to have it (page clock). It is drawn as it is till then, and for good after its last try. */
+  short?: { n: number; at: number };
   /** Page clock: asked for, first drawn, complete. */
   asked: number;
   firstAt?: number;
@@ -269,7 +272,7 @@ export class TilePlan<M, W> {
     this.tickedAt = now;
     const joined = Array.from({ length: goes }, () => this.staging.frame()).flat();
     for (const { join } of joined) join();
-    if (this.retryDue(now)) this.again = true;
+    if (this.retryDue(now) || this.isMendDue(now)) this.again = true;
     const wait = this.moved ? MOVING_MS : RESTING_MS;
     if (this.holding.some((slot) => this.waitsLong(slot))) this.offering = true;
     if (this.view && (this.moved || this.again) && now - this.selectedAt >= wait) this.select(now);
@@ -341,6 +344,7 @@ export class TilePlan<M, W> {
     if (moves && this.budget.factor > 1) this.again = true;
     const { asks } = this.choice;
     for (const ask of asks) this.hold(ask, now);
+    this.mend(now);
     const asked = new Set(keys.map(({ key }) => key));
     for (const slot of [...this.slots.values()]) {
       if (asked.has(slot.name)) continue;
@@ -374,6 +378,42 @@ export class TilePlan<M, W> {
     if (slots.some((slot) => slot && this.comes(slot))) return;
     const slot = slots.find((slot) => slot?.state === 'complete' && this.host.better(slot));
     if (slot) Object.assign(slot, { arrived: false, state: 'first', sources: undefined });
+  }
+
+  /** Whether a tile is due to be made again for what it lacks. Not while its near detail hides that, which
+   * would go with the view it is drawn over; nor while that is being built. */
+  private mends({ state, short, tile }: Slot<M>, now: number) {
+    if (state !== 'complete' || !short || short.n >= TRIES || short.at > now) return false;
+    const near = this.slots.get(nameOf({ tile, level: 'N' }));
+    return near?.made === undefined && this.nearBuilding() !== tileKey(tile);
+  }
+
+  private isMendDue(now: number) {
+    return this.choice.asks.some((ask) => {
+      const slot = this.slots.get(nameOf(ask));
+      return slot && this.mends(slot, now);
+    });
+  }
+
+  private mend(now: number) {
+    for (const ask of this.choice.asks) {
+      const slot = this.slots.get(nameOf(ask));
+      if (slot && this.mends(slot, now))
+        Object.assign(slot, { arrived: false, state: 'first', sources: undefined });
+    }
+  }
+
+  /** The job that was to mend a tile did not: it stays drawn as it is, and is tried again later, if it has
+   * tries left. False for any other job. */
+  private staysShort(slot: Slot<M>, forGood = false) {
+    const { short, made, madeWith, rules, partly } = slot;
+    if (!short || made === undefined || madeWith !== rules || partly) return false;
+    this.unstage(slot);
+    const n = forGood ? TRIES : short.n + 1;
+    slot.short = { n, at: performance.now() + retryAfter(n) };
+    Object.assign(slot, { arrived: true, state: 'complete' });
+    this.offering = true;
+    return true;
   }
 
   /** The first rule lets go by distance: one ring past the last, and the near detail of all but the
@@ -410,6 +450,7 @@ export class TilePlan<M, W> {
     } else if (slot.rules !== rules) {
       Object.assign(slot, { rules, arrived: false, state: 'queued', sources: undefined });
       Object.assign(slot, { asked: now, firstAt: undefined, completeAt: undefined });
+      if (slot.short) slot.short = { ...slot.short, n: 0 };
     }
     if (!slot.arrived) {
       const failure = this.failures.get(keyOf(slot));
@@ -585,13 +626,18 @@ export class TilePlan<M, W> {
   }
 
   /** A tile is all there: called as its last piece joins, with the rules it was asked with. `lacks`: but
-   * for these layers, which could not be made. */
-  complete(slot: Slot<M>, rules = slot.rules, lacks?: string) {
+   * for these layers, which could not be made. `short`: whether something of it did not come that may
+   * yet; not said where only a part of the tile was made. */
+  complete(slot: Slot<M>, rules = slot.rules, lacks?: string, short?: boolean) {
     // True of what is there now, also if other rules have come: they may leave it as it is (`keep`).
     Object.assign(slot, { partly: false, lacks });
     if (rules !== slot.rules) return;
     slot.state = 'complete';
     slot.completeAt = performance.now();
+    if (short !== undefined) {
+      const n = (slot.short?.n ?? 0) + 1;
+      slot.short = short ? { n, at: performance.now() + retryAfter(n) } : undefined;
+    }
     this.failures.delete(keyOf(slot));
     this.hung.delete(keyOf(slot));
     this.offering = this.drawing = true;
@@ -649,6 +695,7 @@ export class TilePlan<M, W> {
    * facts fail the same way), unless it was only `late`: the network did not bring what it needs.
    * Those are asked for until they come. `forGood`: what it is made of is not there any more. */
   fail(slot: Slot<M>, reason: string, { late = false, forGood = false } = {}) {
+    if (this.staysShort(slot, forGood)) return;
     const key = keyOf(slot);
     const n = (this.failures.get(key)?.n ?? 0) + 1;
     const final = forGood || (!late && (slot.level === 'N' || n >= TRIES));
@@ -699,6 +746,10 @@ export class TilePlan<M, W> {
           this.host.whole?.(slot, reason);
           this.redo(slot, true);
         }
+        this.pump();
+        continue;
+      }
+      if (slot && this.staysShort(slot)) {
         this.pump();
         continue;
       }

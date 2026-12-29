@@ -343,6 +343,104 @@ describe('a network that is away for longer than a tile has tries', () => {
   });
 });
 
+describe('a tile that is drawn without something that did not come', () => {
+  const L1 = 'L1 14/8549/5695';
+  /** The tile comes short; then `answers` settles each job that is to mend it. */
+  const short = async (
+    settings: Partial<PlanSettings>,
+    mends: (slot: Slot<string>, n: number) => 'fails' | 'hangs' | 'whole',
+  ) => {
+    const made = world({ near: 0, far: 0, ...settings });
+    const { plan, workers, step, log } = made;
+    const tries: number[] = [];
+    const run = async (ms: number, each?: () => void) => {
+      for (let i = 0; i < ms / 25; i++) {
+        await step((slot) => slot.name === L1);
+        for (const worker of workers) {
+          const job = worker.jobs[0];
+          if (job?.slot.name !== L1) continue;
+          const { slot } = job;
+          const first = slot.madeWith !== slot.rules;
+          if (!job.began) tries.push(performance.now());
+          job.began = true;
+          const what = first ? 'short' : mends(slot, tries.length);
+          if (what === 'hangs') continue;
+          worker.jobs.shift();
+          plan.finish(worker, job.id);
+          const { rules } = slot;
+          if (what === 'fails') plan.fail(slot, 'cut off', { late: true });
+          else
+            plan.stage(slot, {
+              geometry: 0,
+              textures: 0,
+              join: () => {
+                const was = plan.ready(slot, `${what} ${tries.length}`, rules);
+                if (was) log.discarded.push(was);
+                plan.complete(slot, rules, undefined, what === 'short');
+              },
+            });
+          plan.pump();
+        }
+        each?.();
+      }
+    };
+    plan.see(viewOf(FREIBURG, 900));
+    return { ...made, tries, run };
+  };
+  const madeOf = (plan: TilePlan<string, FakeWorker>) => plan.slots.get(L1)?.made;
+
+  it('is asked for again after a pause, and drawn whole once all of it comes', async () => {
+    const { plan, log, tries, run } = await short({ detail: 0 }, (_, n) =>
+      n < 3 ? 'fails' : 'whole',
+    );
+    const shown: (string | undefined)[] = [];
+    await run(60_000, () => {
+      const made = madeOf(plan);
+      if (made !== shown.at(-1)) shown.push(made);
+    });
+    // Never without a view, and the one that lacks something goes for a whole one alone.
+    expect(shown).toEqual(['short 1', 'whole 3']);
+    expect(tries.slice(1).map((at, i) => Math.round((at - tries[i]!) / 1000))).toEqual([4, 8]);
+    expect(log.failed).toEqual([]);
+    expect(plan.slots.get(L1)).toMatchObject({ state: 'complete', short: undefined });
+  });
+
+  it.each(['fails', 'hangs'] as const)('stays as it is after the last try (%s)', async (what) => {
+    const { plan, log, tries, run } = await short({ detail: 0 }, () => what);
+    await run(15 * 60_000);
+    expect(tries).toHaveLength(4);
+    expect(madeOf(plan)).toBe('short 1');
+    expect(log.drawn.has(L1)).toBe(true);
+    expect(plan.slots.get(L1)!.state).toBe('complete');
+    expect(plan.pending()).toEqual({ first: 0, complete: 0, near: 0 });
+  });
+
+  it('is left alone while its near detail is drawn over it, or is being built', async () => {
+    const { plan, log, tries, run } = await short({}, () => 'whole');
+    await run(60_000);
+    expect(log.drawn.has('N 14/8549/5695')).toBe(true);
+    expect(tries).toHaveLength(1);
+    // Nor does the page look for it without end.
+    expect(plan.pending()).toEqual({ first: 0, complete: 0, near: 0 });
+    plan.settings.detail = 0;
+    plan.drop('N 14/8549/5695');
+    plan.reconsider();
+    await run(10_000);
+    expect(madeOf(plan)).toBe('whole 2');
+  });
+
+  it('has its tries anew by other rules', async () => {
+    const { plan, tries, rules, run } = await short({ detail: 0 }, () => 'fails');
+    await run(120_000);
+    expect(tries).toHaveLength(4);
+    rules.version = 'b';
+    plan.setRules();
+    await run(120_000);
+    expect(tries).toHaveLength(8);
+    expect(madeOf(plan)).toBe('short 5');
+  });
+});
+
 describe('a tile of an archive that is gone', () => {
   it('fails for good and at once, and no worker is given it', async () => {
     const { plan, log, settle } = world(

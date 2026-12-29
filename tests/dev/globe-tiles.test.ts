@@ -61,6 +61,10 @@ class FakeWorker {
   static near: { tile: Tile; quarters?: number[] }[] = [];
   /** What went wrong in the stages of a near detail that is done. */
   static lacks: string[] = [];
+  /** Set: a tile's own view comes without its roads, but for one that is to be whole. */
+  static short = false;
+  /** The jobs of own views that are to be whole. */
+  static whole: Tile[] = [];
   /** How many buildings a tile has colours for. */
   static buildings = 1;
   /** Set: how long a tile takes, milliseconds. */
@@ -74,9 +78,11 @@ class FakeWorker {
     id: number;
     tile: { z: number; x: number; y: number };
     sheets: Sheets;
+    whole?: boolean;
   }) {
     FakeWorker.jobs.push(job.type);
     if (job.type === 'detail') FakeWorker.near.push(job);
+    if (job.whole) FakeWorker.whole.push(job.tile);
     if (FakeWorker.hangs === true || FakeWorker.hangs === job.type) return;
     if (job.type === 'detail') return this.detail(job.id);
     if (job.type !== 'build' && job.type !== 'coarse') return;
@@ -142,7 +148,8 @@ class FakeWorker {
       ],
       stats,
     });
-    send({ type: 'complete', id: job.id, trees: new Float32Array(0), stats });
+    const short = FakeWorker.short && !job.whole;
+    send({ type: 'complete', id: job.id, trees: new Float32Array(0), stats, short });
   }
 
   private answer({ tile }: { tile: Tile }, data: unknown) {
@@ -316,6 +323,8 @@ beforeEach(() => {
   FakeWorker.jobs = [];
   FakeWorker.near = [];
   FakeWorker.late = undefined;
+  FakeWorker.short = false;
+  FakeWorker.whole = [];
   vi.useFakeTimers();
 });
 afterEach(() => vi.useRealTimers());
@@ -782,6 +791,24 @@ describe('a patch that changes a shape', () => {
     const near = ({ x, y }: Tile) =>
       Math.max(Math.abs(x - (home.x >> 2)), Math.abs(y - (home.y >> 2))) <= 1;
     expect(coarse.every(({ tile }) => near(tile))).toBe(true);
+  });
+});
+
+describe('a tile whose roads did not come', () => {
+  it('is drawn, and asked for again until it is whole', async () => {
+    FakeWorker.short = true;
+    const tiles = await tilesAt(...FREIBURG);
+    const shorts = () => tiles.report().tiles.filter(({ short }) => short);
+    expect(shorts()).toHaveLength(9);
+    expect(FakeWorker.whole).toEqual([]);
+    for (let i = 0; i < 20; i++) {
+      await vi.advanceTimersByTimeAsync(300);
+      tiles.tick(performance.now());
+      expect(tiles.report().tiles.filter(({ drawn }) => drawn)).toHaveLength(9);
+    }
+    await settle(tiles);
+    expect(shorts()).toEqual([]);
+    expect(FakeWorker.whole).toHaveLength(9);
   });
 });
 

@@ -31,11 +31,13 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
   const { EXTENT } = await import('../../dev/globe/overture');
   const home = { z: 14, x: 8549, y: 5695 };
   const made = () => town(home);
+  const real = await original<typeof import('../../dev/globe/worker-data')>();
+  const { Refused } = real;
   const read =
     <T>(name: string, give: (tile: TileId) => T) =>
     (_: number, tile: TileId) => {
       worker.read.push(name);
-      if (worker.failing === name) return Promise.reject(new Error('cut off'));
+      if (worker.failing === name) return Promise.reject(new Refused('cut off'));
       return Promise.resolve(give(tile));
     };
   const none = { buildings: [], parts: [] };
@@ -51,10 +53,10 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
     return { buildings: worker.lacks ? [...buildings, over] : buildings, parts };
   };
   return {
-    ...(await original<object>()),
+    ...real,
     loadBuildings: (job: number, tile: TileId) =>
       worker.lacks && tile.x !== home.x
-        ? Promise.reject(new Error('cut off'))
+        ? Promise.reject(new Refused('cut off'))
         : read('buildings', buildingsOf)(job, tile),
     loadBase: read('base', () => made().facts),
     loadStreets: read('streets', () => made().facts),
@@ -358,6 +360,30 @@ describe('a tile’s own view', () => {
     await visit(own());
     expect((await visit(own())).cache).toBe('miss');
   });
+  it('says that it lacks something, where that may come yet', async () => {
+    const short = async () => (await visit(own())).messages.at(-1)!.short;
+    expect(await short()).toBe(false);
+    await cache.cacheClear();
+    worker.failing = 'transportation';
+    expect(await short()).toBe(true);
+    worker.failing = '';
+    worker.lacks = true;
+    expect(await short()).toBe(true);
+  });
+  it.each(['transportation', 'beside'])(
+    'is sent whole or not at all once it is drawn without something (%s)',
+    async (what) => {
+      if (what === 'beside') worker.lacks = true;
+      else worker.failing = what;
+      await expect(visit(own({ whole: true }))).rejects.toThrow('cut off');
+      expect(worker.posted).toEqual([]);
+      worker.failing = '';
+      worker.lacks = false;
+      const { messages } = await visit(own({ whole: true }));
+      expect(messages.map(({ type }) => type)).toEqual(['first', 'complete']);
+      expect(messages[1]!.short).toBe(false);
+    },
+  );
 });
 
 /** Patches on one of the town's houses. */
