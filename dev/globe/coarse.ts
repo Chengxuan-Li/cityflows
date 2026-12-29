@@ -36,7 +36,8 @@ import {
 } from './overture';
 import type { PlacedPatch } from './patches';
 import type { Level } from './select';
-import { scopeAt, type Sheets } from './sheets';
+import { recordOf, usesOf, type RuleUse, type Uses } from './rebuild';
+import { resolve, ruleVersion, scopeAt, type Sheets } from './sheets';
 
 export type CoarseLevel = Extract<Level, 'L2' | 'L3' | 'L4' | 'L5'>;
 
@@ -518,7 +519,28 @@ export function townOf(
     painting: paintingOf(key, roofRegion(undefined, frame.origin), painted),
     weights: assembled.picks.map(({ gers }) => taken.get(gers)!.times / outlines.get(gers)!),
     sides: assembled.features.map(sideOf),
+    areas: assembled.picks.map(({ areaM2 }) => areaM2),
   };
+}
+
+/** What a town was made by and is painted by, as parts of its tile's record (rebuild.ts). */
+export function townUses({ cx, cy }: TileFrame, { painting, areas }: Town, sheets: Sheets) {
+  const used = recordOf(
+    painting.buildings.map(({ ref, facts, at }, i) => {
+      const scope = scopeAt(sheets, ...at),
+        areaM2 = areas[i]!;
+      return { facts, areaM2, scope, why: resolve(facts, ref, areaM2, scope).why };
+    }),
+  );
+  // The houses of `regionHouses` are as broad as this rule says where the tile's middle is.
+  const { lon, lat } = unitToLonLat(cx, cy);
+  const { sheet, from } = scopeAt(sheets, lon, lat),
+    rule = 'height.default';
+  const breadth: RuleUse = {
+    ...{ rule, scope: from[rule] ?? 'world', version: ruleVersion(sheet[rule]) },
+    ...{ read: 0, won: 0 },
+  };
+  return [used, { scopes: {}, classes: {}, rules: [breadth] }];
 }
 
 /** The base of a tile's built-up ground; nothing where it has neither footprints nor urban cover. */
@@ -808,7 +830,8 @@ export function heldBoxes(
   };
   const children: TileId[] = [],
     boxes: Box[] = [],
-    painted: PaintedBuilding[] = [];
+    painted: PaintedBuilding[] = [],
+    uses: Uses[] = [];
   for (let dy = 0; dy < across; dy++)
     for (let dx = 0; dx < across; dx++) {
       const child = { z: 14, x: tile.x * across + dx, y: tile.y * across + dy };
@@ -831,6 +854,8 @@ export function heldBoxes(
         sheets,
         patches,
       );
+      // Of all buildings: whether one is kept depends on its height.
+      uses.push(usesOf(at, assembled.picks, { sheets, patches }, {}));
       const kept = piecesKept(assembled.features, coarseErrorM(frame));
       const painters = paintedBuildings(at, assembled, {
         first: rowsAfter(painted),
@@ -842,7 +867,7 @@ export function heldBoxes(
       painted.push(...painters);
     }
   const region = roofRegion(undefined, frame.origin);
-  return { children, boxes, painting: paintingOf(key, region, painted) };
+  return { children, boxes, painting: paintingOf(key, region, painted), uses };
 }
 
 /** Corners of a box as drawn: four walls and a roof. */

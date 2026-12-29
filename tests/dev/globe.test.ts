@@ -1,6 +1,6 @@
 // Prototype (not for main): the pure parts of the globe prototype under dev/globe.
 import { describe, expect, it } from 'vitest';
-import { assembleBuildings, neighboursNeeded } from '../../dev/globe/assemble';
+import { assembleBuildings, drawnAs, neighboursNeeded } from '../../dev/globe/assemble';
 import { madeId, tileOsm, tileRing } from '../../dev/globe/osm';
 import { importOsmData } from '../../src/importers/osm';
 import {
@@ -17,7 +17,6 @@ import {
 } from '../../dev/globe/overture';
 import {
   draw,
-  drawnAs,
   resolve,
   scopeAt,
   sheetKey,
@@ -242,9 +241,10 @@ describe('sheets', () => {
     const world = scopeAt({ world: worldSheet }, 0, 0);
     const a = resolve({}, 'osm:way/1', 100, world);
     const taller = scopeAt({ world: { ...worldSheet, 'height.default': 12 } }, 0, 0);
-    expect(drawnAs(resolve({}, 'osm:way/1', 100, taller))).not.toBe(drawnAs(a));
-    expect(drawnAs(resolve({ heightM: 9 }, 'osm:way/1', 100, taller))).toBe(
-      drawnAs(resolve({ heightM: 9 }, 'osm:way/1', 100, world)),
+    expect(drawnAs({}, resolve({}, 'osm:way/1', 100, taller))).not.toBe(drawnAs({}, a));
+    const said = { heightM: 9 };
+    expect(drawnAs(said, resolve(said, 'osm:way/1', 100, taller))).toBe(
+      drawnAs(said, resolve(said, 'osm:way/1', 100, world)),
     );
   });
 });

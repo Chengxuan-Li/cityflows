@@ -15,7 +15,7 @@ import { clip } from '../../src/importers/osm/buildings';
 import { drivableClass } from '../../src/importers/osm/filter';
 import { grassStripM, transitionM } from '../../src/importers/osm/rail';
 import type { ContextAreaFeature } from '../../src/schema/city';
-import { assembleBuildings, type TileBuildings } from './assemble';
+import { assembleBuildings, type Pick as Picked, type TileBuildings } from './assemble';
 import { joinLand, joinStreets, type Land, type Streets } from './join';
 import type { TileFacts } from './osm';
 import {
@@ -451,14 +451,14 @@ export function factsOfUnit(
 }
 
 /** The buildings round a tile that its margin reaches, as the tiles that own them make them, in the
- * tile's frame. `tiles` are the tile, first, and those beside it. */
+ * tile's frame, and what is known of each (assemble.ts `Pick`). `tiles` are the tile, first, and those beside it. */
 export function buildingsBeside(
   frame: TileFrame,
   tiles: readonly ({ tile: TileId } & TileBuildings)[],
   region: Region,
   sheets: Sheets,
   patches: readonly PlacedPatch[] = [],
-): ContextAreaFeature[] {
+): { features: ContextAreaFeature[]; picks: Picked[] } {
   const near = new Set<string>();
   for (const { buildings } of tiles)
     for (const { id, geometry } of buildings)
@@ -468,14 +468,17 @@ export function buildingsBeside(
     buildings: buildings.filter(({ id }) => near.has(id)),
     parts: parts.filter(({ props }) => near.has(String(props.building_id))),
   }));
-  return some.slice(1).flatMap(
-    (own) =>
-      assembleBuildings(
-        { ...frame, tile: own.tile },
-        own,
-        some.filter((other) => other !== own),
-        sheets,
-        patches,
-      ).features,
+  const made = some.slice(1).map((own) =>
+    assembleBuildings(
+      { ...frame, tile: own.tile },
+      own,
+      some.filter((other) => other !== own),
+      sheets,
+      patches,
+    ),
   );
+  return {
+    features: made.flatMap(({ features }) => features),
+    picks: made.flatMap(({ picks }) => picks),
+  };
 }

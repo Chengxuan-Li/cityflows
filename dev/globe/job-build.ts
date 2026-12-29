@@ -26,8 +26,10 @@ import { paintedBuildings, paintingBytes, paintingOf, takeColours, type Painting
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
 import type { TileReport } from './patch-report';
 import type { TilePatches } from './patches';
+import { readAs, usesOf, type Uses } from './rebuild';
+import { roomsOf } from './replace';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
-import { mustHave, skipped, storeTile, storedTile, used, viewKey } from './stored';
+import { generatorsOf, mustHave, skipped, storeTile, storedTile, used, viewKey } from './stored';
 import {
   baseFor,
   decodedMs,
@@ -62,6 +64,9 @@ export interface Packed {
   painting?: Painting;
   /** What the numbers of the attribute `surface` stand for (layout.ts `lighten`). */
   surfaces?: Float32Array<ArrayBuffer>;
+  /** Where each range of `ids` has its triangles and surfaces (replace.ts `roomsOf`); as it is posted,
+   * not stored. */
+  rooms?: Uint32Array;
 }
 
 export interface TileStats {
@@ -100,6 +105,7 @@ interface Stored {
   ground: LightGround;
   picks: Pick[];
   patches: TileReport;
+  uses: Uses;
   trees: Float32Array;
   texture: Blob;
   stats: TileStats;
@@ -203,7 +209,17 @@ const buffersOf = (packed: Packed) => [
   ...(packed.surfaces ? [packed.surfaces.buffer] : []),
 ];
 
-const copyOf = (packed: Packed): Packed => {
+/** Bytes a tile's buildings hold: on the GPU, and what their colours are worked out from. */
+export const packedBytes = (packed: Packed) => {
+  const { painting } = packed;
+  return (
+    buffersOf(packed).reduce((sum, buffer) => sum + buffer.byteLength, 0) +
+    // Its rows are among the buffers already, once.
+    (painting ? paintingBytes(painting) - painting.texels.byteLength : 0)
+  );
+};
+
+export const copyOf = (packed: Packed): Packed => {
   const copy = <T extends ArrayBufferView>(view: T) =>
     new (view.constructor as new (b: ArrayBuffer) => T)((view.buffer as ArrayBuffer).slice(0));
   return {
@@ -234,12 +250,13 @@ export async function build(job: BuildJob) {
   const key = job.useCache ? await viewKey(level, tile, job, job.texturePx) : undefined;
   if (key) {
     const ready = await storedTile(key, async (hit: Stored) => {
-      mustHave(hit, 'buildings', 'ground', 'picks', 'patches', 'trees', 'stats');
+      mustHave(hit, 'buildings', 'ground', 'picks', 'patches', 'uses', 'trees', 'stats');
       const bitmap = await createImageBitmap(hit.texture);
-      return { hit, bitmap, transfer: transferOf([bitmap, hit.buildings, hit.ground]) };
+      const rooms = roomsOf(hit.buildings);
+      return { hit, rooms, bitmap, transfer: transferOf([bitmap, hit.buildings, hit.ground]) };
     });
     if (ready) {
-      const { hit, bitmap, transfer } = ready;
+      const { hit, rooms, bitmap, transfer } = ready;
       await checkpoint(job.id);
       const stats: TileStats = {
         ...hit.stats,
@@ -252,11 +269,12 @@ export async function build(job: BuildJob) {
           type: 'first',
           id: job.id,
           tile,
-          buildings: hit.buildings,
+          buildings: { ...hit.buildings, rooms },
           ground: hit.ground,
           bitmap,
           picks: hit.picks,
           patches: hit.patches,
+          uses: hit.uses,
           stats,
         },
         transfer,
@@ -311,6 +329,10 @@ export async function build(job: BuildJob) {
   const assembleMs = lap();
   await checkpoint(job.id);
   const grid = terrainGrid(frame, heightAt);
+  const uses = {
+    ...usesOf(frame, assembled.picks, { sheets, patches }, generatorsOf(level)),
+    read: readAs(assembled, grid),
+  };
   const terrain = createTerrain(grid, []);
   const mesh = lightGround(groundMesh(frame, terrain.groundAt));
   const terrainMs = lap();
@@ -339,11 +361,6 @@ export async function build(job: BuildJob) {
   const firstBitmap = await createImageBitmap(canvas);
   const groundMs = lap();
 
-  const { painting } = buildings;
-  const bytes =
-    buffersOf(buildings).reduce((sum, buffer) => sum + buffer.byteLength, 0) +
-    // Its rows are among the buffers already, once.
-    (painting ? paintingBytes(painting) - painting.texels.byteLength : 0);
   const stats: TileStats = {
     cache: 'miss',
     firstMs: since(),
@@ -360,7 +377,7 @@ export async function build(job: BuildJob) {
     other: assembled.counts.other,
     datasets: assembled.datasets,
     triangles: ((buildings.index as Uint32Array | undefined)?.length ?? 0) / 3,
-    bytes,
+    bytes: packedBytes(buildings),
     builtOnUrban: builtOnUrban(tile, own.buildings, layers),
   };
   const kept = key ? copyOf(buildings) : undefined;
@@ -372,11 +389,12 @@ export async function build(job: BuildJob) {
       type: 'first',
       id: job.id,
       tile,
-      buildings,
+      buildings: { ...buildings, rooms: roomsOf(buildings) },
       ground: mesh,
       bitmap: firstBitmap,
       picks: assembled.picks,
       patches: patched,
+      uses,
       stats,
     },
     [
@@ -454,6 +472,7 @@ export async function build(job: BuildJob) {
         ground: groundKept,
         picks,
         patches: patched,
+        uses,
         trees: treesKept,
         texture,
         stats,

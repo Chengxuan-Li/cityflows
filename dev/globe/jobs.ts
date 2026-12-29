@@ -4,6 +4,7 @@ import { cacheClear, cacheStats } from './cache';
 import { build } from './job-build';
 import { coarse } from './job-coarse';
 import { detail } from './job-detail';
+import { rebuild } from './job-rebuild';
 import { post } from './worker-data';
 
 export interface CacheJob {
@@ -23,5 +24,6 @@ export const jobs: { [type: string]: (job: never) => Promise<void> } = {
   build,
   detail,
   coarse,
+  rebuild,
   cache,
 };

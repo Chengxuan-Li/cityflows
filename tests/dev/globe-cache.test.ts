@@ -461,6 +461,7 @@ describe('the store', () => {
       ground: { positions: new Float32Array(3), normals: new Int16Array(4) },
       picks: [],
       patches: { hash: '', applied: [], unmatched: [] },
+      uses: { scopes: {}, classes: {}, rules: [], patches: { shape: '', all: '' }, generators: {} },
       trees: new Float32Array(4),
       texture: new Blob(['a picture']),
       stats: { buildings: 0 },

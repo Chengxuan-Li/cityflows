@@ -1059,6 +1059,13 @@ function* blockParts(
     );
     if (footbridges) packer.add('bridges', cut(footbridges.group), undefined, 'deck');
     count('piers', standing.length);
+    const {
+      links = 0,
+      coveredLinks = 0,
+      rampLinks = 0,
+      handrailLinks = 0,
+    } = footbridges?.counts ?? {};
+    count('footbridges', links + coveredLinks + rampLinks + handrailLinks);
     yield part('bridges', packer);
   }
 
@@ -1161,6 +1168,8 @@ function* blockParts(
           () => new Apron3D(airport, airside, rendered.context, airfieldM, groundAt),
         );
         if (apron) packer.add('airport', cut(apron.group));
+        // It reads the heights of buildings (near-rebuild.ts).
+        count('aprons', 1);
       }
       const lights = attempt(
         'airport: lights',
@@ -1200,6 +1209,7 @@ function* blockParts(
       buildStructures(features, terrain),
     );
     if (structures) packer.add('decor', cut(structures.group), undefined, 'furniture');
+    count('structures', structures ? 1 : 0);
     const landforms = attempt('decor: cliffs and boulders', () =>
       buildLandforms(features, terrain, palette),
     );

@@ -26,8 +26,10 @@
 //     to="139.68|35.68;139.70|35.68"    once a tile is drawn the camera moves on to these places, one after
 //                                       the other, at the view's distance; the visit settles after the last
 //     leg=20                            seconds for each of them
+//     edit=0.5|0.6                      once it has settled the building at that place on the picture is
+//                                       patched (globe-edit-page.mjs), and it settles again: `edited`
 // GLOBE_NOTE in the environment is saved with the results, for example the commit that was measured.
-// The exit code is 1 if a visit failed or none settled.
+// The exit code is 1 if a visit or its edit failed, or none settled.
 //
 // The heartbeat is an expression the browser is asked to evaluate, the next one 100 ms after the
 // answer to the last: the time to its answer is how long the main thread was away. `gaps` are those of
@@ -51,6 +53,7 @@ import { availableParallelism, freemem, tmpdir, totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { PageProcess, crashIn, pause, within } from './globe-crash.ts';
+import { makeEdits } from './globe-edit-page.mjs';
 
 const GAP_MS = 500;
 const STALL_MS = 5000;
@@ -76,6 +79,7 @@ const options = {
   picture: 0,
   to: '',
   leg: 20,
+  edit: '',
 };
 const [out, ...args] = process.argv.slice(2);
 const given = args.map((arg) => [
@@ -612,17 +616,19 @@ function sample({ at, started, processes, memory, workers, pulse, lost }) {
 }
 
 /** Asks the page again and again until it has settled (and `stay` is over), is given up, or is gone. */
-async function heartbeat({ at, cdp, side, processes, gone, pulse }) {
+async function heartbeat({ at, cdp, side, processes, gone, pulse, edit }) {
   const kept = { joined: [], slow: [], lost: [] };
   const gaps = [];
   let beats = 0,
     heapPeak = 0,
     ended,
     settledMs,
+    edited,
     // The least that an answer's time here was ahead of the page's clock: where that clock began.
     zero = Infinity;
   while (!ended && at() < options.timeout * 1000) {
-    if (settledMs !== undefined && at() >= options.stay * 1000) break;
+    if (edited?.failed) break;
+    if (settledMs !== undefined && at() >= options.stay * 1000 && (!edit || edited?.ms)) break;
     const start = at();
     const beat = cdp
       .send('Runtime.evaluate', {
@@ -676,11 +682,19 @@ async function heartbeat({ at, cdp, side, processes, gone, pulse }) {
       kept.slow.push(...slow);
       kept.lost = lost ?? kept.lost;
       heapPeak = Math.max(heapPeak, heap);
+      if (edited) {
+        // Settled twice running: the first answer can be from before the edit has reached the queue.
+        if (settled && edited.since) edited.ms = edited.since - edited.atMs;
+        edited.since = settled ? (edited.since ?? answeredMs) : undefined;
+      } else if (settled && edit) {
+        edited = { atMs: at() };
+        edited.failed = await Promise.race([edit(), gone, pause(60000).then(() => 'no answer')]);
+      }
       if (settled) settledMs ??= answeredMs;
       await pause(100);
     }
   }
-  return { kept, gaps, beats, heapPeak, settledMs, zero, frozen: ended === 'never' };
+  return { kept, gaps, beats, heapPeak, settledMs, edited, zero, frozen: ended === 'never' };
 }
 
 /** What is known of a gap once the visit is over. */
@@ -845,7 +859,17 @@ async function visit(folder, name) {
     const pulse = { answeredMs: undefined };
     const sampler = sample({ at, started, processes, memory, workers, pulse, lost });
     await page.goto(url, { waitUntil: 'commit' });
-    const beating = await heartbeat({ at, cdp, side, processes, gone, pulse });
+    const [x, y] = String(options.edit).split('|').map(Number);
+    const roof = { height: 60, roofShape: 'pyramidal', roofColour: '#2255cc' };
+    const edit = () =>
+      page.evaluate(makeEdits, [[{ patches: [{ at: [x, y], set: roof }] }], 0]).then(
+        () => undefined,
+        (error) => String(error).slice(0, 300),
+      );
+    const beating = await heartbeat({
+      ...{ at, cdp, side, processes, gone, pulse },
+      edit: options.edit && edit,
+    });
     const { kept, gaps, beats, heapPeak, settledMs, frozen } = beating;
     const answers = !frozen && !crashed;
 
@@ -882,6 +906,11 @@ async function visit(folder, name) {
     result = {
       name,
       settledMs,
+      edited: beating.edited && {
+        ...beating.edited,
+        heaps: busiestOf(timeline.filter(([ms]) => ms >= beating.edited.atMs)),
+        change: answers ? await page.evaluate(() => window.globe.tiles.lastChange) : undefined,
+      },
       gaveUp: (settledMs === undefined && !crashed) || undefined,
       frozen: frozen || undefined,
       crashed: crashed || undefined,
@@ -954,7 +983,8 @@ for (let run = 1; run <= options.runs; run++) {
     }));
     visits.push(result);
     save();
-    const { settledMs, stalls, longestGapMs, failed, frozen, crashed, errors, busiest } = result;
+    const { settledMs, stalls, longestGapMs, failed, frozen, crashed, errors, busiest, edited } =
+      result;
     const how = frozen ? 'frozen to the end, ' : crashed ? 'crashed, ' : '';
     const near = result.end?.near.map(
       ({ tile, detailState, detailError }) =>
@@ -963,7 +993,7 @@ for (let run = 1; run <= options.runs; run++) {
     console.log(
       failed
         ? `${name}: failed: ${failed}`
-        : `${name}: ${how}settled ${settledMs ?? 'never'} ms, ${stalls} stalls, longest gap ${longestGapMs} ms, heaps ${busiest?.held} MB held and ${busiest?.used} used at most, near detail ${near?.join(', ') || 'unknown'}, ${errors.length} messages`,
+        : `${name}: ${how}settled ${settledMs ?? 'never'} ms, ${stalls} stalls, longest gap ${longestGapMs} ms, heaps ${busiest?.held} MB held and ${busiest?.used} used at most${edited ? `, edited: ${edited.failed ?? `settled after ${edited.ms} ms, heaps ${edited.heaps?.held} MB held`}` : ''}, near detail ${near?.join(', ') || 'unknown'}, ${errors.length} messages`,
     );
   }
   try {
@@ -973,5 +1003,7 @@ for (let run = 1; run <= options.runs; run++) {
   }
 }
 // Timers of visits that are over are still set.
-const good = !visits.some(({ failed }) => failed) && visits.some(({ settledMs }) => settledMs);
+const good =
+  !visits.some(({ failed, edited }) => failed || edited?.failed) &&
+  visits.some(({ settledMs }) => settledMs);
 process.exit(good ? 0 : 1);

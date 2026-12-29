@@ -700,6 +700,16 @@ describe('what is said of the near detail', () => {
     expect(plan.nearDetail()).toEqual([{ tile, state: 'done' }]);
   });
 
+  it('says so too if other rules came before it was done, and leave it as it is', async () => {
+    const { plan, settle } = world({ select: 'levels' });
+    plan.see(viewOf(FREIBURG, 900));
+    await settle();
+    const slot = plan.slots.get('N 14/8549/5695')!;
+    plan.complete(slot, 'of before', 'rail: no such ring');
+    plan.keep(slot, slot.rules);
+    expect(plan.nearDetail()).toMatchObject([{ state: 'done', reason: 'rail: no such ring' }]);
+  });
+
   it('names a tile that is wanted and has no room', async () => {
     const { plan, settle } = world({ select: 'levels', detail: 2 }, { N: 331e6 });
     plan.see(viewOf(FREIBURG, 900));

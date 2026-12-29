@@ -219,6 +219,15 @@ const hashOf = (text: string) => hashText(text).toString(16).padStart(8, '0');
 
 /** The version of one sheet's rules: a changed rule changes it. */
 export const sheetVersion = (sheet: Partial<Sheet>) => hashOf(stable(sheet));
+/** The version of one rule, by its value; a rule that a sheet leaves out has one too. */
+export const ruleVersion = (value: Sheet[Property]) => hashOf(stable(value ?? null));
+/** The version of a region's outline, which is drawn on the ground. */
+export const outlineVersion = ({ polygon }: Region) => hashOf(stable(polygon));
+/** The version of patches; of what they say of shapes alone, unless of all. Empty without any. */
+export const patchVersion = (patches: readonly PlacedPatch[], paint = false) =>
+  patchKey(paint ? patches.map(stable) : partsOf(patches, false));
+/** Whether a rule only paints (`paintRules`). */
+export const onlyPaints = (rule: Property) => paints.has(rule);
 
 /** The version of the sheets as a tile sees them: the world sheet, and the region where it
  * touches the tile. A tile the region does not touch keeps its key when the region changes. */
@@ -401,6 +410,11 @@ const mapped = (value: string | undefined): Why | undefined =>
   value === undefined ? undefined : { value, source: 'mapped' };
 
 export type Paint = Partial<Record<PaintValue, string>>;
+const statedPaint = ({ roofColour, colour, material }: BuildingFacts): Paint => ({
+  roofColour,
+  wallColour: colour,
+  wallMaterial: material,
+});
 
 /** The part of `resolve` that only paints: a colour or a material a patch sets, else the map's, else
  * a rule's. `why` tells of those a patch or a rule set. */
@@ -413,11 +427,7 @@ export function resolvePaint(
   const patched = patchedBy(patches);
   const paint: Paint = {},
     why: Partial<Record<PaintValue, Why>> = {};
-  const stated: Paint = {
-    roofColour: facts.roofColour,
-    wallColour: facts.colour,
-    wallMaterial: facts.material,
-  };
+  const stated = statedPaint(facts);
   for (const key of paintValues) {
     const rule = paintRules[key],
       shares = sheet[rule];
@@ -433,6 +443,30 @@ export function resolvePaint(
     if (reason) why[key] = reason;
   }
   return { paint, why };
+}
+
+/** The rules a building's drawn values are asked of, whether they decide or not: a change of any
+ * other leaves it as it is. `floors`: it has a floor count, from the map or a patch. `partFloors`:
+ * so many of its parts have floors and no height. */
+export function rulesRead(
+  facts: BuildingFacts,
+  areaM2: number,
+  sheet: Sheet,
+  { floors = facts.levels !== undefined, partFloors = 0 } = {},
+): Property[] {
+  const small = outbuildings.has(facts.sub ?? ''),
+    read: Property[] = [];
+  const storeys = facts.heightM === undefined && floors;
+  if (storeys || partFloors) read.push('storey.height');
+  if (facts.heightM === undefined && !storeys)
+    read.push(small ? 'height.outbuilding' : 'height.default');
+  if (!facts.roofShape) {
+    read.push('roof.flat-above-m2');
+    if (!small && areaM2 < sheet['roof.flat-above-m2']) read.push('roof.shape');
+  }
+  const stated = statedPaint(facts);
+  for (const key of paintValues) if (stated[key] === undefined) read.push(paintRules[key]);
+  return read;
 }
 
 const round = (n: number) => String(Math.round(n * 10) / 10);
@@ -535,23 +569,31 @@ const named = <K extends string>(why: Partial<Record<K, Why>>, keys: readonly K[
     const own = why[key];
     return own ? [`${key}=${own.value}`] : [];
   });
-/** Only a patch, and for what paints a rule, changes the values after the first three, so they are
- * named where one did. */
-export const drawnAs = ({ why, ...r }: Resolved) =>
-  [
-    r.heightM ?? '',
-    r.levels ?? '',
-    r.roofShape,
-    ...named(why, ['roofHeight']),
-    ...named(why, paintValues),
-  ].join('|');
-/** How a building is drawn (`drawnAs`) and why, with other reasons for its paint. */
+/** How a building is drawn, as text: two that read the same are drawn the same. Its height, floors
+ * and roof shape are always said; `shape`: what more of its shape is not as the map has it (assemble.ts
+ * `drawnAs`). Of what paints it is named what a patch or a rule gave. */
+export const saidOf = ({ why, ...r }: Resolved, shape: readonly string[] = []) =>
+  [r.heightM ?? '', r.levels ?? '', r.roofShape, ...shape, ...named(why, paintValues)].join('|');
+/** The height, the floors and the roof shape of such a text. */
+export function bodyOf(drawn: string) {
+  const [heightM, levels, roofShape] = drawn.split('|');
+  const number = (text = '') => (text ? Number(text) : undefined);
+  return { heightM: number(heightM), levels: number(levels), roofShape };
+}
+const isPaint = (part: string) => paints.has(part.split('=')[0]!);
+/** What `saidOf` says of a building's shape alone. */
+export const shapeAs = (drawn: string) =>
+  drawn
+    .split('|')
+    .filter((part) => !isPaint(part))
+    .join('|');
+/** How a building is drawn (`saidOf`) and why, with other reasons for its paint. */
 export const paintedAs = (
   was: { drawn: string; why: Resolved['why'] },
   why: Partial<Record<PaintValue, Why>>,
 ) => ({
   drawn: [
-    ...was.drawn.split('|').filter((part) => !paints.has(part.split('=')[0]!)),
+    ...was.drawn.split('|').filter((part) => !isPaint(part)),
     ...named(why, paintValues),
   ].join('|'),
   why: { ...pickKeys(was.why, false), ...why },

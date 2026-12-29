@@ -27,12 +27,12 @@ import { buildingMaterial } from '../../src/render3d/context';
 import { mapPalettes } from '../../src/render/style';
 import { latticeUnit } from '../../src/geo/seed';
 import { looks, vec, type Element } from '../../src/render3d/style-looks';
-import type { Pick } from './assemble';
+import type { Pick as Picked } from './assemble';
 import { cutBoxes, cutGround, type Cut } from './cells';
 import { groupOf, textureBytes } from './budget';
 import { HOUSE_SIDES, SHARE_PX, SQUARES, missingAt, refined, type BuiltGround } from './coarse';
 import type { Detail } from './detail-layer';
-import { setIds } from './ids';
+import { idsOf, setIds } from './ids';
 import type { Placement } from './scene-frame';
 import type { Packed, TileStats } from './job-build';
 import type { Ground } from './layout';
@@ -46,6 +46,14 @@ import {
 } from './palette';
 import type { PlacedPatch } from './patches';
 import type { Programs } from './programs';
+import type { Uses } from './rebuild';
+import {
+  tableFor,
+  writeStretches,
+  type LayerTable,
+  type Replacement,
+  type Stretches,
+} from './replace';
 import type { Level } from './select';
 import type { Sheets } from './sheets';
 
@@ -188,7 +196,11 @@ export interface Layer {
   ground?: Mesh;
   texture?: Texture;
   trees: InstancedMesh[];
-  picks: Pick[];
+  picks: Picked[];
+  /** What it was built by; its colours may have been painted by other rules since (`Painting.key`). */
+  uses?: Uses;
+  /** Where each building has its place in `buildings`, and what its buffers were (`putIn`). */
+  room?: Room;
   heights?: Float32Array;
   stats?: TileStats;
   detail?: Detail;
@@ -197,6 +209,25 @@ export interface Layer {
   mask?: number;
 }
 
+type Numbers = Float32Array | Uint32Array | Uint16Array | Int16Array;
+type Kind = { type: new (length: number) => Numbers; length: number };
+/** The buffers of a mesh whose copies in memory are gone (`releaseAfterUpload`). */
+interface Room {
+  rooms: Uint32Array;
+  attributes: Record<string, Kind>;
+  index: Kind;
+  surfaces: number;
+}
+const kindOf = (array: ArrayBufferView): Kind => ({
+  type: array.constructor as Kind['type'],
+  length: (array as Numbers).length,
+});
+
+/** The buildings of a tile as a mesh, with all that goes with it. */
+export type Dressed = Pick<Layer, 'buildings' | 'painting' | 'rows' | 'surfaces' | 'room'> & {
+  buildings: Mesh;
+};
+
 /** What a worker sends of a tile's own view. */
 export interface TileResult {
   buildings?: Packed;
@@ -204,7 +235,8 @@ export interface TileResult {
   bitmap?: ImageBitmap;
   /** Of a coarse tile. */
   built?: BuiltGround;
-  picks?: Pick[];
+  picks?: Picked[];
+  uses?: Uses;
   stats?: TileStats;
 }
 
@@ -262,6 +294,7 @@ export class TileLayers {
       group,
       trees: [],
       picks: message.picks ?? [],
+      uses: message.uses,
       stats: message.stats,
     };
     this.place(layer, at);
@@ -293,36 +326,139 @@ export class TileLayers {
     }
     // A tile without buildings has an empty geometry: no mesh.
     if (message.buildings?.attributes.normal) {
-      const geometry = geometryOf(message.buildings);
-      // A tile outside the camera's view is not drawn, so its buffers would stay in memory: it is
-      // drawn once whatever the view, and culled again from then on.
-      geometry.computeBoundingSphere();
-      // A material a tile, as its ground has, for its own rows; the program is one for all.
-      layer.painting = message.buildings.painting;
-      layer.rows = { value: rowTexture(layer.painting) };
-      const walls = buildingMaterial(mapPalettes.light.buildings.window);
-      walls.side = DoubleSide;
-      const { surfaces } = message.buildings;
-      if (surfaces) layer.surfaces = surfaceTexture(surfaces);
-      const mesh = new Mesh(geometry, paintedWalls(walls, layer.rows, layer.surfaces));
-      mesh.frustumCulled = false;
-      (geometry.attributes.position as BufferAttribute).onUpload(() => (mesh.frustumCulled = true));
-      if (coarse) {
-        const { position } = message.buildings.attributes;
-        const whole = message.buildings.index as Uint16Array | Uint32Array;
+      const { buildings, ...rest } = this.dress(message.buildings, (mesh) => {
+        if (!coarse) return false;
+        const { position } = message.buildings!.attributes;
+        const whole = message.buildings!.index as Uint16Array | Uint32Array;
         const cut = cutBoxes(position!.array as Float32Array, whole, coarse);
-        geometry.setIndex(new BufferAttribute(cut.indices as Uint32Array, 1));
+        mesh.geometry.setIndex(new BufferAttribute(cut.indices as Uint32Array, 1));
         layer.cuts!.push({ mesh, cut });
-      }
-      releaseAfterUpload(geometry, Boolean(coarse));
-      mesh.castShadow = mesh.receiveShadow = true;
-      this.parts.set(mesh, 'building');
-      if (message.buildings.ids) setIds(mesh, message.buildings.ids);
-      layer.buildings = mesh;
-      group.add(layer.buildings);
+        return true;
+      });
+      Object.assign(layer, rest, { buildings });
+      group.add(buildings);
     }
     if (coarse) this.cut(layer, 0, true);
     return layer;
+  }
+
+  /** A tile's buildings as a mesh, not yet in the scene. `keepsIndex`: says whether its index is to stay
+   * in memory, which it may change. */
+  dress(packed: Packed, keepsIndex: (mesh: Mesh) => boolean = () => false): Dressed {
+    const geometry = geometryOf(packed);
+    // A tile outside the camera's view is not drawn, so its buffers would stay in memory: it is
+    // drawn once whatever the view, and culled again from then on.
+    geometry.computeBoundingSphere();
+    // A material a tile, as its ground has, for its own rows; the program is one for all.
+    const { painting, surfaces: table, ids, rooms, index, attributes } = packed;
+    const rows = { value: rowTexture(painting) };
+    const walls = buildingMaterial(mapPalettes.light.buildings.window);
+    walls.side = DoubleSide;
+    const room = rooms &&
+      index && {
+        rooms,
+        index: kindOf(index),
+        surfaces: table?.length ?? 0,
+        attributes: Object.fromEntries(
+          Object.entries(attributes).map(([name, { array }]) => [name, kindOf(array)]),
+        ),
+      };
+    const surfaces = table && surfaceTexture(table);
+    const mesh = new Mesh(geometry, paintedWalls(walls, rows, surfaces));
+    mesh.frustumCulled = false;
+    (geometry.attributes.position as BufferAttribute).onUpload(() => (mesh.frustumCulled = true));
+    releaseAfterUpload(geometry, keepsIndex(mesh));
+    mesh.castShadow = mesh.receiveShadow = true;
+    this.parts.set(mesh, 'building');
+    if (ids) setIds(mesh, ids);
+    return { buildings: mesh, painting, rows, surfaces, room };
+  }
+
+  /** What a job is told of a tile's buildings, to make some of them anew (replace.ts). */
+  tableOf({ buildings, room, painting }: Layer): LayerTable | undefined {
+    return buildings && tableFor({ ids: idsOf(buildings), rooms: room?.rooms, painting });
+  }
+
+  /** Puts buildings that were made anew in the place of what they were. The GPU gets what changes and
+   * no more. `paint`: the `paintKey` of their colours; if that is not the others', the tile is painted by
+   * no one key, and `paintedBy` gives none that any rules have. */
+  putIn(layer: Layer, replacement: Replacement, paint: string) {
+    const { buildings, room, painting, rows, surfaces } = layer;
+    if (!buildings || !room || !painting || !rows) return;
+    const { geometry } = buildings;
+    let gone = false;
+    /** Has a buffer in memory again if the GPU has it, empty but for what is written. */
+    const write = (attribute: BufferAttribute, { type, length }: Kind, stretches: Stretches) => {
+      const sent = attribute.array.length !== length;
+      if (sent) (attribute as { array: Numbers }).array = new type(length);
+      // One that is still to be sent whole is.
+      const part = sent || attribute.updateRanges.length > 0;
+      writeStretches(attribute.array as Numbers, stretches, attribute.itemSize, (start, count) => {
+        if (part) attribute.addUpdateRange(start, count);
+      });
+      if (part) attribute.needsUpdate = true;
+      gone ||= sent;
+    };
+    for (const [name, stretches] of Object.entries(replacement.attributes))
+      write(geometry.getAttribute(name) as BufferAttribute, room.attributes[name]!, stretches);
+    write(geometry.index!, room.index, replacement.index);
+    if (surfaces && replacement.surfaces) {
+      const image = surfaces.image as { data: Float32Array };
+      const sent = image.data.length !== room.surfaces;
+      if (sent) image.data = new Float32Array(room.surfaces);
+      const part = sent || surfaces.updateRanges.length > 0;
+      writeStretches(image.data, replacement.surfaces, 8, (start, count) => {
+        if (part) surfaces.addUpdateRange(start, count);
+      });
+      if (part) surfaces.needsUpdate = true;
+    }
+    // The texture reads these very numbers (palette.ts `rowTexture`).
+    writeStretches(painting.texels, replacement.rows, 4);
+    rows.value.needsUpdate = true;
+    for (const { at, painted } of replacement.buildings) painting.buildings[at] = painted;
+    if (painting.key !== paint) painting.key = 'mixed';
+    for (const corner of [replacement.from, replacement.to]) {
+      const point = new Vector3(...corner);
+      geometry.boundingBox?.expandByPoint(point);
+      geometry.boundingSphere?.expandByPoint(point);
+    }
+    // Drawn once whatever the view, as when it was new (`dress`).
+    if (gone) buildings.frustumCulled = false;
+  }
+
+  /** Gives a tile other buildings, all of them, and leaves the rest of it. What it had is given back as a
+   * tile's view of its own, in the same place. */
+  swap(layer: Layer, dressed: Dressed): Layer {
+    // Its own materials are back in place then.
+    this.programs()?.forget(layer.group);
+    const old = this.bare(layer);
+    const { buildings, painting, rows, surfaces, room } = layer;
+    Object.assign(old, { buildings, painting, rows, surfaces, room });
+    if (buildings) old.group.add(buildings);
+    Object.assign(layer, dressed);
+    layer.group.add(dressed.buildings);
+    dressed.buildings.updateMatrixWorld(true);
+    return old;
+  }
+
+  /** A view with nothing in it, where a tile is. */
+  bare({ group: { position, scale } }: Layer): Layer {
+    const group = new Group();
+    group.position.copy(position);
+    group.scale.copy(scale);
+    group.updateMatrixWorld(true);
+    return { group, trees: [], picks: [] };
+  }
+
+  /** Lets go of buildings that did not come to be drawn. */
+  undress({ buildings, rows, surfaces }: Pick<Layer, 'buildings' | 'rows' | 'surfaces'>) {
+    if (!buildings) return;
+    this.programs()?.forget(buildings);
+    buildings.geometry.dispose();
+    (buildings.material as Material).dispose();
+    rows?.value.dispose();
+    surfaces?.dispose();
+    this.parts.delete(buildings);
   }
 
   /** Draws a coarse tile without the cells of `mask` (select.ts `Drawn`). */
@@ -486,16 +622,12 @@ export class TileLayers {
     // Its own materials are back in place then, to be let go of.
     this.programs()?.forget(layer.group);
     layer.group.removeFromParent();
-    layer.buildings?.geometry.dispose();
-    (layer.buildings?.material as Material | undefined)?.dispose();
-    layer.rows?.value.dispose();
-    layer.surfaces?.dispose();
+    this.undress(layer);
     layer.ground?.geometry.dispose();
     (layer.ground?.material as Material | undefined)?.dispose();
     layer.texture?.dispose();
     if (layer.built) layer.townColours?.globeShares.value.dispose();
     this.fell(layer.trees);
     if (layer.ground) this.parts.delete(layer.ground);
-    if (layer.buildings) this.parts.delete(layer.buildings);
   }
 }

@@ -39,9 +39,11 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
 vi.mock('../../dev/globe/seams', () => ({
   factsRound: () => ({}),
   regionOf: () => ({ read: [0, 0, 1, 1] }),
-  buildingsBeside: () => [],
+  buildingsBeside: () => ({ features: [], picks: [] }),
 }));
-vi.mock('../../dev/globe/assemble', () => ({ assembleBuildings: () => ({ features: [] }) }));
+vi.mock('../../dev/globe/assemble', () => ({
+  assembleBuildings: () => ({ features: [], picks: [] }),
+}));
 vi.mock('../../dev/globe/detail', () => ({
   // eslint-disable-next-line require-yield
   *detailParts() {

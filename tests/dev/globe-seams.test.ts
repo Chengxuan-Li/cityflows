@@ -911,7 +911,7 @@ describe('a mast on the roof of a building of the tile beside it', () => {
         regionOf(frame, facts),
         sheets,
         patchSet([readPatchFile(JSON.stringify({ header, patches }))]).round(here).patches,
-      ),
+      ).features,
     );
     expect(stats.errors).toEqual([]);
     const box = new Box3();

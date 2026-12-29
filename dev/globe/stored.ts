@@ -19,13 +19,14 @@ import type { DetailOptions } from './detail';
 import type { TileId } from './overture';
 import type { TilePatches } from './patches';
 import { zoomOf, type Level } from './select';
-import { nearKey, shapeKey, sheetsAt, type Sheets } from './sheets';
+import { nearKey, patchVersion, shapeKey, sheetsAt, type Sheets } from './sheets';
 
 /** The versions of the code that makes a tile, raised by hand when what it makes changes. One that is
  * not raised gives a tile as older code made it. */
 export const versions = {
-  /** What is read of a map object: overture.ts `factsOf`, assemble.ts and its `Pick`. */
-  facts: '2',
+  /** What is read of a map object: overture.ts `factsOf`, assemble.ts and its `Pick`, and the record
+   * made of those (rebuild.ts `Uses`). */
+  facts: '4',
   /** How buffers are laid out, and all that is not named here. */
   layout: GENERATOR,
   /** A tile's own view (job-build.ts), and that its buildings are kept beside it (facts.ts). */
@@ -35,6 +36,14 @@ export const versions = {
   /** The near detail (detail.ts, and job-detail.ts with what it reads). */
   detail: '6',
 };
+
+/** The versions of what makes a tile of a level: part of its key, and of its record (rebuild.ts). */
+export function generatorsOf(level: Level): Record<string, string> {
+  const { facts, layout, view, coarse, detail } = versions;
+  const own: Record<string, string> =
+    level === 'N' ? { detail } : zoomOf(level) < 14 ? { coarse } : { view };
+  return { facts, layout, ...own, heights: HEIGHTS, three: REVISION };
+}
 
 /** What a tile is made from, besides the options of its job. */
 export interface Basis {
@@ -47,29 +56,21 @@ export interface Basis {
 }
 
 /** The key of a tile's own view, or of a coarse tile. Colours are rows of a texture that are painted
- * anew (palette.ts), so the rules that only paint are not in it. Nor are a coarse tile's patches: only
- * its boxes have their shapes, and those are not stored. */
+ * anew (palette.ts), so the rules that only paint are not in it, nor what patches say of paint. Nor are
+ * a coarse tile's patches: only its boxes have their shapes, and those are not stored. */
 export function viewKey(
   level: Exclude<Level, 'N'>,
   tile: TileId,
   { release, sheets, patches }: Basis,
   texturePx: number,
 ) {
-  const { facts, layout, view, coarse } = versions;
   return contentKey({
     release,
     tile,
     level,
     sheets: shapeKey(sheetsAt(sheets, level), tile),
-    generators: {
-      facts,
-      layout,
-      ...(zoomOf(level) < 14 ? { coarse } : { view }),
-      heights: HEIGHTS,
-      three: REVISION,
-      texturePx: String(texturePx),
-    },
-    patches: zoomOf(level) < 14 ? '' : (patches?.hash ?? ''),
+    generators: { ...generatorsOf(level), texturePx: String(texturePx) },
+    patches: zoomOf(level) < 14 ? '' : patchVersion(patches?.patches ?? []),
   });
 }
 
@@ -81,7 +82,6 @@ export async function nearKeys(
   { release, sheets, patches }: Basis,
   { layers, cells, landCover, crowns, quarters }: DetailOptions,
 ): Promise<string[] | undefined> {
-  const { facts, layout, detail } = versions;
   const units = quarters ? [0, 1, 2, 3].map((quarter) => `quarter ${quarter}`) : ['tile'];
   const keys = await Promise.all(
     units.map((unit) =>
@@ -91,11 +91,7 @@ export async function nearKeys(
         level: 'N',
         sheets: nearKey(sheetsAt(sheets, 'N'), tile),
         generators: {
-          facts,
-          layout,
-          detail,
-          heights: HEIGHTS,
-          three: REVISION,
+          ...generatorsOf('N'),
           unit,
           layers: [...layers].sort().join(),
           cells: String(cells),
