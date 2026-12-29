@@ -1,0 +1,476 @@
+// Prototype (not for main): bakes the near detail of zoom-14 tiles outside the browser, for
+// bench/globe-bake.mjs. The tile is made by the page's own job (job-detail.ts), which reads and posts
+// as it does in a worker; this file stands in for the page round it, and packs what comes, a file a
+// layer, in the form the browser stores (cache.ts). Nothing here reads a file or the network: the
+// caller gives what is read, and keeps what is made.
+import { packTile, unpackTile } from './cache';
+import { RASTER } from './coarse';
+import { detailLayers, type DetailLayer, type DetailStats } from './detail';
+import { detail, keptOf, type DetailMessage, type KeptPart, type PartMessage } from './job-detail';
+import { WORLD, tileKey, type TileId } from './overture';
+import { retryAfter } from './queue';
+import { worldSheet } from './sheets';
+import { generatorsOf } from './stored';
+import { readWebp } from './webp';
+import { answered, forgetTiles, type NeedMessage } from './worker-data';
+
+export { Fetcher } from './fetcher';
+export { HEIGHTS } from './cache';
+export { OutOfTime } from './queue';
+
+/** The version of the baker: of this file, webp.ts and bench/globe-bake.mjs. Raised by hand when what they
+ * write changes, as those of stored.ts are; a tile of another one is made again. */
+export const BAKER = '1';
+
+/** What the page builds where its address says nothing else (main.ts). */
+export const pageRelease = '2026-12-16.0';
+export const pageOptions = { cells: 160, landCover: false, crowns: 'model' } as const;
+
+// --- What is asked for ---
+
+/** Where heights come from: Mapterhorn's tiles, or `waves`. */
+export type HeightSource = 'mapterhorn' | 'synthetic';
+export interface BakeOptions {
+  release: string;
+  heights: HeightSource;
+  layers: readonly DetailLayer[];
+}
+
+/** The layers named in a list with commas, in the order they are made; all of them without one. */
+export function layersNamed(text?: string): DetailLayer[] {
+  const names = text?.split(',').map((name) => name.trim());
+  const unknown = names?.find((name) => !detailLayers.includes(name as DetailLayer));
+  if (unknown !== undefined) throw new Error(`no such layer: "${unknown}"`);
+  return detailLayers.filter((name) => !names || names.includes(name));
+}
+
+/** The tiles a text names, each once: `14/x/y` at the start of a line. What follows on the line is a
+ * remark, and so is a line that starts with `#`. */
+export function tilesIn(text: string): TileId[] {
+  const tiles = new Map<string, TileId>();
+  for (const line of text.split('\n')) {
+    const [name] = line.trim().split(/\s+/);
+    if (!name || name.startsWith('#')) continue;
+    const [z, x, y] = (/^(\d+)\/(\d+)\/(\d+)$/.exec(name) ?? []).slice(1).map(Number);
+    if (z !== 14 || !(Math.max(x!, y!) < 2 ** 14)) throw new Error(`not a zoom-14 tile: "${name}"`);
+    tiles.set(name, { z, x: x!, y: y! });
+  }
+  return [...tiles.values()];
+}
+
+// --- What comes of it ---
+
+export interface LayerRecord {
+  file: string;
+  objects: number;
+  triangles: number;
+  /** Bytes of its buffers as they are drawn, and of its file. */
+  rawBytes: number;
+  packedBytes: number;
+  /** Of the file. */
+  sha256: string;
+  /** Pictures that are not in the file (`leftOut`). */
+  pictures: number;
+}
+/** What a tile was made from. A tile that is there already is taken for the one asked for by these. */
+interface Basis {
+  tile: string;
+  release: string;
+  /** `GENERATOR` is `layout`; the others are the versions of stored.ts and three.js. */
+  versions: Record<string, string>;
+  /** `BAKER`. */
+  baker: string;
+  heights: HeightSource;
+  options: { layers: readonly string[]; cells: number; landCover: boolean; crowns: string };
+}
+interface Made {
+  /** Every layer that was made. One that was asked for and is not here failed: see `errors`. */
+  layers: Record<string, LayerRecord>;
+  /** Whether there is a near detail at all, and what its stages failed with. */
+  ok: boolean;
+  errors: string[];
+  /** What the build wrote to the console as an error: geometry that is nowhere, above all. */
+  warnings: string[];
+  leftOut: string;
+  counts: DetailStats['counts'];
+  osm?: DetailStats['osm'];
+  /** Milliseconds. `stages` are those of `DetailStats`; `whole` is the time from the start to the last
+   * file. */
+  ms: {
+    fetch: number;
+    decode: number;
+    assemble: number;
+    stages: Record<string, number>;
+    pack: number;
+    whole: number;
+  };
+}
+/** What the process took that made the tile, bytes. */
+export interface Memory {
+  /** V8's used heap at its highest, garbage not yet collected included: just before a collection. */
+  peakHeap: number;
+  /** The most that was still in use after a full collection; 0 if there was none. */
+  peakLive: number;
+  /** All memory of the process, the buffers outside the heap included. */
+  peakRss: number;
+}
+export interface Outcome {
+  made?: Made;
+  /** Why there is nothing: the build threw, or its process ended. */
+  error?: string;
+  memory?: Memory;
+  /** Processor time, all threads, milliseconds. */
+  cpuMs?: number;
+}
+/** What made it: the same for all tiles of a run. */
+export interface Maker {
+  commit: string;
+  /** Whether the working tree had no change beside the commit. */
+  clean: boolean;
+  node: string;
+  heapLimitMb: number;
+}
+/** `made` is whole. `incomplete` lacks a layer, or a stage of one failed, or there is no near detail at
+ * all: the page draws such a tile and does not store it. Of a `failed` one there is nothing. */
+export type State = 'made' | 'incomplete' | 'failed';
+export interface Manifest extends Basis, Maker, Outcome {
+  state: State;
+}
+
+/** What came of a tile of which these layers were asked for. */
+export function stateOf({ made, error }: Outcome, layers: readonly string[]): State {
+  if (error !== undefined || !made) return 'failed';
+  const whole = made.ok && !made.errors.length && layers.every((name) => made.layers[name]);
+  return whole ? 'made' : 'incomplete';
+}
+
+const basisOf = (tile: TileId, { release, heights, layers }: BakeOptions): Basis => ({
+  tile: tileKey(tile),
+  release,
+  versions: generatorsOf('N'),
+  baker: BAKER,
+  heights,
+  options: { layers, ...pageOptions },
+});
+
+/** A text without the places of files on this machine, which tell whose it is. What follows one on its line
+ * goes with it, since a name may hold any character; what went wrong stands before it. */
+export const withoutPaths = (text: string) =>
+  text.replace(
+    /(?:file:\/\/\/?)?(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\\\\|(?<![\w.])\/(?:home|Users|root|tmp|var|mnt|opt)\/).*/g,
+    '<path>',
+  );
+const messageOf = (error: unknown) =>
+  withoutPaths(String((error as Error | undefined)?.message ?? error));
+/** What `work` gives, or `otherwise` of what it throws, at once or later. */
+const caught = async <T>(work: () => T | Promise<T>, otherwise: (error: unknown) => T) => {
+  try {
+    return await work();
+  } catch (error) {
+    return otherwise(error);
+  }
+};
+
+// --- A run ---
+
+export interface Bakery {
+  /** The manifest of a tile that is there already. One that cannot be read is as good as none. */
+  found(tile: TileId): Manifest | undefined;
+  bake(tile: TileId): Promise<Outcome>;
+  /** Keeps a manifest: the last thing that is written of a tile. */
+  keep(tile: TileId, manifest: Manifest): void;
+  tell?(manifest: Manifest, skipped: boolean): void;
+}
+export interface RunOptions {
+  /** Tiles at a time. */
+  jobs?: number;
+  /** Leaves the incomplete tiles of an earlier run as they are. */
+  leaveIncomplete?: boolean;
+}
+
+/** Bakes tiles, each once at most. One that was made of the same before is skipped; one that was
+ * incomplete or failed then is tried again. Whatever goes wrong with a tile, the run goes on. Gives how
+ * many are now in each state, those that were skipped included, and how many were skipped. */
+export async function bakeAll(
+  tiles: readonly TileId[],
+  options: BakeOptions,
+  maker: Maker,
+  { found, bake, keep, tell }: Bakery,
+  { jobs = 1, leaveIncomplete = false }: RunOptions = {},
+) {
+  const counts = { made: 0, incomplete: 0, failed: 0, skipped: 0 };
+  const waiting = [...tiles];
+  const work = async () => {
+    for (let tile = waiting.shift(); tile; tile = waiting.shift()) {
+      const at = tile,
+        basis = basisOf(at, options);
+      const before = await caught(
+        () => found(at),
+        () => undefined,
+      );
+      const same = (name: string) =>
+        JSON.stringify(before?.[name as keyof Basis]) ===
+        JSON.stringify(basis[name as keyof Basis]);
+      if (before && Object.keys(basis).every(same)) {
+        const state = stateOf(before, options.layers);
+        if (state === 'made' || (state === 'incomplete' && leaveIncomplete)) {
+          counts[state]++;
+          counts.skipped++;
+          tell?.(before, true);
+          continue;
+        }
+      }
+      const failed = (error: unknown): Outcome => ({ error: messageOf(error) });
+      const outcome = await caught(() => bake(at), failed);
+      if (outcome.error !== undefined) outcome.error = withoutPaths(outcome.error);
+      const manifestOf = (of: Outcome): Manifest => ({
+        ...{ ...basis, ...maker, state: stateOf(of, options.layers), ...of },
+      });
+      // Without its manifest a tile is not there, and is made again the next time.
+      const kept = await caught(() => {
+        keep(at, manifestOf(outcome));
+        return outcome;
+      }, failed);
+      const manifest = manifestOf(kept);
+      counts[manifest.state]++;
+      tell?.(manifest, false);
+    }
+  };
+  await Promise.all(Array.from({ length: jobs }, work));
+  return counts;
+}
+
+/** What `work` gives, asked again after a pause if it fails, but for a failure that asking again cannot
+ * mend (fetcher.ts `permanent`). */
+export async function withRetries<T>(work: () => Promise<T>, pause = wait, tries = 5): Promise<T> {
+  for (let failures = 1; ; failures++)
+    try {
+      return await work();
+    } catch (error) {
+      if (failures >= tries || (error as { permanent?: boolean }).permanent) throw error;
+      await pause(retryAfter(failures));
+    }
+}
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// --- A tile ---
+
+/** What is read for a tile. */
+export interface BakeReads {
+  /** A tile of an archive, unpacked; nothing where the archive has none. */
+  facts(theme: string, tile: TileId): Promise<ArrayBuffer | undefined>;
+  /** The bytes of a height tile (WebP); nothing where there is none. Not asked for synthetic heights. */
+  heights(tile: TileId): Promise<Uint8Array | undefined>;
+}
+
+/** The pixels of a height tile (WebP). Throws unless it is a whole picture of the size all of them have. */
+export function heightPixels(bytes: Uint8Array) {
+  const { width, height, pixels } = readWebp(bytes);
+  if (width !== RASTER || height !== RASTER)
+    throw new Error(`a height tile of ${width} by ${height} pixels, not ${RASTER}`);
+  return pixels;
+}
+/** What to keep of an answer of the height tiles' server: the tile, or no byte where it says that there is
+ * none (404: the open sea). Any other answer says nothing of the ground, and throws. */
+export function heightFile(status: number, body: Uint8Array) {
+  if (status === 404) return new Uint8Array(0);
+  if (status !== 200) throw new Error(`status ${status}`);
+  heightPixels(body);
+  return body;
+}
+
+/** The ground of `heights: "synthetic"`, metres at a unit: low waves, the same everywhere. */
+export const waves = (ux: number, uy: number) =>
+  40 + 8 * Math.sin(ux / 900) + 6 * Math.cos(uy / 1300);
+/** Those heights as a height tile has them. */
+function wavesTile({ z, x, y }: TileId): Uint8ClampedArray {
+  const side = RASTER,
+    pixelU = WORLD / 2 ** z / side;
+  const pixels = new Uint8ClampedArray(4 * side * side);
+  for (let i = 0; i < side * side; i++) {
+    const at = (tile: number, pixel: number) => (tile * side + pixel + 0.5) * pixelU;
+    const steps = Math.round((waves(at(x, i % side), at(y, Math.floor(i / side))) + 32768) * 256);
+    pixels.set([steps >> 16, (steps >> 8) & 255, steps & 255, 255], 4 * i);
+  }
+  return pixels;
+}
+
+/** A canvas that draws nothing, but gives a height tile back that was drawn on it. */
+class Canvas {
+  constructor(
+    public width = 1,
+    public height = 1,
+  ) {}
+  getContext() {
+    let drawn: Uint8ClampedArray | undefined;
+    const blank = (width: number, height: number) => {
+      return { width, height, data: new Uint8ClampedArray(4 * width * height) };
+    };
+    const known: Record<string | symbol, unknown> = {
+      canvas: this,
+      drawImage: (image: { pixels?: Uint8ClampedArray }) => void (drawn = image.pixels),
+      getImageData: (_x: number, _y: number, width: number, height: number) =>
+        drawn ? { width, height, data: drawn } : blank(width, height),
+      createImageData: blank,
+      measureText: () => ({ width: 10 }),
+    };
+    const nothing = () => ({ addColorStop: () => undefined });
+    return new Proxy(known, { get: (of, name) => of[name] ?? nothing, set: () => true });
+  }
+  transferToImageBitmap() {
+    return { width: this.width, height: this.height };
+  }
+}
+
+/** Runs `work` with what a worker has and node has not. */
+async function asWorker<T>(stand: Record<string, unknown>, work: () => Promise<T>) {
+  const scope = globalThis as unknown as Record<string, unknown>;
+  const before = Object.entries(stand).map(([name]) => [name, scope[name]] as const);
+  Object.assign(scope, stand);
+  try {
+    return await work();
+  } finally {
+    for (const [name, value] of before)
+      if (value === undefined) delete scope[name];
+      else scope[name] = value;
+  }
+}
+
+const hex = async (bytes: Uint8Array<ArrayBuffer>) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+
+/** A layer's file, unpacked (`readBaked`). */
+export interface BakedLayer {
+  parts: KeptPart[];
+}
+/** The value of a layer's file: its parts, whose `layer.buffers` are found by the names of attributes
+ * through `layer.geometries` (pack.ts `BufferRef`). */
+export const readBaked = (bytes: Uint8Array<ArrayBuffer>) => unpackTile<BakedLayer>(bytes);
+
+/** The parts of a layer as one file, without the pictures node cannot draw, and what there is to say of it. */
+async function packLayer(tile: TileId, parts: KeptPart[]) {
+  let pictures = 0;
+  for (const { layer } of parts)
+    for (const texture of layer.textures)
+      if (texture.bitmap) {
+        delete texture.bitmap;
+        pictures++;
+      }
+  const sum = (list: number[]) => list.reduce((all, one) => all + one, 0);
+  const sizes = parts.flatMap(({ layer }) => Object.values(layer.sizes));
+  const bytes = await packTile(tile, { parts } satisfies BakedLayer);
+  return {
+    objects: sum(sizes.map(({ objects }) => objects)),
+    triangles: sum(sizes.map(({ triangles }) => triangles)),
+    rawBytes: sum(parts.flatMap(({ layer }) => layer.buffers.map((buffer) => buffer.byteLength))),
+    packedBytes: bytes.byteLength,
+    sha256: await hex(bytes),
+    pictures,
+    bytes,
+  };
+}
+
+/** Makes a tile, and hands over the file of each layer. One tile at a time: the job finds what it reads
+ * and posts to in the global scope. The tiles of one process must have the same source of heights, since
+ * the job keeps the height tiles it has read (worker-data.ts). */
+export async function bakeTile(
+  tile: TileId,
+  { release, heights, layers }: BakeOptions,
+  reads: BakeReads,
+  keep: (file: string, bytes: Uint8Array<ArrayBuffer>) => void,
+): Promise<Made> {
+  const started = performance.now();
+  const parts: KeptPart[] = [];
+  let done: DetailMessage | undefined;
+
+  const answer = async ({ id, theme, tile: at }: NeedMessage) => {
+    try {
+      answered({ type: 'have', id, data: await reads.facts(theme, at) });
+    } catch (error) {
+      answered({ type: 'have', id, refused: messageOf(error) });
+    }
+  };
+  const postMessage = (message: NeedMessage | PartMessage | DetailMessage) => {
+    if (message.type === 'need') void answer(message);
+    else if (message.type === 'detail') done = message;
+    else {
+      const { layer, name, place, block, blocks, bytes, rest, density } = message;
+      const about = { name, place, block, blocks, bytes };
+      parts.push(keptOf({ layer, ...about, ...(rest && { rest }), ...(density && { density }) }));
+    }
+  };
+  /** The job reads a height tile as a worker does: it fetches it, and draws it on a canvas. */
+  const fetch = async (url: string) => {
+    const name = /mapterhorn\.com\/(\d+)\/(\d+)\/(\d+)\.webp$/.exec(url);
+    if (!name) throw new Error(`a baker does not fetch ${url}`);
+    const [z, x, y] = name.slice(1).map(Number) as [number, number, number];
+    const read = async () => {
+      const bytes = await reads.heights({ z, x, y });
+      return bytes && heightPixels(bytes);
+    };
+    const pixels = heights === 'synthetic' ? wavesTile({ z, x, y }) : await read();
+    return { status: pixels ? 200 : 404, ok: !!pixels, blob: () => Promise.resolve({ pixels }) };
+  };
+
+  const warnings: string[] = [];
+  /** The job says there which objects are nowhere (pack.ts `nowhereIn`). */
+  const error = (...said: unknown[]) => {
+    warnings.push(withoutPaths(said.map(String).join(' ')));
+    outside.error(...said);
+  };
+  const outside = console;
+  const stand = {
+    console: Object.assign(Object.create(outside) as Console, { error }),
+    self: { postMessage },
+    fetch,
+    createImageBitmap: (image: object) => Promise.resolve({ ...image, close: () => undefined }),
+    OffscreenCanvas: Canvas,
+    document: { createElement: () => new Canvas() },
+  };
+  await asWorker(stand, async () => {
+    try {
+      const sheets = { world: worldSheet };
+      const job = { id: 1, tile, sheets, release, useCache: false, layers: [...layers] };
+      await detail({ type: 'detail', ...job, ...pageOptions });
+    } finally {
+      forgetTiles();
+    }
+  });
+
+  // Packed once all is built, as the page stores it, so that neither is in the other's time.
+  const packing = performance.now();
+  const records: Made['layers'] = {},
+    packErrors: string[] = [];
+  for (const name of layers) {
+    const own = parts.filter(({ about }) => about.name === name);
+    if (!own.length) continue;
+    const packed = await caught(
+      () => packLayer(tile, own),
+      (error) => void packErrors.push(`${name}: packing: ${messageOf(error)}`),
+    );
+    if (!packed) continue;
+    const { bytes, ...record } = packed,
+      file = `${name}.pack`;
+    // Not caught: a tile whose file cannot be written has failed.
+    keep(file, bytes);
+    records[name] = { file, ...record };
+  }
+  const { ok, errors, stages, counts, osm, fetchMs, decodeMs, assembleMs } = done!.stats;
+  const ended = performance.now();
+  return {
+    layers: records,
+    ok: ok && !packErrors.length,
+    errors: [...errors.map(withoutPaths), ...packErrors],
+    warnings,
+    leftOut:
+      'pictures that are drawn on a canvas, which node has not: each is an entry of `textures` without its `bitmap`',
+    counts,
+    ...(osm && { osm }),
+    ms: {
+      ...{ fetch: fetchMs, decode: decodeMs, assemble: assembleMs, stages },
+      ...{ pack: ended - packing, whole: ended - started },
+    },
+  };
+}
