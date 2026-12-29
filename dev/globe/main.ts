@@ -11,7 +11,6 @@ import { Tiles } from './tiles';
 import { agentTools } from './tools';
 import { View } from './view';
 import { Globe } from './globe';
-import { goneText } from './fetcher';
 import { Flight } from './flight';
 import { GLOBE_ABOVE_M, Handover } from './handover';
 import { NearMark, keepMark } from './near-mark';
@@ -103,10 +102,10 @@ const globe = new Globe(document.querySelector<HTMLElement>('#map')!, settings.r
     setRegion({ name: 'Drawn region', polygon, sheet: state.sheets.region?.sheet ?? {} });
     render();
   },
-  onGone(status) {
-    if (state.goneOnMap) return;
-    state.goneOnMap = goneText(settings.release, status);
+  async isGone() {
+    const gone = await tiles.fetcher.lookForAll();
     render();
+    return gone;
   },
 });
 

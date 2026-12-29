@@ -26,7 +26,7 @@ describe('a release that is gone', () => {
     const html = (state: Partial<PanelState>, gone?: string) =>
       goneSection(app(state)).html({ gone } as Report);
     expect(html({})).toBe('');
-    for (const text of [html({}, said), html({ mode: 'globe', goneOnMap: said })]) {
+    for (const text of [html({}, said), html({ mode: 'globe' }, said)]) {
       expect(text).toContain('2026-12-16.0');
       expect(text).toContain('archive &quot;base&quot; of the release is gone (404)');
     }

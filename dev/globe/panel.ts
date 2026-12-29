@@ -38,8 +38,6 @@ export interface PanelState {
   refusedPatches: readonly string[];
   /** The tile the last visit was building near detail for when it ended, not in order (near-mark.ts). */
   endedAt?: string;
-  /** Why the globe's map can read the release no more, if so. */
-  goneOnMap?: string;
 }
 
 /** What main.ts lends the sections. */
@@ -168,7 +166,7 @@ export const placeSection = (app: PanelApp): Section => ({
 /** That the release is gone from Overture's server: the page is bare then, and not since the world is. */
 export const goneSection = (app: PanelApp): Section => ({
   id: 'gone',
-  html({ gone = app.state.goneOnMap }) {
+  html({ gone }) {
     if (!gone) return '';
     return `<p class="result"><b>Release ${esc(app.settings.release)} cannot be read any more:</b> ${esc(gone)}. Only what this browser has kept of it is drawn. Overture takes a release off its server some weeks after it came out; open the page with <code>?release=</code> and the name of a newer one.</p>`;
   },

@@ -10,7 +10,7 @@ import {
   jobEnded,
   jobStarted,
 } from '../../dev/globe/cancel';
-import { Fetcher } from '../../dev/globe/fetcher';
+import { Fetcher, GONE_PAUSES_MS } from '../../dev/globe/fetcher';
 import { EXTENT, tileKey, type TileId } from '../../dev/globe/overture';
 import {
   Estimates,
@@ -772,23 +772,81 @@ describe('Fetcher', () => {
     expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
   });
 
-  it.each([404, 410] as const)(
-    'takes a %i for an archive that is gone, for good',
-    async (status) => {
-      const fetcher = new Fetcher('2026-12-16.0');
-      faults = [status];
-      const said = `the archive "base" of Overture's release 2026-12-16.0 is gone (${status})`;
+  describe('an answer that says that the archive is not there', () => {
+    beforeEach(() => void vi.useFakeTimers());
+    const release = '2026-12-16.0';
+    /** What becomes of a request, and when, milliseconds. */
+    const endOf = async (asked: Promise<unknown>) => {
+      const began = performance.now();
+      const ended = asked.then(
+        () => ({ ms: performance.now() - began, error: undefined }),
+        (error: Error) => ({ ms: performance.now() - began, error }),
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      return ended;
+    };
+
+    it.each([404, 410] as const)(
+      'is taken for true once it came each time, within seconds, and then for good (%i)',
+      async (status) => {
+        const fetcher = new Fetcher(release);
+        faults = Array<404 | 410>(1 + GONE_PAUSES_MS.length).fill(status);
+        const said = `the archive "base" of Overture's release 2026-12-16.0 is gone (${status})`;
+        const failure = { permanent: true, message: said };
+        const { ms, error } = await endOf(fetcher.get('base', tile));
+        expect(error).toMatchObject(failure);
+        expect(ms).toBeLessThan(5000);
+        expect(fetcher.gone).toBe(said);
+        expect(calls).toHaveLength(1 + GONE_PAUSES_MS.length);
+        // Every other tile of it is refused without a request.
+        await expect(fetcher.get('base', { z: 3, x: 1, y: 1 })).rejects.toMatchObject(failure);
+        expect(calls).toHaveLength(1 + GONE_PAUSES_MS.length);
+        await expect(fetcher.get('buildings', tile)).resolves.toBeDefined();
+      },
+    );
+
+    it.each([
+      ['one stray answer', [404]],
+      ['two in a row', [404, 410]],
+      ['one, and then a network that is away', [404, 'fail']],
+    ] as const)('is none after %s: the tile comes with its next try', async (_, answers) => {
+      const fetcher = new Fetcher(release);
+      faults = [...answers];
+      const { error } = await endOf(fetcher.get('base', tile));
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toHaveProperty('permanent');
       expect(fetcher.gone).toBeUndefined();
-      const failure = { permanent: true, message: said };
-      await expect(fetcher.get('base', tile)).rejects.toMatchObject(failure);
-      expect(fetcher.gone).toBe(said);
-      // Every other tile of it is refused without a request.
+      expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
+    });
+
+    it('has the archive looked for once, however many tiles were refused', async () => {
+      const fetcher = new Fetcher(release);
+      faults = [404];
+      const tiles = [0, 1, 2, 3].map((x) => fetcher.get('base', { z: 2, x, y: 0 }));
+      const ends = await Promise.all(tiles.map(endOf));
+      expect(ends.every(({ error }) => error)).toBe(true);
+      // Its opening, which they share, and its header once more.
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.range).toBe('bytes=0-126');
+    });
+
+    it('is looked into for the map too, which does not say of which archive it is', async () => {
+      const fetcher = new Fetcher(release);
+      faults = [404];
+      const answers: boolean[] = [];
+      const look = () => endOf(fetcher.lookForAll().then((gone) => answers.push(gone)));
+      await look();
+      expect(fetcher.gone).toBeUndefined();
+      faults = Array<404>(9).fill(404);
+      await look();
+      expect(fetcher.gone).toContain('is gone (404)');
+      // It is known then.
       const asked = calls.length;
-      await expect(fetcher.get('base', { z: 3, x: 1, y: 1 })).rejects.toMatchObject(failure);
+      await look();
       expect(calls).toHaveLength(asked);
-      await expect(fetcher.get('buildings', tile)).resolves.toBeDefined();
-    },
-  );
+      expect(answers).toEqual([false, true, true]);
+    });
+  });
 
   it('takes no other failure for that', async () => {
     const fetcher = new Fetcher('test');

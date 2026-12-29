@@ -52,9 +52,13 @@ interface Held {
 /** The status that says that an archive is not there any more, if a failure of the library's is one. */
 export const goneStatus = (error: unknown) =>
   /^Bad response code: (404|410)/.exec(String((error as Error | undefined)?.message))?.[1];
-/** What the page says of it. */
-export const goneText = (release: string, status: string, theme?: string) =>
-  `${theme ? `the archive "${theme}"` : 'an archive'} of Overture's release ${release} is gone (${status})`;
+/** One such answer can be a stray. An archive is gone if it is said again each time its header is asked
+ * for after these pauses, milliseconds: 3.5 s in all, and the time that the answers take. */
+export const GONE_PAUSES_MS = [500, 1000, 2000];
+/** No answer to that in this time, milliseconds, says nothing of the archive. */
+const LOOK_MS = 5000;
+/** The archives the page and its map read. */
+export const themes = ['base', 'buildings', 'transportation'];
 
 export class Fetcher {
   private readonly archives = new Map<string, { file: Metered; tiles: PMTiles }>();
@@ -68,6 +72,8 @@ export class Fetcher {
    * time after the next one is out. */
   gone?: string;
   private readonly goneThemes = new Map<string, Error>();
+  /** Archives that are being looked for (`lookFor`). */
+  private readonly looks = new Map<string, Promise<Error | undefined>>();
 
   constructor(
     readonly release: string,
@@ -109,10 +115,19 @@ export class Fetcher {
     return this.tiles.get(`${theme}/${tileKey(tile)}`)?.done ?? false;
   }
 
+  /** Whether an archive is gone: the map got an answer that says so, and not of which. */
+  async lookForAll() {
+    return (await Promise.all(themes.map((theme) => this.lookFor(theme)))).some(Boolean);
+  }
+
+  private address(theme: string) {
+    return `https://tiles.overturemaps.org/${this.release}/${theme}.pmtiles`;
+  }
+
   private request(key: string, theme: string, tile: TileId): Held {
     let archive = this.archives.get(theme);
     if (!archive) {
-      const file = new Metered(`https://tiles.overturemaps.org/${this.release}/${theme}.pmtiles`);
+      const file = new Metered(this.address(theme));
       archive = { file, tiles: new PMTiles(file) };
       this.archives.set(theme, archive);
     }
@@ -144,7 +159,7 @@ export class Fetcher {
         held.done = true;
         return got;
       },
-      (error: Error) => {
+      async (error: Error) => {
         if (this.tiles.get(key) === held) this.tiles.delete(key);
         // By the error, not the signal: the opening of an archive has no signal, and can fail
         // after the tile's caller gave up.
@@ -153,8 +168,8 @@ export class Fetcher {
           // failure for ever: the archive is opened again.
           reopen();
           // It is the archive's file that is asked for: a tile that is not in it is no failure.
-          const status = goneStatus(error);
-          if (status) throw this.lose(theme, status, error);
+          const gone = goneStatus(error) && (await this.lookFor(theme));
+          if (gone) throw gone;
         }
         throw error;
       },
@@ -163,9 +178,44 @@ export class Fetcher {
     return held;
   }
 
-  private lose(theme: string, status: string, cause: Error) {
-    const said = goneText(this.release, status, theme);
-    const error = Object.assign(new Error(said, { cause }), { permanent: true });
+  /** Whether an archive is gone, as an answer said: its failure then, from now on that of every request for
+   * it. Whoever asks meanwhile waits for the same look. */
+  private lookFor(theme: string) {
+    const gone = this.goneThemes.get(theme);
+    if (gone) return Promise.resolve(gone);
+    let look = this.looks.get(theme);
+    if (!look) {
+      look = this.look(theme).finally(() => this.looks.delete(theme));
+      this.looks.set(theme, look);
+    }
+    return look;
+  }
+
+  private async look(theme: string) {
+    let status = '';
+    for (const pause of GONE_PAUSES_MS) {
+      await new Promise((done) => setTimeout(done, pause));
+      try {
+        const { status: said, body } = await fetch(this.address(theme), {
+          headers: { range: 'bytes=0-126' },
+          // What the browser kept of it would say that it is there.
+          cache: 'no-store',
+          signal: AbortSignal.timeout(LOOK_MS),
+        });
+        void body?.cancel();
+        if (said !== 404 && said !== 410) return undefined;
+        status = String(said);
+      } catch {
+        // The network: an ordinary failure, after which the tile is asked for again.
+        return undefined;
+      }
+    }
+    return this.lose(theme, status);
+  }
+
+  private lose(theme: string, status: string) {
+    const said = `the archive "${theme}" of Overture's release ${this.release} is gone (${status})`;
+    const error = Object.assign(new Error(said), { permanent: true });
     this.goneThemes.set(theme, error);
     this.gone ??= said;
     return error;

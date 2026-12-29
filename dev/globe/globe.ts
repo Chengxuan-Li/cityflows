@@ -7,15 +7,19 @@ import {
   type GeoJSONSource,
   type LayerSpecification,
   type StyleSpecification,
+  type VectorTileSource,
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { Protocol } from 'pmtiles';
-import { goneStatus } from './fetcher';
+import { goneStatus, themes } from './fetcher';
 import { FOV_DEG, mapOfPose, poseOfMap, type GeoPose, type Side } from './handover';
 
 setWorkerUrl(mapWorkerUrl);
-addProtocol('pmtiles', new Protocol().tile);
+const protocol = new Protocol();
+addProtocol('pmtiles', protocol.tile);
+const urlOf = (release: string, theme: string) =>
+  `pmtiles://https://tiles.overturemaps.org/${release}/${theme}.pmtiles`;
 
 /** Whom the data is from, as `dev/globe.html` has it in its footer. The page draws Overture's land cover,
  * which is made from ESA WorldCover of 2020. */
@@ -29,7 +33,7 @@ const attribution =
 function styleOf(release: string): StyleSpecification {
   const source = (theme: string) => ({
     type: 'vector' as const,
-    url: `pmtiles://https://tiles.overturemaps.org/${release}/${theme}.pmtiles`,
+    url: urlOf(release, theme),
     attribution,
   });
   const road = (id: string, classes: string[], minzoom: number, colour: string, base: number) =>
@@ -242,16 +246,17 @@ export class Globe implements Side {
   drawing = false;
   private points: [number, number][] = [];
   private shown?: [number, number][];
+  private looks = false;
   /** Nothing is loading or fading since the last `goTo`. */
   ready = false;
 
   constructor(
     readonly element: HTMLElement,
-    release: string,
+    private readonly release: string,
     private readonly events: {
       onRegion: (polygon: [number, number][]) => void;
-      /** The release is not there any more: with the server's status. */
-      onGone?: (status: string) => void;
+      /** The server said of an archive that it is not there: whether that is so. */
+      isGone: () => Promise<boolean>;
     },
   ) {
     this.map = new Map({
@@ -269,14 +274,25 @@ export class Globe implements Side {
     // With a listener the map says nothing of an error itself.
     this.map.on('error', ({ error }) => {
       console.error('globe map', error);
-      const status = goneStatus(error);
-      if (status) this.events.onGone?.(status);
+      if (goneStatus(error) && !this.looks) void this.lookAgain();
     });
     this.map.on('click', (event) => {
       if (!this.drawing) return;
       this.points.push([event.lngLat.lng, event.lngLat.lat]);
       this.paint();
     });
+  }
+
+  /** One answer that an archive is gone can be a stray. If it was, the archives are read anew: the map
+   * does not ask again for one whose opening failed. */
+  private async lookAgain() {
+    this.looks = true;
+    const gone = await this.events.isGone();
+    this.looks = false;
+    if (gone) return;
+    protocol.tiles.clear();
+    for (const theme of themes)
+      this.map.getSource<VectorTileSource>(theme)?.setUrl(urlOf(this.release, theme));
   }
 
   centre() {
