@@ -1,5 +1,5 @@
 // Prototype (not for main): builds the near detail of zoom-14 tiles in node, by the modules of the
-// page's worker (dev/globe/bake.ts), and writes a packed file a layer and a manifest a tile.
+// page's worker (dev/globe/bake.ts, bake-pack.ts), and writes a packed file a layer and a manifest a tile.
 //   node bench/globe-bake.mjs <out-dir> <14/x/y> [...] [options]
 // for example
 //   node bench/globe-bake.mjs C:/bakes 14/8549/5695 --jobs 2
@@ -136,7 +136,7 @@ async function bundled(dir) {
     // The job looks for objects that are nowhere only then.
     define: { 'import.meta.env.DEV': 'true' },
     build: {
-      ssr: 'dev/globe/bake.ts',
+      ssr: 'dev/globe/bake-pack.ts',
       outDir: dir,
       minify: false,
       copyPublicDir: false,

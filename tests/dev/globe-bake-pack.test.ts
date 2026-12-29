@@ -1,4 +1,4 @@
-// Prototype (not for main): the baker's packs (dev/globe/bake.ts): their files and manifest, what gets none,
+// Prototype (not for main): the baker's packs (dev/globe/bake-pack.ts): their files and manifest, what gets none,
 // and the way of one through the page's source. The facts are a small town, as an archive has them; nothing
 // comes over the network.
 import { describe, expect, it, vi } from 'vitest';
@@ -16,8 +16,9 @@ import {
   type PackBakery,
   type PackNews,
   type PackOutcome,
-} from '../../dev/globe/bake';
+} from '../../dev/globe/bake-pack';
 import { packTile } from '../../dev/globe/cache';
+import { detailLayers } from '../../dev/globe/detail';
 import type { KeptPart } from '../../dev/globe/job-detail';
 import { summaryBytes, type Summary } from '../../dev/globe/near-summary';
 import { EXTENT, tileKey, type TileId, type Unit } from '../../dev/globe/overture';
@@ -37,8 +38,18 @@ import {
   type PageBasis,
 } from '../../dev/globe/street-pack';
 
-/** How many of the next imports stop, and whether the summary can be cut. */
-const fails = vi.hoisted(() => ({ imports: 0, summary: false }));
+/** How many of the next imports stop, whether the summary can be cut, and whether the page's half can be built. */
+const fails = vi.hoisted(() => ({ imports: 0, summary: false, local: false }));
+vi.mock('../../dev/globe/near-city', async (original) => {
+  const real = await original<typeof import('../../dev/globe/near-city')>();
+  return {
+    ...real,
+    cityOf: (...args: Parameters<typeof real.cityOf>) => {
+      if (fails.local) throw new Error('no local half');
+      return real.cityOf(...args);
+    },
+  };
+});
 vi.mock('../../src/importers/osm/index', async (original) => {
   const real = await original<typeof import('../../src/importers/osm/index')>();
   return {
@@ -117,6 +128,12 @@ function folder(reads: (tile: TileId) => BakeReads = townReads) {
   const written: string[] = [];
   const news: PackNews[] = [];
   const asked: string[] = [];
+  /** What was read of the facts. */
+  const themes = new Set<string>();
+  const readsOf = (tile: TileId): BakeReads => {
+    const { facts, heights } = reads(tile);
+    return { heights, facts: (theme, at) => (themes.add(theme), facts(theme, at)) };
+  };
   const write = (path: string, bytes: Uint8Array<ArrayBuffer>) => {
     written.push(path);
     files.set(path, bytes);
@@ -135,7 +152,7 @@ function folder(reads: (tile: TileId) => BakeReads = townReads) {
     bake: async (tile): Promise<PackOutcome> => {
       asked.push(tileKey(tile));
       return {
-        made: await bakePack(tile, options, reads(tile), (file, bytes) =>
+        made: await bakePack(tile, options, readsOf(tile), (file, bytes) =>
           write(packPath(tile, file), bytes),
         ),
       };
@@ -144,7 +161,7 @@ function folder(reads: (tile: TileId) => BakeReads = townReads) {
     tell: (one) => void news.push(one),
   };
   const run = (...tiles: TileId[]) => bakePacks(tiles, options, maker, bakery);
-  return { files, written, news, asked, manifest, bakery, run };
+  return { files, written, news, asked, themes, manifest, bakery, run };
 }
 
 const all = { made: 1, incomplete: 0, failed: 0, skipped: 0 };
@@ -205,12 +222,32 @@ describe('a baked pack', () => {
       const hosted = all.parts.filter(({ about }) => name !== 'bridges' || !about.rest);
       expect((await readBaked(ours)).parts, name).toEqual(hosted);
     }
-    // The same was read for both, of the neighbour too.
-    expect(jobs.pack).toEqual(jobs.page);
-    expect(jobs.pack!.beside!.map(({ ref }) => ref)).toEqual(['osm:way/960', 'osm:way/961']);
+    // The same was read for both, of the neighbour too, but for the buildings.
+    expect(jobs.page!.beside!.map(({ ref }) => ref)).toEqual(['osm:way/960', 'osm:way/961']);
+    expect(jobs.pack).toEqual({ facts: jobs.page!.facts, features: [], beside: [] });
     // And the summary is what the page's job would hand over.
     const summary = await readSummaryFile(files.get(packPath(here, 'summary.pack'))!);
     expect(Buffer.compare(summaryBytes(summary), summaryBytes(jobs.summary!))).toBe(0);
+  });
+
+  it('has no word of a building: none is read for it, nor is the half made that goes by them', async () => {
+    fails.local = true;
+    const { manifest, themes, run } = folder(neighbourhood);
+    expect(await run(here)).toEqual(all);
+    fails.local = false;
+    expect([...themes].sort()).toEqual(['base', 'transportation']);
+    const { counts } = manifest(here)!;
+    // What the page counts is of its half: both together are what a tile has that is built at once.
+    const whole = await bakeTile(
+      here,
+      { ...options, layers: detailLayers },
+      neighbourhood(here),
+      () => undefined,
+    );
+    const others = Object.keys(whole.counts).filter((name) => !(name in counts));
+    expect(others).toEqual(expect.arrayContaining(['buildings', 'trees', 'roads', 'features']));
+    for (const [name, count] of Object.entries(counts))
+      expect(whole.counts[name], name).toBe(count);
   });
 
   it('is the same each time, its manifest too, whatever was baked in between', async () => {
@@ -257,10 +294,11 @@ describe('a baked pack', () => {
       });
       return townReads(tile, made);
     };
-    const { manifest, run } = folder(reads);
+    const { files, manifest, run } = folder(reads);
     expect(await run(here)).toEqual(all);
-    const { layers, counts } = manifest(here)!;
-    expect(counts.footbridges).toBe(1);
+    const { layers } = manifest(here)!;
+    const summary = await readSummaryFile(files.get(packPath(here, 'summary.pack'))!);
+    expect(summary.walkLinks.length).toBeGreaterThan(0);
     expect(given.get('bridges')?.filter(({ about }) => about.rest) ?? []).toEqual([]);
     expect(layers.bridges).toBeNull();
   });
@@ -295,10 +333,7 @@ describe('no pack', () => {
     expect(await run(here)).toEqual(none);
     fails.summary = false;
     expect(written).toEqual([]);
-    expect(news[0]!.why).toEqual([
-      'core: what the local half needs: it cannot be cut, in <path>',
-      'bridges: what it needs of the streets',
-    ]);
+    expect(news[0]!.why).toEqual(['core: what the local half needs: it cannot be cut, in <path>']);
   });
 
   it('is written of a tile whose facts do not come, and the run goes on', async () => {

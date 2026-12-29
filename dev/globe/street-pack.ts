@@ -1,11 +1,9 @@
 // Prototype (not for main): what a street pack is: the hosted half of the near detail of one zoom-14
 // tile, a few files and a manifest, baked in node by the code that the page runs. A pack is a cache and
 // never the source: the page builds a tile itself where there is none, or where it refuses the one there
-// is. Nothing in it is to be made of a building: all that reads one is built by the page. That holds once
-// Tasks 4F3 (houses out of the hosted stages) and 4F4 (raised roofs, the reach of the kept ground and the
-// count of buildings out of summary and manifest) are merged, and not before. Here is the manifest, why a
-// pack is refused, and which edits it outlives. pack-file.ts writes and reads its files, and pack-source.ts
-// fetches them. No DOM, no network.
+// is. Nothing in it is made of a building, and none is read for it: all that goes by one is built by the
+// page, from the pack's summary (near-local.ts). Here is the manifest, why a pack is refused, and which edits
+// it outlives. pack-file.ts writes and reads its files, and pack-source.ts fetches them. No DOM, no network.
 import { z } from 'zod';
 import type { HeightSource, Sources } from './bake';
 import type { DetailOptions } from './detail';
@@ -17,9 +15,9 @@ import { lanesAt, sheetsAt, worldSheet, type Sheet, type Sheets } from './sheets
 
 // --- What it holds ---
 
-/** The version of the baker: of bake.ts, webp.ts, pack-file.ts and bench/globe-bake.mjs. Raised by hand when
- * what they write changes, as those of stored.ts are; a tile of another one is made again. */
-export const BAKER = '3';
+/** The version of the baker: of bake.ts, bake-pack.ts, webp.ts, pack-file.ts and bench/globe-bake.mjs. Raised
+ * by hand when what they write changes, as those of stored.ts are; a tile of another one is made again. */
+export const BAKER = '4';
 
 /** The files of a pack, in the order they are fetched. `bridges`: tunnels, slabs and piers, the first part
  * of that layer; its footbridges are not hosted. `summary`: what the page's builders read of the rest, who
@@ -76,7 +74,8 @@ export interface PackManifest {
   world: string;
   heights: HeightSource;
   options: PackOptions & { unit: 'tile' };
-  /** As `DetailStats` (detail.ts) has these. Its times are not here: two bakes give the same manifest. */
+  /** As `DetailStats` (detail.ts) has these, of the hosted half: what the page builds has counts of its own.
+   * Its times are not here: two bakes give the same manifest. */
   counts: Record<string, number>;
   ok: boolean;
   errors: string[];

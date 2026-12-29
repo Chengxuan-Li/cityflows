@@ -100,6 +100,9 @@ export interface DetailOptions extends LocalOptions {
   /** The rules, as they hold at the near detail (`sheetsAt`), for the lanes of the streets: `buildings`
    * are drawn by them already. Without them the world's. */
   sheets?: Sheets;
+  /** Nothing of the local half (near-local.ts) is made, whatever the layers: only what is hosted, and the
+   * summary for the rest (`Cores.handOver`). */
+  hostedOnly?: boolean;
 }
 
 // --- The build ----------------------------------------------------------------------------------
@@ -600,7 +603,8 @@ function* blockParts(
   yield;
   if (!told) {
     for (const name of localLayers)
-      if (secondOf(options, name)) bench.failed(name, 'what it needs of the streets');
+      if (secondOf(options, name) && !options.hostedOnly)
+        bench.failed(name, 'what it needs of the streets');
     return true;
   }
   // Not one that would tell of no lamp where there should be some: their stage has failed.
@@ -610,7 +614,7 @@ function* blockParts(
     if (cores.handOver && !core.counts.streetless)
       bench.attempt('core: hand over summary', () => cores.handOver!(told.read));
   }
-  yield* localWork(bench, houses, told.read, options);
+  if (!options.hostedOnly) yield* localWork(bench, houses, told.read, options);
   return true;
 }
 const READ = 'core: the summary, read';
