@@ -21,6 +21,8 @@ export interface Summary {
   land: readonly ContextFeature[];
   /** Roofs on posts that stand over a footbridge, by their ref: how high the app raises them, metres. */
   canopies: ReadonlyMap<string, number>;
+  /** What is cut from the ground near a cliff besides the buildings: water, and what is opened for rails. */
+  cuts: readonly Vec2[][][];
   /** The mapped paths that end at an elevator. */
   walks: readonly Pick<WalkGraph['links'][number], 'line' | 'layer'>[];
   /** Whether the block has rails, and an airport. */

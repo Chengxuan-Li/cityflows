@@ -16,7 +16,7 @@ import { kept, KeptCity, type Basis } from './kept';
 import { EXTENT, parentsOf, tileFrame, tileKey, tilesRound, type TileId } from './overture';
 import { nowhereIn } from './pack';
 import type { TilePatches } from './patches';
-import { nearUses, type NearEdit, type NearUses } from './near-rebuild';
+import { makes, nearUses, secondsOf, type NearEdit, type NearUses } from './near-rebuild';
 import { buildingsBeside, factsRound, regionOf, type Box, type Region } from './seams';
 import { sheetsAt, type Sheets } from './sheets';
 import { sweep } from './sweep';
@@ -37,7 +37,7 @@ import {
 
 /** The near detail of a tile already drawn: streets, the graded ground, trees and the rest, by
  * the app's own generators (detail.ts). Answered with a `part` for each layer (of each quarter), two
- * for the streets, and a `detail` once all are sent. */
+ * for some (`DetailPart.rest`), and a `detail` once all are sent. */
 export interface DetailJob {
   type: 'detail';
   id: number;
@@ -60,7 +60,8 @@ export interface DetailJob {
   keepsCity?: true;
 }
 
-/** A layer of the near detail, or one of the two parts of the streets, sent once it is made. What there is to know of it is `DetailPart`. */
+/** A layer of the near detail, or one of its two parts, sent once it is made. What there is to know of it
+ * is `DetailPart`. */
 export interface PartMessage extends Omit<DetailPart, 'transfer'> {
   type: 'part';
   id: number;
@@ -93,7 +94,7 @@ export type DetailTimes = DetailStats & {
  * `packTile`). */
 export interface KeptPart extends Pick<DetailPart, 'layer'> {
   offset: { x: number; y: number };
-  /** All else that is said of it; among that `rest`, which marks the second part of the streets. */
+  /** All else that is said of it; among that `rest`, which marks the second part of a layer. */
   about: Omit<DetailPart, 'transfer' | 'layer'>;
 }
 /** What is stored of a near detail as one value: all of a tile, or of a quarter. */
@@ -110,9 +111,6 @@ export const keptOf = ({ layer, ...about }: Omit<DetailPart, 'transfer'>): KeptP
 
 /** What the page hears of what is kept (`DetailMessage`). */
 const keptNow = ({ bytes }: KeptCity, used: boolean) => bytes > 0 && { kept: { bytes, used } };
-
-const wants = ({ layers, blocks }: NearEdit, { name, block }: PartMessage) =>
-  layers.includes(name) && blocks.includes(block);
 
 /** Posts a near detail that is stored, all its parts at once. False if not all of it is. */
 async function postStored(
@@ -141,7 +139,7 @@ async function postStored(
   const atMs = performance.now() - start;
   for (const unit of job.quarters ?? [0])
     for (const { message, transfer } of units[unit]!.messages)
-      if (!job.only || wants(job.only, message)) post({ ...message, atMs }, transfer);
+      if (!job.only || makes(job.only, message)) post({ ...message, atMs }, transfer);
   for (const key of keys) await used(key);
   const none = { stages: {}, totalMs: 0, decodeMs: 0, assembleMs: 0 };
   const stats: DetailTimes = { ...units[0]!.stats, ...none, cache: 'hit', fetchMs: atMs };
@@ -271,6 +269,7 @@ export async function detail(job: DetailJob) {
     heightAt,
     {
       layers: only?.layers ?? job.layers,
+      ...(only && { seconds: secondsOf(only) }),
       cells: job.cells,
       landCover: job.landCover,
       crowns: job.crowns,

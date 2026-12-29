@@ -295,7 +295,7 @@ const usesIt: [string, Partial<DetailJob>, string[]][] = [
   [
     'a default height',
     { sheets: withRule('height.default', 2) },
-    ['buildings 0', 'bridges 0', 'decor 0'],
+    ['buildings 0', 'bridges 0 rest', 'decor 0 rest'],
   ],
   [
     'the height of a terminal, by a patch',
@@ -356,7 +356,7 @@ describe('an edit of a tile whose city is kept', () => {
     } satisfies Partial<DetailJob>;
     const kept = await run(edit);
     expect(kept.imports).toBe(0);
-    expect([...kept.drawn.keys()]).toEqual(['buildings 1', 'bridges 1', 'decor 1']);
+    expect([...kept.drawn.keys()]).toEqual(['buildings 1', 'decor 1 rest', 'bridges 1 rest']);
     expectSame(kept, await afresh(edit));
   });
 

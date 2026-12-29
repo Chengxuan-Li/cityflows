@@ -651,7 +651,10 @@ describe('the near detail', () => {
   it('is read back on the second visit: every part at once, and nothing is fetched', async () => {
     const first = await run(near());
     expect(first.stats).toMatchObject({ ok: true, cache: 'miss' });
-    expect(first.parts.map(({ name }) => name)).toEqual(['streets', ...detailLayers]);
+    expect(new Set(first.parts.map(({ name }) => name))).toEqual(new Set(detailLayers));
+    const seconds = first.parts.filter(({ rest }) => rest).map(({ name }) => name);
+    expect(seconds).toEqual(['streets', 'decor', 'bridges']);
+    expect(first.parts).toHaveLength(detailLayers.length + seconds.length);
     const second = await run(near()),
       third = await run(near());
     expect(second.read).toEqual([]);
@@ -687,13 +690,18 @@ describe('the near detail', () => {
   });
 
   it('sends some layers of some quarters alone after an edit, stored or not', async () => {
-    const only = { layers: ['buildings' as const], blocks: [1, 2] };
+    const layers: DetailJob['layers'] = ['buildings', 'bridges', 'decor'];
+    const only = { layers, blocks: [1, 2] };
     const quarters = [1, 0, 3, 2];
     const named = ({ parts }: { parts: Parts }) =>
-      parts.map(({ name, block }) => `${name} ${block}`);
+      parts.map(({ name, block, rest }) => `${name} ${block}${rest ? ' rest' : ''}`);
     const made = await run(near({ quarters, only }));
     expect(made.stats).toMatchObject({ ok: true, cache: 'miss' });
-    expect(named(made)).toEqual(['buildings 1', 'buildings 2']);
+    // Of the bridges and the decor the part that reads the buildings.
+    expect(named(made)).toEqual([
+      ...['buildings 1', 'decor 1 rest', 'bridges 1 rest'],
+      ...['buildings 2', 'decor 2 rest', 'bridges 2 rest'],
+    ]);
     expect(made.parts.some(({ density }) => density)).toBe(false);
     // Half a near detail is not kept.
     expect((await cache.cacheStats()).tiles).toBe(0);

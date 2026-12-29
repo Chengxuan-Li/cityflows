@@ -66,8 +66,9 @@ export interface DetailPart {
   /** The block it is of, and how many there are: the tile (0 of 1), or a quarter of it (`quarterAt`). */
   block: number;
   blocks: number;
-  /** The second part of its layer, which comes besides the first: of the streets, all but the
-   * carriageway, its paint and the crossings. */
+  /** The second part of its layer, which comes besides the first: of the `streets`, all but the
+   * carriageway, its paint and the crossings; of the `bridges`, the footbridges; of the `decor`, what does
+   * not stand by a street: masts, tanks and towers, cliffs and boulders, power lines. */
   rest?: true;
   layer: PackedLayer;
   transfer: Transferable[];
@@ -77,6 +78,16 @@ export interface DetailPart {
   /** With a block's buildings: it is a picture of where the tile's own stand. */
   density?: Density;
 }
+
+/** What a job makes: `layers`, and of those that are `seconds` too the second part alone. */
+export interface Asked {
+  layers: readonly DetailLayer[];
+  seconds?: readonly DetailLayer[];
+}
+/** Whether it makes a layer, or the first part of it; and whether it makes a second part. */
+export const firstOf = ({ layers, seconds = [] }: Asked, name: DetailLayer) =>
+  layers.includes(name) && !seconds.includes(name);
+export const secondOf = ({ layers }: Asked, name: DetailLayer) => layers.includes(name);
 
 /** Where a city's own frame lies in the tile's. */
 export const placeOf = (

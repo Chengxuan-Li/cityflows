@@ -1,8 +1,11 @@
 // Prototype (not for main): the half of the work on a near detail that a building's height, roof and colour
-// decide: the buildings themselves and the map of how built up the tile is. It is made of the tile's
-// buildings and of a `Summary` of the rest (near-summary.ts), by the app's own generators.
-import { DoubleSide } from 'three';
+// decide: the buildings themselves, the map of how built up the tile is, and of the decor what may stand
+// on a roof or stands by no street. It is made of the tile's buildings and of a `Summary` of the rest
+// (near-summary.ts), by the app's own generators.
+import { DoubleSide, type Object3D } from 'three';
+import type { Vec2 } from '../../src/geo/vec2';
 import type { WalkGraph } from '../../src/network/walk';
+import { isCliff } from '../../src/render/landforms';
 import { withoutStructureOutlines } from '../../src/render/structures';
 import { mapPalettes } from '../../src/render/style';
 import { balconies, balconyRadiusM } from '../../src/render3d/balconies';
@@ -12,18 +15,25 @@ import { smoothFacadeNormals } from '../../src/render3d/facade-normals';
 import { buildingBase } from '../../src/render3d/footing';
 import { garageDoorRadiusM, garageDoors, unlabelledGarages } from '../../src/render3d/garage-doors';
 import { guessedRoofs } from '../../src/render3d/guessed-roofs';
+import { buildLandforms } from '../../src/render3d/landforms';
+import { buildPower } from '../../src/render3d/power';
 import { roofRegion } from '../../src/render3d/roof-finish';
 import { rooftopProps } from '../../src/render3d/rooftops';
+import { buildStructures } from '../../src/render3d/structures';
+import { prepareAreas, type Terrain } from '../../src/render3d/terrain';
 import { worksBuildings } from '../../src/render3d/water-barriers';
 import type { ContextAreaFeature, ContextFeature } from '../../src/schema/city';
 import { housesOf, type Houses } from './houses';
 import {
   benchOf,
   counted,
+  firstOf,
   meshOf,
   newStats,
   placeOf,
+  secondOf,
   timer,
+  type Asked,
   type Bench,
   type Density,
   type DetailLayer,
@@ -32,10 +42,53 @@ import {
 } from './near-part';
 import type { Summary } from './near-summary';
 import type { TileFrame } from './overture';
-import { boxOf } from './units';
+import { boxOf, meets } from './units';
 
-/** The layers that hold something of this half. */
-export const localLayers: readonly DetailLayer[] = ['buildings'];
+/** The layers that hold something of this half: the one, and the second part of the other. */
+export const localLayers: readonly DetailLayer[] = ['buildings', 'decor'];
+/** Whether a job makes nothing of the other half. */
+export const isLocal = (asked: Asked) =>
+  asked.layers.every((name) => name === 'buildings' || (name === 'decor' && !firstOf(asked, name)));
+
+/** The ground at which a cliff's rock may end, metres round its line (landforms.ts: 8, or a twelfth of its height). */
+const CLIFF_M = 60;
+export const cliffBox = ({ line }: { line: readonly Vec2[] }) => {
+  const { minX, minY, maxX, maxY } = boxOf(line);
+  return {
+    ...{ minX: minX - CLIFF_M, minY: minY - CLIFF_M },
+    ...{ maxX: maxX + CLIFF_M, maxY: maxY + CLIFF_M },
+  };
+};
+/** A cliff's rock is left out where the ground is cut: under buildings, and at the summary's `cuts`. */
+function buildCliffs(
+  features: readonly ContextFeature[],
+  { grid, groundAt, surfaceAt }: Terrain,
+  cuts: Summary['cuts'],
+) {
+  const cliffs = features.flatMap((f) => (isCliff(f) ? [cliffBox(f)] : []));
+  const under = features.flatMap((f) => {
+    if (f.kind !== 'area' || f.class !== 'building' || !cliffs.length) return [];
+    const { minX, minY, maxX, maxY } = boxOf(f.rings[0]!);
+    return cliffs.some((cliff) => meets(cliff, [minX, minY, maxX, maxY])) ? [f.rings] : [];
+  });
+  const areas = [...under, ...cuts].map((rings) => rings.map((ring) => [...ring]));
+  const patchAreas = areas.length ? { patchAreas: prepareAreas(areas) } : {};
+  const terrain: Terrain = { grid, groundAt, surfaceAt, patches: [], ...patchAreas };
+  return buildLandforms(features, terrain, mapPalettes.light);
+}
+/** What makes the second part of the decor, by the names of its stages. */
+export const decorBuilders = {
+  'masts, tanks and towers': buildStructures,
+  'cliffs and boulders': buildCliffs,
+  'power lines': (features, { groundAt }) => buildPower(features, groundAt),
+} satisfies Record<
+  string,
+  (
+    features: readonly ContextFeature[],
+    terrain: Terrain,
+    cuts: Summary['cuts'],
+  ) => { group: Object3D } | undefined
+>;
 
 /** The land and the houses, a garage that the map does not call one taken for what it is (the app's
  * `withUnlabelledGarages`). */
@@ -62,13 +115,35 @@ export function* buildingsWork(
   bench: Bench,
   houses: Houses,
   summary: Summary,
-  wanted: ReadonlySet<string>,
+  asked: Asked,
 ): Generator<DetailPart | undefined> {
-  if (!wanted.has('buildings')) return;
-  const { stage, attempt, packing, part, inBlock, centre, extent } = bench;
+  if (!localLayers.some((name) => secondOf(asked, name))) return;
+  const features = bench.stage('buildings: unlabelled garages', () => furnished(summary, houses));
+  if (firstOf(asked, 'buildings')) yield* wallsAndRoofs(bench, houses, summary, features);
+  yield;
+  if (secondOf(asked, 'decor')) {
+    const packer = bench.packing();
+    for (const [name, make] of Object.entries(decorBuilders)) {
+      const made = bench.attempt(`decor: ${name}`, () =>
+        make(features, summary.terrain, summary.cuts),
+      );
+      if (made) packer.add('decor', bench.cut(made.group), undefined, 'furniture');
+      if (make === buildStructures) bench.count('structures', made ? 1 : 0);
+    }
+    yield { ...bench.part('decor', packer), rest: true };
+  }
+}
+
+/** The buildings of a block, and where they stand. */
+function* wallsAndRoofs(
+  bench: Bench,
+  houses: Houses,
+  summary: Summary,
+  features: readonly ContextFeature[],
+): Generator<DetailPart | undefined> {
+  const { attempt, packing, part, inBlock, centre, extent } = bench;
   const { terrain, canopies, country, geo } = summary;
   const palette = mapPalettes.light;
-  const features = stage('buildings: unlabelled garages', () => furnished(summary, houses));
   /** The buildings the block draws, and of what else makes walls (a city wall) what has its middle
    * in it. */
   const drawnFeatures = (list: readonly ContextFeature[]) =>
@@ -162,14 +237,14 @@ export function* givenBlock(
   given: Summary,
   buildings: readonly ContextAreaFeature[],
   beside: readonly ContextAreaFeature[],
-  layers: readonly DetailLayer[],
+  asked: Asked,
   quarter: number | undefined,
   stats: DetailStats,
 ): Generator<DetailPart | undefined, boolean> {
   const place = placeOf(frame, given.geo);
   const bench = benchOf(frame, quarter, place, stats, timer(stats));
   const houses = housesOf(frame, given.region.read, place, buildings, beside, quarter);
-  yield* buildingsWork(bench, houses, given, new Set(layers));
+  yield* buildingsWork(bench, houses, given, asked);
   bench.count('buildings', houses.count);
   return true;
 }
@@ -189,7 +264,7 @@ export function* buildingParts(
   const stats = newStats();
   stats.ok = yield* counted(
     stats,
-    givenBlock(frame, given, buildings, beside, layers, quarter, stats),
+    givenBlock(frame, given, buildings, beside, { layers, seconds: ['decor'] }, quarter, stats),
   );
   stats.totalMs = performance.now() - started;
   return stats;

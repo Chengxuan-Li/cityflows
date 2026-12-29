@@ -133,8 +133,13 @@ const { NetworkFailure } = await import('../../dev/globe/worker-data');
 
 const here = { z: 14, x: 8549, y: 5695 };
 const ORDER = ['streets', 'ground', 'buildings', 'water', 'trees'];
-/** The layers as they come: the streets in two parts. */
-const SENT = ['streets', ...detailLayers];
+/** The layers as they come: three of them in two parts, of which the decor's second is made with the
+ * buildings, whose roofs it may stand on. */
+const SENT = [
+  ...['streets', 'streets rest', 'ground', 'buildings', 'decor rest', 'water', 'trees'],
+  ...['bridges', 'bridges rest', 'rail', 'greenery', 'airport', 'decor'],
+];
+const nameOf = ({ name, rest }: { name: string; rest?: true }) => (rest ? `${name} rest` : name);
 const options: DetailOptions = {
   layers: detailLayers,
   cells: 160,
@@ -164,8 +169,8 @@ describe('the parts of a tile’s near detail', () => {
     const { frame, facts, features, heightAt } = townAt(here);
     const steps = [...detailParts(frame, facts, features, heightAt, options)];
     const parts = steps.filter((step): step is DetailPart => Boolean(step));
-    expect(parts.map(({ name }) => name)).toEqual(SENT);
-    expect(parts.flatMap(({ rest }, i) => (rest ? [i] : []))).toEqual([1]);
+    expect(parts.map(nameOf)).toEqual(SENT);
+    expect(new Set(parts.map(({ name }) => name))).toEqual(new Set(detailLayers));
     expect(detailLayers.slice(0, 5)).toEqual(ORDER);
     for (const { name, layer } of parts)
       for (const object of layer.objects) expect(object.layer).toBe(name);
@@ -269,7 +274,7 @@ describe('the job', () => {
     const sent = posted as Sent[];
     expect(sent.map(({ type }) => type)).toEqual([...SENT.map(() => 'part'), 'detail']);
     const parts = sent.slice(0, -1) as PartMessage[];
-    expect(parts.map(({ name }) => name)).toEqual(SENT);
+    expect(parts.map(nameOf)).toEqual(SENT);
     const times = parts.map(({ atMs }) => atMs);
     expect([...times].sort((a, b) => a - b)).toEqual(times);
     expect(times[0]).toBeLessThan(times.at(-1)!);
@@ -1211,14 +1216,14 @@ describe('the quarters of a tile', () => {
     const alone = buildDetail(frame, facts, features, heightAt, only);
     // Of a tile at once the layer is left out.
     expect(alone.stats).toMatchObject({ ok: true, errors: [expect.stringContaining('no water')] });
-    expect(alone.parts.map(({ name }) => name)).toEqual(['ground', 'decor']);
+    expect(alone.parts.map(nameOf)).toEqual(['ground', 'decor rest', 'decor']);
     water.failsIn = 2;
     const four = buildDetail(frame, facts, features, heightAt, { ...only, quarters: [2, 3, 0, 1] });
     expect(four.stats.ok).toBe(false);
     expect(four.stats.errors.at(-1)).toContain('quarter 3');
-    expect(four.parts.map(({ name, block }) => `${block} ${name}`)).toEqual([
-      ...['2 ground', '2 water', '2 decor'],
-      ...['3 ground', '3 decor'],
+    expect(four.parts.map((part) => `${part.block} ${nameOf(part)}`)).toEqual([
+      ...['2 ground', '2 decor rest', '2 water', '2 decor'],
+      ...['3 ground', '3 decor rest', '3 decor'],
     ]);
   });
 });

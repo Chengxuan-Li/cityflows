@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { town } from './globe-town';
 import { assembleBuildings } from '../../dev/globe/assemble';
 import { buildDetail, detailLayers, type DetailPart } from '../../dev/globe/detail';
-import { nearEdit, nearUses } from '../../dev/globe/near-rebuild';
+import { isOf, makes, nearEdit, nearUses, secondsOf } from '../../dev/globe/near-rebuild';
 import {
   EXTENT,
   tileFrame,
@@ -109,6 +109,7 @@ function build(
     heightAt,
     {
       layers: only?.layers ?? detailLayers,
+      ...(only && { seconds: secondsOf(only) }),
       ...{ cells: 80, landCover: false, crowns: 'kit' as const },
       quarters: only?.blocks ?? [0, 1, 2, 3],
     },
@@ -131,6 +132,33 @@ const bytesOf = ({ layer, place: spot }: DetailPart) =>
     spot,
     layer.buffers.map((buffer) => Buffer.from(buffer).toString('base64')),
   ]);
+
+describe('of a layer in two parts', () => {
+  const edit = {
+    layers: ['buildings', 'bridges', 'decor'] as DetailPart['name'][],
+    blocks: [0, 2],
+  };
+
+  it('an edit makes the one that reads the buildings', () => {
+    expect(secondsOf(edit)).toEqual(['bridges', 'decor']);
+    expect(makes(edit, { name: 'buildings', block: 2 })).toBe(true);
+    expect(makes(edit, { name: 'buildings', block: 1 })).toBe(false);
+    expect(makes(edit, { name: 'decor', block: 0 })).toBe(false);
+    expect(makes(edit, { name: 'decor', block: 0, rest: true })).toBe(true);
+    expect(makes(edit, { name: 'streets', block: 0, rest: true })).toBe(false);
+  });
+
+  it('what failed of the other stands after it', () => {
+    const errors = [
+      'buildings: balconies: no',
+      'bridges: footbridges: no',
+      'decor: power lines: no',
+      'decor: lamps and signs, meshes: no',
+      'streets: kerbs: no',
+    ];
+    expect(errors.filter((error) => !isOf(edit, error))).toEqual(errors.slice(3));
+  });
+});
 
 describe.each([
   ['a town', false],
@@ -188,7 +216,7 @@ describe.each([
   it.runIf(tops)('moves the mast and the footbridge that a building is under', () => {
     const { parts } = build(tops, { sheets: withRule('height.default', 2) });
     const moved = parts.filter((part) => was.get(nameOf(part)) !== bytesOf(part)).map(nameOf);
-    expect(moved.sort()).toEqual(['bridges 1', 'buildings 1', 'decor 1']);
+    expect(moved.sort()).toEqual(['bridges 1 rest', 'buildings 1', 'decor 1 rest']);
   });
 
   it('is nothing for a block whose buildings are as they were, whatever the record says', () => {

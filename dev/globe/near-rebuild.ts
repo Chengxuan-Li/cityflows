@@ -2,7 +2,7 @@
 // that have a building that is drawn otherwise, and in them the layers such a building feeds. No DOM,
 // no three.js.
 import type { Pick as Picked } from './assemble';
-import type { DetailLayer } from './detail';
+import type { DetailLayer, DetailPart } from './detail';
 import { tilesRound, type TileFrame } from './overture';
 import { touches } from './patches';
 import { quarterAt } from './quarters';
@@ -90,6 +90,27 @@ const readers = [
   ['decor', 'structures'],
   ['airport', 'aprons'],
 ] as const satisfies readonly (readonly [DetailLayer, string])[];
+
+/** The layers of `readers` that come in two parts (`DetailPart.rest`), of which the second is the one that
+ * reads the buildings: an edit makes that alone. By the names of its stages, for its errors. */
+const secondParts: Partial<Record<DetailLayer, readonly string[]>> = {
+  bridges: ['footbridges'],
+  decor: [
+    ...['masts, tanks and towers', 'cliffs and boulders', 'power lines'],
+    ...['what it needs of the streets', 'made of the same'],
+  ],
+};
+export const secondsOf = ({ layers }: NearEdit) => layers.filter((name) => name in secondParts);
+/** Whether an edit makes a part. */
+export const makes = (
+  { layers, blocks }: NearEdit,
+  { name, block, rest }: Pick<DetailPart, 'name' | 'block' | 'rest'>,
+) => layers.includes(name) && blocks.includes(block) && (rest || !(name in secondParts));
+/** Whether an error (`DetailStats.errors`) is of a layer, or of the part of it, that an edit makes. */
+export const isOf = ({ layers }: NearEdit, error: string) =>
+  layers.some((name) =>
+    (secondParts[name] ?? ['']).some((stage) => error.startsWith(`${name}: ${stage}`)),
+  );
 
 /** What the rules and patches of `now` change of a near detail; undefined for nothing. `counts`: what
  * it is known to have (`DetailStats`). `picks`: the tile's own buildings. `was`: what a block draws its
