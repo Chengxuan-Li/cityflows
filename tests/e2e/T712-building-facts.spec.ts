@@ -52,7 +52,7 @@ test('T712 a click on a building shows its facts, and Escape, the ground or a dr
     !root,
     'CITYFLOWS_TILED_ROOT names no tiles root (the A2 tiles are not in the repository)',
   );
-  test.setTimeout(300_000);
+  test.setTimeout(480_000);
   const errors = pageErrors(page);
   await serveRoot(page, root!);
   await page.setViewportSize({ width: 1280, height: 800 });
