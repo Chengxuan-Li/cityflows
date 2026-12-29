@@ -9,6 +9,35 @@ import { EXTENT, unitToLonLat, type TileId, type Unit } from '../../dev/globe/ov
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
 import { worldSheet, type Property, type Sheet, type Sheets } from '../../dev/globe/sheets';
 
+// Canvases that note what is drawn on them: a picture is those notes. Before the town's own, which note
+// nothing.
+vi.hoisted(() => {
+  class Notes {
+    log: unknown[] = [];
+    constructor(
+      public width = 1,
+      public height = 1,
+    ) {}
+    getContext() {
+      const { log } = this;
+      const plain = (value: unknown): unknown => (value instanceof Notes ? value.log : value);
+      return new Proxy({} as Record<string, unknown>, {
+        get:
+          (_, name) =>
+          (...args: unknown[]) =>
+            void log.push([name, ...args.map(plain)]),
+        set: (_, name, value) => log.push([name, value]) > 0,
+      });
+    }
+    transferToImageBitmap() {
+      return { width: this.width, height: this.height, picture: JSON.stringify(this.log) };
+    }
+  }
+  Object.assign(globalThis, {
+    OffscreenCanvas: Notes,
+    document: { createElement: () => new Notes() },
+  });
+});
 const made = vi.hoisted(() => ({
   /** Imports and compiles since the last look. */
   imports: 0,
@@ -23,6 +52,10 @@ const made = vi.hoisted(() => ({
   /** Set: a house stands elsewhere on the map. */
   moved: false,
   cancelled: false,
+  /** Set: called at each part that is posted. */
+  atPart: undefined as (() => void) | undefined,
+  /** Set: the store has every near detail, of no parts. */
+  stored: false,
 }));
 vi.mock('../../src/importers/osm/index', async (original) => {
   const real = await original<typeof import('../../src/importers/osm/index')>();
@@ -54,6 +87,16 @@ vi.mock('../../dev/globe/cancel', async (original) => {
       made.cancelled ? Promise.reject(new real.JobCancelled(id)) : Promise.resolve(),
   };
 });
+vi.mock('../../dev/globe/stored', async (original) => {
+  const real = await original<typeof import('../../dev/globe/stored')>();
+  const stats = { ok: true, errors: [], uses: {}, lanes: [] };
+  return {
+    ...real,
+    storedTile: (key: string, open: (stored: object) => unknown) =>
+      Promise.resolve(made.stored && key ? open({ parts: [], stats }) : undefined),
+    used: () => Promise.resolve(),
+  };
+});
 vi.mock('../../dev/globe/worker-data', async (original) => {
   const { town } = await import('./globe-town');
   const { EXTENT } = await import('../../dev/globe/overture');
@@ -63,8 +106,9 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
   ];
   const isHome = ({ x, y }: TileId) => homes.some((home) => home.x === x && home.y === y);
   /** The town with what is drawn by its buildings: a mast on a roof, a covered footbridge through one, two
-   * garages side by side, and an airport's terminal whose stand has a jet bridge if it is 8 m high. Its flats say nothing of
-   * their height. */
+   * garages side by side, a house of which the floors alone are known, two streets with a sign at their entry,
+   * and an airport's terminal whose stand has a jet bridge if it is 8 m high. Its flats say nothing of their
+   * height. */
   const place = (tile: TileId) => {
     const { own, facts, heightAt } = town(tile);
     const at = (x: number, y: number): Unit => [tile.x * EXTENT + x, tile.y * EXTENT + y];
@@ -91,6 +135,7 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
     own.buildings.push(
       feature('w950', box(2300, 2010, 16, 37), { height: 3, roof_shape: 'flat' }),
       feature('w951', box(2300, 2047, 16, 52), { height: 3, roof_shape: 'flat' }),
+      feature('w952', box(1500, 2100, 60, 40), { num_floors: 3 }),
       feature('w970', terminal, { height: 9 }),
     );
     const tagged = (record: string, geometry: Unit[], tags: object) =>
@@ -114,6 +159,21 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
       }),
     );
     facts.connectors.push(...ends.map((end, i) => feature(`n91${i}`, [end], {})));
+    const signed = [
+      { end: at(1500, 2550), access_type: 'allowed', when: { recognized: ['as_private'] } },
+      { end: at(1400, 1750), access_type: 'denied', when: { mode: ['motor_vehicle'] } },
+    ];
+    for (const [i, { end, ...rule }] of signed.entries()) {
+      const nodes = ['gers-n100', `gers-n92${i}`];
+      facts.segments.push(
+        feature(`w92${i}`, [at(2000, 2000), end], {
+          ...{ subtype: 'road', class: 'residential' },
+          access_restrictions: JSON.stringify([rule]),
+          connectors: JSON.stringify(nodes.map((connector_id, at) => ({ connector_id, at }))),
+        }),
+      );
+      facts.connectors.push(feature(`n92${i}`, [end], {}));
+    }
     return { own, facts, heightAt };
   };
   const none = { landCover: [], water: [], land: [], landUse: [], infrastructure: [] };
@@ -132,10 +192,12 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
     request: () => Promise.resolve(undefined),
     loadHeights: () => Promise.resolve(undefined),
     heightAt: town({ z: 14, ...homes[0]! }).heightAt,
-    post: (message: { type: string }, transfer: Transferable[] = []) =>
+    post: (message: { type: string }, transfer: Transferable[] = []) => {
+      if (message.type === 'part') made.atPart?.();
       made.posted.push(
         structuredClone(message, { transfer: transfer.filter((t) => t instanceof ArrayBuffer) }),
-      ),
+      );
+    },
   };
 });
 const { detail } = await import('../../dev/globe/job-detail');
@@ -166,6 +228,8 @@ const region = (sheet: Partial<Sheet>): Sheets => {
   return { ...world, region: { name: 'r', polygon, sheet } };
 };
 
+/** The pictures that the last jobs drew, each as what was drawn. */
+const pictures: { picture: string }[] = [];
 let next = 0;
 const jobOf = (more: Partial<DetailJob> = {}): DetailJob => ({
   ...{ type: 'detail', id: ++next, tile: home, sheets: world, release: 'test', useCache: false },
@@ -186,13 +250,18 @@ async function run(more: Partial<DetailJob> = {}) {
     const { layer, name, block, rest, place, density } = message as PartMessage;
     const buffers = layer.buffers.map((buffer) => Buffer.from(buffer).toString('base64'));
     const bytes = JSON.stringify([
-      { ...layer, textures: layer.textures.length, buffers },
+      { ...layer, buffers },
       ...[place, density && { ...density, data: Buffer.from(density.data).toString('base64') }],
     ]);
     drawn.set(`${name} ${block}${rest ? ' rest' : ''}`, bytes);
   }
   const { stats } = made.posted.at(-1) as unknown as DetailMessage;
   const { imports, streets } = made;
+  for (const message of made.posted)
+    if (message.type === 'part')
+      for (const { kind, bitmap, width } of (message as PartMessage).layer.textures)
+        if (kind === 'bitmap') pictures.push(bitmap as unknown as { picture: string });
+        else expect(width).toBeGreaterThan(0);
   const { counts, osm, lanes, errors, lasting, ok, uses } = stats;
   return { drawn, imports, streets, said: { counts, osm, lanes, errors, lasting, ok, uses } };
 }
@@ -215,7 +284,8 @@ function expectSame(a: Done, b: Done) {
 
 beforeEach(() => {
   held.letGo();
-  Object.assign(made, { full: false, moved: false, cancelled: false, atCompile: undefined });
+  Object.assign(made, { full: false, moved: false, cancelled: false, stored: false });
+  Object.assign(made, { atCompile: undefined, atPart: undefined });
 });
 
 const usesIt: [string, Partial<DetailJob>, string[]][] = [
@@ -232,6 +302,19 @@ const usesIt: [string, Partial<DetailJob>, string[]][] = [
     patch(970, 2750, 2650, { height: 5 }),
     ['buildings 0', 'airport 0'],
   ],
+  ['floors, by a patch', patch(200, 2250, 1716, { levels: 9 }), ['buildings 0']],
+  [
+    'a roof height, by a patch',
+    patch(100, 316, 1712, { roofShape: 'gabled', roofHeight: 4 }),
+    ['buildings 0'],
+  ],
+  [
+    'a wall material, by a patch',
+    patch(200, 2250, 1716, { wallMaterial: 'brick' }),
+    ['buildings 0'],
+  ],
+  ['the height of a storey', { sheets: withRule('storey.height', 4) }, ['buildings 0']],
+  ['a wall material', { sheets: withRule('wall.material', { brick: 1 }) }, ['buildings 0']],
   ['a roof, by a patch', patch(100, 316, 1712, { roofShape: 'pyramidal' }), ['buildings 0']],
   ['a garage that is none any more', patch(951, 2308, 2073, { height: 9 }), ['buildings 0']],
   ['a colour, by a patch', patch(200, 2250, 1716, { wallColour: '#2255cc' }), ['buildings 0']],
@@ -253,6 +336,13 @@ describe('an edit of a tile whose city is kept', () => {
     expect(back.imports).toBe(0);
     expectSame(back, before);
     expectSame(kept, await afresh(edit));
+  });
+
+  it('is compared by its pictures too', async () => {
+    pictures.length = 0;
+    await run();
+    expect(pictures.every(({ picture }) => picture.length > 100)).toBe(true);
+    expect(new Set(pictures.map(({ picture }) => picture)).size).toBe(2);
   });
 
   it('is the same where it asks for some layers and quarters', async () => {
