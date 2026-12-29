@@ -4,6 +4,7 @@ import { mapPalettes, style } from '../../src/render/style';
 import { createTerrain, groundMesh } from '../../src/render3d/terrain';
 import { buildWater } from '../../src/render3d/water';
 import { buildContext, buildTerrainGround } from '../../src/render3d/context';
+import { vertexColours } from '../../src/render3d/building-palette';
 import type { ContextFeature } from '../../src/schema';
 
 const ring = (x: number, y: number, w: number, h: number) => [
@@ -114,9 +115,9 @@ test('V109 details have tagged facade colours, level bands and clear canopy unde
   expect(band.getZ(facade.face!.a)).toBeCloseTo(2.5); // 10 m facade / 4 levels
   // TASK-162: the building tone is the palette's (style.context.building).
   const colour = new Color(style.context.building).lerp(new Color('#ad806e'), 0.28),
-    colors = detailed.getAttribute('color');
-  expect(colors.getX(facade.face!.a)).toBeCloseTo(colour.r);
-  expect(colors.getY(facade.face!.a)).toBeCloseTo(colour.g);
+    colors = vertexColours(context.palette, detailed);
+  expect(colors[3 * facade.face!.a]).toBeCloseTo(colour.r);
+  expect(colors[3 * facade.face!.a + 1]).toBeCloseTo(colour.g);
   expect(
     new Raycaster(new Vector3(40, 2, -2), new Vector3(0, 0, 1), 0, 15).intersectObject(mesh),
   ).toEqual([]);
@@ -149,8 +150,8 @@ test('V109 unknown material names use finite palette fallbacks', () => {
   const plain = buildContext([
     { kind: 'area', class: 'building', rings: [ring(0, 0, 20, 10)], roof: { shape: 'flat' } },
   ]);
-  expect(Array.from(context.detailedBuildings.getAttribute('color').array)).toEqual(
-    Array.from(plain.detailedBuildings.getAttribute('color').array),
+  expect(Array.from(vertexColours(context.palette, context.detailedBuildings))).toEqual(
+    Array.from(vertexColours(plain.palette, plain.detailedBuildings)),
   );
   plain.buildings.dispose();
   plain.detailedBuildings.dispose();

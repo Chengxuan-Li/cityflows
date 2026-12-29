@@ -3,6 +3,7 @@ import { defaultVisual, sceneLight, type VisualSettings } from '../../src/render
 import { mapPalettes, mixColor, placeColors, style } from '../../src/render/style';
 import type { PlaceKind } from '../../src/schema';
 import { buildContext } from '../../src/render3d/context';
+import { vertexColours } from '../../src/render3d/building-palette';
 import type { ContextFeature } from '../../src/schema';
 import {
   appearanceKey,
@@ -163,11 +164,11 @@ describe('V166 dark map palette', () => {
     ];
     const mean = (palette = mapPalettes.light) => {
       const context = buildContext(features, undefined, true, palette);
-      const colours = context.detailedBuildings.getAttribute('color');
+      const colours = vertexColours(context.palette, context.detailedBuildings);
       let sum = 0;
-      for (let i = 0; i < colours.count; i++) sum += colours.getY(i);
+      for (let i = 1; i < colours.length; i += 3) sum += colours[i]!;
       return {
-        buildings: sum / colours.count,
+        buildings: sum / (colours.length / 3),
         ground: context.ground.getAttribute('color').getY(0),
       };
     };

@@ -984,7 +984,10 @@ export class Scene3D {
       0xffffff,
     );
     this.buildings.material.dispose();
-    this.buildings.material = buildingMaterial(this.palette.buildings.window);
+    this.buildings.material = buildingMaterial(
+      this.palette.buildings.window,
+      geometry.context.palette,
+    );
     this.buildings.material.side = DoubleSide;
     this.canvas.dataset.contextBuildMs = geometry.context.buildMs.toFixed(1);
     this.canvas.dataset.buildingTriangles = JSON.stringify(geometry.context.buildingTriangles);
@@ -1953,6 +1956,7 @@ export class Scene3D {
     const previous = geometry.context;
     previous.buildings.dispose();
     previous.detailedBuildings.dispose();
+    previous.palette.texture.dispose();
     const context = (geometry.context = buildMapContext(
       city,
       rendered,
@@ -1963,7 +1967,7 @@ export class Scene3D {
     const buildings = this.buildings!;
     buildings.geometry = this.buildingDetails ? context.detailedBuildings : context.buildings;
     buildings.material.dispose();
-    buildings.material = buildingMaterial(palette.buildings.window);
+    buildings.material = buildingMaterial(palette.buildings.window, context.palette);
     buildings.material.side = DoubleSide;
     this.canvas.dataset.contextBuildMs = context.buildMs.toFixed(1);
     if (rendered.terrain) {
@@ -3763,6 +3767,7 @@ export class Scene3D {
         ? context.detailedBuildings
         : context.buildings
       ).dispose();
+      context.palette.texture.dispose();
     }
     this.walk = undefined;
     this.drain?.reset();
