@@ -28,6 +28,13 @@ import { weatherLight, weatherOf } from '../render3d/weather';
 import { tiledLayer, type TiledClouds } from './clouds';
 import { EASE_MS } from './light-ease';
 import { seasonUniforms } from './season';
+import { bankAmount, bankUniforms, kerbBanks } from './snow-banks';
+import {
+  createStreetReflections,
+  streetGlsl,
+  streetUniforms,
+  type StreetReflections,
+} from './street-reflections';
 import { wetLamps, type LampMap } from './wet-lamps';
 
 /**
@@ -173,6 +180,10 @@ export const coverUniforms = {
   cfxLampsRect: { value: new Vector4(0, 0, 0, 0) },
   cfxLampLight: { value: new Vector3() },
   cfxCloud: { value: new Vector2() },
+  // TASK-716: how much of the ploughed roads' slush shows (1 while snow falls, a trace after), and
+  // the street's reflections (street-reflections.ts).
+  cfxSlush: { value: 1 },
+  ...streetUniforms,
   // Standard's (weather-standard.ts): how dark the night is, the sky's horizon and zenith, the
   // sun's colour and its direction in view space.
   cfxDark: { value: 0 },
@@ -197,6 +208,8 @@ uniform sampler2D cfxLamps;
 uniform vec4 cfxLampsRect;
 uniform vec3 cfxLampLight;
 uniform vec2 cfxCloud;
+uniform float cfxSlush;
+${streetGlsl}
 float cfxNoise(vec2 p, float span, float scale) {
   float k = smoothstep(0.25 * scale, scale, span);
   return k >= 1.0 ? 0.5 : mix(cfNoise(p / scale), 0.5, k);
@@ -228,7 +241,7 @@ vec3 cfxCover(vec3 base, vec3 n, vec3 p, float span, float paved, float dark, fl
   vec3 snow = vec3(0.84, 0.87, 0.92) * (0.93 + 0.1 * cfxNoise(p.xz + 17.0, span, 1.3));
   // At night under the snow's cloud the city's sodium glow, not the moon's blue, lights it.
   snow *= mix(vec3(1.0), vec3(0.78, 0.66, 0.56), styleDark);
-  float slush = slushy * 0.3 * smoothstep(0.45, 0.75, cfxNoise(p.xz + 5.0, span, 1.7));
+  float slush = slushy * 0.3 * cfxSlush * smoothstep(0.45, 0.75, cfxNoise(p.xz + 5.0, span, 1.7));
   return mix(base, mix(vec3(0.5, 0.52, 0.55), snow, lies / max(lies + slush, 1e-4)), max(lies, slush));
 }
 // Rain's rings on standing water (wet-snow.ts cfwRipples): in each 0.6 m cell a ring grows from a
@@ -252,6 +265,7 @@ vec2 cfxRipples(vec2 p, float span) {
 // \`clouds\` the clouds' layer where r meets its base (\`cfxCloud\`: its strength and base, m),
 // and low down where the ground is built up the street's facades, lit as the surface is (\`lit\`:
 // its light over its albedo) by day, dark at night.
+vec3 cfxStreetGlow = vec3(0.0);
 vec3 cfxMirror(vec3 p, vec3 r, vec3 lit, bool clouds) {
   float h = max(r.y, 0.0);
   vec3 sky = mix(styleHorizon, styleZenith, smoothstep(0.0, 0.6, h));
@@ -264,7 +278,13 @@ vec3 cfxMirror(vec3 p, vec3 r, vec3 lit, bool clouds) {
   sky *= 1.0 - 0.92 * styleDark;
   float walls = cfBuilt(p.xz + normalize(r.xz + 1e-5) * 14.0) * (1.0 - smoothstep(0.08, 0.45, h));
   vec3 facade = mix(lit * vec3(0.4, 0.38, 0.36), vec3(0.035, 0.03, 0.025), styleDark);
-  return mix(sky, facade, 0.8 * walls);
+  // TASK-716: the street itself where the last frame shows it (street-reflections.ts): sharp in a
+  // puddle (\`clouds\`), a glossy blur on wet paving.
+  vec4 street = cfxStreet(p, r, clouds ? 0.0 : 0.05);
+  // After dark what shines in it (lit windows, lamps, lights) shines on in the wet: its glow over
+  // the street's (added where the surface takes it, \`cfxStreetGlow\`).
+  cfxStreetGlow = street.a * max(street.rgb - 0.5, 0.0) * styleDark;
+  return mix(mix(sky, facade, 0.8 * walls), street.rgb, street.a);
 }
 // The street lamps mirrored from p along r (wet-lamps.ts: each lamp a small spot at its head's
 // height, 8 m, in a mipmapped map): looked up where r reaches that height, blurred across by the
@@ -387,6 +407,8 @@ export function surfaceCoverCode(
         ${v.col} +=
           cfxPond * (0.3 + cfxF) * 1.5 * cfxLampsAlong(${v.wp}, cfxR, 0.012) +
           cfxSheen * 0.6 * cfxLampsAlong(${v.wp}, cfxR, 0.045);
+      // TASK-716: the lights the street's reflection met, on: their streaks on wet asphalt.
+      ${v.col} += (cfxPond * 0.5 + cfxSheen * 1.5) * cfxStreetGlow;
     }
     #endif`,
   };
@@ -645,6 +667,7 @@ export function createTiledWeather(
   styles: StylePass,
   clouds: TiledClouds,
   lamps: LampMap = wetLamps,
+  street: StreetReflections = createStreetReflections(),
 ) {
   // The clouds' field (clouds.ts, made before the weather) for what the puddles mirror.
   styles.surfaceCover = {
@@ -677,6 +700,8 @@ export function createTiledWeather(
   let firstAmounts = true;
   /** Whether a frame was drawn: the page's first settings (before it) are taken at once. */
   let framed = false;
+  /** TASK-716: whether the wet surfaces mirror the street this frame (street-reflections.ts). */
+  let streetWanted = false;
 
   /** The fall's colour by the light drawn: the city's (the sky's horizon for rain, a white surface's
    * light for snow) and the street lamps' after dark. */
@@ -780,6 +805,13 @@ export function createTiledWeather(
       coverUniforms.cfxPuddle.value = c.puddles * on;
       coverUniforms.cfxRain.value = weatherOf[preset].precipitation === 'rain' ? 1 : 0;
       coverUniforms.cfxTime.value = (nowMs / 1000) % 1000;
+      // TASK-716: the ploughed roads after snow are wet asphalt with a trace of slush; the banks
+      // along the kerbs rise with the snow and thin over the day after it (snow-banks.ts); the wet
+      // surfaces mirror the street while anything is wet and the reflected scene is on.
+      const afterSnow = preset === 'afterSnow';
+      coverUniforms.cfxSlush.value = afterSnow ? 0.15 : 1;
+      bankUniforms.cfxBank.value = bankAmount(c.snow, afterSnow, dayTimeS, on > 0);
+      streetWanted = on > 0 && visual.waterScene && Math.max(c.wet, c.puddles, c.snow) > 0.01;
       if (light)
         coverUniforms.cfxSunView.value
           .set(...light.sun)
@@ -840,9 +872,17 @@ export function createTiledWeather(
         s.shaftOpacity!.value = rain >= snow ? 0.25 : 0.22;
       }
     },
+    /** TASK-716: before a drawn-style frame, the last one copied for the street's reflections
+     * (style-pass.ts `lastFrame`) while they are wanted; returns whether they draw this frame. */
+    beforeDraw(renderer: WebGLRenderer, last: Parameters<StreetReflections['capture']>[1]) {
+      return street.capture(renderer, last, camera, streetWanted);
+    },
     /** For the page's tests: the amounts drawn. */
     stats() {
       return {
+        slush: coverUniforms.cfxSlush.value,
+        banks: kerbBanks.stats(),
+        street: street.stats(),
         preset,
         snow: coverUniforms.cfxSnow.value,
         wet: coverUniforms.cfxWet.value,
@@ -855,6 +895,7 @@ export function createTiledWeather(
       };
     },
     dispose() {
+      street.dispose();
       for (const fall of Object.values(fallen)) fall.dispose();
       shafts.geometry.dispose();
       shafts.material.dispose();

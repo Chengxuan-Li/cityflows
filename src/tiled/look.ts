@@ -401,6 +401,8 @@ export function createLook(
     },
     render(camera: PerspectiveCamera) {
       const drawn = styles.style;
+      // TASK-716: the last drawn frame for the wet surfaces' street (none in Standard).
+      wx.beforeDraw(renderer, drawn === 'standard' ? null : styles.lastFrame);
       if (drawn === 'standard') {
         renderer.render(scene, camera);
         return;
