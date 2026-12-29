@@ -1,0 +1,624 @@
+// Prototype (not for main): the half of a near detail's work that its buildings decide
+// (dev/globe/near-buildings.ts): what it is made of, and that it needs no import.
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, relative, resolve } from 'node:path';
+import ts from 'typescript';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { town } from './globe-town';
+import { assembleBuildings } from '../../dev/globe/assemble';
+import { packTile } from '../../dev/globe/cache';
+import {
+  buildDetail,
+  detailLayers,
+  type Cores,
+  type DetailLayer,
+  type DetailPart,
+} from '../../dev/globe/detail';
+import { housesOf } from '../../dev/globe/houses';
+import { keptOf } from '../../dev/globe/job-detail';
+import { buildingParts } from '../../dev/globe/near-buildings';
+import { placeOf } from '../../dev/globe/near-part';
+import { readSummary, summaryBytes, type CutSummary } from '../../dev/globe/near-summary';
+import { EXTENT, tileFrame, type RawFeature, type Unit } from '../../dev/globe/overture';
+import { worldSheet, type Sheets } from '../../dev/globe/sheets';
+import { elevatorLandings, elevatorPoints } from '../../src/render3d/elevators';
+import { structureInstances } from '../../src/render3d/structures';
+import type { WalkGraph } from '../../src/network/walk';
+
+const calls = vi.hoisted(() => ({ imports: 0, compiles: 0 }));
+/** What fails: the import, or the compile of a city with streets; or the next import alone, with `once`. */
+const fails = vi.hoisted(() => ({
+  at: undefined as 'import' | 'compile' | undefined,
+  once: undefined as Error | undefined,
+}));
+vi.mock('../../src/importers/osm', async (original) => {
+  const real = await original<typeof import('../../src/importers/osm')>();
+  return {
+    ...real,
+    importOsmData: (...asked: Parameters<typeof real.importOsmData>) => {
+      calls.imports++;
+      const { once } = fails;
+      fails.once = undefined;
+      if (once) throw once;
+      if (fails.at === 'import') throw new TypeError('no import');
+      return real.importOsmData(...asked);
+    },
+  };
+});
+vi.mock('../../src/network/compile', async (original) => {
+  const real = await original<typeof import('../../src/network/compile')>();
+  return {
+    ...real,
+    compile: (...asked: Parameters<typeof real.compile>) => {
+      calls.compiles++;
+      if (fails.at === 'compile' && Object.keys(asked[0].roads).length)
+        return { ok: false, diagnostics: [{ severity: 'error', code: 'no_compile', message: '' }] };
+      return real.compile(...asked);
+    },
+  };
+});
+beforeEach(() => void Object.assign(calls, { imports: 0, compiles: 0 }));
+
+// --- What the module imports ----------------------------------------------------------------------
+
+/** The files of the repository that a module runs with: it and all it imports, but for types. */
+function reach(start: string) {
+  const found = new Set<string>();
+  const isType = (clause: ts.ImportClause | undefined) => {
+    if (!clause) return false;
+    if (clause.isTypeOnly) return true;
+    const { name, namedBindings: names } = clause;
+    return (
+      !name &&
+      !!names &&
+      ts.isNamedImports(names) &&
+      names.elements.length > 0 &&
+      names.elements.every(({ isTypeOnly }) => isTypeOnly)
+    );
+  };
+  const visit = (file: string) => {
+    if (found.has(file)) return;
+    found.add(file);
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest);
+    const follow = (name: ts.Node | undefined) => {
+      if (!name || !ts.isStringLiteral(name) || !name.text.startsWith('.')) return;
+      const path = resolve(dirname(file), name.text);
+      const module = [`${path}.ts`, `${path}/index.ts`].find((name) => existsSync(name));
+      if (module) visit(module);
+      // What is no module of ours must at least be a file, or a line of this walk is wrong.
+      else expect(existsSync(path.replace(/\?.*$/, '')), `${file}: ${name.text}`).toBe(true);
+    };
+    const walk = (node: ts.Node) => {
+      if (ts.isImportDeclaration(node) && !isType(node.importClause)) follow(node.moduleSpecifier);
+      if (ts.isExportDeclaration(node) && !node.isTypeOnly) follow(node.moduleSpecifier);
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
+        follow(node.arguments[0]);
+      ts.forEachChild(node, walk);
+    };
+    walk(source);
+  };
+  const root = resolve(__dirname, '../..');
+  visit(resolve(root, start));
+  return [...found].map((file) => relative(root, file).replaceAll('\\', '/'));
+}
+const heavy = (files: readonly string[]) =>
+  files.filter((file) =>
+    /^src\/importers\/|^src\/network\/(compile|index)\.ts$|^dev\/globe\/detail\.ts$/.test(file),
+  );
+
+describe('the module', () => {
+  it('runs without the importer, the compiler and detail.ts', () => {
+    const files = reach('dev/globe/near-buildings.ts');
+    expect(files).toContain('src/render3d/context.ts');
+    expect(files.length).toBeGreaterThan(50);
+    expect(heavy(files)).toEqual([]);
+    // The walk finds them where they are.
+    expect(heavy(reach('dev/globe/detail.ts'))).toEqual(
+      expect.arrayContaining([
+        'dev/globe/detail.ts',
+        'src/importers/osm/index.ts',
+        'src/network/compile.ts',
+      ]),
+    );
+  });
+});
+
+// --- What it makes --------------------------------------------------------------------------------
+
+const here = { z: 14, x: 8549, y: 5695 };
+const frame = tileFrame(here);
+const at = (x: number, y: number): Unit => [here.x * EXTENT + x, here.y * EXTENT + y];
+const osm = (record: string) =>
+  JSON.stringify([{ property: '', dataset: 'OpenStreetMap', record_id: `${record}@1` }]);
+const world: Sheets = { world: worldSheet };
+
+/** How far from the place of an elevator two of its levels meet: the app draws it 1.6 m wide, and asks for paths
+ * to 0.3 m round that. */
+const BESIDE_M = 1.05;
+
+/** The town, with a house over the tile's east edge, and what the two halves share: a covered footbridge
+ * under a roof on posts, a row of garages that the map does not call so, a mast on a roof, a cliff by a
+ * house and the pond, a power line that goes on far past the tile, two elevators with paths on more than one level
+ * (one that is mapped as a place, and one that is mapped as a building), a city wall that runs far past the
+ * tile's edge and one that runs far into the next quarter, and past the edge a tall house with a tall mast. */
+function place() {
+  const made = town(here);
+  const box = (record: string, x: number, y: number, w: number, h: number, props: object) =>
+    ({
+      ...{ id: `gers-${record}`, type: 3, crosses: false },
+      geometry: [[at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h)]],
+      props: { ...props, sources: osm(record) },
+    }) as RawFeature;
+  made.own.buildings.push(
+    box('w900', 4070, 1900, 40, 40, { class: 'house', height: 8 }),
+    box('w901', 2300, 1846, 16, 44, { height: 3, roof_shape: 'flat' }),
+    box('w902', 2110, 1711, 80, 10, { class: 'roof' }),
+    box('w903', 1450, 2660, 40, 45, { class: 'house', height: 7 }),
+  );
+  /** A footway with the nodes `n<number>0` and `n<number>1` at its ends, a bridge above the ground. */
+  const footway = (number: number, level: number, ends: Unit[], covered: string[] = []) => {
+    const flags = [...(level ? ['is_bridge'] : []), ...covered];
+    made.facts.segments.push({
+      ...{ id: `gers-w${number}`, type: 2, crosses: false, geometry: [ends] },
+      props: {
+        ...{ sources: osm(`w${number}`), subtype: 'road', class: 'footway' },
+        ...(flags.length && { road_flags: JSON.stringify([{ values: flags }]) }),
+        ...(level && { level_rules: JSON.stringify([{ value: level }]) }),
+        connectors: JSON.stringify(
+          ends.map((_, i) => ({ connector_id: `gers-n${number}${i}`, at: i })),
+        ),
+      },
+    });
+    ends.forEach((end, i) =>
+      made.facts.connectors.push({
+        ...{ id: `gers-n${number}${i}`, type: 1, crosses: false, geometry: [[end]] },
+        props: { sources: osm(`n${number}${i}`) },
+      }),
+    );
+  };
+  footway(910, 1, [at(2100, 1716), at(2340, 1716)], ['is_covered']);
+  // Two levels meet at the place, and two more beside it, within the shaft that is drawn there.
+  const lift = { x: 3000, y: 800 },
+    side = lift.x + BESIDE_M / frame.mPerUnit;
+  footway(941, 0, [at(lift.x, lift.y), at(lift.x, lift.y + 60)]);
+  footway(942, 1, [at(lift.x, lift.y), at(lift.x + 60, lift.y)]);
+  footway(943, 2, [at(side, lift.y), at(lift.x + 60, lift.y - 40)]);
+  footway(944, 3, [at(side, lift.y), at(lift.x + 60, lift.y + 40)]);
+  // And two in the middle of the building.
+  made.own.buildings.push(box('w950', 3400, 796, 8, 8, { class: 'elevator' }));
+  footway(951, 0, [at(3404, 800), at(3404, 860)]);
+  footway(952, 1, [at(3404, 800), at(3464, 800)]);
+  const tagged = (type: number, record: string, geometry: Unit[], tags: Record<string, string>) =>
+    ({
+      ...{ id: `gers-${record}`, type, crosses: false, geometry: [geometry] },
+      props: { sources: osm(record), source_tags: JSON.stringify(tags) },
+    }) as RawFeature;
+  made.facts.land.push(
+    tagged(2, 'w920', [at(1250, 2690), at(1750, 2720)], { natural: 'cliff', height: '12' }),
+  );
+  /** So many metres past the tile's east edge. */
+  const past = (m: number) => EXTENT + Math.round(m / frame.mPerUnit);
+  const walls = [
+    [at(3750, 1200), at(past(110), 1210)],
+    [at(1500, 1250), at(2700, 1240)],
+  ];
+  const towers = [at(3700, 1000), at(4050, 1000), at(4390, 1010)];
+  made.facts.infrastructure.push(
+    tagged(1, 'n940', [at(lift.x, lift.y)], { highway: 'elevator' }),
+    tagged(1, 'n921', [at(2250, 1716)], { man_made: 'mast', height: '6' }),
+    tagged(2, 'w922', towers, { power: 'line', voltage: '110000' }),
+    ...towers.map((tower, i) => tagged(1, `n93${i}`, [tower], { power: 'tower' })),
+    ...walls.map((wall, i) => tagged(2, `w97${i}`, wall, { barrier: 'city_wall' })),
+    tagged(1, 'n961', [at(past(95) + 20, 3020)], { man_made: 'mast', height: '120' }),
+  );
+  const beside = [box('w960', past(95), 3000, 40, 40, { class: 'apartments', height: 130 })];
+  return { ...made, beside };
+}
+const { own, facts, heightAt, beside: besideRaw } = place();
+const housesBy = (sheets: Sheets) => assembleBuildings(frame, own, [], sheets).features;
+const houses = housesBy(world);
+const beside = assembleBuildings(frame, { buildings: besideRaw, parts: [] }, [], world).features;
+
+const build = (
+  layers: readonly DetailLayer[],
+  features = houses,
+  quarters?: readonly number[],
+  cores?: Cores,
+  round = beside,
+) =>
+  buildDetail(
+    frame,
+    // A job that is given what it needs has no facts, and no heights.
+    cores?.given ? undefined : facts,
+    features,
+    cores?.given ? () => NaN : heightAt,
+    {
+      ...{ layers, cells: 80, landCover: false, crowns: 'kit', quarters },
+      ...(layers.length < detailLayers.length && { seconds: ['decor'] }),
+    },
+    round,
+    cores,
+  );
+const bytesOf = async (parts: readonly DetailPart[]) =>
+  Buffer.from(
+    await packTile(here, {
+      parts: parts.map(({ transfer, ...part }) => (void transfer, keptOf(part))),
+    }),
+  ).toString('base64');
+/** The parts of the buildings' half. */
+const localOf = (parts: readonly DetailPart[], block = 0) =>
+  parts.filter(
+    ({ name, rest, ...part }) =>
+      part.block === block && (name === 'buildings' || (name === 'decor' && rest)),
+  );
+const local: DetailLayer[] = ['buildings', 'decor'];
+const raised = () => houses.map((house) => ({ ...house, heightM: (house.heightM ?? 3) + 7 }));
+
+/** The whole near detail, and what its streets told its buildings, by block; and all paths of the first. */
+function whole(quarters?: readonly number[]) {
+  const summaries = new Map<number, CutSummary>();
+  let walk: WalkGraph | undefined;
+  const made = build(detailLayers, houses, quarters, {
+    handOver: (block, summary) => void summaries.set(block, summary),
+    keep: (_, { compiled }) => void (walk ??= compiled.walk),
+  });
+  expect(made.stats).toMatchObject({ ok: true, errors: [] });
+  return { ...made, summaries, walk: walk! };
+}
+
+describe('from a summary', () => {
+  const { parts, summaries, walk } = whole();
+
+  it('has what the two halves share', () => {
+    const { canopies, land, terrain, ground, lines, cuts } = summaries.get(0)!;
+    expect(canopies.size).toBe(1);
+    const classes = new Set(land.map((feature) => feature.class));
+    for (const name of ['structure', 'landform', 'power_line', 'water', 'green'])
+      expect(classes).toContain(name);
+    expect(lines.length).toBeGreaterThan(2);
+    // The pond, by the cliff.
+    expect(cuts).toHaveLength(1);
+    // Past what is read there is no ground, and no number that could pass for one.
+    const { originM, cols, rows, box, more } = ground;
+    expect(box[2] - box[0] + 1).toBeLessThan(cols);
+    expect(() => terrain.groundAt(originM.x, originM.y)).toThrow('no height');
+    expect(() => terrain.surfaceAt(originM.x, originM.y)).toThrow('no height');
+    // The line's last support stands out there.
+    expect(more.at.length).toBeGreaterThan(0);
+    expect([...more.at].every((at) => at < cols * rows)).toBe(true);
+    const ends = land.flatMap((f) => (f.class === 'power_line' && f.kind === 'line' ? f.line : []));
+    expect(ends).toHaveLength(3);
+    for (const { x, y } of ends) expect(terrain.groundAt(x, y)).toBeGreaterThan(200);
+  });
+
+  it('has the paths by which an elevator is as high, and has its doors', () => {
+    const { land, walks } = summaries.get(0)!;
+    const near = { nodes: [], links: walks } as unknown as WalkGraph;
+    const { shafts } = elevatorPoints(land, walk);
+    expect(shafts).toHaveLength(1);
+    expect(shafts[0]).toMatchObject({ topM: 18, landings: { length: 4 } });
+    expect(elevatorPoints(land, near).shafts).toEqual(shafts);
+    // The same block's own frame.
+    const { x, y, scale } = placeOf(frame, summaries.get(0)!.geo);
+    const lift = houses.find(({ sub }) => sub === 'elevator')!;
+    const rings = lift.rings.map((ring) =>
+      ring.map((p) => ({ x: (p.x - x) / scale, y: (p.y - y) / scale })),
+    );
+    const landings = elevatorLandings(rings, walk);
+    expect(landings).toHaveLength(2);
+    expect(elevatorLandings(rings, near)).toEqual(landings);
+    expect(walks.length).toBeLessThan(walk.links.length);
+  });
+
+  it.each([
+    ['past what is kept', -30],
+    ['over its edge', -5],
+  ])('a house on ground %s is an error, and not one at a wrong height', (_, from) => {
+    const summary = readSummary(summaryBytes(summaries.get(0)!));
+    const { ground, geo } = summary;
+    const { x, y, scale } = placeOf(frame, geo);
+    // By the west edge of the box, half way down it.
+    const west = (ground.originM.x + ground.box[0] * ground.cellM) * scale + x + from,
+      north = (ground.originM.y + (ground.rows / 2) * ground.cellM) * scale + y;
+    const ring = [
+      ...[
+        { x: west, y: north },
+        { x: west + 10, y: north },
+      ],
+      ...[
+        { x: west + 10, y: north + 10 },
+        { x: west, y: north + 10 },
+      ],
+    ];
+    const far = { ...houses[0]!, ref: 'way/999', rings: [ring] };
+    const given = new Map([[0, summary]]);
+    const { stats } = build(['buildings'], [...houses, far], undefined, { given });
+    expect(stats.errors).toEqual([
+      expect.stringMatching(/^buildings: walls and roofs on graded ground: no height/),
+    ]);
+  });
+
+  it('has the ground of what a block draws past its edge: its city walls, whole', async () => {
+    const { land } = summaries.get(0)!;
+    const ends = land.flatMap((f) => (f.kind === 'line' && f.class === 'city_wall' ? f.line : []));
+    const { x, scale } = placeOf(frame, summaries.get(0)!.geo);
+    expect(Math.max(...ends.map((p) => p.x * scale + x))).toBeGreaterThan(frame.sideM / 2 + 100);
+    // Each quarter has a wall that ends far from it; and the whole tile has both.
+    for (const quarters of [undefined, [1, 0]]) {
+      const all = whole(quarters);
+      const given = new Map(
+        [...all.summaries].map(([block, one]) => [block, readSummary(summaryBytes(one))]),
+      );
+      const { parts, stats } = build(local, houses, quarters, { given });
+      expect(stats).toMatchObject({ ok: true, errors: [] });
+      for (const block of given.keys())
+        expect(await bytesOf(localOf(parts, block))).toBe(await bytesOf(localOf(all.parts, block)));
+    }
+  });
+
+  it('has the ground of a part of a house that reaches far out of its outline', async () => {
+    const long = houses.map((house) => {
+      if (!house.ref?.endsWith('900')) return house;
+      const [a, b, c, d] = house.rings[0]!;
+      const out = { x: frame.sideM / 2 + 110, y: 0 };
+      const ring = [a!, { ...b!, x: out.x }, { ...c!, x: out.x }, d!, a!];
+      return { ...house, parts: [{ heightM: 5, rings: [ring] }] };
+    });
+    const told = new Map<number, CutSummary>();
+    const all = build(detailLayers, long, undefined, {
+      handOver: (b, one) => void told.set(b, one),
+    });
+    const again = build(local, long, undefined, { given: told });
+    expect(again.stats.errors).toEqual([]);
+    expect(await bytesOf(again.parts)).toBe(await bytesOf(localOf(all.parts)));
+  });
+
+  it('has the ground round a mast on a roof, for when an edit lowers the house', async () => {
+    const given = new Map([[0, readSummary(summaryBytes(summaries.get(0)!))]]);
+    const low = beside.map((house) => ({ ...house, heightM: 5, levels: 1 }));
+    const live = build(local, houses, undefined, undefined, low);
+    const again = build(local, houses, undefined, { given }, low);
+    expect(again.stats.errors).toEqual([]);
+    expect(await bytesOf(again.parts)).toBe(await bytesOf(live.parts));
+    // It stands past the edge, where the tile does not draw it; but one that cannot be placed costs them all.
+    const { land, geo, region, terrain } = given.get(0)!;
+    const isLifted = (list: typeof beside) => {
+      const { all } = housesOf(frame, region.read, placeOf(frame, geo), houses, list);
+      const masts = structureInstances([...land, ...all], terrain);
+      return masts.find(({ structure }) => structure.heightM === 120)!.lifted;
+    };
+    expect([isLifted(beside), isLifted(low)]).toEqual([true, false]);
+  });
+
+  it('a job makes the same buildings, and neither imports nor compiles', async () => {
+    const again = build(local, houses, undefined, { given: summaries });
+    expect(again.stats).toMatchObject({ ok: true, errors: [], counts: { structures: 1 } });
+    expect(calls).toEqual({ imports: 0, compiles: 0 });
+    expect(again.parts.map(({ name }) => name)).toEqual(local);
+    expect(await bytesOf(again.parts)).toBe(await bytesOf(localOf(parts)));
+    // Anything else needs the city.
+    expect(() => build(['ground'], houses, undefined, { given: summaries })).toThrow(/nothing to/);
+  });
+
+  it('they come out the same of its bytes, a house over the edge of the tile too', async () => {
+    const bytes = summaryBytes(summaries.get(0)!);
+    const back = readSummary(bytes);
+    expect(Buffer.from(summaryBytes(back)).equals(Buffer.from(bytes))).toBe(true);
+    const limits = frame.sideM / 2;
+    const over = houses.find(({ ref }) => ref?.endsWith('w900') || ref?.endsWith('way/900'))!;
+    const xs = over.rings[0]!.map(({ x }) => x);
+    expect(Math.min(...xs)).toBeLessThan(limits);
+    expect(Math.max(...xs)).toBeGreaterThan(limits);
+    const given = new Map([[0, back]]);
+    const again = build(local, houses, undefined, { given });
+    expect(await bytesOf(again.parts)).toBe(await bytesOf(localOf(parts)));
+    // And with higher houses, on one of which the mast stands.
+    const now = await bytesOf(build(local, raised(), undefined, { given }).parts);
+    expect(now).toBe(await bytesOf(build(local, raised()).parts));
+    expect(now).not.toBe(await bytesOf(again.parts));
+    expect(calls.imports).toBe(1);
+  });
+
+  it('they are made without a job too, in quarters, with higher houses', async () => {
+    const { summaries } = whole([2, 1]);
+    const { parts } = build(local, raised(), [2, 1]);
+    calls.imports = 0;
+    for (const quarter of [2, 1]) {
+      const back = readSummary(summaryBytes(summaries.get(quarter)!));
+      const steps = buildingParts(frame, back, raised(), beside, { quarter });
+      const made: DetailPart[] = [];
+      let step = steps.next();
+      for (; !step.done; step = steps.next()) if (step.value) made.push(step.value);
+      expect(step.value).toMatchObject({ ok: true, errors: [] });
+      expect(made).toHaveLength(2);
+      expect(await bytesOf(made)).toBe(await bytesOf(localOf(parts, quarter)));
+    }
+    expect(calls.imports).toBe(0);
+  });
+
+  it.each(['import', 'compile'] as const)(
+    'is not handed over where the streets are left out after the %s, and the job says so',
+    (at) => {
+      fails.at = at;
+      let handed = 0;
+      const all = build(detailLayers, houses, undefined, { handOver: () => void handed++ });
+      const some = build(local);
+      fails.at = undefined;
+      for (const { stats, parts } of [all, some]) {
+        expect(stats.errors).toEqual([
+          expect.stringMatching(/^import: streets and rails left out/),
+        ]);
+        expect(stats.errors[0]).toContain(`no${at === 'import' ? ' ' : '_'}${at}`);
+        expect(stats.counts.streetless).toBe(1);
+        expect(parts.some(({ name }) => name === 'buildings')).toBe(true);
+      }
+      expect(handed).toBe(0);
+    },
+  );
+
+  it('is not handed over either where the car parks are left out for want of room', () => {
+    const handed: string[] = [];
+    for (const [name, error] of [
+      ['stopped', new TypeError('no ring')],
+      ['full', new RangeError('Array buffer allocation failed')],
+    ] as const) {
+      fails.once = error;
+      const { stats } = build(detailLayers, houses, undefined, {
+        handOver: () => void handed.push(name),
+      });
+      expect(stats.errors).toEqual([expect.stringMatching(/^import: car parks left out/)]);
+      expect(stats.lasting).toBe(name === 'full' ? undefined : 1);
+    }
+    expect(handed).toEqual(['stopped']);
+  });
+
+  it('that cannot be taken is an error, and the near detail is made all the same', async () => {
+    const { parts: made, stats } = build(detailLayers, houses, undefined, {
+      handOver: () => {
+        throw new Error('no room for it');
+      },
+    });
+    expect(stats).toMatchObject({ ok: true, errors: ['core: hand over summary: no room for it'] });
+    expect(await bytesOf(made)).toBe(await bytesOf(parts));
+  });
+
+  it('bytes that are no summary of this form are refused', () => {
+    const bytes = summaryBytes(summaries.get(0)!);
+    const changed = (at: number) => {
+      const other = bytes.slice();
+      other[at]!++;
+      return other;
+    };
+    expect(() => readSummary(changed(0))).toThrow('other bytes');
+    expect(() => readSummary(changed(4))).toThrow('form 2');
+    expect(() => readSummary(bytes.subarray(0, 9))).toThrow('too short');
+    expect(() => readSummary(bytes.subarray(0, bytes.length - 8))).toThrow('cut off');
+    expect(() => readSummary(new Uint8Array([...bytes, 0]))).toThrow('too long');
+    // Wherever it lies in what was read.
+    const within = new Uint8Array(bytes.length + 3);
+    within.set(bytes, 3);
+    expect(readSummary(within.subarray(3)).lines).toEqual(summaries.get(0)!.lines);
+  });
+
+  describe('bytes that are damaged are refused, before room is made for what they say', () => {
+    type Columns = Record<string, Float64Array | Uint32Array>;
+    const NOTHING = Symbol('no header');
+    /** The bytes with something else in them, laid out as near-summary.ts says. */
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a header that says what it should not
+    const damaged = (change: (header: any, columns: Columns) => unknown) => {
+      const bytes = summaryBytes(summaries.get(0)!);
+      const size = new Uint32Array(bytes.slice(8, 12).buffer)[0]!;
+      const eights = (n: number) => Math.ceil(n / 8) * 8;
+      const header = JSON.parse(new TextDecoder().decode(bytes.subarray(16, 16 + size))) as {
+        columns: [string, 'f64' | 'u32', number][];
+      };
+      const columns: Columns = {};
+      let from = 16 + eights(size);
+      for (const [name, type, length] of header.columns) {
+        const end = from + length * (type === 'f64' ? 8 : 4);
+        const buffer = bytes.slice(from, end).buffer;
+        columns[name] = type === 'f64' ? new Float64Array(buffer) : new Uint32Array(buffer);
+        from = eights(end);
+      }
+      const said = change(header, columns) === NOTHING ? null : header;
+      const text = new TextEncoder().encode(JSON.stringify(said));
+      const numbers = Object.values(columns).map(
+        ({ buffer, byteOffset, byteLength }) => new Uint8Array(buffer, byteOffset, byteLength),
+      );
+      const all = new Uint8Array(
+        16 + eights(text.length) + numbers.reduce((sum, { length }) => sum + eights(length), 0),
+      );
+      all.set(bytes.subarray(0, 8));
+      all.set(new Uint8Array(Uint32Array.of(text.length, 0).buffer), 8);
+      all.set(text, 16);
+      from = 16 + eights(text.length);
+      for (const column of numbers) {
+        all.set(column, from);
+        from += eights(column.length);
+      }
+      return all;
+    };
+    /** One entry of a column. */
+    const at = (name: string, i: number, value: number) => (_: unknown, columns: Columns) =>
+      (columns[name]![i] = value);
+
+    it('and are the same bytes if nothing is', () => {
+      const same = damaged(() => undefined);
+      expect(Buffer.from(same).equals(Buffer.from(summaryBytes(summaries.get(0)!)))).toBe(true);
+    });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- as above
+    it.each<[string, (header: any, columns: Columns) => unknown]>([
+      ['a line longer than all points', at('lengths', 0, 0xffffffff)],
+      ['a feature with more rings than there are', at('rings', 0, 0xffffffff)],
+      ['a feature that nothing is said of', at('kinds', 0, 0xffffffff)],
+      ['more lines than there are', (header) => (header.lines = 4e9)],
+      ['part of a line', (header) => (header.lines += 0.5)],
+      ['less than no line', (header) => (header.lines = -1)],
+      ['a cut with more rings than there are', (header) => (header.cuts[0] = 4e9)],
+      ['a feature too few', (header) => header.refs.pop()],
+      ['a feature of no kind', (header) => (header.said[0].kind = 'cloud')],
+      [
+        'a place of no point',
+        ({ said, refs }, { kinds, rings }) => {
+          const isPoint = (_: unknown, i: number) => said[kinds![i]!].kind === 'point';
+          rings![refs.findIndex(isPoint)] = 0;
+        },
+      ],
+      ['a grid without end', (header) => (header.grid.cols = 1e9)],
+      ['a grid that is too large', (header) => (header.grid.cols = header.grid.rows = 1e5)],
+      ['part of a column of the grid', (header) => (header.grid.cols += 0.5)],
+      ['a grid of one row', (header) => (header.grid.rows = 1)],
+      ['cells of no size', (header) => (header.grid.cellM = 0)],
+      ['a grid that lies nowhere', (header) => (header.grid.originM = null)],
+      [
+        'a box that is as large and lies past the grid',
+        ({ grid }) => {
+          const by = grid.cols - grid.box[0];
+          grid.box[0] += by;
+          grid.box[2] += by;
+        },
+      ],
+      [
+        'a box from its end to its start',
+        ({ grid }) => (grid.box = [grid.box[2], grid.box[3], grid.box[0], grid.box[1]]),
+      ],
+      ['a box of parts', ({ grid }) => ((grid.box[0] += 0.5), (grid.box[2] += 0.5))],
+      ['no box', (header) => delete header.grid.box],
+      [
+        'ground without a height',
+        (header, columns) => (
+          (columns.heights = columns.heights!.slice(1)),
+          header.columns[0][2]--
+        ),
+      ],
+      [
+        'a height past the grid',
+        ({ grid }, { moreAt }) => (moreAt![moreAt!.length - 1] = grid.cols * grid.rows),
+      ],
+      ['a column of less than nothing', (header) => (header.columns[0][2] = -8)],
+      ['a column of parts', (header) => (header.columns[0][2] -= 0.5)],
+      ['a column of other numbers', (header) => (header.columns[0][1] = 'f32')],
+      ['a column missing', (header) => (header.columns[2][0] = 'other')],
+      ['a canopy that is none', (header) => (header.canopies = [null])],
+      ['a canopy of no height', (header) => (header.canopies[0][1] = null)],
+      ['a column that is none', (header) => (header.columns = [null])],
+      ['a path on no level', (header) => (header.walks[0] = null)],
+      ['a ref that is none', (header) => (header.refs[0] = 7)],
+      ['a header without its land', (header) => delete header.refs],
+      ['a header that says nothing', () => NOTHING],
+      ['a frame that lies nowhere', (header) => delete header.geo.origin],
+      ['ground read nowhere', (header) => delete header.region.read],
+    ])('%s', (_, change) => {
+      const started = process.memoryUsage().rss;
+      expect(() => readSummary(damaged(change))).toThrow(/^not a summary of a near detail: /);
+      expect(process.memoryUsage().rss - started).toBeLessThan(200e6);
+    });
+
+    it('a header that is no JSON', () => {
+      const bytes = summaryBytes(summaries.get(0)!);
+      bytes[16] = 0;
+      expect(() => readSummary(bytes)).toThrow(/^not a summary of a near detail: /);
+    });
+  });
+});

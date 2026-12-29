@@ -72,6 +72,18 @@ vi.mock('../../src/render/walk-geometry', async (original) => {
     },
   };
 });
+/** How often a near detail asked what plants give way to. */
+const clearances = vi.hoisted(() => ({ made: 0 }));
+vi.mock('../../src/render/vegetation', async (original) => {
+  const real = await original<typeof import('../../src/render/vegetation')>();
+  return {
+    ...real,
+    vegetationClearance: (...asked: Parameters<typeof real.vegetationClearance>) => {
+      clearances.made++;
+      return real.vegetationClearance(...asked);
+    },
+  };
+});
 
 const loads = vi.hoisted(() => ({
   /** What the job asked for again, and how much it had posted by then. */
@@ -121,8 +133,13 @@ const { NetworkFailure } = await import('../../dev/globe/worker-data');
 
 const here = { z: 14, x: 8549, y: 5695 };
 const ORDER = ['streets', 'ground', 'buildings', 'water', 'trees'];
-/** The layers as they come: the streets in two parts. */
-const SENT = ['streets', ...detailLayers];
+/** The layers as they come: three of them in two parts, of which the decor's second is made with the
+ * buildings, whose roofs it may stand on. */
+const SENT = [
+  ...['streets', 'streets rest', 'ground', 'buildings', 'decor rest', 'water', 'trees'],
+  ...['bridges', 'bridges rest', 'rail', 'greenery', 'airport', 'decor'],
+];
+const nameOf = ({ name, rest }: { name: string; rest?: true }) => (rest ? `${name} rest` : name);
 const options: DetailOptions = {
   layers: detailLayers,
   cells: 160,
@@ -152,8 +169,8 @@ describe('the parts of a tile’s near detail', () => {
     const { frame, facts, features, heightAt } = townAt(here);
     const steps = [...detailParts(frame, facts, features, heightAt, options)];
     const parts = steps.filter((step): step is DetailPart => Boolean(step));
-    expect(parts.map(({ name }) => name)).toEqual(SENT);
-    expect(parts.flatMap(({ rest }, i) => (rest ? [i] : []))).toEqual([1]);
+    expect(parts.map(nameOf)).toEqual(SENT);
+    expect(new Set(parts.map(({ name }) => name))).toEqual(new Set(detailLayers));
     expect(detailLayers.slice(0, 5)).toEqual(ORDER);
     for (const { name, layer } of parts)
       for (const object of layer.objects) expect(object.layer).toBe(name);
@@ -170,14 +187,43 @@ describe('the parts of a tile’s near detail', () => {
   });
 });
 
+describe('the built density of a tile', () => {
+  it('comes with its buildings, whatever else is made', () => {
+    const { frame, facts, features, heightAt } = townAt(here);
+    const densities = (layers: readonly DetailLayer[], quarters?: number[]) =>
+      buildDetail(frame, facts, features, heightAt, { ...options, layers, quarters }).parts.flatMap(
+        ({ name, block, density }) => (density ? [{ name, block, density }] : []),
+      );
+    const [whole, ...none] = densities(detailLayers);
+    expect(none).toEqual([]);
+    expect(whole).toMatchObject({ name: 'buildings', block: 0 });
+    expect(whole!.density.data.some((value) => value > 0)).toBe(true);
+    // It is the same picture of the whole tile, also with one layer, and with each quarter.
+    expect(densities(['buildings'])).toEqual([whole]);
+    expect(densities(['streets', 'greenery'])).toEqual([]);
+    expect(densities(['buildings', 'streets'], [2, 1]).map(({ block }) => block)).toEqual([2, 1]);
+  });
+});
+
 describe('what a tile costs', () => {
+  it('what plants give way to is worked out only for a layer that has some', () => {
+    const { frame, facts, features } = townAt(here);
+    const madeFor = (...layers: DetailLayer[]) => {
+      clearances.made = 0;
+      buildDetail(frame, facts, features, heightAt, { ...options, layers });
+      return clearances.made;
+    };
+    expect(madeFor('streets', 'buildings', 'water', 'bridges')).toBe(0);
+    expect(madeFor('greenery')).toBe(1);
+  });
+
   it('its footpaths are computed once, whoever draws from them', () => {
     footpaths.length = 0;
     const { frame, facts, features } = townAt(here);
     const layers: DetailLayer[] = ['streets', 'ground', 'buildings', 'bridges'];
     buildDetail(frame, facts, features, heightAt, { ...options, layers });
-    // The streets, the canopies over footbridges, and the footbridges.
-    expect(footpaths.length).toBeGreaterThan(3);
+    // The streets, and the footbridges with the canopies over them.
+    expect(footpaths.length).toBeGreaterThan(1);
     expect(new Set(footpaths).size).toBe(1);
   });
 
@@ -228,7 +274,7 @@ describe('the job', () => {
     const sent = posted as Sent[];
     expect(sent.map(({ type }) => type)).toEqual([...SENT.map(() => 'part'), 'detail']);
     const parts = sent.slice(0, -1) as PartMessage[];
-    expect(parts.map(({ name }) => name)).toEqual(SENT);
+    expect(parts.map(nameOf)).toEqual(SENT);
     const times = parts.map(({ atMs }) => atMs);
     expect([...times].sort((a, b) => a - b)).toEqual(times);
     expect(times[0]).toBeLessThan(times.at(-1)!);
@@ -1170,14 +1216,14 @@ describe('the quarters of a tile', () => {
     const alone = buildDetail(frame, facts, features, heightAt, only);
     // Of a tile at once the layer is left out.
     expect(alone.stats).toMatchObject({ ok: true, errors: [expect.stringContaining('no water')] });
-    expect(alone.parts.map(({ name }) => name)).toEqual(['ground', 'decor']);
+    expect(alone.parts.map(nameOf)).toEqual(['ground', 'decor rest', 'decor']);
     water.failsIn = 2;
     const four = buildDetail(frame, facts, features, heightAt, { ...only, quarters: [2, 3, 0, 1] });
     expect(four.stats.ok).toBe(false);
     expect(four.stats.errors.at(-1)).toContain('quarter 3');
-    expect(four.parts.map(({ name, block }) => `${block} ${name}`)).toEqual([
-      ...['2 ground', '2 water', '2 decor'],
-      ...['3 ground', '3 decor'],
+    expect(four.parts.map((part) => `${part.block} ${nameOf(part)}`)).toEqual([
+      ...['2 ground', '2 decor rest', '2 water', '2 decor'],
+      ...['3 ground', '3 decor rest', '3 decor'],
     ]);
   });
 });

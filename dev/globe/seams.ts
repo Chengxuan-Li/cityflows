@@ -10,7 +10,6 @@
 // each point in the one tile whose west and north edges it is not beyond, decided by numbers every tile
 // has alike. There a surface that crosses an edge is whole, and one tile's, since all tiles of a region
 // are built together; here a neighbour may show no near detail at all.
-import type { Vec2 } from '../../src/geo/vec2';
 import { clip } from '../../src/importers/osm/buildings';
 import { drivableClass } from '../../src/importers/osm/filter';
 import { grassStripM, transitionM } from '../../src/importers/osm/rail';
@@ -31,48 +30,18 @@ import {
 } from './overture';
 import type { PlacedPatch } from './patches';
 import type { Sheets } from './sheets';
+import { boxOfUnit, holds, meets, type Box, type Limits, type Region } from './units';
 
-// --- The ground of a unit -------------------------------------------------------------------------
-
-/** Units: west, north, east, south. */
-export type Box = [number, number, number, number];
-
-/** The ground of a unit: a tile, or a quarter of it (0 north-west, 1 north-east, 2 south-west, 3
- * south-east). */
-export function boxOfUnit({ x, y }: TileId, quarter?: number): Box {
-  if (quarter === undefined) return [x * EXTENT, y * EXTENT, (x + 1) * EXTENT, (y + 1) * EXTENT];
-  const half = EXTENT / 2;
-  const [west, north] = [(2 * x + (quarter & 1)) * half, (2 * y + (quarter >> 1)) * half];
-  return [west, north, west + half, north + half];
-}
-
-/** Steps to a unit of the lattice on which places are compared: 1 to 2 cm. */
-const STEPS = 32;
-
-/** A place in the world, in units, on that lattice. Two builds of the same street round origins of
- * their own have a lamp of it a hair apart: rounded, one that lies on the line between them is the same
- * number for both, since the edges of all units are on the lattice. */
-export const settled = ({ x, y }: Vec2): Vec2 => ({
-  x: Math.round(x * STEPS) / STEPS,
-  y: Math.round(y * STEPS) / STEPS,
-});
-
-/** Whether a settled place belongs to a unit. Its west and north edges do, the others do not, so that
- * every place on Earth belongs to one tile, and to one quarter. */
-export const holds = ([west, north, east, south]: Box, { x, y }: Vec2) =>
-  x >= west && x < east && y >= north && y < south;
-
-export const boxOf = (points: readonly Vec2[]) => {
-  const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-  for (const { x, y } of points) {
-    if (x < box.minX) box.minX = x;
-    if (y < box.minY) box.minY = y;
-    if (x > box.maxX) box.maxX = x;
-    if (y > box.maxY) box.maxY = y;
-  }
-  return box;
-};
-export type Limits = ReturnType<typeof boxOf>;
+export {
+  boxOf,
+  boxOfUnit,
+  holds,
+  meets,
+  settled,
+  type Box,
+  type Limits,
+  type Region,
+} from './units';
 
 // --- What a unit imports --------------------------------------------------------------------------
 
@@ -285,20 +254,6 @@ const grown = ([west, north, east, south]: Box, by: number): Box => [
   east + by,
   south + by,
 ];
-export const meets = (a: Limits, [west, north, east, south]: Box) =>
-  a.maxX >= west && a.minX <= east && a.maxY >= north && a.minY <= south;
-
-/** The ground whose facts a unit reads. */
-export interface Region {
-  own: Box;
-  /** The unit with its margin. */
-  near: Box;
-  /** Boxes along what crosses its edge and is followed past the margin. */
-  along: Box[];
-  /** The box round them all. */
-  read: Box;
-}
-
 /** The ground a unit imports: its own and a margin, and past it what crosses its edge of three kinds:
  * every climbing street and every footbridge (from the junctions it ends at, and through raised ones
  * within `STRUCTURE_M`), so that both units give it the same height there, and the whole of every tram
@@ -363,12 +318,13 @@ export function boundsRound(
 /** Where a street is said to be: the point in the middle of its line's points. */
 const middleOf = (line: readonly Unit[]) => line[line.length >> 1]!;
 
-/** What a unit imports of the facts round its tile (`factsRound`), and the box round it. */
+/** What a unit imports of the facts round its tile (`factsRound`), the ground it reads, and the box
+ * round that. */
 export function factsOfUnit(
   frame: TileFrame,
   facts: TileFacts,
   quarter?: number,
-): { facts: TileFacts; read: Box } {
+): { facts: TileFacts; region: Region; read: Box } {
   const region = regionOf(frame, facts, quarter);
   // Past the margin comes only what tells the height of a street or a footbridge and a tram's bed: the
   // streets, footbridges and tracks they meet and the paths that end on a footbridge, each to its next
@@ -451,6 +407,7 @@ export function factsOfUnit(
       infrastructure: land(facts.infrastructure),
       landCover: land(facts.landCover),
     },
+    region,
     read: region.read,
   };
 }

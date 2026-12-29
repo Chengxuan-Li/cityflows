@@ -16,7 +16,7 @@ import {
 import { groundTier, setGroundTier } from '../../src/render3d/ground-depth';
 import type { Element } from '../../src/render3d/style-looks';
 import { detailLayers, type Density, type DetailLayer } from './detail';
-import type { NearEdit } from './near-rebuild';
+import { isOf, type NearEdit } from './near-rebuild';
 import { NearTrees } from './near-trees';
 import { extentOf, type Eye } from './clumps';
 import type { TileFrame } from './overture';
@@ -205,9 +205,9 @@ export class DetailLayers {
     if (edit && detail.stats) {
       // No part is made of a near detail whose streets get other lanes: what gave them theirs stands.
       const { errors, uses } = stats;
-      const anew = edit.blocks.length === uses.blocks.length ? edit.layers : [];
+      const anew = edit.blocks.length === uses.blocks.length;
       const stand = detail.stats.errors.filter(
-        (error) => !errors.includes(error) && !anew.some((name) => error.startsWith(`${name}:`)),
+        (error) => !errors.includes(error) && !(anew && isOf(edit, error)),
       );
       detail.stats = { ...detail.stats, uses, errors: [...stand, ...errors] };
       return this.apply(layer);

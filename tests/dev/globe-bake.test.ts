@@ -241,7 +241,7 @@ describe('a baked tile', () => {
       expect(layer.packedBytes).toBe(bytes.byteLength);
       expect(layer.sha256).toMatch(/^[0-9a-f]{64}$/);
       const { parts } = await readBaked(bytes);
-      expect(parts.length).toBe(name === 'streets' ? 2 : 1);
+      expect(parts.length).toBe(['streets', 'bridges', 'decor'].includes(name) ? 2 : 1);
       const buffers = parts.flatMap((part) => part.layer.buffers);
       expect(buffers.reduce((sum, buffer) => sum + buffer.byteLength, 0)).toBe(layer.rawBytes);
       expect(parts.flatMap((part) => part.layer.objects)).toHaveLength(layer.objects);
