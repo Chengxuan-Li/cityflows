@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { BufferGeometry } from 'three';
+import { Float32BufferAttribute, type BufferGeometry } from 'three';
 import { expect, test } from 'vitest';
 import { buildTile3d, grid3d } from '../../bench/tiles-build-3d';
 import { importOsmCached } from '../../bench/city-cache';
@@ -76,6 +76,19 @@ function triangles(geometry: BufferGeometry, names = Object.keys(geometry.attrib
     out.push([corner(at(0)), corner(at(1)), corner(at(2))].join(' | '));
   }
   return out;
+}
+
+/** TASK-722: a building geometry with its vertices' colours through its palette (`colours`, RGBA
+ * an entry) in place of its colour index, as the tiles carried them before the palette. */
+function withColours(geometry: BufferGeometry, colours: ArrayLike<number>) {
+  const index = geometry.getAttribute('colourIndex');
+  if (!index) return geometry;
+  const out = new Float32Array(3 * index.count);
+  for (let v = 0; v < index.count; v++)
+    for (let k = 0; k < 3; k++) out[3 * v + k] = colours[4 * index.getX(v) + k]!;
+  const coloured = geometry.clone();
+  coloured.deleteAttribute('colourIndex');
+  return coloured.setAttribute('color', new Float32BufferAttribute(out, 3));
 }
 
 /** The value of attribute `name` at corner `k` of the mesh's index, as the shader reads it. */
@@ -159,12 +172,21 @@ test(
   () => {
     const { tiles, grid } = place();
     const seen = new Set<string>();
-    for (const { i, j, meshes, piers } of tiles) {
+    for (const { i, j, meshes, piers, ids, palette } of tiles) {
       const origin = { x: grid.origin.x + i * TILE_M, z: grid.origin.y + j * TILE_M };
-      const back = decodeTile3d(encodeTile3d(TILE3D_KIND, [i, j], origin, meshes, piers).bytes);
+      // As the bake writes it: with its palette (TASK-722).
+      const back = decodeTile3d(
+        encodeTile3d(TILE3D_KIND, [i, j], origin, meshes, piers, ids, palette).bytes,
+      );
       for (const [kind, mesh] of Object.entries(back.meshes) as [MeshKind, PlainMesh][]) {
         seen.add(kind);
-        for (const [name, size] of Object.entries(MATERIAL_ATTRIBUTES[kind]))
+        // TASK-722: a building mesh's colour index in place of its colour.
+        const reads = { ...MATERIAL_ATTRIBUTES[kind] } as Record<string, number>;
+        if (kind === 'buildings' || kind === 'detailedBuildings') {
+          delete reads.color;
+          reads.colourIndex = 1;
+        }
+        for (const [name, size] of Object.entries(reads))
           expect([kind, name, mesh.attributes[name]?.itemSize]).toEqual([kind, name, size]);
         const built = meshes[kind as (typeof NEAR_MESHES)[number]];
         expect(Object.keys(mesh.attributes).sort()).toEqual(Object.keys(built.attributes).sort());
@@ -198,14 +220,20 @@ test(
     const all = finish(
       buildGeometrySteps(city, source, true, mapPalettes.light, whole, heights, true),
     );
+    // TASK-722: the buildings by their colours (each build numbers its palette its own way).
+    const allColours = all.context.palette.texture.image.data as Float32Array;
     const wholeMeshes = {
       surfaces: all.surfaces,
       slabs: all.slabs,
       markings: all.markings,
       crossings: all.crossings,
-      buildings: all.context.buildings,
-      detailedBuildings: all.context.detailedBuildings,
+      buildings: withColours(all.context.buildings, allColours),
+      detailedBuildings: withColours(all.context.detailedBuildings, allColours),
     };
+    const tileMesh = (t: (typeof tiles)[number], kind: (typeof NEAR_MESHES)[number]) =>
+      kind === 'buildings' || kind === 'detailedBuildings'
+        ? withColours(t.meshes[kind], t.palette.colours)
+        : t.meshes[kind];
     for (const kind of NEAR_MESHES) {
       const expected = wholeMeshes[kind];
       // The road surfaces' vertices are merged and their normals made per build, so where a
@@ -232,7 +260,7 @@ test(
           );
       };
       const want = keyed([expected]);
-      const got = keyed(tiles.map((t) => t.meshes[kind]));
+      const got = keyed(tiles.map((t) => tileMesh(t, kind)));
       expect(got.length).toBe(want.length);
       expect(got.map((t) => t.shape)).toEqual(want.map((t) => t.shape));
       let apart = 0,
@@ -252,7 +280,7 @@ test(
       smoothFacadeNormals(wholeMeshes[kind]);
       const names = Object.keys(wholeMeshes[kind].attributes).sort();
       const want = new Set(triangles(wholeMeshes[kind], names));
-      const got = tiles.flatMap((t) => triangles(t.meshes[kind], names));
+      const got = tiles.flatMap((t) => triangles(tileMesh(t, kind), names));
       const apart = got.filter((t) => !want.has(t)).length;
       console.info(kind, 'triangles smoothed apart at tile edges', apart, 'of', got.length);
       expect(apart / got.length).toBeLessThan(0.05);

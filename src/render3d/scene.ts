@@ -89,6 +89,7 @@ import {
   forgetPlaceAreas,
 } from './geometry';
 import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
+import { ownColours } from './building-palette';
 import { signalMountM, signalRotationY } from './signals';
 import { buildBeacons, paintUniforms, thinPaint } from './markings';
 import {
@@ -2296,6 +2297,9 @@ export class Scene3D {
       piers: [],
       context: { ...global.context, roofs: [] },
     };
+    // TASK-722: each tile is built with its own palette; pooled, their colours are their own.
+    ownColours(global.context.buildings, global.context.palette);
+    ownColours(global.context.detailedBuildings, global.context.palette);
     for (const kind of pooledKinds) {
       const part =
         kind === 'buildings' || kind === 'detailedBuildings' ? global.context[kind] : global[kind];
@@ -2402,6 +2406,10 @@ export class Scene3D {
   private poolPart(key: string, built: NonNullable<Scene3D['geometry']>, focus: Focus) {
     const pools = this.pools!;
     let cells: Set<number> | undefined;
+    // TASK-722: as the global part (`tiledGeometrySteps`), its colours its own.
+    ownColours(built.context.buildings, built.context.palette);
+    ownColours(built.context.detailedBuildings, built.context.palette);
+    built.context.palette.texture.dispose();
     for (const kind of pooledKinds) {
       const part =
         kind === 'buildings' || kind === 'detailedBuildings' ? built.context[kind] : built[kind];
@@ -3923,7 +3931,10 @@ export class Scene3D {
       0xffffff,
     );
     this.buildings.material.dispose();
-    this.buildings.material = buildingMaterial(this.palette.buildings.window);
+    this.buildings.material = buildingMaterial(
+      this.palette.buildings.window,
+      geometry.context.palette,
+    );
     this.buildings.material.side = DoubleSide;
     this.fadeBuildings();
     this.canvas.dataset.contextBuildMs = geometry.context.buildMs.toFixed(1);
@@ -5010,6 +5021,7 @@ export class Scene3D {
       const focused = focusSource(rendered, this.focus);
       previous.buildings.dispose();
       previous.detailedBuildings.dispose();
+      previous.palette.texture.dispose();
       context = geometry.context = buildMapContext(
         city,
         focused,
@@ -5022,7 +5034,7 @@ export class Scene3D {
     if (!this.tileOrigin)
       buildings.geometry = this.buildingDetails ? context.detailedBuildings : context.buildings;
     buildings.material.dispose();
-    buildings.material = buildingMaterial(palette.buildings.window);
+    buildings.material = buildingMaterial(palette.buildings.window, context.palette);
     buildings.material.side = DoubleSide;
     this.fadeBuildings();
     this.canvas.dataset.contextBuildMs = context.buildMs.toFixed(1);
@@ -7177,6 +7189,7 @@ export class Scene3D {
         ? context.detailedBuildings
         : context.buildings
       ).dispose();
+      context.palette.texture.dispose();
     }
     this.walk = undefined;
     this.drain?.reset();

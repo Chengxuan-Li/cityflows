@@ -1,5 +1,13 @@
 import { stream } from '../geo/seed';
-import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Material } from 'three';
+import {
+  BufferGeometry,
+  Color,
+  Float32BufferAttribute,
+  Group,
+  Mesh,
+  Uint16BufferAttribute,
+  type Material,
+} from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import { TERMINAL } from '../render/terminals';
@@ -788,6 +796,11 @@ export function* guessedRoofsSteps(
     const merged = mergeGeometries(geometries, false);
     for (const g of geometries) g.dispose();
     if (merged) {
+      // TASK-713: index 0, their own colours, not the building palette's (building-palette.ts).
+      merged.setAttribute(
+        'colourIndex',
+        new Uint16BufferAttribute(new Uint16Array(merged.getAttribute('position').count), 1),
+      );
       mesh = new Mesh(merged, material);
       mesh.castShadow = mesh.receiveShadow = true;
       group.add(mesh);

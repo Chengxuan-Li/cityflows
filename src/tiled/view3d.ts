@@ -85,6 +85,7 @@ import { createLook, type Look, type LookStyle } from './look';
 import type { SnapshotMessage } from './protocol';
 import { toBufferGeometry } from './three-adapter';
 import { createBuildingPicker } from './building-pick';
+import { atlasIndex, PaletteAtlas, type TilePalette } from './tile-palette';
 import { createTileDecoder, type TileDecoder } from './tile-decoder';
 import type { DecodeMs } from './tile-protocol';
 import { carMatrix, createCarLines, placeCars, shareOnLine } from './cars';
@@ -171,6 +172,8 @@ interface Tile3d {
   arrived: number;
   decoded: number;
   readyAt: number;
+  /** TASK-722: a near tile's building palette, its place in the atlas (tile-palette.ts). */
+  palette?: TilePalette;
 }
 
 /** Without coarse levels (a place's folder, an older release): near tiles within this of the
@@ -651,6 +654,8 @@ export function createView3d(
     role: StyleRole;
     cast: boolean;
   }
+  // TASK-722: the near tiles' building palettes, one texture (tile-palette.ts).
+  const paletteAtlas = new PaletteAtlas();
   const materials: Partial<Record<MeshKind, KindLook>> = {
     surfaces: { material: surfaces, order: flatOrder.road, role: 'road', cast: true },
     slabs: {
@@ -670,7 +675,7 @@ export function createView3d(
       cast: false,
     },
     detailedBuildings: {
-      material: buildingMaterial(palette.buildings.window),
+      material: buildingMaterial(palette.buildings.window, paletteAtlas.uniform),
       order: 0,
       role: 'building',
       cast: true,
@@ -741,7 +746,7 @@ export function createView3d(
    * they take it back, so only the windows and facades appear. The main app's shaders are
    * untouched.
    */
-  const quickBuildings = buildingMaterial(palette.buildings.window);
+  const quickBuildings = buildingMaterial(palette.buildings.window, paletteAtlas.uniform);
   quickBuildings.defines = { ...quickBuildings.defines, CF_QUICK_FACADES: '' };
   const buildingHook = quickBuildings.onBeforeCompile.bind(quickBuildings);
   quickBuildings.onBeforeCompile = (shader, renderer) => {
@@ -1302,6 +1307,7 @@ export function createView3d(
         decoded: 0,
         readyAt: 0,
       };
+      if (value.palette) tile.palette = paletteAtlas.place(value.palette);
       const box = meta.box;
       for (const [name, plain] of Object.entries(meshes) as [
         MeshKind,
@@ -1313,10 +1319,14 @@ export function createView3d(
         // far buildings' ridges rise in the shader (far.ts): a few metres more. The arrays leave
         // once uploaded (as the scene's far layer's; empty, their counts kept): the budget counts
         // them as the GPU holds them.
-        const geometry = toBufferGeometry(plain, {
-          ...(box && { bounds: { box, origin: meta.origin, pad: isFar ? 30 : 0 } }),
-          release: true,
-        });
+        // TASK-722: the buildings' colour index into the atlas.
+        const geometry = toBufferGeometry(
+          name === 'detailedBuildings' ? atlasIndex(plain, tile.palette) : plain,
+          {
+            ...(box && { bounds: { box, origin: meta.origin, pad: isFar ? 30 : 0 } }),
+            release: true,
+          },
+        );
         for (const attribute of [...Object.values(geometry.attributes), geometry.index!])
           tile.bytes += attribute.array.byteLength;
         tile.triangles += plain.index.length / 3;
@@ -1388,6 +1398,7 @@ export function createView3d(
           if (child instanceof InstancedMesh) child.dispose();
         });
       }
+      if (tile.palette) paletteAtlas.remove(tile.palette);
       inScene.delete(key);
       if (shown.delete(key.slice(2))) maskDirty = true;
     },
@@ -2255,6 +2266,8 @@ export function createView3d(
     hasFacts: () => !!source?.joined('facts'),
     factsBytes: (path) => source!.bytes(path),
     factsJson: (path) => source!.json(path),
+    palette: (key) => inScene.get(key)?.palette ?? null,
+    drawsPalette: () => look.drawn() === 'standard',
     setHighlight(object) {
       if (picked) {
         scene.remove(picked);

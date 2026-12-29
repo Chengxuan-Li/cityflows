@@ -23,6 +23,14 @@ import { decodeTiled, encodeTiled, type TiledArray, type TiledFile } from './for
  * - TASK-712 (additive, no version bump): optionally, which object drew which triangles, per mesh
  *   (`Tile3dMeta.ids`, `<mesh>:ids`): the objects' refs, and runs of triangles a ref. A reader that
  *   does not know the field reads the tile as before; a tile without it has no `ids`.
+ * - TASK-722 (additive, no version bump; TASK-713's colour lookup): optionally, a palette of the
+ *   tile's building colours (`Tile3dMeta.palette`, `palette`, `palette:owners`): RGBA Uint8 an
+ *   entry (1/255, linear, as `color`), entry 0 none, and each owner's (a building outline with its
+ *   parts, by its ref) consecutive entries. The building meshes then carry `colourIndex`, an entry
+ *   a vertex (Uint8 under 256 entries, else Uint16, not normalised), in place of `color`; a vertex
+ *   of index 0 keeps its own `color`. The index is stored as each value's step from the one before
+ *   (a building's vertices run through its few entries), zigzagged, in byte planes. A tile without
+ *   it has no `palette` and its vertex colours.
  *
  * Neither the encoder nor the decoder needs three: a mesh is given and returned as plain arrays
  * (`MeshSource`, which a three `BufferGeometry` is by its fields; `PlainMesh`). three-adapter.ts
@@ -46,7 +54,8 @@ export type MeshKind = (typeof NEAR_MESHES)[number] | (typeof FAR_MESHES)[number
 
 /** What each kind's material reads, with its item size (scene.ts `addMesh`, `addPaint`, context.ts
  * `buildingMaterial`, markings.ts `thinPaint`, style-pass.ts, far.ts). A tile's mesh carries at
- * least these. */
+ * least these; a building mesh of a tile with a palette (TASK-722) `colourIndex` (1) in place of
+ * `color`. */
 export const MATERIAL_ATTRIBUTES: Record<MeshKind, Record<string, number>> = {
   surfaces: { position: 3, normal: 3, uv: 2 },
   slabs: { position: 3, normal: 3 },
@@ -108,6 +117,37 @@ export interface Tile3dMeta {
    * triangle counts, stored a byte plane after another (as the index: all the values' low bytes,
    * then the next ones'). Triangles in no run are no object's. */
   ids?: { refs: string[]; ranges: Record<string, number> };
+  /** TASK-722: the building colours' palette; absent when the build gave none. `entries` RGBA
+   * Uint8 in `palette` (entry 0 none: zeros), the meshes' `colourIndex` its entries (stored as
+   * `indexSteps`: Uint16 zigzagged steps in byte planes). `owners` rows in `palette:owners`, in
+   * entry order: n Uint32 values each of their refs (an index into `ids.refs`, then on into
+   * `refs`, the owners' refs the table does not name), of the entries before each since the last
+   * one ended (0 where they meet), and of their counts, a byte plane after another (as the index).
+   * An owner's entries are consecutive; those of an owner with no ref are in no row. */
+  palette?: { entries: number; owners: number; refs: string[] };
+}
+
+/** TASK-722: a tile's building palette as a build gives it (render3d/building-palette.ts): RGBA
+ * an entry, linear 0-1 (entry 0 none), and its owners' consecutive entries in order, by the ref
+ * where they have one. The meshes' `colourIndex` index it. */
+export interface PaletteSource {
+  colours: ArrayLike<number>;
+  owners: readonly { ref?: string; first: number; count: number }[];
+}
+
+/** TASK-722: a decoded tile's palette: RGBA Uint8 an entry (entry 0 none), and its owners with a
+ * ref: `first[k]` and `count[k]` the entries of `refs[k]`. */
+export interface Tile3dPalette {
+  colours: Uint8Array;
+  refs: string[];
+  first: Uint32Array;
+  count: Uint32Array;
+}
+
+/** TASK-722: the entries of `ref`'s owner in a tile's palette, or null. */
+export function paletteOf(palette: Tile3dPalette | undefined, ref: string) {
+  const k = palette?.refs.indexOf(ref) ?? -1;
+  return k < 0 ? null : { first: palette!.first[k]!, count: palette!.count[k]! };
 }
 
 /** TASK-712: `count` triangles from `first` of a mesh (in its triangle order) drawn by `ref`. */
@@ -207,6 +247,108 @@ function idsTable(ranges: RefRanges, triangles: Record<string, number>) {
   return { meta: { refs: sorted, ranges: counts }, arrays };
 }
 
+/**
+ * TASK-722: the palette of the entries `meshes` use (their `colourIndex`), numbered again from 1 in
+ * order; each mesh's index renumbered, Uint8 under 256 entries, else Uint16. Owners keep their
+ * entries in order; one without any left, or without a ref, is in no row. Throws on an index past
+ * the palette or more than 65,535 entries used.
+ */
+function compactPalette(source: PaletteSource, meshes: readonly MeshSource[]) {
+  const total = source.colours.length / 4;
+  const used = new Uint8Array(total);
+  const indices = meshes.map((m) => m.attributes.colourIndex?.array);
+  for (const index of indices)
+    if (index)
+      for (let v = 0; v < index.length; v++) {
+        const e = index[v]!;
+        if (!(e < total)) throw new Error(`geometry3d: colour index ${e} past ${total} entries`);
+        used[e] = 1;
+      }
+  used[0] = 0;
+  const newOf = new Uint32Array(total);
+  let entries = 1;
+  for (let e = 1; e < total; e++) if (used[e]) newOf[e] = entries++;
+  if (entries > 65536) throw new Error(`geometry3d: ${entries - 1} palette entries`);
+  const colours = new Uint8Array(4 * entries);
+  for (let e = 1; e < total; e++)
+    if (used[e])
+      for (let k = 0; k < 4; k++)
+        colours[4 * newOf[e]! + k] = Math.max(
+          0,
+          Math.min(255, Math.round(source.colours[4 * e + k]! * 255)),
+        );
+  const owners: { ref: string; first: number; count: number }[] = [];
+  for (const { ref, first, count } of source.owners) {
+    let from = 0,
+      n = 0;
+    for (let e = first; e < first + count && e < total; e++)
+      if (used[e]) {
+        if (!n) from = newOf[e]!;
+        n++;
+      }
+    if (n && ref) owners.push({ ref, first: from, count: n });
+  }
+  const index = indices.map((array) => {
+    if (!array) return undefined;
+    const out = entries <= 256 ? new Uint8Array(array.length) : new Uint16Array(array.length);
+    for (let v = 0; v < array.length; v++) out[v] = newOf[array[v]!]!;
+    return out;
+  });
+  return { entries, colours, owners, index };
+}
+
+/** TASK-722: the owners' rows (`Tile3dMeta.palette`): each one's ref as an index into the table's
+ * refs (`tableRefs`), then on into the refs it does not name (returned), its first entry as the gap
+ * since the last row ended, and its count; three Uint32 planes in byte planes. */
+function ownerRows(
+  owners: readonly { ref: string; first: number; count: number }[],
+  tableRefs: readonly string[],
+) {
+  const known = new Map(tableRefs.map((ref, k) => [ref, k]));
+  const extra: string[] = [];
+  const n = owners.length;
+  const rows = new Uint32Array(3 * n);
+  let end = 0;
+  owners.forEach(({ ref, first, count }, k) => {
+    let at = known.get(ref);
+    if (at === undefined) {
+      at = tableRefs.length + extra.length;
+      known.set(ref, at);
+      extra.push(ref);
+    }
+    rows[k] = at;
+    rows[n + k] = first - end;
+    rows[2 * n + k] = count;
+    end = first + count;
+  });
+  return { refs: extra, rows: planes(rows) };
+}
+
+/** TASK-722: a colour index as stored: each value's step from the one before (mod 2^16, as a
+ * signed step), zigzagged (0, -1, 1, -2, ... as 0, 1, 2, 3, ...), Uint16 in byte planes. A
+ * building's vertices run through its few entries: the steps are small and mostly 0. */
+export function indexSteps(index: ArrayLike<number>): Uint8Array {
+  const out = new Uint16Array(index.length);
+  for (let v = 0, last = 0; v < index.length; v++) {
+    const step = (((index[v]! - last) & 0xffff) << 16) >> 16;
+    out[v] = step >= 0 ? 2 * step : -2 * step - 1;
+    last = index[v]!;
+  }
+  return planes(out);
+}
+
+/** TASK-722: `indexSteps` read back: Uint8 values for a palette under 256 entries, else Uint16. */
+export function unindexSteps(bytes: Uint8Array, entries: number): Uint8Array | Uint16Array {
+  const steps = unplanes(bytes, 2);
+  const out = entries <= 256 ? new Uint8Array(steps.length) : new Uint16Array(steps.length);
+  for (let v = 0, last = 0; v < steps.length; v++) {
+    const z = steps[v]!;
+    last = (last + (z & 1 ? -(z + 1) / 2 : z / 2)) & 0xffff;
+    out[v] = last;
+  }
+  return out;
+}
+
 /** A geometry's attributes and index as plain arrays: a three BufferGeometry (by its fields:
  * `attributes`, `index`), or one decoded. */
 export interface MeshSource {
@@ -243,6 +385,9 @@ function quantised(
   }
   if (values instanceof Float32Array || values instanceof Uint8Array)
     return { array: values.slice(), normalized: attribute.normalized };
+  // TASK-722: a palette's index (`compactPalette`).
+  if (name === 'colourIndex' && values instanceof Uint16Array)
+    return { array: values.slice(), normalized: false };
   throw new Error(`geometry3d: ${name} is a ${values.constructor.name}`);
 }
 
@@ -336,7 +481,8 @@ export function welded(mesh: MeshSource, origin: { x: number; z: number }): Plai
 
 /** A tile's file (before gzip): its meshes by kind (empty ones left out), and its piers; with
  * `ids` (TASK-712), which object drew which triangles of them (runs on a mesh left out are
- * dropped; none left: no table). */
+ * dropped; none left: no table); with `palette` (TASK-722), the colours the meshes' `colourIndex`
+ * index (only the entries the written meshes use, numbered again; none used: no palette). */
 export function encodeTile3d(
   kind: typeof TILE3D_KIND | typeof FAR3D_KIND,
   tile: [number, number],
@@ -344,9 +490,34 @@ export function encodeTile3d(
   meshes: Partial<Record<MeshKind, MeshSource>>,
   piers: readonly { x: number; y: number; height: number; base: number }[] = [],
   ids?: RefRanges,
+  palette?: PaletteSource,
 ): { bytes: Uint8Array; meta: Tile3dMeta } {
   const arrays: Record<string, TiledArray> = {};
   const meta: Tile3dMeta = { origin, tile, meshes: {}, piers: piers.length };
+  let compact: ReturnType<typeof compactPalette> | undefined;
+  if (palette) {
+    const written = Object.entries(meshes).filter(
+      ([, m]) => m?.attributes.position?.array.length && m.attributes.colourIndex,
+    ) as [string, MeshSource][];
+    const c = compactPalette(
+      palette,
+      written.map(([, m]) => m),
+    );
+    if (c.entries > 1) {
+      compact = c;
+      meshes = { ...meshes };
+      written.forEach(([name, m], k) => {
+        const index = c.index[k]!;
+        meshes[name as MeshKind] = {
+          ...m,
+          attributes: {
+            ...m.attributes,
+            colourIndex: { array: index, itemSize: 1, normalized: false },
+          },
+        };
+      });
+    }
+  }
   const min: [number, number, number] = [Infinity, Infinity, Infinity],
     max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   for (const [name, source] of Object.entries(meshes)) {
@@ -370,7 +541,8 @@ export function encodeTile3d(
       })),
     };
     for (const [attribute, a] of Object.entries(mesh.attributes))
-      arrays[`${name}:${attribute}`] = a.array;
+      arrays[`${name}:${attribute}`] =
+        compact && attribute === 'colourIndex' ? indexSteps(a.array) : a.array;
     arrays[`${name}:index`] = planes(mesh.index);
   }
   if (piers.length)
@@ -385,6 +557,12 @@ export function encodeTile3d(
   if (table) {
     meta.ids = table.meta;
     Object.assign(arrays, table.arrays);
+  }
+  if (compact) {
+    const { refs, rows } = ownerRows(compact.owners, table?.meta.refs ?? []);
+    meta.palette = { entries: compact.entries, owners: compact.owners.length, refs };
+    arrays.palette = compact.colours;
+    arrays['palette:owners'] = rows;
   }
   return { bytes: encodeTiled(kind, meta, arrays), meta };
 }
@@ -403,8 +581,11 @@ export function decodeTile3d(file: TiledFile | Uint8Array) {
     if (!(index instanceof Uint8Array)) throw new Error(`3D tile: no index for ${name}`);
     const mesh: PlainMesh = { attributes: {}, index: unplanes(index, indexBytes) };
     for (const { name: attribute, itemSize, normalized } of attributes) {
-      const array = tiled.arrays[`${name}:${attribute}`];
+      let array = tiled.arrays[`${name}:${attribute}`];
       if (!array) throw new Error(`3D tile: no ${name} ${attribute}`);
+      // TASK-722: a palette's index, stored as its steps.
+      if (meta.palette && attribute === 'colourIndex' && array instanceof Uint8Array)
+        array = unindexSteps(array, meta.palette.entries);
       mesh.attributes[attribute] = { array, itemSize, normalized };
     }
     meshes[name as MeshKind] = mesh;
@@ -427,11 +608,40 @@ export function decodeTile3d(file: TiledFile | Uint8Array) {
       ids.ranges[name as MeshKind] = runs;
     }
   }
+  // TASK-722: the palette, where the tile has one.
+  let palette: Tile3dPalette | undefined;
+  if (meta.palette) {
+    const { entries, owners: n, refs: extra } = meta.palette;
+    const colours = tiled.arrays.palette,
+      owners = tiled.arrays['palette:owners'];
+    if (
+      !(colours instanceof Uint8Array) ||
+      colours.length !== 4 * entries ||
+      !(owners instanceof Uint8Array) ||
+      owners.length !== 12 * n
+    )
+      throw new Error('3D tile: no palette');
+    const rows = unplanes(owners, 4) as Uint32Array;
+    const named = [...(meta.ids?.refs ?? []), ...extra];
+    const first = rows.slice(n, 2 * n);
+    // The gaps back to first entries.
+    for (let k = 0, end = 0; k < n; k++) {
+      first[k]! += end;
+      end = first[k]! + rows[2 * n + k]!;
+    }
+    palette = {
+      colours,
+      refs: Array.from(rows.subarray(0, n), (at) => named[at]!),
+      first,
+      count: rows.slice(2 * n),
+    };
+  }
   return {
     kind: tiled.kind,
     meta,
     meshes,
     piers: piers instanceof Float32Array ? piers : new Float32Array(0),
     ...(ids && { ids }),
+    ...(palette && { palette }),
   };
 }

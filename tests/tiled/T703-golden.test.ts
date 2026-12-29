@@ -14,6 +14,7 @@ import { openSource } from '../../src/tiled/release';
 import {
   goldenCases,
   goldenIdsCases,
+  goldenPaletteCases,
   goldenRelease,
   readGoldenRelease,
   type GoldenLib,
@@ -47,6 +48,11 @@ const GOLDEN: Record<string, string> = {
 // TASK-712: the near tile with its ref table (additive: `near3d` above is unchanged).
 const GOLDEN_IDS: Record<string, string> = {
   near3dIds: '0ea8f95572b0779b6459027f871cb07b2e885b42d713d7c9bc2806d33fd0de79',
+};
+
+// TASK-722: the near tile with its building palette (additive: the pins above are unchanged).
+const GOLDEN_PALETTE: Record<string, string> = {
+  near3dPalette: 'ad43448ca969038c8b060d1fd123bb7b363d38733924777f59c9e3ebcef78d0b',
 };
 
 const lib: GoldenLib = {
@@ -141,5 +147,36 @@ describe('T703: golden vectors', () => {
     const n = runs.length / 3;
     expect(runs[n + 6]! - (runs[n + 5]! + runs[2 * n + 5]!)).toBeGreaterThan(0);
     expect(geometry3d.refAt(withIds.ids, 'buildings', runs[n + 5]! + runs[2 * n + 5]!)).toBeNull();
+  });
+
+  it('TASK-722: pins the near tile with its palette, which the decoder reads back', () => {
+    const cases = goldenPaletteCases(lib);
+    expect(Object.fromEntries(Object.entries(cases).map(([k, v]) => [k, sha(v)]))).toEqual(
+      GOLDEN_PALETTE,
+    );
+    const tile = geometry3d.decodeTile3d(cases.near3dPalette!);
+    const { entries } = tile.meta.palette!;
+    const refs = tile.palette!.refs;
+    // Only the entries the meshes use (every third owner's last is not), a few under 256: Uint8.
+    expect(entries).toBeLessThan(137);
+    expect(tile.palette!.colours.length).toBe(4 * entries);
+    expect(refs.length).toBeLessThanOrEqual(32);
+    // Every owner's ref is one the table names: the palette keeps none of its own.
+    expect(tile.meta.palette!.refs).toEqual([]);
+    expect(refs.every((r) => tile.ids!.refs.includes(r))).toBe(true);
+    for (const kind of ['buildings', 'detailedBuildings'] as const) {
+      const index = tile.meshes[kind]!.attributes.colourIndex!.array;
+      expect(index).toBeInstanceOf(Uint8Array);
+      expect(tile.meshes[kind]!.attributes.color).toBeUndefined();
+      expect(Math.max(...index)).toBeLessThan(entries);
+      expect(Math.min(...index)).toBeGreaterThan(0);
+    }
+    // The owners' rows in entry order and apart (an owner without a ref between is in none).
+    for (let k = 1; k < refs.length; k++)
+      expect(tile.palette!.first[k]).toBeGreaterThanOrEqual(
+        tile.palette!.first[k - 1]! + tile.palette!.count[k - 1]!,
+      );
+    // The table beside it is as given.
+    expect(geometry3d.refAt(tile.ids, 'buildings', 0)).toBe('osm:way/2000');
   });
 });
