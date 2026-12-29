@@ -129,6 +129,8 @@ function setup(options: { hill?: boolean; facts?: boolean } = {}) {
     decode: async (raw) => decodeTile3d(raw),
     // A hill 30 m high between the camera and the box (z between 35 and 45 m in).
     groundAt: (_, z) => (options.hill && z > corner.z + 35 && z < corner.z + 45 ? 30 : 0),
+    // z15 blocks of 100 m, z16 tiles of 50 m, from 0.
+    grid: () => ({ tileM: 50, origin: { x: 0, y: 0 } }),
     hasFacts: () => options.facts !== false,
     factsBytes: async (path) => {
       if (path !== 'facts/16/200-400.facts.json.gz') throw new Error(`404 ${path}`);
@@ -149,6 +151,7 @@ describe('T712: the building picker', () => {
       ref: 'osm:way/1',
       tile: '16/200/400',
       block: '15/100/200',
+      key: 'n:100_200',
       values: { sub: 'office', heightM: 20, roof: { shape: 'flat', colour: '#aa0000' } },
     });
     expect(picked!.sources.heightM).toEqual({

@@ -2249,6 +2249,7 @@ export function createView3d(
     tileBytes: (name) => source!.bytes(`3d/${name}.bin.gz`, () => 0),
     decode: (gz) => decoder.decode('near3d', gz, { priority: -1 }).then((d) => d.value),
     groundAt: (x, z) => ground.at(x, z),
+    grid: () => source?.grid ?? null,
     hasFacts: () => !!source?.joined('facts'),
     factsBytes: (path) => source!.bytes(path),
     factsJson: (path) => source!.json(path),

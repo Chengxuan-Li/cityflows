@@ -12,6 +12,7 @@ import {
 } from 'three';
 import { decodeFacts, type BuildingFacts, type BuildingValues, type FactsFile } from './facts';
 import { rangesOf, refAt, type MeshKind, type PlainMesh } from './geometry3d';
+import { BLOCK_ZOOM, NEAR_ZOOM, sizeAt, tileAt, type GlobalGrid } from './grid';
 import { toBufferGeometry } from './three-adapter';
 import type { DecodedTile3d } from './tile-protocol';
 
@@ -47,8 +48,10 @@ export interface BuildingPick {
   ref: string;
   /** The z16 tile whose facts hold it (`16/<x>/<y>`), or null where no facts file does. */
   tile: string | null;
-  /** The near block it is drawn in (`15/<x>/<y>`). */
-  block: string;
+  /** The near block it is drawn in (`15/<x>/<y>`, the release's grid), or null without one. */
+  block: string | null;
+  /** The view's key of that near tile (`n:<i>_<j>`, from the view's first block). */
+  key: string;
   /** Its values as the City stores them (the schema's fields and `name`); none filled in. */
   values: BuildingValues;
   /** Each value's source, by field (`roof.colour` and `roof.material` apart where named). */
@@ -64,10 +67,14 @@ export interface BuildingPick {
 export interface PickContext {
   camera: Camera;
   canvas: { clientWidth: number; clientHeight: number };
-  /** The near tiles in the scene: their key (`n:<x>_<y>`) and meshes (named by kind). */
+  /** The near tiles in the scene: their key (`n:<i>_<j>`, counted from the view's first block,
+   * not the grid's) and meshes (named by kind, placed at the tile's corner). */
   tiles(): Iterable<{ key: string; meshes: readonly Object3D[] }>;
-  /** A near tile's file, gzipped (`3d/<x>_<y>.bin.gz`). */
+  /** A near tile's file, gzipped (`3d/<i>_<j>.bin.gz`). */
   tileBytes(name: string): Promise<Uint8Array>;
+  /** The release's grid, in the scene's metres (Frankfurt's local frame is its scene), or null
+   * (a place's folder): the facts files are keyed by its z16 tiles. */
+  grid(): GlobalGrid | null;
   decode(gz: Uint8Array): Promise<DecodedTile3d>;
   /** The ground's height under a point (layers/terrain), to tell a building behind a hill. */
   groundAt(x: number, z: number): number;
@@ -240,7 +247,13 @@ export function createBuildingPicker(ctx: PickContext) {
       if (matrix) candidates.push({ name: key.slice(2), distance: best, matrix, kinds });
     }
     candidates.sort((a, b) => a.distance - b.distance);
-    let found: { name: string; ref: string; distance: number; point: Vector3 } | null = null;
+    let found: {
+      name: string;
+      ref: string;
+      distance: number;
+      point: Vector3;
+      matrix: Matrix4;
+    } | null = null;
     for (const c of candidates) {
       // A hit nearer than this tile's box is final.
       if (found && found.distance <= c.distance) break;
@@ -258,10 +271,14 @@ export function createBuildingPicker(ctx: PickContext) {
         if (!first || first.faceIndex == null) continue;
         if (found && found.distance <= first.distance) continue;
         const ref = refAt(tile.ids, kind, first.faceIndex);
-        found = ref
-          ? { name: c.name, ref, distance: first.distance, point: first.point.clone() }
-          : // A triangle of no building (a city wall, a shaft): nothing picked behind it.
-            { name: c.name, ref: '', distance: first.distance, point: first.point.clone() };
+        // A triangle of no building (a city wall, a shaft): nothing picked behind it.
+        found = {
+          name: c.name,
+          ref: ref ?? '',
+          distance: first.distance,
+          point: first.point.clone(),
+          matrix: c.matrix,
+        };
       }
     }
     if (!found?.ref) return null;
@@ -278,21 +295,39 @@ export function createBuildingPicker(ctx: PickContext) {
   async function pick(x: number, y: number): Promise<BuildingPick | null> {
     const found = await hit(x, y);
     if (!found) return null;
-    const [bx, by] = found.name.split('_').map(Number) as [number, number];
+    const grid = ctx.grid();
+    // The block in the release's grid: the tile's corner (where its meshes stand) and its middle.
+    const s = grid ? sizeAt(grid, BLOCK_ZOOM) : 0;
+    const block =
+      grid &&
+      tileAt(
+        grid,
+        BLOCK_ZOOM,
+        found.matrix.elements[12]! + s / 2,
+        found.matrix.elements[14]! + s / 2,
+      );
     const base: BuildingPick = {
       ref: found.ref,
       tile: null,
-      block: `15/${bx}/${by}`,
+      block: block && `15/${block.x}/${block.y}`,
+      key: `n:${found.name}`,
       values: {},
       sources: {},
       point: { x: found.point.x, y: found.point.y, z: found.point.z },
     };
-    if (!ctx.hasFacts()) return { ...base, missing: 'no-facts' };
+    if (!ctx.hasFacts() || !grid || !block) return { ...base, missing: 'no-facts' };
     // The block's z16 tiles holding facts, the one under the point first.
+    const { x: bx, y: by } = block;
     const held = await index(bx >> 3, by >> 3);
+    const under = tileAt(grid, NEAR_ZOOM, found.point.x, found.point.z);
     const children = [0, 1, 2, 3]
-      .map((k) => `${2 * bx + (k & 1)}-${2 * by + (k >> 1)}`)
-      .filter((key) => !held || held.has(key));
+      .map((k) => ({ x: 2 * bx + (k & 1), y: 2 * by + (k >> 1) }))
+      .sort(
+        (a, b) =>
+          Number(b.x === under.x && b.y === under.y) - Number(a.x === under.x && a.y === under.y),
+      )
+      .map((t) => `${t.x}-${t.y}`)
+      .filter((key) => held?.has(key));
     for (const key of children) {
       const file = await factsFile(key).catch(() => null);
       const object = file?.objects.find((o) => o.ref === found.ref);
@@ -314,7 +349,7 @@ export function createBuildingPicker(ctx: PickContext) {
 
   /** Outlines the picked building lightly (its triangles in the tile, a pale overlay), or none. */
   let shown = 0;
-  async function show(picked: Pick<BuildingPick, 'ref' | 'block'> | null) {
+  async function show(picked: Pick<BuildingPick, 'ref' | 'key'> | null) {
     const mine = ++shown;
     if (highlight) {
       ctx.setHighlight(null);
@@ -322,7 +357,7 @@ export function createBuildingPicker(ctx: PickContext) {
       highlight = null;
     }
     if (!picked) return;
-    const name = picked.block.split('/').slice(1).join('_');
+    const name = picked.key.slice(2);
     const tile = await decoded(name).catch(() => null);
     // Another show since (a later click, or closed).
     if (!tile || mine !== shown) return;
