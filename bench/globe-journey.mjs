@@ -13,7 +13,8 @@
 // the other journeys are flown, and the bench ends with exit code 1. It does so too where a step did not
 // settle or could not be measured, for an error of a page or its console, and where a tile or near detail
 // was not there when a step was measured: `summary` counts them. Near detail that the memory budget has no
-// room for is counted and printed too, and is no failure.
+// room for, or that is only without car parks which the importer leaves out each time, is counted and printed
+// too, and is no failure.
 //
 // It reads the page through `window.globe` only. A member it needs and does not find is listed under
 // `members.missing`, and what depends on it is null. The keys are always the same and in the same
@@ -47,7 +48,7 @@ const definitions = {
     'of the pixels below the horizon, those no geometry covers, from a plain draw over a key colour. Should be zero',
   nearestUncoveredM: 'ground distance from the camera to the nearest of them',
   nearDetail:
-    'the tiles that are to have near detail by the settings, the nearest first, and what became of each: done (with a reason: without the layers it names), queued, building, failed (with the reason) or no room; `summary` counts those without a layer as lacking; null when the page does not say',
+    'the tiles that are to have near detail by the settings, the nearest first, and what became of each: done (with a reason: without the layers it names), queued, building, failed (with the reason) or no room; `summary` counts those without a layer as lacking, and apart those that are only without the car parks which the importer leaves out each time (lasting); null when the page does not say',
   errors:
     "the page's console errors and exceptions since the last step, and what of this step could not be measured. An answer 404 for a height tile is not among them: there is none for the open sea. Nor is a try of a tile that failed, which is noted on the standard error: `tiles.failed` has those that were not there in the end",
   ended:
@@ -1001,10 +1002,11 @@ try {
 /** Whether all was measured, of whole views. */
 const isGood = () => {
   const { crashed, noAnswer, neverSettled, failedTiles, nearDetail, errors } = result.summary;
-  const { done, 'no room': noRoom, ...missing } = nearDetail;
-  if (noRoom) console.error(`note: near detail: ${noRoom} no room`);
+  const { done, ...missing } = nearDetail;
   const wrong = { crashed, noAnswer, neverSettled, failedTiles, errors };
-  for (const [what, count] of Object.entries(missing)) wrong[`near detail ${what}`] = count;
+  for (const [what, count] of Object.entries(missing))
+    if (!['no room', 'without car parks'].includes(what)) wrong[`near detail ${what}`] = count;
+    else if (count) console.error(`note: near detail: ${count} ${what}`);
   const found = Object.entries(wrong).filter(([, count]) => count);
   if (found.length)
     console.error(`problems: ${found.map(([what, count]) => `${count} ${what}`).join(', ')}`);

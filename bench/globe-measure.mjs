@@ -113,9 +113,13 @@ const stored = async (page, problems) => {
       const { tiles, near, store } = window.globe.report();
       const units = window.globe.settings.block === 'quarter' ? 4 : 1;
       const built = tiles.filter(({ state }) => state === 'complete').length;
-      // One that lacks a layer is left out by one word, whatever it is made of.
+      // One that lacks a layer is not stored, which is told once whatever it is made of. One without the
+      // car parks that the importer always leaves out is (`lasting`).
       const nearDone = near.filter(({ state }) => state === 'done');
-      const values = nearDone.reduce((sum, { reason }) => sum + (reason ? 1 : units), 0);
+      const values = nearDone.reduce(
+        (sum, { reason, lasting }) => sum + (reason && !lasting ? 1 : units),
+        0,
+      );
       // By what the workers say: the store itself has the facts of buildings among its values.
       const { stored, skipped, refused } = store.tiles;
       const { bytes } = await window.globe.tiles.cache('stats');

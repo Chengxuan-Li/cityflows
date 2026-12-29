@@ -15,6 +15,7 @@ import {
   type KeptPart,
   type PartMessage,
 } from './job-detail';
+import { isAsWholeAsCanBe } from './near-lacks';
 import { WORLD, tileKey, type TileId } from './overture';
 import { retryAfter } from './queue';
 import { nearKey, sheetsAt, worldSheet, type Sheets } from './sheets';
@@ -101,8 +102,8 @@ interface Made {
   /** Whether there is a near detail at all, and what its stages failed with. */
   ok: boolean;
   errors: string[];
-  /** Those of `errors` that say what the importer leaves out of these facts each time. */
-  lasting?: string[];
+  /** How many of `errors` say what the importer leaves out of these facts each time (`DetailStats`). */
+  lasting?: number;
   /** What the build wrote to the console as an error: geometry that is nowhere, above all. */
   warnings: string[];
   leftOut: string;
@@ -148,11 +149,10 @@ export interface Maker {
   node: string;
   heapLimitMb: number;
 }
-/** `made` is as whole as it can be: its `errors` name at most what the importer stops on each time, by
- * which a tile is without its car parks, or without streets and rails (empty layers), and the page stores such a tile too (job-detail.ts). `incomplete` lacks a layer, or
- * a stage of one failed, or the importer ran out of memory, or there is no near detail at all: the page
- * draws it and does not store it, since it may come out whole the next time. Of a `failed` one there is
- * nothing. */
+/** `made` is as whole as it can be (`isAsWholeAsCanBe`): it may be without its car parks, and `errors` says
+ * so. `incomplete` lacks a layer or its streets, or a stage of one failed, or the importer ran out of
+ * memory, or there is no near detail at all. The page draws such a tile too, and stores it only where the
+ * importer leaves out the streets each time (job-detail.ts). Of a `failed` one there is nothing. */
 export type State = 'made' | 'incomplete' | 'failed';
 export interface Manifest extends Basis, Maker, Outcome {
   state: State;
@@ -219,8 +219,7 @@ export const sourceLines = ({ data, note }: Sources) => [
 /** What came of a tile of which these layers were asked for. */
 export function stateOf({ made, error }: Outcome, layers: readonly string[]): State {
   if (error !== undefined || !made) return 'failed';
-  const isLasting = made.errors.every((error) => made.lasting?.includes(error));
-  const whole = made.ok && isLasting && layers.every((name) => made.layers[name]);
+  const whole = isAsWholeAsCanBe(made) && layers.every((name) => made.layers[name]);
   return whole ? 'made' : 'incomplete';
 }
 
@@ -556,15 +555,14 @@ export async function bakeTile(
     keep(file, bytes);
     records[name] = { file, ...record };
   }
-  const { ok, errors, stages, counts, osm, uses, lanes } = done!.stats,
-    { fetchMs, decodeMs, assembleMs } = done!.stats,
-    { lasting } = done!.stats as { lasting?: string[] };
+  const { ok, errors, lasting, stages, counts, osm, uses, lanes } = done!.stats,
+    { fetchMs, decodeMs, assembleMs } = done!.stats;
   const ended = performance.now();
   return {
     layers: records,
     ok: ok && !packErrors.length,
     errors: [...errors.map(withoutPaths), ...packErrors],
-    ...(lasting && { lasting: lasting.map(withoutPaths) }),
+    ...(lasting && { lasting }),
     warnings,
     leftOut:
       'pictures that are drawn on a canvas, which node has not: each is an entry of `textures` without its `bitmap`',

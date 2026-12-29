@@ -1,6 +1,18 @@
 // Prototype (not for main): what the agent tools (tools.ts) say of near details: how many are built, what
 // each is drawn without, and what of that a proposal cost. No DOM, no three.js.
+import type { DetailStats } from './detail';
 import { tileKey, type TileId } from './overture';
+
+/** Whether a near detail is as whole as its tile's facts let it be: what it lacks the importer leaves out of
+ * them each time. That is the car parks of some tiles. One without its streets is not, whatever the
+ * importer does: nobody is to take it for a tile that has none. */
+export const isAsWholeAsCanBe = ({
+  ok,
+  errors,
+  lasting = 0,
+  counts,
+}: Pick<DetailStats, 'ok' | 'errors' | 'lasting' | 'counts'>) =>
+  ok && errors.length === lasting && !counts.streetless;
 
 /** How the near detail of a tile stands to the rules and patches in force: built by them, awaited (also
  * where it failed for now and is tried again), or given up. `errors`: what went wrong in it, each after the

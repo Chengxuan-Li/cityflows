@@ -18,7 +18,7 @@
 // and their licences, as the head of the output does. The files are a prototype's, not for publication. The
 // same command again goes on where a run stopped: a tile made of the same facts, heights, versions, rules
 // and options is skipped if its files are there, one that failed or lacks a layer is tried once more. One
-// from which the importer leaves out the same each time (car parks, or streets and rails) is as whole as it can
+// from which the importer leaves out the same each time (car parks) is as whole as it can
 // be: it counts as made, and its line and its manifest (`errors`, `lasting`) name what is left out. Each
 // tile is made in a process of its own, so that its memory is told apart, and one that runs out of it ends
 // nothing else. Only the first process reads the network. The exit code is 1 if a tile failed or lacks a

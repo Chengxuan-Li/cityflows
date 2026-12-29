@@ -1,7 +1,8 @@
 // Prototype (not for main): what a bench takes for a failure of the page it opened: what the page's console
 // says, tiles that failed, and near detail that is not there. Every bench that opens a page ends with exit
 // code 1 if there was any (`exitCode`). What is wrong at the end counts: a tile whose first try failed and
-// that came with the next is only noted, and so is near detail that the memory budget has no room for.
+// that came with the next is only noted. So is near detail that the memory budget has no room for, or that is
+// without the car parks its importer leaves out each time: the page draws and stores it.
 // Notes go to the standard error, since a bench may print its results on the other.
 
 // --- The near detail, from the page's own `report().near` (dev/globe/tile-plan.ts) ---
@@ -11,8 +12,11 @@ export interface Near {
   state: string;
   /** Why it failed; of one that is done, the layers it lacks, and why. */
   reason?: string;
+  /** That is no more than car parks which the importer leaves out each time. */
+  lasting?: boolean;
 }
 
+const noCarParks = 'without car parks';
 const states = ['queued', 'building', 'failed', 'no room'];
 
 /** Near details by what became of them: `done` are those with every layer. */
@@ -20,7 +24,8 @@ export const nearCounts = (near: readonly Near[]) => {
   const count = (is: (near: Near) => boolean) => near.filter(is).length;
   return {
     done: count(({ state, reason }) => state === 'done' && !reason),
-    lacking: count(({ state, reason }) => state === 'done' && !!reason),
+    lacking: count(({ state, reason, lasting }) => state === 'done' && !!reason && !lasting),
+    [noCarParks]: count(({ lasting }) => !!lasting),
     ...Object.fromEntries(states.map((name) => [name, count(({ state }) => state === name)])),
   };
 };
@@ -119,15 +124,16 @@ interface Report {
   tiles: readonly { tile: string; state: string; error?: string }[];
   near?: readonly Near[] | null;
 }
-const hasNoRoom = ({ state }: Near) => state === 'no room';
+/** Whether a near detail that is not whole is only noted: it is no fault of the page. */
+const isNoted = ({ state, lasting }: Near) => state === 'no room' || !!lasting;
 /** What is wrong with a page's tiles by its report. `atRest`: the near detail was waited for, so one that is
- * still to come is missing too. One without room in the budget is not: `pageProblems` notes it. */
+ * still to come is missing too. One that `isNoted` is not among them: `pageProblems` notes it. */
 export const problemsIn = ({ tiles, near }: Report, atRest = true) => [
   ...tiles
     .filter(({ state }) => state === 'failed')
     .map(({ tile, error }) => `tile ${tile} failed${error ? ` (${error.slice(0, 300)})` : ''}`),
   ...nearMissing(
-    near?.filter((one) => !hasNoRoom(one)),
+    near?.filter((one) => !isNoted(one)),
     atRest,
   ).map((said) => `near detail ${said.slice(0, 300)}`),
 ];
@@ -142,7 +148,8 @@ export async function pageProblems(page: Asked, atRest = true) {
     const { tiles, near } = globe.report();
     return { tiles: tiles.map(({ tile, state, error }) => ({ tile, state, error })), near };
   });
-  for (const said of nearMissing(report.near?.filter(hasNoRoom) ?? [])) note(`near detail ${said}`);
+  for (const said of nearMissing(report.near?.filter(isNoted) ?? []))
+    note(`near detail ${said.slice(0, 300)}`);
   return problemsIn(report, atRest);
 }
 

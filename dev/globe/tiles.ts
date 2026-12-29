@@ -35,6 +35,7 @@ import type { PatchSet, TilePatches } from './patches';
 import type { LaneStreet } from './lanes';
 import type { HeldTile } from './tools';
 import { NEAR_WAIT_MS, type Programs } from './programs';
+import { isAsWholeAsCanBe } from './near-lacks';
 import { nearEdit, type NearEdit } from './near-rebuild';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
@@ -1817,7 +1818,13 @@ export class Tiles {
       detailPending: this.plan.pending().near,
       /** What became of the near detail of every tile that is to have it by the settings, the nearest
        * first. The page is at rest also where it failed or has no room: this says so. */
-      near: nearDetail,
+      near: nearDetail.map((one) => {
+        const { tile, state, reason } = one;
+        const stats = tiles.find((row) => row.tile === tile && row.detailStats)?.detailStats;
+        // It is without the car parks that the importer always leaves out, and else whole.
+        const lasting = state === 'done' && !!reason && !!stats && isAsWholeAsCanBe(stats);
+        return lasting ? { ...one, lasting } : one;
+      }),
       detailWanted: [...wanted].filter((name) => name.startsWith('N ')).length,
       lastChange: this.lastChange,
       /** The near detail's trees by what stands for them. */

@@ -39,6 +39,8 @@ const page = vi.hoisted(() => ({
   grown: false,
   /** Set: the next near detail says that this layer of it failed. */
   spoils: '',
+  /** Set: each near detail says that the importer always leaves out its car parks. */
+  parks: false,
   /** Set: the app's importer throws where a street has this tag for its lanes. */
   stopsAt: '',
   /** The type of the job at work. */
@@ -174,6 +176,10 @@ class Worker {
           stats!.errors.push(`${page.spoils}: made to fail`);
           page.spoils = '';
         }
+        if (page.parks && (data as DetailMessage).type === 'detail') {
+          stats!.errors.push('import: car parks left out after no ring');
+          stats!.lasting = 1;
+        }
         this.onmessage?.({ data });
       };
       const { id, type } = copy;
@@ -208,7 +214,15 @@ beforeEach(() => {
   sent = [];
   Object.assign(page, {
     ...{ fails: '', hangs: '', lacks: '', across: undefined },
-    ...{ grown: false, spoils: '', stopsAt: '', always: false, late: false, twin: false },
+    ...{
+      grown: false,
+      spoils: '',
+      parks: false,
+      stopsAt: '',
+      always: false,
+      late: false,
+      twin: false,
+    },
   });
   vi.stubGlobal(
     'OffscreenCanvas',
@@ -960,6 +974,22 @@ describe('a near detail that lacks a layer', () => {
     expect(saysOf(tiles)).toEqual([{ tile: key, state: 'done', reason }]);
   });
 
+  it('is told apart where that is no more than car parks, each time', async () => {
+    page.parks = true;
+    const tiles = await open(world, 'tile');
+    const reason = 'import: car parks left out after no ring';
+    const told = [{ tile: key, state: 'done', reason, lasting: true }];
+    expect(saysOf(tiles)).toEqual(told);
+    tiles.setSheets(tiles.sheets, house({ wallColour: '#2255cc' }));
+    await settle(tiles);
+    expect(saysOf(tiles)).toEqual(told);
+    // Something else is missing as well.
+    page.spoils = 'trees';
+    const other = saysOf(await open(world, 'tile'));
+    expect(other[0]!.reason).toMatch(/car parks/);
+    expect(other[0]).not.toHaveProperty('lasting');
+  });
+
   it('is whole once the edit has made that layer', async () => {
     page.spoils = 'buildings: rooftop props';
     const tiles = await open(world, 'tile');
@@ -1363,6 +1393,10 @@ describe('a preview that costs a near detail its streets', () => {
       ...{ ok: true, canFail: false, nearDetail: { ...unknown, lost: [], note } },
     });
     await settle(tiles);
+    // The importer leaves them out each time, and still it is no near detail to be content with.
+    const [near] = tiles.report().near;
+    expect(near!.reason).toMatch(/^import: streets and rails left out/);
+    expect(near).not.toHaveProperty('lasting');
 
     const known = { built: 1, awaited: 0, lacking: [lack] };
     expect(tools.where('lanes.minor.two-way')).toMatchObject({ rebuilding: 0, failed: 0 });

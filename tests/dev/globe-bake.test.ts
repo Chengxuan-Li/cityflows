@@ -2,7 +2,7 @@
 // tiles, and the height tiles it reads without a browser. The facts are a small town, as an archive has
 // them; nothing comes over the network.
 import { PbfWriter } from 'pbf';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BAKER,
   bakeAll,
@@ -18,13 +18,13 @@ import {
   tilesIn,
   withRetries,
   withoutPaths,
+  stateOf,
   type BakeOptions,
   type BakeReads,
   type Bakery,
   type Maker,
   type Manifest,
   type Outcome,
-  stateOf,
 } from '../../dev/globe/bake';
 import { detailLayers } from '../../dev/globe/detail';
 import mainText from '../../dev/globe/main.ts?raw';
@@ -32,6 +32,19 @@ import { EXTENT, tileKey, type RawFeature, type TileId } from '../../dev/globe/o
 import { nearKey, sheetsAt, worldSheet } from '../../dev/globe/sheets';
 import { readWebp } from '../../dev/globe/webp';
 import { town } from './globe-town';
+
+/** How many of the next imports stop. */
+const importer = vi.hoisted(() => ({ stops: 0 }));
+vi.mock('../../src/importers/osm/index', async (original) => {
+  const real = await original<typeof import('../../src/importers/osm/index')>();
+  return {
+    ...real,
+    importOsmData: (...args: Parameters<typeof real.importOsmData>) => {
+      if (importer.stops-- > 0) throw new TypeError('Cannot read properties of undefined');
+      return real.importOsmData(...args);
+    },
+  };
+});
 
 const here = { z: 14, x: 8549, y: 5695 },
   elsewhere = { z: 14, x: 8203, y: 5450 };
@@ -167,6 +180,21 @@ describe('a baked tile', () => {
       expect(Buffer.compare(bytes, second.files.get(name)!)).toBe(0);
   });
 
+  it('is made without the car parks the importer stops on, and not without its streets', async () => {
+    importer.stops = 1;
+    const parked = await baked(here);
+    expect(parked.made).toMatchObject({ ok: true, lasting: 1 });
+    expect(parked.made.errors).toEqual([expect.stringMatching(/^import: car parks left out/)]);
+    expect(stateOf(parked, options.layers)).toBe('made');
+    // It stops without them too. The files are there, those of the streets without a triangle.
+    importer.stops = 2;
+    const bare = await baked(here);
+    expect(bare.made).toMatchObject({ ok: true, lasting: 1, counts: { streetless: 1 } });
+    expect(bare.made.layers.streets!.triangles).toBe(0);
+    expect(stateOf(bare, options.layers)).toBe('incomplete');
+    importer.stops = 0;
+  });
+
   it('is told of by its manifest, and read back by it', async () => {
     const files = new Map<string, Uint8Array<ArrayBuffer>>();
     const { bakery, manifest } = run(async (tile) => ({
@@ -235,7 +263,7 @@ describe('a run', () => {
   /** A tile with every layer that is asked for, or without `lacks`. */
   const outcome = (more: object = {}, lacks?: string) => {
     const layers = options.layers.filter((name) => name !== lacks).map((name) => [name, {}]);
-    const made = { ok: true, errors: [], layers: Object.fromEntries(layers), ...more };
+    const made = { ok: true, errors: [], counts: {}, layers: Object.fromEntries(layers), ...more };
     return { made } as unknown as Outcome;
   };
   const made = outcome();
@@ -321,7 +349,7 @@ describe('a run', () => {
 
   const parked = 'import: car parks left out after no_ring: no such ring';
   it('takes a tile as made that lacks only what the importer stops on each time', async () => {
-    const more = { errors: [parked], lasting: [parked] };
+    const more = { errors: [parked], lasting: 1 };
     const { asked, bakery, manifest } = run(() => Promise.resolve(outcome(more)));
     const all = { made: 1, incomplete: 0, failed: 0, skipped: 0 };
     expect(await bakeAll([here], options, maker, bakery)).toEqual(all);
@@ -332,8 +360,14 @@ describe('a run', () => {
 
   it.each([
     ['ran out of memory', { errors: [parked] }, undefined],
-    ['has another error too', { errors: [parked, 'rail: x'], lasting: [parked] }, undefined],
-    ['has no file of a layer', { errors: [parked], lasting: [parked] }, 'rail'],
+    ['has another error too', { errors: [parked, 'rail: x'], lasting: 1 }, undefined],
+    ['has another that reads the same', { errors: [parked, parked], lasting: 1 }, undefined],
+    ['has no file of a layer', { errors: [parked], lasting: 1 }, 'rail'],
+    [
+      'is without its streets each time',
+      { errors: ['import: streets and rails left out'], lasting: 1, counts: { streetless: 1 } },
+      undefined,
+    ],
   ])('takes none as made that %s', (_, more, lacks) => {
     expect(stateOf(outcome(more, lacks), options.layers)).toBe('incomplete');
   });

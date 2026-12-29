@@ -62,11 +62,19 @@ const near = [
   { tile: '14/1/3', state: 'failed', reason: 'no answer' },
   { tile: '14/1/4', state: 'no room' },
 ];
+/** The importer always leaves out its car parks. */
+const parked = {
+  tile: '14/1/5',
+  state: 'done',
+  reason: 'import: car parks left out',
+  lasting: true,
+};
 
 describe('what a bench says of the near detail', () => {
   it('counts one that lacks something apart from those that are whole', () => {
-    expect(nearCounts(near)).toEqual({
+    expect(nearCounts([...near, parked])).toEqual({
       ...{ done: 1, lacking: 1, queued: 0, building: 0, failed: 1, 'no room': 1 },
+      'without car parks': 1,
     });
   });
 
@@ -154,15 +162,18 @@ describe('what a bench only notes', () => {
     return lines;
   };
 
-  it('is a near detail that the budget has no room for', async () => {
-    const globe = { report: () => ({ tiles: [], near: near.slice(3) }) };
+  it('is a near detail that the budget has no room for, or without its car parks', async () => {
+    const globe = { report: () => ({ tiles: [], near: [near[3]!, parked] }) };
     vi.stubGlobal('window', { globe });
     const page = { evaluate: <T>(work: () => T) => Promise.resolve(work()) };
     const problems: string[] = [];
     const lines = await saidIn(async () => problems.push(...(await pageProblems(page))));
     vi.unstubAllGlobals();
     expect(problems).toEqual([]);
-    expect(lines).toEqual(['note: near detail 14/1/4 no room']);
+    expect(lines).toEqual([
+      'note: near detail 14/1/4 no room',
+      'note: near detail 14/1/5 done, lacks import: car parks left out',
+    ]);
   });
 
   it('is a try that failed: what did not come in the end is told by the page', async () => {
