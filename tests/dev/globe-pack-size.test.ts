@@ -445,6 +445,14 @@ describe('the form proposed', () => {
         fromLinked({ head: { ...head, table: { ...head.table!, [wrong]: 4e9 } }, streams }),
       ).toThrow(/told|missing|length/);
     expect(() => fromLinked({ head, streams: [...streams, new Uint8Array(1)] })).toThrow();
+    // Without normals and a table nothing but the head says how many vertices there are.
+    const plain = linked(meshes['soup without normals'], variants['fine steps']!)!;
+    expect(plain.head.table).toBeUndefined();
+    expect(plain.head.vertices).toBe(plain.head.points);
+    for (const wrong of [5, plain.head.points - 1, plain.head.points + 1])
+      expect(() =>
+        fromLinked({ head: { ...plain.head, vertices: wrong }, streams: plain.streams }),
+      ).toThrow(/told|missing/);
   });
 
   it('leaves a mesh to the form of cache.ts where a place is none, or beyond all steps', () => {

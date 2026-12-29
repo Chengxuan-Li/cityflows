@@ -927,8 +927,11 @@ export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
     throw new Error('points are missing');
   const drawn: DrawnMesh = { position: toMetres(steps, fine), rest: {} };
   drawn.index = indicesFor(vertices, points.length);
-  if (octBits === undefined && !table) drawn.index.set(points);
-  else {
+  if (octBits === undefined && !table) {
+    // Each point is a vertex then, and the numbers would not fit the index of fewer.
+    if (vertices !== count) throw new Error(`${vertices} vertices told, of ${count} points`);
+    drawn.index.set(points);
+  } else {
     const kinds = read.bytes();
     if (kinds.length !== triangles) throw new Error('corners are missing');
     const lit = octBits !== undefined;
