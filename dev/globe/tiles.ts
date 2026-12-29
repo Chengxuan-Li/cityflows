@@ -1573,15 +1573,20 @@ export class Tiles {
     return [...tiles.values()];
   }
 
-  /** How the near detail of a tile stands to the rules in force, if it is asked for. */
+  /** How the near detail of a tile stands to the rules in force, if it is asked for. One that failed for
+   * now is awaited, as is one whose tile did: each has so many tries, so that the waiting ends. */
   private nearOf(tile: TileId): HeldTile['near'] {
     const slot = this.plan.slots.get(nameOf({ tile, level: 'N' }));
     if (!slot) return undefined;
-    if (slot.state === 'failed') {
-      const reason = this.plan.failureOf(slot);
-      return { state: 'failed', errors: reason ? [reason] : [] };
-    }
     const isBuilt = slot.state === 'complete' && slot.madeWith === slot.rules;
+    const under = this.plan.slots.get(nameOf({ tile, level: 'L1' }));
+    const failed = [slot, ...(under && !isBuilt ? [under] : [])].find(
+      (one) => one.state === 'failed' && !this.plan.triesAgain(one),
+    );
+    if (failed) {
+      const reason = this.plan.failureOf(failed) ?? 'no reason given';
+      return { state: 'failed', errors: [failed === slot ? reason : `its tile failed: ${reason}`] };
+    }
     const errors = (isBuilt && slot.made?.detail?.stats?.errors) || [];
     return { state: isBuilt ? 'built' : 'awaited', errors: [...errors] };
   }

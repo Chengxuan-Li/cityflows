@@ -656,6 +656,11 @@ export class TilePlan<M, W> {
     return slot.state === 'failed' ? this.failures.get(keyOf(slot))?.reason : undefined;
   }
 
+  /** Whether one that failed is tried once more after a pause. */
+  triesAgain(slot: Slot<M>) {
+    return slot.state === 'failed' && this.failures.get(keyOf(slot))?.at !== Infinity;
+  }
+
   /** The near detail that failed gets another chance, but for what hung its worker. */
   forgive() {
     for (const [key, { stuck }] of this.failures)

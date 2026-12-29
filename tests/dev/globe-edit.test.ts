@@ -31,6 +31,8 @@ const page = vi.hoisted(() => ({
   hangs: '',
   /** Set: not once, but each time. */
   always: false,
+  /** Set: a job that fails lacked what the network did not bring. */
+  late: false,
   /** Set: the type of the job that does not get the tile in the west. */
   lacks: '',
   /** Set: the flats have a floor more on the map than they had. */
@@ -188,7 +190,7 @@ class Worker {
         }
         await jobs[type]!(copy as never);
       } catch (error) {
-        page.post({ type: 'error', id, message: String((error as Error).stack), late: false });
+        page.post({ type: 'error', id, message: String((error as Error).stack), late: page.late });
       }
     });
   }
@@ -206,7 +208,7 @@ beforeEach(() => {
   sent = [];
   Object.assign(page, {
     ...{ fails: '', hangs: '', lacks: '', across: undefined },
-    ...{ grown: false, spoils: '', stopsAt: '', always: false, twin: false },
+    ...{ grown: false, spoils: '', stopsAt: '', always: false, late: false, twin: false },
   });
   vi.stubGlobal(
     'OffscreenCanvas',
@@ -1406,6 +1408,75 @@ describe('a preview that costs a near detail its streets', () => {
     ];
     expect(tools.compare(proposal)).toMatchObject({
       ...{ ok: false, nearDetail: { built: 0, awaited: 0, lacking: lost, lost } },
+    });
+    error.mockRestore();
+  });
+});
+
+describe('a near detail that is not there yet, or not any more', () => {
+  const blue = { rules: [{ rule: 'wall.colour', value: { '#2255cc': 1 } }] };
+  /** Goes on past the pause before the next try of what failed, so many times. */
+  const tries = async (tiles: Page, n: number) => {
+    const now = performance.now.bind(performance);
+    let past = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + past);
+    for (let i = 0; i < n; i++) {
+      // Longer than any pause.
+      past += 200_000;
+      await settle(tiles);
+    }
+    clock.mockRestore();
+  };
+
+  it('is awaited while another try is to come, and not told as lost', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tiles = await open(world, 'tile');
+    const tools = toolsOf(tiles);
+    Object.assign(page, { fails: 'detail', always: true, late: true });
+    const proposal = tools.propose(blue, tools.read().readVersion);
+    tools.preview(proposal);
+    await settle(tiles);
+    expect(slotOf(tiles, 'N').state).toBe('failed');
+    expect(tools.where('wall.colour').nearDetail).toMatchObject({ built: 0, awaited: 1 });
+    expect(tools.compare(proposal)).toMatchObject({
+      ok: true,
+      nearDetail: { awaited: 1, lacking: [], lost: [] },
+    });
+    // The last try ends the waiting: it is given up.
+    await tries(tiles, 3);
+    expect(tools.compare(proposal)).toMatchObject({
+      ok: false,
+      nearDetail: { awaited: 0, lost: [{ tile: key, layers: ['all'] }] },
+    });
+    error.mockRestore();
+  });
+
+  it('is told as failed once its tile is given up, so that nobody waits for it', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tiles = await open(world, 'tile');
+    const tools = toolsOf(tiles);
+    Object.assign(page, { fails: 'build', always: true });
+    const lon = unitToLonLat(...at(1000, 1000)).lon,
+      { lat } = unitToLonLat(...at(1000, 1000)),
+      to = unitToLonLat(...at(3000, 3000));
+    // All of the tile is built for it: the outline is on its ground.
+    const polygon: Region['polygon'] = [
+      [lon, lat],
+      [to.lon, lat],
+      [to.lon, to.lat],
+    ];
+    tiles.setSheets({ ...world, region: { name: 'r', polygon, sheet: { 'height.default': 5 } } });
+    await settle(tiles);
+    expect(tools.where('height.default')).toMatchObject({ failed: 1, nearDetail: { awaited: 1 } });
+    await tries(tiles, 3);
+    expect(tools.where('height.default')).toMatchObject({
+      ...{ rebuilding: 0, failed: 1 },
+      nearDetail: {
+        ...{ built: 0, awaited: 0 },
+        lacking: [
+          { tile: key, layers: ['all'], error: expect.stringMatching(/^its tile failed: /) },
+        ],
+      },
     });
     error.mockRestore();
   });
