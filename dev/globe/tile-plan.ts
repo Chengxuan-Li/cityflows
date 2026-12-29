@@ -35,6 +35,8 @@ export const STUCK_MS = 60_000;
 /** A near detail whose worker was ended for its silence is begun this often in all: a busy machine can be
  * silent for once, and what hangs by itself hangs again. */
 const STUCK_TRIES = 2;
+/** So many jobs that hung a worker stay known: they are not begun again when their place is entered again. */
+export const HUNG_MOST = 200;
 /** Selections are at least this far apart while the camera moves, and while it rests. */
 const MOVING_MS = 100;
 const RESTING_MS = 250;
@@ -141,7 +143,8 @@ export interface DrawnSlot<M> {
   mask: number;
 }
 
-interface Joining extends Piece {
+interface Joining<M> extends Piece {
+  slot: Slot<M>;
   join: () => void;
   discard?: () => void;
 }
@@ -161,7 +164,7 @@ export class TilePlan<M, W> {
   readonly slots = new Map<string, Slot<M>>();
   readonly budget: Budget;
   private readonly queue: RequestQueue<Request<M>, W>;
-  private readonly staging = new Staging<Joining>();
+  private readonly staging = new Staging<Joining<M>>();
   /** The job each worker is on, wanted or not, and when it was last heard from. */
   private readonly jobs = new Map<
     W,
@@ -271,7 +274,7 @@ export class TilePlan<M, W> {
     const goes = Math.round(Math.min(MOST_GOES, Math.max(1, (now - this.tickedAt) / FRAME_MS)));
     this.tickedAt = now;
     const joined = Array.from({ length: goes }, () => this.staging.frame()).flat();
-    for (const { join } of joined) join();
+    this.join(joined);
     if (this.retryDue(now) || this.isMendDue(now)) this.again = true;
     const wait = this.moved ? MOVING_MS : RESTING_MS;
     if (this.holding.some((slot) => this.waitsLong(slot))) this.offering = true;
@@ -279,6 +282,31 @@ export class TilePlan<M, W> {
     else if (this.offering) this.offer();
     if (this.drawing) this.show();
     return joined.length > 0;
+  }
+
+  /** Pieces join the scene. One that cannot fails its tile, and takes what comes after it of the tile
+   * with it; the others of the frame join. One whose tile went since, for the room that another piece of the
+   * frame took, does not. */
+  private join(pieces: readonly Joining<M>[]) {
+    const broken = new Set<string>();
+    for (const { key, slot, join, discard } of pieces)
+      if (broken.has(key) || this.slots.get(key) !== slot) discard?.();
+      else
+        try {
+          join();
+        } catch (error) {
+          broken.add(key);
+          discard?.();
+          this.breaks(slot, error);
+        }
+  }
+
+  /** Something of a tile went wrong here, and not in its job. */
+  private breaks(slot: Slot<M>, error: unknown) {
+    this.unstage(slot);
+    this.fail(slot, String(error));
+    // If its job is still under way it is cancelled.
+    this.offering = true;
   }
 
   private rule(factor: number, previous: Choice['previous']): Choice {
@@ -538,11 +566,17 @@ export class TilePlan<M, W> {
     if (!(found instanceof Promise)) return void (slot.sources = found);
     const { rules } = slot;
     slot.sources = 'asked';
-    void found.then((sources) => {
-      if (slot.rules !== rules || slot.sources !== 'asked') return;
-      slot.sources = sources;
-      this.offering = true;
-    });
+    const isAsked = () => slot.rules === rules && slot.sources === 'asked';
+    void found.then(
+      (sources) => {
+        if (!isAsked()) return;
+        slot.sources = sources;
+        this.offering = true;
+      },
+      (error: unknown) => {
+        if (isAsked() && this.slots.get(slot.name) === slot) this.breaks(slot, error);
+      },
+    );
   }
 
   /** A worker sent something: it is not stuck. */
@@ -595,7 +629,7 @@ export class TilePlan<M, W> {
     slot: Slot<M>,
     piece: { geometry: number; textures: number; join: () => void; discard?: () => void },
   ) {
-    this.staging.add({ key: slot.name, ...piece });
+    this.staging.add({ key: slot.name, slot, ...piece });
   }
 
   /** A tile can be drawn: called as its first piece joins, with the rules it was asked with. Gives
@@ -682,7 +716,8 @@ export class TilePlan<M, W> {
   redo(slot: Slot<M>, anew = false) {
     Object.assign(slot, { arrived: false, state: 'queued' });
     if (anew) slot.sources = undefined;
-    this.offering = true;
+    // One that is no longer asked for goes: the next selection sees to it.
+    this.again = this.offering = true;
   }
 
   /** A tile holds `bytes` in all. `soFar`: more of it is to come, and this much of what it will be
@@ -731,42 +766,61 @@ export class TilePlan<M, W> {
     return false;
   }
 
-  /** Ends the workers whose job is stuck. The near detail is tried once more, at once; no other job is. */
+  /** Ends the workers whose job is stuck. */
   private watch(now: number) {
-    for (const [worker, job] of [...this.jobs]) {
-      if (job.needs > 0 || now - job.heard < STUCK_MS) continue;
-      const { workers } = this.host;
-      workers[workers.indexOf(worker)] = this.host.renew(worker);
-      const slot = this.finish(worker, job.id);
-      const reason = `stopped: no answer for ${STUCK_MS / 1000} s`;
-      if (job.part) {
-        // The tile itself may well be made: only what hangs that is given up. All of it then has
-        // the tries that any has.
-        if (slot) {
-          this.host.whole?.(slot, reason);
-          this.redo(slot, true);
-        }
-        this.pump();
-        continue;
-      }
-      if (slot && this.staysShort(slot)) {
-        this.pump();
-        continue;
-      }
-      const times = (this.hung.get(job.key) ?? 0) + 1;
-      this.hung.set(job.key, times);
-      const again = job.key.startsWith('N ') && times < STUCK_TRIES;
-      if (!again) this.failures.set(job.key, { n: 1, at: Infinity, reason, stuck: true });
+    for (const [worker, job] of [...this.jobs])
+      if (!job.needs && now - job.heard >= STUCK_MS)
+        this.stop(worker, `stopped: no answer for ${STUCK_MS / 1000} s`, true);
+  }
+
+  /** Whether a worker is on a job. */
+  isBusy(worker: W) {
+    return this.jobs.has(worker);
+  }
+
+  /** A worker broke, whatever it was at: another takes its place. */
+  broke(worker: W, reason: string) {
+    if (this.host.workers.includes(worker)) this.stop(worker, reason, false);
+  }
+
+  /** Ends a worker, and with it its job, if it has one. The near detail is tried once more, at once. No other
+   * job that `hangs` is; one whose worker broke fails as any does. */
+  private stop(worker: W, reason: string, hangs: boolean) {
+    const { workers } = this.host;
+    workers[workers.indexOf(worker)] = this.host.renew(worker);
+    const job = this.jobs.get(worker);
+    const slot = job && this.finish(worker, job.id);
+    if (job?.part) {
+      // The tile itself may well be made: only what hangs that is given up. All of it then has
+      // the tries that any has.
       if (slot) {
-        Object.assign(slot, { arrived: false, state: again ? 'queued' : 'failed' });
-        this.failedAt(slot);
+        this.host.whole?.(slot, reason);
+        this.redo(slot, true);
       }
-      this.host.failed(
-        job.key.split('|')[0]!,
-        again ? `${reason} (it is tried once more)` : reason,
-      );
-      this.pump();
+    } else if (job && !(slot && this.staysShort(slot))) {
+      if (hangs || job.key.startsWith('N ')) this.hangs(job.key, slot, reason);
+      else if (slot) this.fail(slot, reason);
     }
+    this.pump();
+  }
+
+  private hangs(key: string, slot: Slot<M> | undefined, reason: string) {
+    const times = (this.hung.get(key) ?? 0) + 1;
+    const again = key.startsWith('N ') && times < STUCK_TRIES;
+    this.hung.delete(key);
+    if (again) this.hung.set(key, times);
+    else this.failures.set(key, { n: 1, at: Infinity, reason, stuck: true });
+    const stuck = [...this.failures].filter(([, failure]) => failure.stuck).map(([name]) => name);
+    for (const [map, keys] of [
+      [this.hung, [...this.hung.keys()]] as const,
+      [this.failures, stuck] as const,
+    ])
+      for (const old of keys.slice(0, -HUNG_MOST)) map.delete(old);
+    if (slot) {
+      Object.assign(slot, { arrived: false, state: again ? 'queued' : 'failed' });
+      this.failedAt(slot);
+    }
+    this.host.failed(key.split('|')[0]!, again ? `${reason} (it is tried once more)` : reason);
   }
 
   // --- What is held and drawn -------------------------------------------------------------------

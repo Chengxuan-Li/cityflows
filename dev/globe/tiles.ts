@@ -290,6 +290,11 @@ export class Tiles {
   private readonly details = new DetailLayers(this.parts, () => this.programs);
   /** What of a tile waits for its programs, in the order it came (`stage`). */
   private readonly lines = new WeakMap<TileSlot, object[]>();
+  /** Workers that have answered, and those that broke before they did, with what was said. */
+  private readonly spoke = new WeakSet<Worker>();
+  private readonly dead = new WeakMap<Worker, string>();
+  /** The jobs of which an answer could not be used here, and why, until their last answer. */
+  private readonly unusable = new Map<number, string>();
   /** Something joined the scene in this frame. */
   private joined = false;
   /** By slot name. */
@@ -382,6 +387,8 @@ export class Tiles {
         if (slot.level === 'N') this.detailAsked.set(slot.name, performance.now());
         this.sent.set(slot, this.rulingAt(slot.tile));
         worker.postMessage(this.jobOf(slot, id));
+        const dead = this.dead.get(worker);
+        if (dead !== undefined) queueMicrotask(() => this.plan.broke(worker, dead));
         const isPart = this.editOf(slot, id) !== undefined;
         if (isPart) this.partJobs.add(id);
         // It was to be a part, of a view that has gone since: the near detail's with its tile's own.
@@ -540,12 +547,26 @@ export class Tiles {
 
   private openWorker() {
     const worker = this.makeWorker();
-    worker.onmessage = (event) => this.received(worker, event.data as Message);
+    worker.onmessage = (event) => {
+      this.spoke.add(worker);
+      this.received(worker, event.data as Message);
+    };
+    // Else its job would be waited for until it counts as stuck.
+    worker.onerror = ({ message }) => this.broke(worker, message);
+    worker.onmessageerror = () => this.broke(worker, 'an answer that cannot be read');
     return worker;
   }
 
+  private broke(worker: Worker, message: string) {
+    if (this.spoke.has(worker)) return this.plan.broke(worker, `its worker broke: ${message}`);
+    // It never began. Another in its place at once would do no better, and so on without end: the next
+    // job that it is given fails, and is tried again later.
+    this.dead.set(worker, `its worker broke: ${message || 'its code did not load'}`);
+    if (this.plan.isBusy(worker)) this.plan.broke(worker, this.dead.get(worker)!);
+  }
+
   private renewWorker(stuck: Worker) {
-    stuck.onmessage = null;
+    stuck.onmessage = stuck.onerror = stuck.onmessageerror = null;
     stuck.terminate();
     const worker = this.openWorker();
     for (const [id, ask] of this.cacheAsks) {
@@ -690,10 +711,26 @@ export class Tiles {
     // More of the same job is to come.
     const more = message.type === 'first' || message.type === 'part';
     const slot = more ? this.plan.current(message.id) : this.plan.finish(worker, message.id);
-    if (slot) this.take(slot, message);
-    // A tile that is no longer wanted: its result is not used.
-    else if ('bitmap' in message) message.bitmap?.close();
-    if (!more) this.plan.pump();
+    const { id } = message;
+    let why = this.unusable.get(id);
+    // A tile that is no longer wanted: its result is not used. Nor is what comes after an answer that
+    // could not be.
+    if (!slot || why !== undefined) {
+      if ('bitmap' in message) message.bitmap?.close();
+    } else
+      try {
+        this.take(slot, message);
+      } catch (error) {
+        this.unusable.set(id, (why = String(error)));
+      }
+    if (more) return;
+    this.unusable.delete(id);
+    if (slot && why !== undefined) {
+      this.plan.unstage(slot);
+      if (this.partJobs.delete(id)) this.buildWhole(slot, 'failed', why);
+      else this.plan.fail(slot, why);
+    }
+    this.plan.pump();
   }
 
   /** Adds what the browser's store did, and says once of each cause what went wrong. */

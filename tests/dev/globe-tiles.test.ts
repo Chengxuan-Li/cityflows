@@ -41,6 +41,7 @@ import { patchSet, type PatchFile } from '../../dev/globe/patches';
 import { paintKey, sheetsAt, worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { nearKeys, viewKey, type Basis } from '../../dev/globe/stored';
 import { KNOWN_MOST, keepNearest, sourcesOf, Tiles, type Settings } from '../../dev/globe/tiles';
+import { TileLayers } from '../../dev/globe/tile-layer';
 import { buildWires } from '../../src/render3d/power-wires';
 import { MemoryDb } from './globe-memory-db';
 
@@ -71,8 +72,17 @@ class FakeWorker {
   static takes?: (tile: Tile) => number;
   /** Set: what is made is kept here, to be sent later. */
   static late?: (() => void)[];
+  /** Those that were made and not ended. */
+  static all: FakeWorker[] = [];
   onmessage?: (event: { data: unknown }) => void;
-  terminate() {}
+  onerror?: (event: { message: string }) => void;
+  onmessageerror?: () => void;
+  constructor() {
+    FakeWorker.all.push(this);
+  }
+  terminate() {
+    FakeWorker.all = FakeWorker.all.filter((worker) => worker !== this);
+  }
   postMessage(job: {
     type: string;
     id: number;
@@ -325,6 +335,7 @@ beforeEach(() => {
   FakeWorker.late = undefined;
   FakeWorker.short = false;
   FakeWorker.whole = [];
+  FakeWorker.all = [];
   vi.useFakeTimers();
 });
 afterEach(() => vi.useRealTimers());
@@ -791,6 +802,90 @@ describe('a patch that changes a shape', () => {
     const near = ({ x, y }: Tile) =>
       Math.max(Math.abs(x - (home.x >> 2)), Math.abs(y - (home.y >> 2))) <= 1;
     expect(coarse.every(({ tile }) => near(tile))).toBe(true);
+  });
+});
+
+describe('what goes wrong with an answer', () => {
+  const home = tileKey(tileOfUnit(...lonLatToUnit(...FREIBURG)));
+  const errorsOf = (tiles: Tiles) =>
+    tiles.report().tiles.flatMap(({ tile, error }) => (error ? [`${tile} ${error}`] : []));
+  beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => {}));
+  afterEach(() => void vi.restoreAllMocks());
+
+  it('fails that tile, and its worker goes on with the next', async () => {
+    vi.spyOn(TileLayers.prototype, 'make').mockImplementationOnce(() => {
+      throw new TypeError('no such attribute');
+    });
+    const tiles = await tilesAt(...FREIBURG);
+    expect(errorsOf(tiles)).toEqual([`${home} TypeError: no such attribute`]);
+    expect(tiles.report().tiles.filter(({ drawn }) => drawn)).toHaveLength(8);
+    for (let i = 0; i < 20; i++) {
+      await vi.advanceTimersByTimeAsync(300);
+      tiles.tick(performance.now());
+    }
+    expect(errorsOf(tiles)).toEqual([]);
+    expect(tiles.report().tiles.filter(({ drawn }) => drawn)).toHaveLength(9);
+  });
+
+  it('ends a job at once where its worker breaks, or its answer cannot be read', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    FakeWorker.hangs = true;
+    tiles.enter(8.6821, 50.1109);
+    tiles.see(seen(8.6821, 50.1109, 500));
+    await vi.advanceTimersByTimeAsync(300);
+    tiles.tick(performance.now());
+    await vi.advanceTimersByTimeAsync(300);
+    tiles.tick(performance.now());
+    const [one, two] = FakeWorker.all;
+    one!.onerror!({ message: 'out of memory' });
+    two!.onmessageerror!();
+    expect(errorsOf(tiles).map((line) => line.slice(line.indexOf(' ') + 1))).toEqual([
+      'its worker broke: out of memory',
+      'its worker broke: an answer that cannot be read',
+    ]);
+    expect(FakeWorker.all).toHaveLength(2);
+    expect(FakeWorker.all).not.toContain(one);
+    FakeWorker.hangs = false;
+    for (let i = 0; i < 40; i++) {
+      await vi.advanceTimersByTimeAsync(300);
+      tiles.tick(performance.now());
+    }
+    expect(errorsOf(tiles)).toEqual([]);
+  });
+
+  it('is said where the workers’ code does not load, and does not go round in circles', async () => {
+    let made = 0;
+    const tiles = new Tiles(
+      { world: structuredClone(worldSheet) },
+      {
+        ...{
+          select: 'rings',
+          near: 1,
+          far: 1,
+          detail: 0,
+          release: 'test',
+          useCache: false,
+          workers: 2,
+        },
+        ...{ layers: [...detailLayers], cells: 160, landCover: false, crowns: 'kit' },
+      },
+      () => {
+        made++;
+        const worker = new FakeWorker();
+        worker.postMessage = () => {};
+        queueMicrotask(() => worker.onerror?.({ message: '' }));
+        return worker as unknown as Worker;
+      },
+    );
+    tiles.fetcher.fetch = () => Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(made).toBe(2);
+    tiles.enter(...FREIBURG);
+    tiles.see(seen(...FREIBURG, 500));
+    await settle(tiles);
+    expect(errorsOf(tiles)).toHaveLength(9);
+    expect(errorsOf(tiles)[0]).toContain('its worker broke: its code did not load');
+    expect(made).toBeLessThanOrEqual(2 + 9 * 4);
   });
 });
 

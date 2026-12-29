@@ -5,6 +5,7 @@ import { WORLD, lonLatToUnit, tileKey, type TileId } from '../../dev/globe/overt
 import { FETCH_MS, type Source } from '../../dev/globe/queue';
 import type { Level } from '../../dev/globe/select';
 import {
+  HUNG_MOST,
   STUCK_MS,
   TilePlan,
   type DrawnSlot,
@@ -285,6 +286,183 @@ describe('a job that does not end', () => {
     plan.see(viewOf([8.6821, 50.1109], 900));
     await settle((slot) => slot.name === hung);
     expect(plan.running()).toBe(0);
+  });
+});
+
+describe('what is kept of the jobs that hung', () => {
+  const of = (plan: TilePlan<string, FakeWorker>) =>
+    plan as unknown as { hung: Map<string, number>; failures: Map<string, { stuck?: boolean }> };
+
+  it('is the failure alone once a job is given up', async () => {
+    const { plan, settle } = world();
+    plan.see(viewOf(FREIBURG, 900));
+    await settle(({ level }) => level === 'N', undefined, 8000);
+    expect([...of(plan).failures.values()].filter(({ stuck }) => stuck)).toHaveLength(1);
+    expect(of(plan).hung.size).toBe(0);
+  });
+
+  it('does not grow without end', async () => {
+    const { plan } = world({ detail: 0 });
+    for (let place = 0; place < 14; place++) {
+      plan.clear();
+      plan.see(viewOf([7.8522 + place / 4, 47.9959], 900));
+      for (let i = 0; i < 160; i++) {
+        await vi.advanceTimersByTimeAsync(4000);
+        plan.tick(performance.now());
+      }
+    }
+    expect([...of(plan).failures.values()].filter(({ stuck }) => stuck).length).toBe(HUNG_MOST);
+  });
+});
+
+describe('a near detail that is let go of as it joins', () => {
+  it('is not left behind for the next move of the camera', async () => {
+    const { plan, workers, step } = world({ near: 1, far: 1 });
+    const name = 'N 14/8549/5695';
+    plan.see(viewOf(FREIBURG, 900));
+    const onIt = () => workers.find((worker) => worker.jobs[0]?.slot.name === name);
+    while (!onIt()) await step(({ level }) => level === 'N');
+    // Its job ends, and the camera leaves for the next tile before its last piece has joined, which
+    // finds that all of it is to be built again.
+    const worker = onIt()!;
+    const slot = plan.finish(worker, worker.jobs.shift()!.id)!;
+    let left = false;
+    const join = () => (left ? plan.redo(slot, true) : plan.stage(slot, piece));
+    const piece = { geometry: 0, textures: 0, join, discard: () => {} };
+    plan.stage(slot, piece);
+    plan.pump();
+    plan.see(viewOf([7.8522 + 360 / 2 ** 14, 47.9959], 900));
+    for (let i = 0; i < 200; i++) await step(({ level }) => level === 'N');
+    expect(plan.wanted().has(name)).toBe(false);
+    expect(plan.slots.get(name)).toBe(slot);
+    left = true;
+    for (let i = 0; i < 40; i++) await step(({ level }) => level === 'N');
+    expect(plan.slots.has(name)).toBe(false);
+  });
+});
+
+describe('what goes wrong on the page', () => {
+  const name = 'L1 14/8549/5695';
+
+  it('as a piece joins fails that tile, and no other piece of the frame is lost', async () => {
+    const { plan, log, workers, step } = world({ detail: 0, near: 0, far: 1 });
+    plan.see(viewOf(FREIBURG, 900));
+    let discarded = 0,
+      more = 0;
+    for (let i = 0; i < 6000; i++) {
+      await step((slot) => slot.name === name);
+      for (const worker of workers) {
+        const job = worker.jobs[0];
+        if (job?.slot.name !== name) continue;
+        worker.jobs.shift();
+        const slot = plan.finish(worker, job.id)!;
+        const piece = { geometry: 0, textures: 0, discard: () => void discarded++ };
+        plan.stage(slot, {
+          ...piece,
+          join: () => {
+            throw new TypeError('no such mesh');
+          },
+        });
+        // Of the same frame, and after what it was to join.
+        plan.stage(slot, { ...piece, join: () => void more++ });
+        plan.pump();
+      }
+    }
+    expect(more).toBe(0);
+    expect(discarded).toBe(8);
+    expect(log.failed).toEqual(Array(4).fill([name, 'TypeError: no such mesh']));
+    expect(log.drawn.size).toBe(8);
+    expect(plan.pending()).toEqual({ first: 0, complete: 0, near: 0 });
+  });
+
+  it('is not that a piece joins of a tile that went in the same frame', async () => {
+    const { plan, settle } = world({ detail: 0, near: 0, far: 1 });
+    plan.see(viewOf(FREIBURG, 900));
+    await settle();
+    const [one, two] = ['L1 14/8549/5695', 'L1-plain 14/8550/5695'].map((of) =>
+      plan.slots.get(of)!,
+    );
+    const done: string[] = [];
+    const piece = { geometry: 0, textures: 0 };
+    // As where the first is too much for the memory set aside.
+    plan.stage(one!, { ...piece, join: () => plan.drop(two!.name) });
+    const [join, discard] = ['joined', 'discarded'].map((what) => () => void done.push(what));
+    plan.stage(two!, { ...piece, join: join!, discard });
+    await vi.advanceTimersByTimeAsync(25);
+    plan.tick(performance.now());
+    expect(done).toEqual(['discarded']);
+  });
+
+  it('as the page looks for what a tile is made of fails it too', async () => {
+    let broken = true;
+    const { plan, log, settle } = world(
+      { detail: 0, near: 0, far: 0 },
+      {},
+      {
+        sources: async () => {
+          await Promise.resolve();
+          if (broken) throw new Error('no such key');
+          return [];
+        },
+      },
+    );
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < 40; i++) {
+      await vi.advanceTimersByTimeAsync(25);
+      plan.tick(performance.now());
+    }
+    expect(log.failed).toEqual([[name, 'Error: no such key']]);
+    broken = false;
+    await vi.advanceTimersByTimeAsync(4000);
+    await settle();
+    expect(log.drawn.has(name)).toBe(true);
+  });
+});
+
+describe('a worker that breaks', () => {
+  const run = async (level: Level, breaks: (tries: number) => boolean) => {
+    const made = world({ near: 0, far: 0 });
+    const { plan, workers, step } = made;
+    const first = [...workers];
+    plan.see(viewOf(FREIBURG, 900));
+    let tries = 0;
+    for (let i = 0; i < 4000; i++) {
+      await step((slot) => slot.level === level && breaks(tries + 1));
+      for (const worker of [...workers])
+        if (worker.jobs[0]?.slot.level === level) {
+          tries++;
+          plan.broke(worker, 'the worker broke: out of memory');
+          expect(workers).not.toContain(worker);
+        }
+    }
+    return { ...made, tries, first };
+  };
+
+  it('ends its job at once, with the reason, and has another take its place', async () => {
+    const { log, plan, tries } = await run('L1', () => true);
+    expect(tries).toBe(4);
+    expect(log.failed[0]).toEqual(['L1 14/8549/5695', 'the worker broke: out of memory']);
+    expect(plan.running()).toBe(0);
+  });
+
+  it('is forgiven a near detail once', async () => {
+    expect((await run('N', () => true)).tries).toBe(2);
+    const { log, tries } = await run('N', (n) => n === 1);
+    expect(tries).toBe(1);
+    expect(log.drawn.has('N 14/8549/5695')).toBe(true);
+  });
+
+  it('is replaced where it had no job', async () => {
+    const { plan, workers, settle } = world({ near: 0, far: 0 });
+    const [idle] = workers;
+    plan.broke(idle!, 'the worker broke');
+    expect(workers).not.toContain(idle);
+    expect(workers).toHaveLength(3);
+    // One that is gone says nothing any more.
+    plan.broke(idle!, 'the worker broke');
+    expect(workers).toHaveLength(3);
+    plan.see(viewOf(FREIBURG, 900));
+    await settle();
   });
 });
 
