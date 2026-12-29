@@ -2,11 +2,13 @@
 // bench/globe-bake.mjs. The tile is made by the page's own job (job-detail.ts), which reads and posts
 // as it does in a worker; this file stands in for the page round it, and packs what comes, a file a
 // layer, in the form the browser stores (cache.ts). Nothing here reads a file or the network: the
-// caller gives what is read, and keeps what is made.
+// caller gives what is read, and keeps what is made. Of the same code it makes street packs
+// (street-pack.ts), what a page may fetch in place of building it.
 import { PbfReader } from 'pbf';
+import { assembleBuildings } from './assemble';
 import { packTile, unpackTile } from './cache';
 import { RASTER } from './coarse';
-import { detailLayers, type DetailLayer, type DetailStats } from './detail';
+import { buildDetail, detailLayers, type DetailLayer, type DetailStats } from './detail';
 import {
   detail,
   keptOf,
@@ -16,17 +18,49 @@ import {
   type PartMessage,
 } from './job-detail';
 import { isAsWholeAsCanBe } from './near-lacks';
-import { WORLD, tileKey, type TileId } from './overture';
+import type { CutSummary } from './near-summary';
+import {
+  EXTENT,
+  WORLD,
+  parentsOf,
+  tileFrame,
+  tileKey,
+  tilesRound,
+  type TileFrame,
+  type TileId,
+} from './overture';
+import { nowhereIn } from './pack';
+import { layerFile, summaryFile } from './pack-file';
 import { retryAfter } from './queue';
+import { buildingsBeside, factsRound, regionOf, type Region } from './seams';
 import { nearKey, sheetsAt, worldSheet, type Sheets } from './sheets';
 import { generatorsOf } from './stored';
-import { BAKER, sha256 } from './street-pack';
+import {
+  BAKER,
+  packFiles,
+  packForm,
+  sha256,
+  worldHash,
+  type FileRecord,
+  type PackFileName,
+  type PackManifest,
+} from './street-pack';
 import { readWebp } from './webp';
-import { answered, forgetTiles, type NeedMessage } from './worker-data';
+import {
+  answered,
+  forgetTiles,
+  heightAt,
+  loadBase,
+  loadBuildings,
+  loadHeights,
+  loadStreets,
+  type NeedMessage,
+} from './worker-data';
 
 export { Fetcher } from './fetcher';
 export { HEIGHTS } from './cache';
 export { OutOfTime } from './queue';
+export { packPath } from './street-pack';
 
 /** What the page builds where its address says nothing else (main.ts). */
 export const pageRelease = '2026-12-16.0';
@@ -270,6 +304,28 @@ export interface RunOptions {
   leaveIncomplete?: boolean;
 }
 
+const noCounts = () => ({ made: 0, incomplete: 0, failed: 0, skipped: 0 });
+const failed = (error: unknown): { error: string } => ({ error: messageOf(error) });
+/** Does some work for each tile, `jobs` at a time. */
+async function eachOf(
+  tiles: readonly TileId[],
+  jobs: number,
+  work: (tile: TileId) => Promise<void>,
+) {
+  const waiting = [...tiles];
+  const inTurn = async () => {
+    for (let tile = waiting.shift(); tile; tile = waiting.shift()) await work(tile);
+  };
+  await Promise.all(Array.from({ length: jobs }, inTurn));
+}
+/** What `find` gives, if that was made of the same. One that cannot be read is as good as none. */
+async function foundOf<T extends object>(find: () => T | undefined, basis: object) {
+  const before = await caught(find, () => undefined);
+  const [was, is] = [before ?? {}, basis] as Record<string, unknown>[];
+  const same = (name: string) => JSON.stringify(was![name]) === JSON.stringify(is![name]);
+  return Object.keys(basis).every(same) ? before : undefined;
+}
+
 /** Bakes tiles, each once at most. One that was made of the same before is skipped; one that was
  * incomplete or failed then is tried again. Whatever goes wrong with a tile, the run goes on. Gives how
  * many are now in each state, those that were skipped included, and how many were skipped. */
@@ -280,46 +336,34 @@ export async function bakeAll(
   { found, bake, keep, tell }: Bakery,
   { jobs = 1, leaveIncomplete = false }: RunOptions = {},
 ) {
-  const counts = { made: 0, incomplete: 0, failed: 0, skipped: 0 };
-  const waiting = [...tiles];
-  const work = async () => {
-    for (let tile = waiting.shift(); tile; tile = waiting.shift()) {
-      const at = tile,
-        basis = basisOf(at, options);
-      const before = await caught(
-        () => found(at),
-        () => undefined,
-      );
-      const same = (name: string) =>
-        JSON.stringify(before?.[name as keyof Basis]) ===
-        JSON.stringify(basis[name as keyof Basis]);
-      if (before && Object.keys(basis).every(same)) {
-        const state = stateOf(before, options.layers);
-        if (state === 'made' || (state === 'incomplete' && leaveIncomplete)) {
-          counts[state]++;
-          counts.skipped++;
-          tell?.(before, true);
-          continue;
-        }
+  const counts = noCounts();
+  await eachOf(tiles, jobs, async (tile) => {
+    const basis = basisOf(tile, options);
+    const before = await foundOf(() => found(tile), basis);
+    if (before) {
+      const state = stateOf(before, options.layers);
+      if (state === 'made' || (state === 'incomplete' && leaveIncomplete)) {
+        counts[state]++;
+        counts.skipped++;
+        tell?.(before, true);
+        return;
       }
-      const failed = (error: unknown): Outcome => ({ error: messageOf(error) });
-      const outcome = await caught(() => bake(at), failed);
-      if (outcome.error !== undefined) outcome.error = withoutPaths(outcome.error);
-      const manifestOf = (of: Outcome): Manifest => ({
-        ...{ ...basis, sources: sourcesOf(options), ...maker },
-        ...{ state: stateOf(of, options.layers), ...of },
-      });
-      // Without its manifest a tile is not there, and is made again the next time.
-      const kept = await caught(() => {
-        keep(at, manifestOf(outcome));
-        return outcome;
-      }, failed);
-      const manifest = manifestOf(kept);
-      counts[manifest.state]++;
-      tell?.(manifest, false);
     }
-  };
-  await Promise.all(Array.from({ length: jobs }, work));
+    const outcome = await caught(() => bake(tile), failed);
+    if (outcome.error !== undefined) outcome.error = withoutPaths(outcome.error);
+    const manifestOf = (of: Outcome): Manifest => ({
+      ...{ ...basis, sources: sourcesOf(options), ...maker },
+      ...{ state: stateOf(of, options.layers), ...of },
+    });
+    // Without its manifest a tile is not there, and is made again the next time.
+    const kept = await caught(() => {
+      keep(tile, manifestOf(outcome));
+      return outcome;
+    }, failed);
+    const manifest = manifestOf(kept);
+    counts[manifest.state]++;
+    tell?.(manifest, false);
+  });
   return counts;
 }
 
@@ -432,50 +476,14 @@ async function asWorker<T>(stand: Record<string, unknown>, work: () => Promise<T
   }
 }
 
-/** A layer's file, unpacked (`readBaked`). */
-export interface BakedLayer {
-  parts: KeptPart[];
-}
-/** The value of a layer's file: its parts, whose `layer.buffers` are found by the names of attributes
- * through `layer.geometries` (pack.ts `BufferRef`). */
-export const readBaked = (bytes: Uint8Array<ArrayBuffer>) => unpackTile<BakedLayer>(bytes);
-
-/** The parts of a layer as one file, without the pictures node cannot draw, and what there is to say of it. */
-async function packLayer(tile: TileId, parts: KeptPart[]) {
-  let pictures = 0;
-  for (const { layer } of parts)
-    for (const texture of layer.textures)
-      if (texture.bitmap) {
-        delete texture.bitmap;
-        pictures++;
-      }
-  const sum = (list: number[]) => list.reduce((all, one) => all + one, 0);
-  const sizes = parts.flatMap(({ layer }) => Object.values(layer.sizes));
-  const bytes = await packTile(tile, { parts } satisfies BakedLayer);
-  return {
-    objects: sum(sizes.map(({ objects }) => objects)),
-    triangles: sum(sizes.map(({ triangles }) => triangles)),
-    rawBytes: sum(parts.flatMap(({ layer }) => layer.buffers.map((buffer) => buffer.byteLength))),
-    packedBytes: bytes.byteLength,
-    sha256: await sha256(bytes),
-    pictures,
-    bytes,
-  };
-}
-
-/** Makes a tile, and hands over the file of each layer. One tile at a time: the job finds what it reads
- * and posts to in the global scope. The tiles of one process must have the same source of heights, since
- * the job keeps the height tiles it has read (worker-data.ts). */
-export async function bakeTile(
-  tile: TileId,
-  { release, heights, layers }: BakeOptions,
+/** Does what a worker of the page does, with what is read for it. `hear` gets what it posts. Gives what was
+ * written to the console as an error. */
+async function standingIn(
+  heights: HeightSource,
   reads: BakeReads,
-  keep: (file: string, bytes: Uint8Array<ArrayBuffer>) => void,
-): Promise<Made> {
-  const started = performance.now();
-  const parts: KeptPart[] = [];
-  let done: DetailMessage | undefined;
-
+  hear: (message: PartMessage | DetailMessage) => void,
+  work: () => Promise<void>,
+): Promise<string[]> {
   const answer = async ({ id, theme, tile: at }: NeedMessage) => {
     try {
       answered({ type: 'have', id, data: await reads.facts(theme, at) });
@@ -483,15 +491,8 @@ export async function bakeTile(
       answered({ type: 'have', id, refused: messageOf(error) });
     }
   };
-  const postMessage = (message: NeedMessage | PartMessage | DetailMessage) => {
-    if (message.type === 'need') void answer(message);
-    else if (message.type === 'detail') done = message;
-    else {
-      const { layer, name, place, block, blocks, bytes, rest, density } = message;
-      const about = { name, place, block, blocks, bytes };
-      parts.push(keptOf({ layer, ...about, ...(rest && { rest }), ...(density && { density }) }));
-    }
-  };
+  const postMessage = (message: NeedMessage | PartMessage | DetailMessage) =>
+    message.type === 'need' ? void answer(message) : hear(message);
   /** The job reads a height tile as a worker does: it fetches it, and draws it on a canvas. */
   const fetch = async (url: string) => {
     const name = /mapterhorn\.com\/(\d+)\/(\d+)\/(\d+)\.webp$/.exec(url);
@@ -522,11 +523,72 @@ export async function bakeTile(
   };
   await asWorker(stand, async () => {
     try {
-      const job = { id: 1, tile, sheets, release, useCache: false, layers: [...layers] };
-      await detail({ type: 'detail', ...job, ...pageOptions });
+      await work();
     } finally {
       forgetTiles();
     }
+  });
+  return warnings;
+}
+
+/** A layer's file, unpacked (`readBaked`). */
+export interface BakedLayer {
+  parts: KeptPart[];
+}
+/** The value of a layer's file: its parts, whose `layer.buffers` are found by the names of attributes
+ * through `layer.geometries` (pack.ts `BufferRef`). */
+export const readBaked = (bytes: Uint8Array<ArrayBuffer>) => unpackTile<BakedLayer>(bytes);
+
+/** Takes the pictures out of the parts of a layer, which node cannot draw, and gives how many there were. */
+function withoutPictures(parts: readonly KeptPart[]) {
+  let pictures = 0;
+  for (const { layer } of parts)
+    for (const texture of layer.textures)
+      if (texture.bitmap) {
+        delete texture.bitmap;
+        pictures++;
+      }
+  return pictures;
+}
+
+/** The parts of a layer as one file, and what there is to say of it. */
+async function packLayer(tile: TileId, parts: KeptPart[]) {
+  const pictures = withoutPictures(parts);
+  const sum = (list: number[]) => list.reduce((all, one) => all + one, 0);
+  const sizes = parts.flatMap(({ layer }) => Object.values(layer.sizes));
+  const bytes = await packTile(tile, { parts } satisfies BakedLayer);
+  return {
+    objects: sum(sizes.map(({ objects }) => objects)),
+    triangles: sum(sizes.map(({ triangles }) => triangles)),
+    rawBytes: sum(parts.flatMap(({ layer }) => layer.buffers.map((buffer) => buffer.byteLength))),
+    packedBytes: bytes.byteLength,
+    sha256: await sha256(bytes),
+    pictures,
+    bytes,
+  };
+}
+
+/** Makes a tile, and hands over the file of each layer. One tile at a time: the job finds what it reads
+ * and posts to in the global scope. The tiles of one process must have the same source of heights, since
+ * the job keeps the height tiles it has read (worker-data.ts). */
+export async function bakeTile(
+  tile: TileId,
+  { release, heights, layers }: BakeOptions,
+  reads: BakeReads,
+  keep: (file: string, bytes: Uint8Array<ArrayBuffer>) => void,
+): Promise<Made> {
+  const started = performance.now();
+  const parts: KeptPart[] = [];
+  let done: DetailMessage | undefined;
+  const hear = (message: PartMessage | DetailMessage) => {
+    if (message.type === 'detail') return void (done = message);
+    const { layer, name, place, block, blocks, bytes, rest, density } = message;
+    const about = { name, place, block, blocks, bytes };
+    parts.push(keptOf({ layer, ...about, ...(rest && { rest }), ...(density && { density }) }));
+  };
+  const warnings = await standingIn(heights, reads, hear, () => {
+    const job = { id: 1, tile, sheets, release, useCache: false, layers: [...layers] };
+    return detail({ type: 'detail', ...job, ...pageOptions });
   });
 
   // Packed once all is built, as the page stores it, so that neither is in the other's time.
@@ -567,4 +629,230 @@ export async function bakeTile(
       ...{ pack: ended - packing, whole: ended - started },
     },
   };
+}
+
+// --- Packs ---
+
+/** The layers of a pack. */
+const hosted = packFiles.filter((name) => name !== 'summary');
+export type PackBasisOptions = Pick<BakeOptions, 'release' | 'heights'>;
+
+/** Reads what the near detail of a tile is made of, as the page's job does (job-detail.ts `factsOf`), and
+ * lets go of the decoded tiles. */
+async function factsOf(frame: TileFrame) {
+  const { tile } = frame;
+  const all = <T>(list: readonly TileId[], load: (job: number, at: TileId) => Promise<T>) =>
+    Promise.all(list.map(async (at) => ({ tile: at, ...(await load(1, at)) })));
+  const tiles = tilesRound(tile);
+  const [buildings, bases, streets] = await Promise.all([
+    all(tiles, loadBuildings),
+    all(parentsOf(tiles), loadBase),
+    all(tiles, loadStreets),
+    loadHeights(tile),
+  ]);
+  const facts = factsRound(frame, streets, bases);
+  const region = regionOf(frame, facts);
+  // The ground under all that is imported.
+  const [west, north, east, south] = region.read.map((at) => Math.floor(at / EXTENT));
+  for (let y = north!; y <= south!; y++)
+    for (let x = west!; x <= east!; x++) await loadHeights({ z: tile.z, x, y });
+  const own = sheetsAt(sheets, 'N');
+  const { features } = assembleBuildings(frame, buildings[0]!, buildings.slice(1), own);
+  const beside = buildingsBeside(frame, buildings, region, own).features;
+  forgetTiles();
+  return { facts, region, features, beside, sheets: own };
+}
+
+/** Where what is in a file of a pack came from. No file has anything of a building. */
+function packSourcesOf(name: PackFileName, options: PackBasisOptions): Sources {
+  const { data, note } = sourcesOf(options);
+  const of = {
+    streets: 'streets, paths, places and parking',
+    ground: 'land and water',
+    rail: 'railways',
+    bridges: 'streets and railways on bridges and in tunnels',
+    summary: 'streets, paths, railways, land and water',
+  }[name];
+  return {
+    data: data.map((source) =>
+      source.name === 'OpenStreetMap'
+        ? { ...source, of: `${of}, through Overture Maps Foundation` }
+        : source.name === 'Overture Maps Foundation'
+          ? { ...source, of: 'the same: its themes transportation and base' }
+          : source,
+    ),
+    note,
+  };
+}
+
+/** What a pack is made by. One that is there already is taken for the one asked for by these. */
+const packBasisOf = async (tile: TileId, { release, heights }: PackBasisOptions) =>
+  ({
+    ...{ tile: tileKey(tile), release, versions: generatorsOf('N'), baker: BAKER },
+    ...{ form: packForm, world: await worldHash(), heights },
+    options: { unit: 'tile', ...pageOptions },
+  }) satisfies Partial<PackManifest>;
+type PackBasis = Awaited<ReturnType<typeof packBasisOf>>;
+
+/** What was made of a tile for its pack. */
+export interface PackMade {
+  /** Why there is no pack: what the tile lacks. Empty where there is one, and its files are written. */
+  lacks: string[];
+  /** What its manifest says beside what it was made by. */
+  says?: Omit<PackManifest, keyof PackBasis>;
+  /** What was written to the console as an error. */
+  warnings: string[];
+  /** Milliseconds: to the end of the build, and with the files. */
+  ms: { build: number; whole: number };
+}
+
+/** Makes the pack of a tile, and hands over its files, but for the manifest: all of them, or none where the
+ * tile is not as whole as its facts let it be. One tile at a time, as `bakeTile`. */
+export async function bakePack(
+  tile: TileId,
+  options: PackBasisOptions,
+  reads: BakeReads,
+  keep: (file: string, bytes: Uint8Array<ArrayBuffer>) => void,
+): Promise<PackMade> {
+  const started = performance.now();
+  const frame = tileFrame(tile);
+  const parts: KeptPart[] = [];
+  let summary: CutSummary | undefined, region!: Region, stats!: DetailStats;
+  const nothing = () => undefined;
+  const warnings = await standingIn(options.heights, reads, nothing, async () => {
+    const { facts, features, beside, sheets, ...read } = await factsOf(frame);
+    region = read.region;
+    const asked = { ...pageOptions, layers: hosted, sheets };
+    const made = buildDetail(frame, facts, features, heightAt, asked, beside, {
+      handOver: (_, cut) => void (summary = cut),
+    });
+    stats = made.stats;
+    for (const { transfer, ...part } of made.parts) {
+      void transfer;
+      // The second part of the bridges is the footbridges.
+      if (part.name === 'bridges' && part.rest) continue;
+      for (const what of nowhereIn(part.layer))
+        console.error(`near detail ${tileKey(tile)} is nowhere in ${what}`);
+      parts.push(keptOf(part));
+    }
+  });
+  const build = performance.now() - started;
+  const partsOf = (name: string) => parts.filter(({ about }) => about.name === name);
+  const { ok, lasting, counts, lanes } = stats;
+  const errors = stats.errors.map(withoutPaths);
+  const lacks = isAsWholeAsCanBe(stats)
+    ? hosted.filter((name) => !partsOf(name).length).map((name) => `${name}: it was not made`)
+    : errors.length
+      ? errors
+      : ['there is no near detail'];
+  if (!summary && !lacks.length) lacks.push('there is no summary');
+  if (!summary || lacks.length)
+    return { lacks, warnings, ms: { build, whole: performance.now() - started } };
+
+  const files = new Map<string, Uint8Array<ArrayBuffer>>();
+  const record = async (
+    name: PackFileName,
+    bytes: Uint8Array<ArrayBuffer>,
+    pictures = 0,
+  ): Promise<FileRecord> => {
+    const file = `${name}.pack`;
+    files.set(file, bytes);
+    return {
+      ...{ file, bytes: bytes.length, sha256: await sha256(bytes) },
+      form: name === 'summary' ? 'summary' : 'linked',
+      sources: packSourcesOf(name, options),
+      ...(pictures && { pictures }),
+    };
+  };
+  const recordOf = async (name: (typeof hosted)[number]) => {
+    const own = partsOf(name);
+    if (!own.some(({ layer }) => layer.objects.length)) return null;
+    const pictures = withoutPictures(own);
+    return record(name, await layerFile(tile, own), pictures);
+  };
+  const layers = {
+    streets: await recordOf('streets'),
+    ground: await recordOf('ground'),
+    summary: await record('summary', await summaryFile(summary)),
+    rail: await recordOf('rail'),
+    bridges: await recordOf('bridges'),
+  };
+  // Not before all are made: a pack is there whole or not at all.
+  for (const [file, bytes] of files) keep(file, bytes);
+  return {
+    lacks,
+    says: {
+      ...{ counts, ok, errors, ...(lasting && { lasting }), lanes },
+      ...{ read: region.read, region, layers },
+    },
+    warnings,
+    ms: { build, whole: performance.now() - started },
+  };
+}
+
+/** Whether the files that a manifest names are there with the size it gives (`hasItsFiles`). */
+export const hasPackFiles = (
+  { layers }: PackManifest,
+  sizeOf: (file: string) => number | undefined,
+) => Object.values(layers).every((record) => !record || sizeOf(record.file) === record.bytes);
+
+export type PackOutcome = Pick<Outcome, 'error' | 'memory' | 'cpuMs'> & { made?: PackMade };
+/** What a run says of a tile. */
+export interface PackNews {
+  tile: string;
+  /** `made`: it has a pack. `incomplete`: the tile lacks something, and `failed`: there is nothing of it. */
+  state: State;
+  /** It was there. */
+  skipped: boolean;
+  /** Why it has none, or what the importer leaves out of it each time. */
+  why: string[];
+  manifest?: PackManifest;
+  outcome?: PackOutcome;
+}
+export interface PackBakery {
+  /** The manifest of a pack that is there already. One that cannot be read is as good as none. */
+  found(tile: TileId): PackManifest | undefined;
+  /** Makes a pack, and writes its files. */
+  bake(tile: TileId): Promise<PackOutcome>;
+  /** Writes the text of a manifest: the last thing that is written of a tile, and only of one with a pack. */
+  keep(tile: TileId, manifest: string): void;
+  tell?(news: PackNews): void;
+}
+
+/** Bakes the packs of tiles, as `bakeAll` bakes tiles. A tile that lacks something has no manifest, and is
+ * made again the next time. Two runs of the same code write the same: a manifest says nothing of time,
+ * place or memory. */
+export async function bakePacks(
+  tiles: readonly TileId[],
+  options: PackBasisOptions,
+  { commit, clean, node }: Maker,
+  { found, bake, keep, tell }: PackBakery,
+  { jobs = 1 }: Pick<RunOptions, 'jobs'> = {},
+) {
+  const counts = noCounts();
+  await eachOf(tiles, jobs, async (tile) => {
+    const basis = await packBasisOf(tile, options);
+    const before = await foundOf(() => found(tile), basis);
+    const say = (state: State, why: string[], more: Partial<PackNews> = {}) => {
+      counts[state]++;
+      tell?.({ tile: basis.tile, state, skipped: false, why, ...more });
+    };
+    if (before) {
+      counts.skipped++;
+      return say('made', before.errors, { skipped: true, manifest: before });
+    }
+    const outcome = await caught<PackOutcome>(() => bake(tile), failed);
+    const { made, error } = outcome;
+    if (error !== undefined || !made)
+      return say('failed', [withoutPaths(error ?? 'nothing was made')], { outcome });
+    if (!made.says) return say('incomplete', made.lacks, { outcome });
+    const manifest = { ...basis, commit, clean, node, ...made.says };
+    const kept = await caught<{ error?: string }>(() => {
+      keep(tile, `${JSON.stringify(manifest)}\n`);
+      return {};
+    }, failed);
+    if (kept.error !== undefined) return say('failed', [kept.error], { outcome });
+    say('made', manifest.errors, { manifest, outcome });
+  });
+  return counts;
 }
