@@ -5769,7 +5769,12 @@ export class Scene3D {
   /** TASK-711: the trains and aircraft drawn for the camera just drawn whose kind is in `kinds`,
    * on screen, each with its words and metres per pixel at it; none hidden by a building or deck
    * (tested at most every `hiddenCheckMs` a vehicle). */
-  vehicleLabelAnchors(kinds: ReadonlySet<VehicleLabelKind>, nowMs: number): VehicleAnchor[] {
+  vehicleLabelAnchors(
+    kinds: ReadonlySet<VehicleLabelKind>,
+    nowMs: number,
+    /** TASK-719: the followed vehicle's key: its label shows even where something hides it. */
+    first: string | null = null,
+  ): VehicleAnchor[] {
     const result: VehicleAnchor[] = [];
     if (!kinds.size) return result;
     const p = new Projector({
@@ -5787,7 +5792,7 @@ export class Scene3D {
         seen = { atMs: nowMs, hidden: this.labels.hides(p, x, y, h) };
         this.vehicleSight.set(key, seen);
       }
-      if (!seen.hidden) result.push({ ...words, key, x: sx, y: sy, mpp });
+      if (key === first || !seen.hidden) result.push({ ...words, key, x: sx, y: sy, mpp });
     };
     const rail = this.city?.rail;
     if (rail && this.trains && this.railVisible)

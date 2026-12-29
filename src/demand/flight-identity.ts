@@ -11,6 +11,12 @@ import { aircraftTypes, type AircraftClass } from '../schema/aircraft';
  *
  * The tables are a small sample of real airlines and routes, not a timetable: an airline's flight
  * to a city it does not serve from this airport is possible, and numbers are not real flights'.
+ *
+ * TASK-719: a business jet flies for an operator of its registration's country where the table
+ * knows some (`jetOperators`, its callsign the operator's), or else privately, under its
+ * registration (ICAO: the callsign is the registration without its hyphen, which the label
+ * writes: `describeAircraft`). Helicopters fly under their registrations. The registrations are
+ * drawn as before, so the sim's and the A2 replay's stay the same.
  */
 
 /** A registration's pattern: `?` takes the next of the aircraft's drawn letters, `#` a digit. */
@@ -513,6 +519,25 @@ function hash(text: string) {
 
 const pick = <T>(list: readonly T[], h: number) => list[h % list.length]!;
 
+/** Business-jet operators by their registrations' prefix: ICAO code and name. A jet of a country
+ * with none here, or one drawn the extra slot, flies privately under its registration. */
+const jetOperators: [string, readonly (readonly [string, string])[]][] = [
+  [
+    'D-',
+    [
+      ['AHO', 'Air Hamburg'],
+      ['DCS', 'DC Aviation'],
+    ],
+  ],
+  [
+    'N',
+    [
+      ['EJA', 'NetJets'],
+      ['LXJ', 'Flexjet'],
+    ],
+  ],
+];
+
 /** Fills a registration pattern: `?` the drawn letters in turn, then more from `h`; `#` digits. */
 export function fillRegistration(pattern: RegistrationPattern, letters: string, h: number) {
   let i = 0;
@@ -533,14 +558,16 @@ export function fillRegistration(pattern: RegistrationPattern, letters: string, 
 }
 
 export interface FlightLeg {
-  /** The callsign ("DLH401"); null for a private flight, whose callsign is its registration. */
+  /** The callsign ("DLH401", "AHO512"); null for a private flight, whose callsign is its
+   * registration (ICAO: without its hyphen). */
   callsign: string | null;
   /** The airport at the other end (IATA), or null where none is known (a local flight). */
   airport: string | null;
 }
 
 export interface FlightIdentity {
-  /** The airline's ICAO code and name; null for a private aircraft. */
+  /** The airline's (or a business jet's operator's) ICAO code and name; null for a private
+   * aircraft. */
   airline: string | null;
   airlineName: string | null;
   registration: string;
@@ -573,12 +600,17 @@ export function flightIdentity(input: {
           : profile.privateReg.jet;
     const elsewhere = cls === 'private' ? pick(profile.business, h('to')) : null;
     const from = cls === 'private' ? pick(profile.business, h('from')) : null;
+    const registration = fillRegistration(pattern, letters, h('reg'));
+    const operators =
+      cls === 'private' ? (jetOperators.find(([p]) => registration.startsWith(p))?.[1] ?? []) : [];
+    const operator = operators[h('operator') % (operators.length + 1)] ?? null;
+    const callsign = (salt: string) => (operator ? `${operator[0]}${100 + (h(salt) % 900)}` : null);
     return {
-      airline: null,
-      airlineName: null,
-      registration: fillRegistration(pattern, letters, h('reg')),
-      arrival: { callsign: null, airport: from },
-      departure: { callsign: null, airport: elsewhere },
+      airline: operator?.[0] ?? null,
+      airlineName: operator?.[1] ?? null,
+      registration,
+      arrival: { callsign: callsign('arr'), airport: from },
+      departure: { callsign: callsign('dep'), airport: elsewhere },
     };
   }
   // The airline: by its share here, among those that fly the type (a short-haul one only from

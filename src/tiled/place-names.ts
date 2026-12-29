@@ -12,6 +12,12 @@
  * kilometres down to street level (the tiled view draws no station chips). Nearer still the
  * place-labels layer's names of squares and buildings take over. Bigger places first, then by
  * population.
+ *
+ * TASK-719: a name keeps its kind's em from far; nearer than its kind's `nearZoom` it shrinks
+ * towards its kind's `minEmPx` (`placeNameNear`; render3d/labels.ts `screenEm`: the more important the kind, the
+ * nearer it keeps its size and the larger its floor), and it is never wider than a share of the
+ * view. The names nearest the camera, over what it looks at, are the smallest; the region's and
+ * the city's views keep their sizes.
  */
 
 export type PlaceNameKind =
@@ -36,22 +42,30 @@ export interface PlaceName {
 }
 
 /** Each kind's placement order, its em on screen and its band of map scales (px a metre: shown
- * from `minZoom`, fading in over the first 30 %, up to `maxZoom`). */
+ * from `minZoom`, fading in over the first 30 %, up to `maxZoom`); nearer than `nearZoom` its em
+ * shrinks towards `minEmPx`. */
 export const PLACE_NAME_KINDS: Record<
   PlaceNameKind,
-  { order: number; emPx: number; minZoom: number; maxZoom: number }
+  {
+    order: number;
+    emPx: number;
+    minZoom: number;
+    maxZoom: number;
+    nearZoom: number;
+    minEmPx: number;
+  }
 > = {
-  city: { order: 0, emPx: 24, minZoom: 0.003, maxZoom: 0.4 },
-  town: { order: 1, emPx: 19, minZoom: 0.01, maxZoom: 0.8 },
-  suburb: { order: 2, emPx: 16, minZoom: 0.04, maxZoom: 1.2 },
-  village: { order: 3, emPx: 15, minZoom: 0.025, maxZoom: 1.2 },
+  city: { order: 0, emPx: 24, minZoom: 0.003, maxZoom: 0.4, nearZoom: 0.15, minEmPx: 17 },
+  town: { order: 1, emPx: 19, minZoom: 0.01, maxZoom: 0.8, nearZoom: 0.2, minEmPx: 14 },
+  suburb: { order: 2, emPx: 16, minZoom: 0.04, maxZoom: 1.2, nearZoom: 0.25, minEmPx: 12 },
+  village: { order: 3, emPx: 15, minZoom: 0.025, maxZoom: 1.2, nearZoom: 0.25, minEmPx: 12 },
   /** A summit of 800 m from `minZoom`, each 100 m lower from twice as near (`peakMinZoom`). */
   /** A main station from `MAIN_STATION_ZOOM`. */
-  station: { order: 4, emPx: 13, minZoom: 0.15, maxZoom: 8 },
-  peak: { order: 5, emPx: 14, minZoom: 0.012, maxZoom: 0.8 },
-  quarter: { order: 6, emPx: 14, minZoom: 0.12, maxZoom: 1.6 },
-  hamlet: { order: 7, emPx: 13, minZoom: 0.12, maxZoom: 2.5 },
-  neighbourhood: { order: 8, emPx: 13, minZoom: 0.3, maxZoom: 2.5 },
+  station: { order: 4, emPx: 13, minZoom: 0.15, maxZoom: 8, nearZoom: 0.3, minEmPx: 10 },
+  peak: { order: 5, emPx: 14, minZoom: 0.012, maxZoom: 0.8, nearZoom: 0.25, minEmPx: 11 },
+  quarter: { order: 6, emPx: 14, minZoom: 0.12, maxZoom: 1.6, nearZoom: 0.3, minEmPx: 10 },
+  hamlet: { order: 7, emPx: 13, minZoom: 0.12, maxZoom: 2.5, nearZoom: 0.4, minEmPx: 10 },
+  neighbourhood: { order: 8, emPx: 13, minZoom: 0.3, maxZoom: 2.5, nearZoom: 0.5, minEmPx: 10 },
 };
 
 /** A summit lower than this is left to the place-labels layer's landforms (street level). */
@@ -136,3 +150,11 @@ export function placeNameCandidates(names: readonly PlaceName[]): PlaceNameCandi
     };
   });
 }
+
+/** TASK-719: where a kind's name starts to shrink and its floor, as a point candidate's
+ * `emNearZoom` and `emMinPx` (render/labels.ts), for the 3D labels to add to its candidate (the
+ * candidates themselves are pinned: T703). */
+export const placeNameNear = (kind: PlaceNameKind) => ({
+  emNearZoom: PLACE_NAME_KINDS[kind].nearZoom,
+  emMinPx: PLACE_NAME_KINDS[kind].minEmPx,
+});

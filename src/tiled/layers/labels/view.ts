@@ -20,7 +20,7 @@ import {
   type PlaceExtra,
   type StreetExtra,
 } from './format';
-import { placeNameCandidates } from '../../place-names';
+import { placeNameCandidates, placeNameNear } from '../../place-names';
 
 /**
  * Tiled region, phase D: the labels drawn (build.ts makes their tiles; format.ts says what they
@@ -76,7 +76,11 @@ class LabelHub {
     (ctx.overlay ?? ctx.scene).add(this.labels.group);
     this.labels.setColours(ctx.look.palette.label);
     void ctx.placeNames?.().then((names) => {
-      this.names = placeNameCandidates(names);
+      // TASK-719: each sized by its kind's importance near the camera.
+      this.names = placeNameCandidates(names).map((c, i) => ({
+        ...c,
+        ...placeNameNear(names[i]!.kind),
+      }));
       this.shownKey = '';
     });
     // Test mode: what the labels hold and place, for the page's checks.

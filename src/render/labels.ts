@@ -136,6 +136,10 @@ export interface PointCandidate extends Common {
   /** In 3D, a region's place name (tiled/place-names.ts): its em on screen in pixels, whatever the
    * map scale, shown where the map scale at its depth is within `minZoom` to `maxZoom`. */
   emPx?: number;
+  /** TASK-719: with `emPx`, nearer than this map scale the em shrinks towards `emMinPx`
+   * (render3d/labels.ts `screenEm`): a name reads from far and covers little of the scene near. */
+  emNearZoom?: number;
+  emMinPx?: number;
 }
 export type LabelCandidate = StreetCandidate | PointCandidate;
 
