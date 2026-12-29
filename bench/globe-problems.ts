@@ -126,7 +126,14 @@ export const saidAtOnce = (problems: string[]) => ({
 interface Report {
   /** `short`: it is complete but for something that did not come, tried so many times. `level`: `N` where
    * its near detail is drawn, which hides that. */
-  tiles: readonly { tile: string; state: string; error?: string; short?: number; level?: string }[];
+  tiles: readonly {
+    tile: string;
+    state: string;
+    error?: string;
+    short?: number;
+    level?: string;
+    wanted?: boolean;
+  }[];
   near?: readonly Near[] | null;
 }
 /** Whether a near detail that is not whole is only noted: it is no fault of the page. */
@@ -149,8 +156,42 @@ export const problemsIn = ({ tiles, near }: Report, atRest = true) => [
 interface Asked {
   evaluate<T>(work: () => T): Promise<T>;
 }
-/** `problemsIn` of a page that is open. */
+/** Waits until a page tries no tile again within seconds, and is at rest with what came: it rests between two
+ * tries too. Without `atRest` the near detail is not waited for. A tile's four tries take 28 s and what the
+ * network needs; after `UNTIL_MS` the page is taken as it is, and if it is not at rest then, that is the
+ * problem it gives: a tile on its way has neither come nor failed. Nothing is waited for on a sound page, nor
+ * for a tile that had its tries. */
+export async function untilTried(page: Asked, atRest = true): Promise<string[]> {
+  for (let waited = 0; ; waited += 1000) {
+    const { trying, settled, idle, coming } = await page.evaluate(() => {
+      const { globe } = window as unknown as {
+        globe: {
+          report(): Pick<Report, 'tiles'> & { trying?: number };
+          settled?(): boolean;
+          idle?(): boolean;
+        };
+      };
+      const { tiles, trying } = globe.report();
+      const coming = tiles
+        .filter(({ state, wanted }) => wanted && state !== 'complete' && state !== 'failed')
+        .map(({ tile, state }) => `tile ${tile} is still ${state}`);
+      return { trying, settled: globe.settled?.(), idle: globe.idle?.(), coming };
+    });
+    const rests = (atRest ? settled : idle) !== false;
+    if (rests && (!trying || waited >= UNTIL_MS)) return [];
+    if (waited >= UNTIL_MS)
+      return [
+        `not at rest after ${UNTIL_MS / 1000} s${coming.length ? `: ${coming.join(', ')}` : ''}`,
+      ];
+    if (!waited) note('a tile is tried again: waiting for it');
+    await new Promise((done) => setTimeout(done, 1000));
+  }
+}
+const UNTIL_MS = 40_000;
+
+/** `problemsIn` of a page that is open, once it has tried again what failed (`untilTried`). */
 export async function pageProblems(page: Asked, atRest = true) {
+  const late = await untilTried(page, atRest);
   const report = await page.evaluate(() => {
     const { globe } = window as unknown as { globe: { report(): Report } };
     const { tiles, near } = globe.report();
@@ -161,7 +202,7 @@ export async function pageProblems(page: Asked, atRest = true) {
   });
   for (const said of nearMissing(report.near?.filter(isNoted) ?? []))
     note(`near detail ${said.slice(0, 300)}`);
-  return problemsIn(report, atRest);
+  return [...late, ...problemsIn(report, atRest)];
 }
 
 /** Says each problem once, and gives the exit code: 1 if there is one that is no mere warning. */

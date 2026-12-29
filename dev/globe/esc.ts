@@ -6,3 +6,9 @@ export const esc = (text: unknown) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
+
+/** What an error says, without the stack that follows it, also on the same line: that names places in the
+ * page's own files. */
+export const firstLine = (error: string) => error.split(/\n|\s{2,}at /)[0]!.trim();
+/** The same of several errors in one text. */
+export const firstLines = (errors: string) => errors.split('; ').map(firstLine).join('; ');

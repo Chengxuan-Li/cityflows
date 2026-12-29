@@ -2,8 +2,13 @@
 // without a step along the edge they share, and draw nothing twice (dev/globe/seams.ts).
 import { Box3, InstancedMesh, Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
-import './globe-town';
-import { buildDetail, dropDemandPlaces, type DetailOptions } from '../../dev/globe/detail';
+import { town as townOf } from './globe-town';
+import {
+  buildDetail,
+  detailLayers,
+  dropDemandPlaces,
+  type DetailOptions,
+} from '../../dev/globe/detail';
 import { tileOsm, type TileFacts } from '../../dev/globe/osm';
 import {
   EXTENT,
@@ -16,6 +21,7 @@ import {
   type TileId,
   type Unit,
 } from '../../dev/globe/overture';
+import { assembleBuildings } from '../../dev/globe/assemble';
 import { plantTrees, type HeightAt } from '../../dev/globe/ground';
 import { joinLines, joinStreets } from '../../dev/globe/join';
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
@@ -1062,5 +1068,53 @@ describe('the simple trees of a tile’s own view', () => {
     const cut = (edge: number) => Math.floor(edge / cellU) * cellU;
     expect(share(across(({ x }) => x - cut(east), [places[0]!, places[1]!]))).toBeGreaterThan(0.7);
     expect(share(across(({ y }) => y - cut(south), [places[0]!, places[2]!]))).toBeGreaterThan(0.7);
+  });
+});
+
+describe('a tile at the date line', () => {
+  const row = 8970;
+  /** Where each layer of a tile's near detail lies, metres from the tile's middle, and its triangles. */
+  const layersOf = (x: number, quarters?: number[]) => {
+    const tile = { z: 14, x, y: row };
+    const { own, facts, heightAt } = townOf(tile);
+    const frame = tileFrame(tile);
+    const { features } = assembleBuildings(frame, own, [], { world: worldSheet });
+    const { parts, stats } = buildDetail(frame, facts, features, heightAt, {
+      ...options,
+      layers: detailLayers,
+      quarters,
+    });
+    expect(stats.errors).toEqual([]);
+    const boxes = new Map<string, Box3>();
+    for (const { name, block, layer, place } of parts)
+      for (const [part, group] of unpack(structuredClone(layer)).layers) {
+        group.scale.set(place.scale, 1, place.scale);
+        group.position.set(place.x, 0, place.y);
+        group.updateMatrixWorld(true);
+        const box = new Box3().setFromObject(group);
+        if (!box.isEmpty()) boxes.set(`${name} ${block} ${part}`, box);
+      }
+    return boxes;
+  };
+
+  it.each([
+    ['west', 0, undefined],
+    ['east', 2 ** 14 - 1, undefined],
+    ['west, in quarters', 0, [0, 1, 2, 3]],
+    ['east, in quarters', 2 ** 14 - 1, [0, 1, 2, 3]],
+  ])('has its near detail where any other of its row has it (%s)', (_, x, quarters) => {
+    const there = layersOf(x, quarters);
+    const other = layersOf(8000, quarters);
+    expect(there.size).toBeGreaterThan(5);
+    expect([...there.keys()]).toEqual([...other.keys()]);
+    // A street ends 2.5 m short of the line: the importer draws it to the end of its box and no farther.
+    // Its trees and the masts of its track stand elsewhere along it.
+    for (const [name, box] of there)
+      if (/streets|buildings|water/.test(name))
+        for (const corner of ['min', 'max'] as const)
+          expect(
+            box[corner].distanceTo(other.get(name)![corner]),
+            `${name} ${corner}`,
+          ).toBeLessThan(3);
   });
 });

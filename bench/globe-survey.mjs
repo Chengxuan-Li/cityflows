@@ -313,8 +313,9 @@ const allLayers = [
 ];
 /** What one manifest of the baker says, in seconds and bytes, and its faults. What a fault makes
  * unknown has no number. `seconds` are those on the clock, without the waiting for facts; `cpuSeconds`
- * are the processor's, of all threads of the tile's process, with its start. */
-export function measuresOf({ made, error, memory, cpuMs, options }) {
+ * are the processor's, of all threads of the tile's process, with its start. `lasting`: so many of the faults
+ * are what the facts themselves cost it, for the baker calls the tile made. */
+export function measuresOf({ state, made, error, memory, cpuMs, options }) {
   if (!made) return { faults: [`threw: ${error}`] };
   const absent = (options?.layers ?? allLayers).filter((name) => !made.layers[name]);
   const faults = [...made.errors, ...absent.map((name) => `no layer: ${name}`)];
@@ -335,6 +336,7 @@ export function measuresOf({ made, error, memory, cpuMs, options }) {
   const own = sum(packLayers);
   return {
     faults,
+    ...(state === 'made' && faults.length && { lasting: faults.length }),
     bytes,
     pack: own,
     rest: sum(allLayers.filter((name) => !packLayers.includes(name))),
@@ -346,6 +348,9 @@ export function measuresOf({ made, error, memory, cpuMs, options }) {
     ...(made.warnings?.length && { warnings: tally(made.warnings) }),
   };
 }
+
+/** Whether a tile has a fault but those, told by the baker or found since. */
+export const isFaulty = ({ faults, lasting = 0 }) => faults.length > lasting;
 
 /** What a tile takes with none beside it, of the measures of its bakes: as it was baked alone, or else as
  * beside others, over how much longer a tile of its sort takes there (`clock`), and how much more of the
@@ -364,6 +369,15 @@ export function aloneOf(beside, alone, factor) {
     stages: over(beside.stages),
     groups: over(beside.groups),
   };
+}
+
+/** The measures of a tile with those of a bake of its pack alone. What that lacked for good the tile lacks
+ * too, and says so itself. */
+export function withPack(measures, pack) {
+  measures.packAlone = aloneOf(pack, pack);
+  measures.packMemory = pack.memory;
+  if (isFaulty(pack)) measures.faults.push(...pack.faults.map((fault) => `pack only: ${fault}`));
+  return measures;
 }
 
 /** Every stage of every tile, the slowest first, with the share it has of its tile's time. */
@@ -1263,7 +1277,7 @@ async function pace(dir, rest) {
       await Promise.all(outs.map((out) => runBaker(dir, [out, tile], join(dir, 'pace.log'))));
       return outs.map((out) => {
         const found = measuresOf(readJson(join(out, tile.replaceAll('/', '-'), 'manifest.json')));
-        if (found.faults.length) throw new Error(`${tile}: ${found.faults.join('; ')}`);
+        if (isFaulty(found)) throw new Error(`${tile}: ${found.faults.join('; ')}`);
         return { seconds: found.seconds, cpuSeconds: found.cpuSeconds };
       });
     };
@@ -1344,9 +1358,7 @@ function report(dir) {
     );
     measures.alone = aloneOf(measures, alone, factorOf(item));
     if (pack) {
-      measures.packAlone = aloneOf(pack, pack);
-      measures.packMemory = pack.memory;
-      measures.faults.push(...pack.faults.map((fault) => `pack only: ${fault}`));
+      withPack(measures, pack);
       for (const name of packLayers)
         if (packed.made?.layers[name]?.sha256 !== manifest.made?.layers[name]?.sha256)
           measures.faults.push(`${name}: differs without the other layers`);
@@ -1373,7 +1385,7 @@ function report(dir) {
       wanted,
       baked: own.length,
       threw: own.filter((item) => item.measures.seconds === undefined).length,
-      faulty: own.filter((item) => item.measures.faults.length).length,
+      faulty: own.filter((item) => isFaulty(item.measures)).length,
       seconds: middle(own, (m) => m.seconds),
       alone: middle(own, (m) => m.alone?.seconds),
       cpu: middle(own, (m) => m.cpuSeconds),

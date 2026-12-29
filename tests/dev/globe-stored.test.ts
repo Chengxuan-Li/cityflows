@@ -24,6 +24,8 @@ const worker = vi.hoisted(() => ({
   read: [] as string[],
   posted: [] as { type: string }[],
   failing: '' as string,
+  /** Whether it is refused for good. */
+  gone: false,
   /** What the importer stops with, a call each. */
   stops: [] as Error[],
   /** Set: a building reaches into the tile beside it, which cannot be read. */
@@ -40,7 +42,7 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
     <T>(name: string, give: (tile: TileId) => T) =>
     (_: number, tile: TileId) => {
       worker.read.push(name);
-      if (worker.failing === name) return Promise.reject(new Refused('cut off'));
+      if (worker.failing === name) return Promise.reject(new Refused('cut off', worker.gone));
       return Promise.resolve(give(tile));
     };
   const none = { buildings: [], parts: [] };
@@ -59,7 +61,7 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
     ...real,
     loadBuildings: (job: number, tile: TileId) =>
       worker.lacks && tile.x !== home.x
-        ? Promise.reject(new Refused('cut off'))
+        ? Promise.reject(new Refused('cut off', worker.gone))
         : read('buildings', buildingsOf)(job, tile),
     loadBase: read('base', () => made().facts),
     loadStreets: read('streets', () => made().facts),
@@ -406,8 +408,14 @@ describe('a tile’s own view', () => {
     await cache.cacheClear();
     worker.failing = 'transportation';
     expect(await short()).toBe(true);
-    worker.failing = '';
+    // Of an archive that is gone, but for the word that may be taken back.
+    worker.gone = true;
+    expect(await short()).toEqual(['transportation']);
     worker.lacks = true;
+    expect(await short()).toEqual(['transportation', 'buildings']);
+    worker.failing = '';
+    expect(await short()).toEqual(['buildings']);
+    worker.gone = false;
     expect(await short()).toBe(true);
   });
   it.each(['transportation', 'beside'])(

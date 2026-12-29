@@ -100,8 +100,9 @@ type Message =
       id: number;
       trees?: Float32Array;
       patches?: TileReport;
-      /** Of `complete`: something did not come that may yet (`Slot.short`). */
-      short?: boolean;
+      /** Of `complete`: something did not come that may yet (`Slot.short`), or is of these archives,
+       * which are gone. */
+      short?: boolean | string[];
     })
   | PartMessage
   | DetailMessage
@@ -381,6 +382,10 @@ export class Tiles {
         if (news) this.heardOfStore('facts', news);
       });
     this.fetcher = new Fetcher(settings.release, undefined, this.facts);
+    this.fetcher.whenBack((theme) => {
+      this.plan.returned(theme);
+      this.onChange();
+    });
     this.workers = Array.from({ length: settings.workers }, () => this.openWorker());
     this.plan = new TilePlan<Layer, Worker>(settings, {
       workers: this.workers,
@@ -428,6 +433,7 @@ export class Tiles {
         this.settleChange(name);
         this.onChange();
       },
+      onAway: () => this.onChange(),
       dropped: (name) => {
         if (this.keeper?.name === name) this.forget();
         this.detailAsked.delete(name);
@@ -1052,7 +1058,12 @@ export class Tiles {
   /** The rest of it: the roads painted on the ground, and the plain trees. */
   private takeRest(
     slot: TileSlot,
-    { bitmap, trees, stats, short = false }: TileResult & { trees?: Float32Array; short?: boolean },
+    {
+      bitmap,
+      trees,
+      stats,
+      short = false,
+    }: TileResult & { trees?: Float32Array; short?: boolean | string[] },
   ) {
     const { rules } = slot;
     const layer = this.arriving.get(slot);
@@ -1072,7 +1083,9 @@ export class Tiles {
           if (trees) this.layers.plant(layer, grown);
           this.details.apply(layer);
           layer.stats = stats;
-          this.plan.complete(slot, rules, undefined, short);
+          // The archives may be back since the job asked. It needs all of them to be whole.
+          const isGone = Array.isArray(short) && short.some((theme) => this.fetcher.isGone(theme));
+          this.plan.complete(slot, rules, undefined, isGone ? 'gone' : !!short);
         },
         discard: () => {
           bitmap?.close();
@@ -1804,6 +1817,8 @@ export class Tiles {
           error: this.plan.failureOf(slot),
           /** It is drawn without something that did not come: how often it was tried. */
           short: slot.short?.n,
+          /** It is not made again for that: it had its tries, or what it lacks is gone. */
+          stays: slot.short?.at === Infinity || undefined,
           detailState:
             told?.state ??
             (near && (done ? 'done' : near.state === 'first' ? 'building' : near.state)),
@@ -1844,6 +1859,8 @@ export class Tiles {
        * with what was kept. Not there while the first job of it runs, and where nothing is kept. */
       kept: this.keeper?.kept && { tile: tileKey(this.keeper.tile), ...this.keeper.kept },
       pending: this.pending(),
+      /** Tiles that failed or lack something, and are tried again within seconds. */
+      trying: this.plan.trying(),
       /** Tiles whose near detail is still to come. */
       detailPending: this.plan.pending().near,
       /** What became of the near detail of every tile that is to have it by the settings, the nearest
@@ -1865,6 +1882,11 @@ export class Tiles {
       levels: this.levels(),
       /** Why the release can be read no more, if so (fetcher.ts). */
       gone: this.fetcher.gone,
+      /** Overture's archives that do not answer while tiles wait for them: since when (as `Date.now`), and
+       * why. */
+      away: this.plan
+        .away()
+        .map((one) => ({ ...one, since: Date.now() - performance.now() + one.since })),
       factor: this.plan.budget.factor,
       /** What was stored, read, missed and refused by the browser's store since the page was opened. */
       store: structuredClone(this.store),

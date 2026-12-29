@@ -55,7 +55,7 @@ import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { PageProcess, crashIn, inTime, pause, within } from './globe-crash.ts';
 import { makeEdits } from './globe-edit-page.mjs';
-import { exitCode, listenTo, problemsIn } from './globe-problems.ts';
+import { exitCode, listenTo, problemsIn, untilTried } from './globe-problems.ts';
 
 const GAP_MS = 500;
 const STALL_MS = 5000;
@@ -891,6 +891,9 @@ async function visit(folder, name) {
           page.evaluate(() => window.freeze),
         )
       : undefined;
+    // Not one that never settled: that is told as it is.
+    if (answers && settledMs !== undefined)
+      problems.push(...((await within(60000, untilTried(page))) ?? ['no answer at the end']));
     const end = answers ? await within(30000, page.evaluate(reportOf)) : undefined;
     if (options.picture && answers) {
       await pause(1500);

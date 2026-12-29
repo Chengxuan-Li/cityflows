@@ -63,7 +63,7 @@ class FakeWorker {
   /** What went wrong in the stages of a near detail that is done. */
   static lacks: string[] = [];
   /** Set: a tile's own view comes without its roads, but for one that is to be whole. */
-  static short = false;
+  static short: boolean | string[] = false;
   /** The jobs of own views that are to be whole. */
   static whole: Tile[] = [];
   /** How high its building is, metres. */
@@ -168,7 +168,7 @@ class FakeWorker {
       ],
       stats,
     });
-    const short = FakeWorker.short && !job.whole;
+    const short = !job.whole && FakeWorker.short;
     send({ type: 'complete', id: job.id, trees: new Float32Array(0), stats, short });
   }
 
@@ -1093,6 +1093,74 @@ describe('the worker that keeps the city of the near detail', () => {
   });
 });
 
+describe('a server that does not answer', () => {
+  it('is in the report, by the clock of the day, and the panel hears of it', async () => {
+    vi.setSystemTime(new Date(2026, 11, 29, 14, 3, 5));
+    let isAway = true;
+    const tiles = new Tiles(
+      { world: structuredClone(worldSheet) },
+      {
+        ...{ select: 'rings', near: 1, far: 1, detail: 0, release: 'test', useCache: false },
+        ...{ workers: 2, layers: [...detailLayers], cells: 160, landCover: false, crowns: 'kit' },
+      },
+      () => new FakeWorker() as unknown as Worker,
+    );
+    tiles.fetcher.fetch = ({ theme }) =>
+      isAway && theme === 'buildings'
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+    tiles.enter(...FREIBURG);
+    tiles.see(seen(...FREIBURG, 500));
+    tiles.tick(performance.now());
+    const began = Date.now();
+    const heard = vi.fn();
+    tiles.onChange = heard;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(heard).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30_000);
+    const [away, ...others] = tiles.report().away;
+    expect(others).toEqual([]);
+    expect(away).toMatchObject({ theme: 'buildings', reason: 'Failed to fetch' });
+    expect(Math.abs(away!.since - began)).toBeLessThan(20);
+    isAway = false;
+    await settle(tiles);
+    expect(tiles.report().away).toEqual([]);
+  });
+});
+
+describe('an archive that was called gone', () => {
+  it('has the view made whole once it is back, and the panel hears of it', async () => {
+    const heard = vi.spyOn(Fetcher.prototype, 'whenBack');
+    const tiles = new Tiles(
+      { world: structuredClone(worldSheet) },
+      {
+        ...{ select: 'rings', near: 1, far: 1, detail: 0, release: 'test', useCache: false },
+        ...{ workers: 2, layers: [...detailLayers], cells: 160, landCover: false, crowns: 'kit' },
+      },
+      () => new FakeWorker() as unknown as Worker,
+    );
+    const errorsOf = (of: Tiles) => of.report().tiles.flatMap(({ error }) => error ?? []);
+    let isGone = true;
+    tiles.fetcher.fetch = () =>
+      isGone
+        ? Promise.reject(Object.assign(new Error('it is gone'), { permanent: true }))
+        : Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+    tiles.enter(...FREIBURG);
+    tiles.see(seen(...FREIBURG, 500));
+    await settle(tiles);
+    expect(errorsOf(tiles)).toHaveLength(9);
+    isGone = false;
+    const change = vi.fn();
+    tiles.onChange = change;
+    for (const theme of ['buildings', 'base']) heard.mock.calls[0]![0](theme);
+    expect(change).toHaveBeenCalled();
+    await settle(tiles);
+    expect(errorsOf(tiles)).toEqual([]);
+    expect(tiles.report().tiles.filter(({ drawn }) => drawn)).toHaveLength(9);
+    heard.mockRestore();
+  });
+});
+
 describe('a tile whose roads did not come', () => {
   it('is drawn, and asked for again until it is whole', async () => {
     FakeWorker.short = true;
@@ -1108,6 +1176,33 @@ describe('a tile whose roads did not come', () => {
     await settle(tiles);
     expect(shorts()).toEqual([]);
     expect(FakeWorker.whole).toHaveLength(9);
+  });
+});
+
+describe('a tile that lacks what is of an archive that was called gone', () => {
+  // Two of them were, and `base` still is: the other came back while the tile's job was under way.
+  const lacking = async (theme: string) => {
+    FakeWorker.short = [theme];
+    const gone = vi.spyOn(Fetcher.prototype, 'gone', 'get').mockReturnValue('"base" is gone');
+    const isGone = vi.spyOn(Fetcher.prototype, 'isGone').mockImplementation((of) => of === 'base');
+    const tiles = await tilesAt(...FREIBURG);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await settle(tiles);
+    gone.mockRestore();
+    isGone.mockRestore();
+    return tiles.report().tiles;
+  };
+
+  it('is asked for again where that one is back, though another is not', async () => {
+    const tiles = await lacking('transportation');
+    expect(tiles.filter(({ short }) => short)).toEqual([]);
+    expect(FakeWorker.whole).toHaveLength(9);
+  });
+
+  it('waits where it is not', async () => {
+    const tiles = await lacking('base');
+    expect(tiles.filter(({ stays }) => stays)).toHaveLength(9);
+    expect(FakeWorker.whole).toEqual([]);
   });
 });
 

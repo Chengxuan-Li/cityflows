@@ -522,6 +522,70 @@ describe('a network that is away for longer than a tile has tries', () => {
   });
 });
 
+describe('a tile that was never drawn', () => {
+  /** How many tries it had after an hour, each of which fails: `late`, or for another cause. */
+  const triesOf = async (late: (n: number) => boolean) => {
+    const { plan, workers, step } = world({ near: 0, far: 0, detail: 0 });
+    plan.see(viewOf(FREIBURG, 900));
+    let n = 0;
+    for (let i = 0; i < 3600; i++) {
+      await step(() => true);
+      for (const worker of workers) {
+        const job = worker.jobs.shift();
+        const slot = job && plan.finish(worker, job.id);
+        if (slot) plan.fail(slot, 'cut off', { late: late(++n) });
+        plan.pump();
+      }
+      await vi.advanceTimersByTimeAsync(975);
+    }
+    return n;
+  };
+
+  it('is asked for still where but one of its tries failed for another cause', async () => {
+    expect(await triesOf((n) => n !== 4)).toBeGreaterThan(20);
+    expect(await triesOf((n) => ![1, 4, 9].includes(n))).toBeGreaterThan(20);
+  });
+
+  it('is given up after four that did, whatever came between', async () => {
+    expect(await triesOf(() => false)).toBe(4);
+    expect(await triesOf((n) => n % 2 === 0)).toBe(7);
+  });
+});
+
+describe('the tiles that have a try left', () => {
+  const failing = async (late: boolean, settings: Partial<PlanSettings> = {}) => {
+    const { plan, step } = world({ near: 0, far: 0, detail: 0, ...settings });
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < 20; i++) await step(() => true);
+    const slot = plan.slots.get('L1 14/8549/5695')!;
+    const seen = [plan.trying()];
+    for (let n = 0; n < 4; n++) {
+      plan.fail(slot, 'cut off', { late });
+      seen.push(plan.trying());
+    }
+    return { plan, slot, seen };
+  };
+
+  it('are counted until it had its four, whatever the cause', async () => {
+    expect((await failing(true)).seen).toEqual([0, 1, 1, 1, 0]);
+    expect((await failing(false)).seen).toEqual([0, 1, 1, 1, 0]);
+  });
+
+  it('are none of an archive that is gone', async () => {
+    const { plan, step } = world(
+      { detail: 0 },
+      {},
+      {
+        fetch: () => Promise.reject(Object.assign(new Error('it is gone'), { permanent: true })),
+      },
+    );
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < 20; i++) await step();
+    expect([...plan.slots.values()].some(({ state }) => state === 'failed')).toBe(true);
+    expect(plan.trying()).toBe(0);
+  });
+});
+
 describe('a tile that is drawn without something that did not come', () => {
   const L1 = 'L1 14/8549/5695';
   /** The tile comes short; then `answers` settles each job that is to mend it. */
@@ -584,10 +648,58 @@ describe('a tile that is drawn without something that did not come', () => {
     expect(plan.slots.get(L1)).toMatchObject({ state: 'complete', short: undefined });
   });
 
-  it.each(['fails', 'hangs'] as const)('stays as it is after the last try (%s)', async (what) => {
-    const { plan, log, tries, run } = await short({ detail: 0 }, () => what);
+  it('is asked for every two minutes after four tries, and is whole once the source is back', async () => {
+    let isAway = true;
+    const { plan, log, tries, run } = await short({ detail: 0 }, () =>
+      isAway ? 'fails' : 'whole',
+    );
+    let atRest = 0;
+    await run(10 * 60_000, () => {
+      const { first, complete, near } = plan.pending();
+      if (first + complete + near + plan.running() === 0) atRest++;
+      expect(madeOf(plan) ?? 'short 1').toBe('short 1');
+    });
+    const pauses = tries.slice(1).map((at, i) => Math.round((at - tries[i]!) / 1000));
+    expect(pauses.slice(0, 3)).toEqual([4, 8, 16]);
+    expect(pauses.slice(3)).toEqual([120, 120, 120, 120]);
+    // Only the first four are worth waiting for: between the others the page is at rest.
+    expect(plan.trying()).toBe(0);
+    expect(atRest * 25).toBeGreaterThan(9 * 60_000);
+    expect(log.drawn.has(L1)).toBe(true);
+    isAway = false;
+    await run(130_000);
+    expect(madeOf(plan)).toBe(`whole ${tries.length}`);
+    expect(plan.slots.get(L1)!.short).toBeUndefined();
+  });
+
+  it('is asked for still where but one of its tries failed for another reason', async () => {
+    const { plan, tries, run } = await short({ detail: 0 }, (_, n) =>
+      n < 6 ? 'fails' : n === 6 ? 'hangs' : 'whole',
+    );
+    await run(16 * 60_000);
+    expect(tries).toHaveLength(7);
+    expect(madeOf(plan)).toBe('whole 7');
+  });
+
+  it('is made again for what is of an archive that is gone once that is back', async () => {
+    const { plan, tries, run } = await short({ detail: 0 }, () => 'whole');
+    await run(1000);
+    const slot = plan.slots.get(L1)!;
+    plan.complete(slot, slot.rules, undefined, 'gone');
+    expect(plan.trying()).toBe(0);
+    await run(10 * 60_000);
+    expect(tries).toHaveLength(1);
+    plan.returned('transportation');
+    await run(1000);
+    expect(madeOf(plan)).toBe('whole 2');
+    expect(slot.short).toBeUndefined();
+  });
+
+  it('stays as it is after four tries where not the network is at fault', async () => {
+    const { plan, log, tries, run } = await short({ detail: 0 }, () => 'hangs');
     await run(15 * 60_000);
     expect(tries).toHaveLength(4);
+    expect(plan.slots.get(L1)!.short!.at).toBe(Infinity);
     expect(madeOf(plan)).toBe('short 1');
     expect(log.drawn.has(L1)).toBe(true);
     expect(plan.slots.get(L1)!.state).toBe('complete');
@@ -620,7 +732,51 @@ describe('a tile that is drawn without something that did not come', () => {
   });
 });
 
+describe('an archive that is back', () => {
+  it('has the tiles that failed for it made, near detail and all', async () => {
+    let isGone = true;
+    const { plan, step, settle } = world(
+      { select: 'levels', detail: 1 },
+      {},
+      {
+        fetch: () =>
+          isGone
+            ? Promise.reject(Object.assign(new Error('it is gone'), { permanent: true }))
+            : Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 }),
+      },
+    );
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < 40; i++) await step();
+    const states = () => new Set([...plan.slots.values()].map(({ state }) => state));
+    expect([...states()]).toEqual(['failed']);
+    isGone = false;
+    plan.returned('base');
+    await settle();
+    expect([...states()]).toEqual(['complete']);
+  });
+});
+
 describe('a tile of an archive that is gone', () => {
+  it.each([1, 0])(
+    'fails, and so does every other of the view (near detail: %i)',
+    async (detail) => {
+      const { plan, log, step } = world(
+        { select: 'levels', detail },
+        {},
+        {
+          fetch: () => Promise.reject(Object.assign(new Error('it is gone'), { permanent: true })),
+        },
+      );
+      plan.see(viewOf(FREIBURG, 900));
+      for (let i = 0; i < 40; i++) await step();
+      const states = [...plan.slots.values()].map(({ state }) => state);
+      expect(states.length).toBeGreaterThan(20);
+      expect(states.filter((state) => state !== 'failed')).toEqual([]);
+      expect(log.failed).toHaveLength(states.length);
+      expect(plan.pending()).toEqual({ first: 0, complete: 0, near: 0 });
+    },
+  );
+
   it('fails for good and at once, and no worker is given it', async () => {
     const { plan, log, settle } = world(
       {},

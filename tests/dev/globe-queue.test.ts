@@ -10,7 +10,7 @@ import {
   jobEnded,
   jobStarted,
 } from '../../dev/globe/cancel';
-import { Fetcher } from '../../dev/globe/fetcher';
+import { Fetcher, GONE_PAUSES_MS } from '../../dev/globe/fetcher';
 import { EXTENT, tileKey, type TileId } from '../../dev/globe/overture';
 import {
   Estimates,
@@ -58,6 +58,7 @@ function rig(options: { workers?: string[]; cached?: (source: Source) => boolean
   const started: { worker: string; id: number; key: string }[] = [];
   const cancelled: { worker: string; id: number }[] = [];
   const lost: string[] = [];
+  const heard: number[] = [];
   const queue = new RequestQueue<TileRequest, string>({
     workers: options.workers ?? [],
     cached: options.cached,
@@ -80,9 +81,10 @@ function rig(options: { workers?: string[]; cached?: (source: Source) => boolean
     start: (worker, id, item) => started.push({ worker, id, key: item.key }),
     cancel: (worker, id) => cancelled.push({ worker, id }),
     lost: ({ key }, error) => lost.push(`${key}: ${error.message}`),
+    onAway: () => heard.push(performance.now()),
   });
   const names = () => sent.map((s) => s.name);
-  return { queue, sent, started, cancelled, lost, names };
+  return { queue, sent, started, cancelled, lost, heard, names };
 }
 
 beforeEach(() => void vi.useFakeTimers());
@@ -303,6 +305,21 @@ describe('RequestQueue', () => {
     await asked;
     await vi.advanceTimersByTimeAsync(600000);
     expect(sent).toHaveLength(2);
+  });
+
+  it('asks again for what is of an archive that is back, and of no other', async () => {
+    const { queue, sent, lost } = rig({ workers: ['a'] });
+    const of = (theme: string, tile = centre) =>
+      ask('L1', tile, { key: `${theme}/${tileKey(tile)}`, sources: [{ theme, tile }] });
+    const both = [of('buildings'), of('base', at(1))];
+    queue.want(both, view);
+    await sent[0]!.fail(gone());
+    await sent[1]!.fail(gone());
+    expect(lost).toHaveLength(2);
+    queue.returned('buildings');
+    queue.want(both, view);
+    expect(sent.slice(2).map(({ name }) => name)).toEqual([`buildings/${tileKey(centre)}`]);
+    expect(lost).toHaveLength(3);
   });
 
   it('hands a tile to a worker once all its sources are in, the best first', async () => {
@@ -617,6 +634,62 @@ describe('a fetch that never ends', () => {
   });
 });
 
+describe('an archive that does not answer', () => {
+  const of = (theme: string, tile = centre): TileRequest =>
+    ask('L1', tile, { key: `${theme}/${tileKey(tile)}`, sources: [{ theme, tile }] });
+  const away = (queue: RequestQueue<TileRequest, string>) =>
+    queue.away().map(({ theme, reason }) => `${theme}: ${reason}`);
+
+  it('is named from its first failure on, with the time of that, until it answers', async () => {
+    const { queue, sent, heard } = rig();
+    queue.want([of('buildings'), of('base')], view);
+    expect(queue.away()).toEqual([]);
+    // The base is asked for first.
+    await sent[0]!.arrive();
+    await vi.advanceTimersByTimeAsync(1000);
+    const since = performance.now();
+    await sent[1]!.fail(new Error('Failed to fetch'));
+    expect(queue.away()).toEqual([{ theme: 'buildings', since, reason: 'Failed to fetch' }]);
+    expect(heard).toHaveLength(1);
+    // Asked again without an answer, it is away since then still, and nothing new is said.
+    await vi.advanceTimersByTimeAsync(4100);
+    expect(queue.away()).toHaveLength(1);
+    await sent[2]!.fail(new Error('Failed to fetch'));
+    expect(queue.away()).toEqual([{ theme: 'buildings', since, reason: 'Failed to fetch' }]);
+    expect(heard).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(8100);
+    await sent[3]!.arrive();
+    expect(queue.away()).toEqual([]);
+    expect(heard).toHaveLength(2);
+  });
+
+  it('is there again with the first tile that comes, though others wait out a pause', async () => {
+    const { queue, sent } = rig();
+    const all = [of('buildings'), of('buildings', at(1))];
+    queue.want(all, view);
+    for (const fetch of sent.slice()) await fetch.fail();
+    expect(away(queue)).toEqual(['buildings: connection reset']);
+    queue.want([...all, of('buildings', at(2))], view);
+    // From the browser's store: that says nothing of the server.
+    await sent[2]!.arrive(0);
+    expect(queue.away()).toHaveLength(1);
+    queue.want([...all, of('buildings', at(3))], view);
+    await sent[3]!.arrive();
+    expect(queue.away()).toEqual([]);
+  });
+
+  it('is of no matter where nothing waits for it, or where it is gone', async () => {
+    const { queue, sent } = rig();
+    queue.want([of('buildings')], view);
+    await sent[0]!.fail();
+    queue.want([], view);
+    expect(queue.away()).toEqual([]);
+    queue.want([of('base')], view);
+    await sent[1]!.fail(Object.assign(new Error('it is gone'), { permanent: true }));
+    expect(queue.away()).toEqual([]);
+  });
+});
+
 describe('Estimates', () => {
   it('starts from the table and moves towards what is seen', () => {
     const estimates = new Estimates();
@@ -677,7 +750,7 @@ describe('Fetcher', () => {
   const tile: TileId = { z: 0, x: 0, y: 0 };
   let calls: { range: string; signal?: AbortSignal }[];
   /** What the host does with the next requests; served when it runs out. */
-  let faults: ('fail' | 404 | 410 | 'hang')[];
+  let faults: ('serve' | 'fail' | 404 | 410 | 'hang')[];
 
   beforeEach(() => {
     vi.useRealTimers();
@@ -816,23 +889,147 @@ describe('Fetcher', () => {
     expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
   });
 
-  it.each([404, 410] as const)(
-    'takes a %i for an archive that is gone, for good',
-    async (status) => {
-      const fetcher = new Fetcher('2026-12-16.0');
-      faults = [status];
-      const said = `the archive "base" of Overture's release 2026-12-16.0 is gone (${status})`;
+  describe('an answer that says that the archive is not there', () => {
+    beforeEach(() => void vi.useFakeTimers());
+    const release = '2026-12-16.0';
+    /** What becomes of a request, and when, milliseconds. */
+    const endOf = async (asked: Promise<unknown>) => {
+      const began = performance.now();
+      const ended = asked.then(
+        () => ({ ms: performance.now() - began, error: undefined }),
+        (error: Error) => ({ ms: performance.now() - began, error }),
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      return ended;
+    };
+
+    it.each([404, 410] as const)(
+      'is taken for true once it came each time, within seconds, and then for good (%i)',
+      async (status) => {
+        const fetcher = new Fetcher(release);
+        faults = Array<404 | 410>(1 + GONE_PAUSES_MS.length).fill(status);
+        const said = `the archive "base" of Overture's release 2026-12-16.0 is gone (${status})`;
+        const failure = { permanent: true, message: said };
+        const { ms, error } = await endOf(fetcher.get('base', tile));
+        expect(error).toMatchObject(failure);
+        expect(ms).toBeLessThan(5000);
+        expect(fetcher.gone).toBe(said);
+        expect(calls).toHaveLength(1 + GONE_PAUSES_MS.length);
+        // Every other tile of it is refused without a request.
+        await expect(fetcher.get('base', { z: 3, x: 1, y: 1 })).rejects.toMatchObject(failure);
+        expect(calls).toHaveLength(1 + GONE_PAUSES_MS.length);
+        await expect(fetcher.get('buildings', tile)).resolves.toBeDefined();
+      },
+    );
+
+    it.each([
+      ['one stray answer', [404]],
+      ['two in a row', [404, 410]],
+      ['one, and then a network that is away', [404, 'fail']],
+    ] as const)('is none after %s: the tile comes with its next try', async (_, answers) => {
+      const fetcher = new Fetcher(release);
+      faults = [...answers];
+      const { error } = await endOf(fetcher.get('base', tile));
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toHaveProperty('permanent');
       expect(fetcher.gone).toBeUndefined();
-      const failure = { permanent: true, message: said };
-      await expect(fetcher.get('base', tile)).rejects.toMatchObject(failure);
-      expect(fetcher.gone).toBe(said);
-      // Every other tile of it is refused without a request.
+      expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
+    });
+
+    /** An archive that was called gone, asked for `ms` ago; who is told when it is back. */
+    const lost = async (answers: (404 | 'fail')[], ms: number) => {
+      const fetcher = new Fetcher(release);
+      const back = vi.fn();
+      fetcher.whenBack(back);
+      faults = [404, 404, 404, 404, ...answers];
+      const failed = expect(fetcher.get('base', tile)).rejects.toMatchObject({ permanent: true });
+      await vi.advanceTimersByTimeAsync(4000);
+      await failed;
+      expect(fetcher.gone).toBeDefined();
+      await vi.advanceTimersByTimeAsync(ms - 4000);
+      return { fetcher, back };
+    };
+
+    it('is taken back once the header is there: the server repeats a stray one for 10 s', async () => {
+      const { fetcher, back } = await lost([], 14_900);
+      expect(back).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(back.mock.calls).toEqual([['base']]);
+      expect(fetcher.gone).toBeUndefined();
+      expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
+      // Nothing more is asked.
       const asked = calls.length;
-      await expect(fetcher.get('base', { z: 3, x: 1, y: 1 })).rejects.toMatchObject(failure);
+      await vi.advanceTimersByTimeAsync(600_000);
       expect(calls).toHaveLength(asked);
-      await expect(fetcher.get('buildings', tile)).resolves.toBeDefined();
-    },
-  );
+    });
+
+    it.each([[404], ['fail']] as const)(
+      'is asked for a last time a minute after the first (%s at 15 s)',
+      async (answer) => {
+        const { fetcher, back } = await lost([answer], 59_900);
+        expect(back).not.toHaveBeenCalled();
+        expect(fetcher.gone).toBeDefined();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(back).toHaveBeenCalledTimes(1);
+        expect(fetcher.gone).toBeUndefined();
+      },
+    );
+
+    it('stands after that, and is not asked about where nobody waits for it', async () => {
+      const { fetcher, back } = await lost([404, 404], 600_000);
+      expect(back).not.toHaveBeenCalled();
+      expect(fetcher.gone).toContain('is gone (404)');
+      expect(calls).toHaveLength(6);
+      const alone = new Fetcher(release);
+      faults = [404, 404, 404, 404];
+      await endOf(alone.get('base', tile));
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(calls).toHaveLength(6 + 4);
+      expect(alone.gone).toBeDefined();
+    });
+
+    it('is still said of the one archive that is not back', async () => {
+      const fetcher = new Fetcher(release);
+      fetcher.whenBack(() => undefined);
+      faults = Array<404>(8).fill(404);
+      for (const of of ['base', 'buildings']) fetcher.get(of, tile).catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fetcher.gone).toContain('"base"');
+      // The first question at 15 s is that for the base.
+      faults = ['serve', 404];
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(fetcher.gone).toContain('"buildings"');
+    });
+
+    it('has the archive looked for once, however many tiles were refused', async () => {
+      const fetcher = new Fetcher(release);
+      faults = [404];
+      const tiles = [0, 1, 2, 3].map((x) => fetcher.get('base', { z: 2, x, y: 0 }));
+      const ends = await Promise.all(tiles.map(endOf));
+      expect(ends.every(({ error }) => error)).toBe(true);
+      // Its opening, which they share, and its header once more.
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.range).toBe('bytes=0-126');
+    });
+
+    it('is looked into for the map too, of the archive that it was refused', async () => {
+      const fetcher = new Fetcher(release);
+      faults = [404];
+      const answers: boolean[] = [];
+      const look = () => endOf(fetcher.lookFor('base').then((gone) => answers.push(!!gone)));
+      await look();
+      expect(fetcher.gone).toBeUndefined();
+      expect(calls).toHaveLength(2);
+      faults = [404, 404, 404];
+      await look();
+      expect(fetcher.gone).toContain('"base"');
+      expect(calls).toHaveLength(5);
+      // It is known then.
+      await look();
+      expect(calls).toHaveLength(5);
+      expect(answers).toEqual([false, true, true]);
+    });
+  });
 
   it('takes no other failure for that', async () => {
     const fetcher = new Fetcher('test');

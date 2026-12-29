@@ -156,6 +156,99 @@ describe('what a bench takes for a failure', () => {
   });
 });
 
+describe('a page that will try a tile again', () => {
+  const failing = [{ tile: '14/1/2', state: 'failed', error: 'no answer' }];
+  /** `reports`: what the page says at each question, the last one from then on. */
+  const visit = async (reports: object[], isSettled: () => boolean, atRest = true) => {
+    vi.useFakeTimers();
+    let n = 0;
+    const report = () => ({ near: [], ...reports[Math.min(n++, reports.length - 1)] });
+    vi.stubGlobal('window', { globe: { report, settled: isSettled } });
+    const began = Date.now();
+    const page = { evaluate: <T>(work: () => T) => Promise.resolve(work()) };
+    const asked = pageProblems(page, atRest).then((problems) => {
+      return { problems, seconds: (Date.now() - began) / 1000 };
+    });
+    await vi.runAllTimersAsync();
+    return asked;
+  };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('is asked again until the tile came', async () => {
+    const waits = { tiles: failing, trying: 1 };
+    // Its next try is under way, and then it is there.
+    let left = 3;
+    const isSettled = () => left-- <= 0;
+    const { problems, seconds } = await visit([waits, waits, { tiles: [], trying: 0 }], isSettled);
+    expect(problems).toEqual([]);
+    expect(seconds).toBeGreaterThan(1);
+    expect(seconds).toBeLessThan(8);
+  });
+
+  it('is told of as it is after 40 s, and at once where nothing is tried again', async () => {
+    const said = ['tile 14/1/2 failed (no answer)'];
+    const waits = await visit([{ tiles: failing, trying: 1 }], () => true);
+    expect(waits.problems).toEqual(said);
+    expect(waits.seconds).toBeGreaterThanOrEqual(39);
+    expect(waits.seconds).toBeLessThanOrEqual(41);
+    const over = await visit([{ tiles: failing, trying: 0 }], () => true);
+    expect(over).toEqual({ problems: said, seconds: 0 });
+  });
+
+  /** A page with one tile, each try of which takes so many seconds and fails, or not. */
+  const tries = async (seconds: number[], comes = false, atRest = true) => {
+    vi.useFakeTimers();
+    const began = Date.now();
+    /** The tile: how often it failed, and whether it is on its way. The first try has failed as it is asked. */
+    const now = () => {
+      let s = (Date.now() - began) / 1000 + seconds[0]!;
+      for (let n = 0; n < seconds.length; n++) {
+        if (s < seconds[n]!) return { n, state: 'queued' };
+        s -= seconds[n]!;
+        if (comes && n === seconds.length - 1) return { n, state: 'complete' };
+        const pause = [4, 8, 16, 120][n]!;
+        if (s < pause || n === 3) return { n: n + 1, state: 'failed' };
+        s -= pause;
+      }
+      throw new Error('no such try');
+    };
+    const isStill = () => now().state !== 'queued';
+    vi.stubGlobal('window', {
+      globe: {
+        settled: isStill,
+        idle: isStill,
+        report: () => {
+          const { n, state } = now();
+          const tile = { tile: '14/1/2', state, wanted: true, level: 'L1' };
+          return { near: [], tiles: [tile], trying: Number(state === 'failed' && n < 4) };
+        },
+      },
+    });
+    const page = { evaluate: <T>(work: () => T) => Promise.resolve(work()) };
+    const asked = pageProblems(page, atRest);
+    await vi.runAllTimersAsync();
+    return asked;
+  };
+
+  it('is not passed while a tile is tried as the time runs out', async () => {
+    expect(await tries([5, 16, 20, 25])).toEqual([
+      'not at rest after 40 s: tile 14/1/2 is still queued',
+    ]);
+    // It is not taken for one that came, either, by a bench that does not wait for the near detail.
+    expect(await tries([5, 16, 20, 25], false, false)).toHaveLength(1);
+    expect(await tries([1, 3, 4, 4])).toEqual(['tile 14/1/2 failed']);
+    expect(await tries([5, 6, 3], true)).toEqual([]);
+  });
+
+  it('need not come to rest where the bench does not wait for that', async () => {
+    const { seconds } = await visit([{ tiles: [], trying: 0 }], () => false, false);
+    expect(seconds).toBe(0);
+  });
+});
+
 describe('what a bench only notes', () => {
   /** Runs `work`, and gives the lines on the standard error. */
   const saidIn = async (work: () => unknown) => {

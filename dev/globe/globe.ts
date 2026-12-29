@@ -7,30 +7,26 @@ import {
   type GeoJSONSource,
   type LayerSpecification,
   type StyleSpecification,
+  type Tile,
+  type VectorTileSource,
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { Protocol } from 'pmtiles';
-import { goneStatus } from './fetcher';
+import { goneStatus, themes } from './fetcher';
+import { MapReread, readAnew } from './map-reread';
 import { FOV_DEG, mapOfPose, poseOfMap, type GeoPose, type Side } from './handover';
 
 setWorkerUrl(mapWorkerUrl);
-addProtocol('pmtiles', new Protocol().tile);
-
-/** Whom the data is from, as `dev/globe.html` has it in its footer. The page draws Overture's land cover,
- * which is made from ESA WorldCover of 2020. */
-const attribution =
-  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>' +
-  ' · © <a href="https://docs.overturemaps.org/attribution" target="_blank" rel="noopener">Overture Maps Foundation</a>' +
-  ' · <a href="https://esa-worldcover.org" target="_blank" rel="noopener">© ESA WorldCover project 2020</a>' +
-  ' / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium' +
-  ' (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>)';
+const protocol = new Protocol();
+addProtocol('pmtiles', protocol.tile);
+const urlOf = (release: string, theme: string) =>
+  `pmtiles://https://tiles.overturemaps.org/${release}/${theme}.pmtiles`;
 
 function styleOf(release: string): StyleSpecification {
   const source = (theme: string) => ({
     type: 'vector' as const,
-    url: `pmtiles://https://tiles.overturemaps.org/${release}/${theme}.pmtiles`,
-    attribution,
+    url: urlOf(release, theme),
   });
   const road = (id: string, classes: string[], minzoom: number, colour: string, base: number) =>
     ({
@@ -64,8 +60,6 @@ function styleOf(release: string): StyleSpecification {
         encoding: 'terrarium',
         tileSize: 512,
         maxzoom: 12,
-        attribution:
-          'terrain © <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">Mapterhorn</a>',
       },
       region: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
     },
@@ -242,16 +236,18 @@ export class Globe implements Side {
   drawing = false;
   private points: [number, number][] = [];
   private shown?: [number, number][];
+  /** When the map reads its archives anew. */
+  readonly reread: MapReread;
   /** Nothing is loading or fading since the last `goTo`. */
   ready = false;
 
   constructor(
     readonly element: HTMLElement,
-    release: string,
+    private readonly release: string,
     private readonly events: {
       onRegion: (polygon: [number, number][]) => void;
-      /** The release is not there any more: with the server's status. */
-      onGone?: (status: string) => void;
+      /** The server said of an archive that it is not there: whether that is so. */
+      isGone: (theme: string) => Promise<boolean>;
     },
   ) {
     this.map = new Map({
@@ -262,15 +258,23 @@ export class Globe implements Side {
       maxZoom: 15.5,
       // As far as the 3D view tilts (0.47 of a half turn).
       maxPitch: 84.6,
-      attributionControl: { compact: true },
+      // The page's footer names all of its sources, and the map (dev/globe.html).
+      attributionControl: false,
+    });
+    this.reread = new MapReread(themes, events.isGone, (theme, tiles) => {
+      const url = urlOf(this.release, theme);
+      protocol.tiles.delete(url.slice('pmtiles://'.length));
+      const source = this.map.getSource<VectorTileSource>(theme);
+      readAnew(source, url, () => this.map.refreshTiles(theme, tiles));
     });
     this.map.setVerticalFieldOfView(FOV_DEG);
     this.map.on('idle', () => (this.ready = true));
     // With a listener the map says nothing of an error itself.
-    this.map.on('error', ({ error }) => {
-      console.error('globe map', error);
-      const status = goneStatus(error);
-      if (status) this.events.onGone?.(status);
+    this.map.on('error', (event) => {
+      console.error('globe map', event.error);
+      // Its types do not say that an error of a source has its name, and that of a tile the tile.
+      const { sourceId, tile } = event as { sourceId?: string; tile?: Tile };
+      if (goneStatus(event.error)) void this.reread.refused(sourceId, tile?.tileID.canonical);
     });
     this.map.on('click', (event) => {
       if (!this.drawing) return;

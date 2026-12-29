@@ -11,7 +11,6 @@ import { Tiles } from './tiles';
 import { agentTools } from './tools';
 import { View } from './view';
 import { Globe } from './globe';
-import { goneText } from './fetcher';
 import { Flight } from './flight';
 import { GLOBE_ABOVE_M, Handover } from './handover';
 import { NearMark, keepMark } from './near-mark';
@@ -21,6 +20,7 @@ import { patchSet, patchText, readPatchFile, type PatchFile } from './patches';
 import { regions } from './places';
 import {
   Panel,
+  awaySection,
   changeSection,
   creditOf,
   detailSection,
@@ -103,12 +103,13 @@ const globe = new Globe(document.querySelector<HTMLElement>('#map')!, settings.r
     setRegion({ name: 'Drawn region', polygon, sheet: state.sheets.region?.sheet ?? {} });
     render();
   },
-  onGone(status) {
-    if (state.goneOnMap) return;
-    state.goneOnMap = goneText(settings.release, status);
+  async isGone(theme) {
+    const gone = await tiles.fetcher.lookFor(theme);
     render();
+    return !!gone;
   },
 });
+tiles.fetcher.whenBack((theme) => globe.reread.back(theme));
 
 function show(next: 'globe' | 'view') {
   state.mode = next;
@@ -341,6 +342,7 @@ const app: PanelApp = {
 const panel = new Panel(document.querySelector<HTMLElement>('#panel')!, [
   placeSection(app),
   goneSection(app),
+  awaySection(app),
   // High up, where it is seen without scrolling.
   previewSection(() => tools.previewed()),
   tilesSection(app),

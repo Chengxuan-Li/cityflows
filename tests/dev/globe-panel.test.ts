@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { worldSheet } from '../../dev/globe/sheets';
 import {
   Panel,
+  awaySection,
   changeSection,
   detailSection,
   regionSection,
@@ -11,10 +12,13 @@ import {
   tilesSection,
   goneSection,
   levelsSection,
+  nearLine,
   type PanelApp,
   type PanelState,
   type Report,
 } from '../../dev/globe/panel';
+import mainText from '../../dev/globe/main.ts?raw';
+import * as sections from '../../dev/globe/panel';
 import { FakeElement, parseHtml } from './globe-dom';
 
 const app = (state: Partial<PanelState> = {}) =>
@@ -26,7 +30,7 @@ describe('a release that is gone', () => {
     const html = (state: Partial<PanelState>, gone?: string) =>
       goneSection(app(state)).html({ gone } as Report);
     expect(html({})).toBe('');
-    for (const text of [html({}, said), html({ mode: 'globe', goneOnMap: said })]) {
+    for (const text of [html({}, said), html({ mode: 'globe' }, said)]) {
       expect(text).toContain('2026-12-16.0');
       expect(text).toContain('archive &quot;base&quot; of the release is gone (404)');
     }
@@ -39,6 +43,106 @@ describe('a release that is gone', () => {
     const html = levelsSection(app()).html({ levels: [], factor: 1, tiles } as unknown as Report);
     expect(html).toContain('L1 14/0/7, L1 14/1/7, L1 14/2/7 and 36 more: the archive');
     expect(html).toContain('L1 14/5/7: no such ring');
+  });
+});
+
+describe('an error', () => {
+  const stack = (message: string) =>
+    `Error: ${message}\n    at build (http://127.0.0.1:5173/dev/globe/job-build.ts:9:1)\n    at async http://127.0.0.1:5173/dev/globe/worker.ts:35:7`;
+  const plain = (html: string) => {
+    expect(html).not.toContain('127.0.0.1');
+    expect(html).not.toContain('.ts');
+    return html;
+  };
+
+  it('of tiles is said without its stack, and once where only that differs', () => {
+    const tiles = ['14/1/1', '14/1/2'].map((tile, i) => ({
+      ...{ level: 'L1', tile },
+      error: `${stack('no heights')}:${i}`,
+    }));
+    const html = levelsSection(app()).html({ levels: [], factor: 1, tiles } as unknown as Report);
+    expect(plain(html)).toContain('L1 14/1/1, L1 14/1/2: Error: no heights</p>');
+    // The report keeps it.
+    expect(tiles[0]!.error).toContain('127.0.0.1');
+  });
+
+  it('of the near detail is said without its stack, and none of several is lost', () => {
+    const near = [
+      { tile: '14/1/1', state: 'failed', reason: stack('no worker') },
+      {
+        tile: '14/1/2',
+        state: 'done',
+        reason: `trees: ${stack('no crowns')}; rail: ${stack('no track')}`,
+      },
+    ];
+    const line = plain(nearLine({ near } as unknown as Report));
+    expect(line).toContain('No near detail on 14/1/1: Error: no worker.');
+    expect(line).toContain('of 14/1/2 lacks trees: Error: no crowns; rail: Error: no track.');
+  });
+});
+
+describe('tiles that are drawn without what did not come', () => {
+  it('are counted, but for those whose near detail hides it', () => {
+    const html = (tiles: object[]) =>
+      levelsSection(app()).html({ levels: [], factor: 1, tiles } as unknown as Report);
+    const whole = { level: 'L1', tile: '14/1/1' };
+    expect(html([whole])).not.toContain('without');
+    expect(html([whole, { ...whole, short: 2 }, { ...whole, short: 1, level: 'N' }])).toContain(
+      '1 tile is drawn without something that did not come',
+    );
+    expect(html([1, 6].map((short) => ({ ...whole, short })))).toContain(
+      '2 tiles are drawn without',
+    );
+    // Nothing is promised of those that had their tries.
+    const both = html([1, 4, 4].map((short) => ({ ...whole, short, stays: short === 4 })));
+    expect(both).toContain('1 tile is drawn without something that did not come over the network');
+    expect(both).toContain('2 tiles stay without something that could not be had');
+    expect(html([{ ...whole, short: 4, stays: true }])).not.toContain('made again');
+  });
+});
+
+describe('a source that does not answer', () => {
+  const since = new Date(2026, 11, 29, 14, 3, 5).getTime();
+  const silent = (...themes: string[]) =>
+    themes.map((theme) => ({
+      theme,
+      since,
+      reason: 'Failed to fetch\n  at http://127.0.0.1/a.ts',
+    }));
+  const html = (away: Report['away'], mode: 'view' | 'globe' = 'view') =>
+    awaySection(app({ mode })).html({ away } as Report);
+
+  it('is named with the time since when, and only then', () => {
+    expect(html([])).toBe('');
+    const one = html(silent('buildings'));
+    expect(one).toContain('The archive &quot;buildings&quot; on Overture’s server');
+    expect(one).toContain('14:03:05');
+    expect(one).toContain('Failed to fetch');
+    expect(one).not.toContain('127.0.0.1');
+    expect(html(silent('buildings', 'base'))).toContain(
+      'The archives &quot;buildings&quot; and &quot;base&quot; on Overture’s server',
+    );
+    // What the globe shows does not wait for the tiles of the 3D view.
+    expect(html(silent('buildings'), 'globe')).toBe('');
+  });
+
+  it('is the server where none of its archives does', () => {
+    const [one, ...others] = silent('base', 'buildings', 'transportation');
+    const said = html([{ ...one!, since: since - 5000 }, ...others]);
+    expect(said).not.toContain('archive');
+    expect(said).toContain('tiles.overturemaps.org');
+    expect(said).toContain('14:03:00');
+  });
+});
+
+describe('the panel of the page', () => {
+  it('has every section there is, and what does not come before what is drawn', () => {
+    const list = /new Panel\([^[]*\[([\s\S]*?)\n\]/.exec(mainText)![1]!;
+    const shown = [...list.matchAll(/(\w+Section)\(/g)].map(([, name]) => name!);
+    const all = Object.keys(sections).filter((name) => name.endsWith('Section'));
+    expect(shown).toEqual(expect.arrayContaining(all));
+    expect(shown.indexOf('goneSection')).toBeLessThan(shown.indexOf('awaySection'));
+    expect(shown.indexOf('awaySection')).toBeLessThan(shown.indexOf('tilesSection'));
   });
 });
 

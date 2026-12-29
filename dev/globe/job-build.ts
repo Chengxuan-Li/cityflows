@@ -34,6 +34,7 @@ import {
   baseFor,
   decodedMs,
   heightAt,
+  Refused,
   isLate,
   loadBase,
   loadBuildings,
@@ -303,17 +304,20 @@ export async function build(job: BuildJob) {
   const decodedBefore = decodedMs();
   /** False once something the tile is made of could not be read: it is drawn, and not stored. */
   let whole = true;
-  /** It may come later: the page asks for the tile again. */
-  let short = false;
+  /** It may come later: the page asks for the tile again. Where all of it is of archives that are gone,
+   * those: it may come if they are back. */
+  let short: boolean | string[] = false;
   const without =
-    <T>(nothing: T) =>
+    <T>(theme: string, nothing: T) =>
     (error: unknown) => {
       if (job.whole) throw error;
       whole = false;
-      short ||= isLate(error);
+      if (isLate(error)) short = true;
+      else if (error instanceof Refused && short !== true)
+        short = [...new Set([...(short || []), theme])];
       return nothing;
     };
-  const roads = request(job.id, 'transportation', tile).catch(without(undefined));
+  const roads = request(job.id, 'transportation', tile).catch(without('transportation', undefined));
   const [own, base] = await Promise.all([
     loadBuildings(job.id, tile),
     loadBase(job.id, parent),
@@ -322,7 +326,9 @@ export async function build(job: BuildJob) {
   ]);
   const neighbours = await Promise.all(
     neighboursOf(tile, own).map((beside) =>
-      loadBuildings(job.id, beside).catch(without<TileBuildings>({ buildings: [], parts: [] })),
+      loadBuildings(job.id, beside).catch(
+        without<TileBuildings>('buildings', { buildings: [], parts: [] }),
+      ),
     ),
   );
   await checkpoint(job.id);

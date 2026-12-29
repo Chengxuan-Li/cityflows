@@ -8,6 +8,10 @@ body {
   color: #222;
   overflow: hidden;
 }
+/* The footer names the map's maker beside its sources; the 3D view is not drawn by it. */
+body[data-mode='view'] #map-credit {
+  display: none;
+}
 #map,
 #view {
   position: absolute;
@@ -15,7 +19,7 @@ body {
   width: calc(100% - 340px);
   height: 100%;
 }
-/* The map's credits have a layer of their own, which must stay under the 3D view. */
+/* What the map lays over its picture must stay under the 3D view. */
 #map {
   isolation: isolate;
 }

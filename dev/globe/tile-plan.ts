@@ -53,8 +53,11 @@ const MOST_GOES = 8;
 /** A tile whose job fails this often is left alone, but for the next. */
 const TRIES = 4;
 /** One that failed so often for the network alone is asked for again this much later, milliseconds, and
- * so on until it comes: half a minute without a network would else leave it out for good. */
+ * so on until it comes: half a minute without a network would else leave it out for good. It is as long
+ * as the longest pause of a source (queue.ts `retryAfter`), so that each such try asks the network. */
 const LATE_MS = 120_000;
+/** Milliseconds from the `n`th failure for the network to the next try. */
+const pauseAfter = (n: number) => (n < TRIES ? retryAfter(n) : LATE_MS);
 /** Frames further apart than this: the page was hidden or the computer slept, and what a worker did
  * meanwhile, or did not, says nothing. */
 const SLEPT_MS = 5000;
@@ -88,8 +91,9 @@ export interface Slot<M> {
   /** Complete, but for these layers, with the reason of each. */
   lacks?: string;
   /** Complete, but for something that did not come and may yet: how often it was tried, and when it is
-   * made again to have it (page clock). It is drawn as it is till then, and for good after its last try. */
-  short?: { n: number; at: number };
+   * made again to have it (page clock; `Infinity`: never). `faults`: how often another cause than the
+   * network kept it from that. It is drawn as it is till then. */
+  short?: { n: number; at: number; faults: number };
   /** Page clock: asked for, first drawn, complete. */
   asked: number;
   firstAt?: number;
@@ -126,6 +130,8 @@ export interface PlanHost<M, W> {
   draw(drawn: ReadonlyMap<string, DrawnSlot<M>>): void;
   /** A job failed or was stopped, for the tile of this name. */
   failed(name: string, reason: string): void;
+  /** An archive does not answer, or does again (`TilePlan.away`). */
+  onAway?(): void;
   /** A tile is let go of, whether it was made or not. */
   dropped(name: string): void;
 }
@@ -153,13 +159,15 @@ interface Joining<M> extends Piece {
 
 interface Failure {
   n: number;
+  /** How often it failed for another cause than the network. */
+  faults: number;
   /** When it is asked for again; `Infinity`: not before the rules change. */
   at: number;
   reason: string;
   stuck?: boolean;
 }
 /** It had its tries, and nothing is to count on it: it may still come if it was only late. */
-const isOver = (failure?: Failure) =>
+const isOver = (failure?: Pick<Failure, 'n' | 'at'>) =>
   failure !== undefined && (failure.at === Infinity || failure.n >= TRIES);
 
 export class TilePlan<M, W> {
@@ -216,6 +224,7 @@ export class TilePlan<M, W> {
       },
       cancel: (worker, id) => host.cancel(worker, id),
       lost: ({ slot }, error) => this.fail(slot, error.message, { forGood: true }),
+      onAway: () => host.onAway?.(),
       // The near detail is drawn over its tile, and hides what of it it replaces.
       mayStart: ({ level, tile }) => {
         if (level !== 'N') return true;
@@ -307,8 +316,6 @@ export class TilePlan<M, W> {
   private breaks(slot: Slot<M>, error: unknown) {
     this.unstage(slot);
     this.fail(slot, String(error));
-    // If its job is still under way it is cancelled.
-    this.offering = true;
   }
 
   private rule(factor: number, previous: Choice['previous']): Choice {
@@ -413,7 +420,7 @@ export class TilePlan<M, W> {
   /** Whether a tile is due to be made again for what it lacks. Not while its near detail hides that, which
    * would go with the view it is drawn over; nor while that is being built. */
   private mends({ state, short, tile }: Slot<M>, now: number) {
-    if (state !== 'complete' || !short || short.n >= TRIES || short.at > now) return false;
+    if (state !== 'complete' || !short || short.at > now) return false;
     const near = this.slots.get(nameOf({ tile, level: 'N' }));
     return near?.made === undefined && this.nearBuilding() !== tileKey(tile);
   }
@@ -433,14 +440,17 @@ export class TilePlan<M, W> {
     }
   }
 
-  /** The job that was to mend a tile did not: it stays drawn as it is, and is tried again later, if it has
-   * tries left. False for any other job. */
-  private staysShort(slot: Slot<M>, forGood = false) {
+  /** The job that was to mend a tile did not: it stays drawn as it is, and is tried again later: without
+   * end where it was only `late`, else until it failed so as often as a tile may. False for any other job. */
+  private staysShort(slot: Slot<M>, { late = false, forGood = false } = {}) {
     const { short, made, madeWith, rules, partly } = slot;
     if (!short || made === undefined || madeWith !== rules || partly) return false;
     this.unstage(slot);
-    const n = forGood ? TRIES : short.n + 1;
-    slot.short = { n, at: performance.now() + retryAfter(n) };
+    const n = short.n + 1;
+    const faults = short.faults + Number(!late);
+    // The first of its tries was the one that made it.
+    const final = forGood || faults >= TRIES - 1;
+    slot.short = { n, faults, at: final ? Infinity : performance.now() + pauseAfter(n) };
     Object.assign(slot, { arrived: true, state: 'complete' });
     this.offering = true;
     return true;
@@ -480,7 +490,7 @@ export class TilePlan<M, W> {
     } else if (slot.rules !== rules) {
       Object.assign(slot, { rules, arrived: false, state: 'queued', sources: undefined });
       Object.assign(slot, { asked: now, firstAt: undefined, completeAt: undefined });
-      if (slot.short) slot.short = { ...slot.short, n: 0 };
+      if (slot.short) slot.short = { ...slot.short, n: 0, faults: 0 };
     }
     if (!slot.arrived) {
       const failure = this.failures.get(keyOf(slot));
@@ -663,8 +673,8 @@ export class TilePlan<M, W> {
 
   /** A tile is all there: called as its last piece joins, with the rules it was asked with. `lacks`: but
    * for these layers, which could not be made. `short`: whether something of it did not come that may
-   * yet; not said where only a part of the tile was made. */
-  complete(slot: Slot<M>, rules = slot.rules, lacks?: string, short?: boolean) {
+   * yet, or is of an archive that is `gone`; not said where only a part of the tile was made. */
+  complete(slot: Slot<M>, rules = slot.rules, lacks?: string, short?: boolean | 'gone') {
     // True of what is there now, also if other rules have come: they may leave it as it is (`keep`).
     Object.assign(slot, { partly: false, lacks });
     if (rules !== slot.rules) return;
@@ -672,7 +682,9 @@ export class TilePlan<M, W> {
     slot.completeAt = performance.now();
     if (short !== undefined) {
       const n = (slot.short?.n ?? 0) + 1;
-      slot.short = short ? { n, at: performance.now() + retryAfter(n) } : undefined;
+      const faults = slot.short?.faults ?? 0;
+      const at = short === 'gone' ? Infinity : performance.now() + pauseAfter(n);
+      slot.short = short ? { n, faults, at } : undefined;
     }
     this.failures.delete(keyOf(slot));
     this.hung.delete(keyOf(slot));
@@ -736,17 +748,22 @@ export class TilePlan<M, W> {
 
   /** A job failed: the tile is asked for again after a pause, the near detail not at all (the same
    * facts fail the same way), unless it was only `late`: the network did not bring what it needs.
-   * Those are asked for until they come. `forGood`: what it is made of is not there any more. */
+   * Those are asked for until they come, or until they failed four times for another cause.
+   * `forGood`: what it is made of is not there any more. */
   fail(slot: Slot<M>, reason: string, { late = false, forGood = false } = {}) {
-    if (this.staysShort(slot, forGood)) return;
+    if (this.staysShort(slot, { late, forGood })) return;
     const key = keyOf(slot);
-    const n = (this.failures.get(key)?.n ?? 0) + 1;
-    const final = forGood || (!late && (slot.level === 'N' || n >= TRIES));
-    const pause = n < TRIES ? retryAfter(n) : LATE_MS;
-    const at = final ? Infinity : performance.now() + pause;
-    this.failures.set(key, { n, at, reason });
+    const had = this.failures.get(key);
+    const n = (had?.n ?? 0) + 1;
+    const faults = (had?.faults ?? 0) + Number(!late);
+    const final = forGood || (!late && slot.level === 'N') || faults >= TRIES;
+    const at = final ? Infinity : performance.now() + pauseAfter(n);
+    this.failures.set(key, { n, faults, at, reason });
     Object.assign(slot, { arrived: false, state: 'failed', sources: undefined });
     this.failedAt(slot);
+    // The next has its place in the queue, also where the tile never had a job; one that is still under
+    // way for it is cancelled.
+    this.offering = true;
     this.host.failed(slot.name, reason);
   }
 
@@ -768,11 +785,32 @@ export class TilePlan<M, W> {
       if (key.startsWith('N ') && !stuck) this.failures.delete(key);
   }
 
+  /** An archive that was gone is there after all. Every tile that failed, for whatever cause but a hung
+   * worker, is asked for again, and so is what is drawn without something and had been given up. */
+  returned(theme: string) {
+    this.queue.returned(theme);
+    for (const [key, { stuck }] of this.failures) if (!stuck) this.failures.delete(key);
+    for (const slot of this.slots.values())
+      if (slot.short?.at === Infinity) slot.short = { n: 0, faults: 0, at: performance.now() };
+    this.reconsider();
+  }
+
   /** Whether more of a tile is to come. Not of one that failed, nor of the near detail of one: it
    * cannot begin, and must hold nothing else back. */
   private comes({ state, level, tile }: Slot<M>) {
     if (state === 'complete' || state === 'failed') return false;
     return level !== 'N' || this.slots.get(nameOf({ tile, level: 'L1' }))?.state !== 'failed';
+  }
+
+  /** How many of the tiles asked for failed, or are drawn without something, and are tried again within
+   * seconds: whoever judges the page waits for those. None after the last of its tries, though it may
+   * still come (`LATE_MS`), nor one whose near detail hides what it lacks. */
+  trying() {
+    return this.choice.asks.filter((ask) => {
+      const slot = this.slots.get(nameOf(ask));
+      if (slot?.state === 'failed') return !isOver(this.failures.get(keyOf(slot)));
+      return slot?.short && !isOver(slot.short) && this.mends(slot, Infinity);
+    }).length;
   }
 
   private retryDue(now: number) {
@@ -824,7 +862,7 @@ export class TilePlan<M, W> {
     const again = key.startsWith('N ') && times < STUCK_TRIES;
     this.hung.delete(key);
     if (again) this.hung.set(key, times);
-    else this.failures.set(key, { n: 1, at: Infinity, reason, stuck: true });
+    else this.failures.set(key, { n: 1, faults: 1, at: Infinity, reason, stuck: true });
     const stuck = [...this.failures].filter(([, failure]) => failure.stuck).map(([name]) => name);
     for (const [map, keys] of [
       [this.hung, [...this.hung.keys()]] as const,
@@ -989,6 +1027,11 @@ export class TilePlan<M, W> {
 
   stats() {
     return this.queue.stats();
+  }
+
+  /** The archives that do not answer while a tile waits for them (`RequestQueue.away`). */
+  away() {
+    return this.queue.away();
   }
 }
 

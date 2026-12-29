@@ -2,8 +2,9 @@
 // its own HTML from the tiles' report and answers the events of its own controls. main.ts lists
 // them in order and keeps the state they share.
 import { detailLayers, type DetailLayer } from './detail';
-import { esc } from './esc';
+import { esc, firstLine, firstLines } from './esc';
 import type { Picked } from './explain';
+import { themes } from './fetcher';
 import type { Globe } from './globe';
 import { morph } from './morph';
 import { endedLine } from './near-mark';
@@ -38,8 +39,6 @@ export interface PanelState {
   refusedPatches: readonly string[];
   /** The tile the last visit was building near detail for when it ended, not in order (near-mark.ts). */
   endedAt?: string;
-  /** Why the globe's map can read the release no more, if so. */
-  goneOnMap?: string;
 }
 
 /** What main.ts lends the sections. */
@@ -168,9 +167,29 @@ export const placeSection = (app: PanelApp): Section => ({
 /** That the release is gone from Overture's server: the page is bare then, and not since the world is. */
 export const goneSection = (app: PanelApp): Section => ({
   id: 'gone',
-  html({ gone = app.state.goneOnMap }) {
+  html({ gone }) {
     if (!gone) return '';
     return `<p class="result"><b>Release ${esc(app.settings.release)} cannot be read any more:</b> ${esc(gone)}. Only what this browser has kept of it is drawn. Overture takes a release off its server some weeks after it came out; open the page with <code>?release=</code> and the name of a newer one.</p>`;
+  },
+  on() {},
+});
+
+/** Which of Overture's archives do not answer, and since when: the tiles that are made of them wait. A height
+ * tile that does not come fails its tile, which is told under the levels. */
+export const awaySection = (app: PanelApp): Section => ({
+  id: 'away',
+  html({ away }) {
+    if (app.state.mode !== 'view' || !away.length) return '';
+    const names = away.map(({ theme }) => `"${theme}"`);
+    const server = 'Overture’s server (tiles.overturemaps.org)';
+    const what =
+      names.length === themes.length
+        ? `${server} has`
+        : names.length > 1
+          ? `The archives ${names.join(' and ')} on ${server} have`
+          : `The archive ${names[0]} on ${server} has`;
+    const since = new Date(Math.min(...away.map((one) => one.since))).toLocaleTimeString('en-GB');
+    return `<p class="result"><b>${esc(what)} not answered since ${since}:</b> ${esc(firstLine(away[0]!.reason))}. The tiles that wait for it are asked for again until they come.</p>`;
   },
   on() {},
 });
@@ -264,8 +283,15 @@ export const levelsSection = (app: PanelApp): Section => ({
     if (app.state.mode !== 'view') return '';
     // One reason may fail them all.
     const failed = new Map<string, string[]>();
-    for (const { level, tile, error } of tiles)
-      if (error) failed.set(error, [...(failed.get(error) ?? []), `${level} ${tile}`]);
+    for (const { level, tile, error } of tiles) {
+      if (!error) continue;
+      const reason = firstLines(error);
+      failed.set(reason, [...(failed.get(reason) ?? []), `${level} ${tile}`]);
+    }
+    // Where the near detail is drawn, it hides that.
+    const lacking = tiles.filter((tile) => tile.short && tile.level !== 'N');
+    const stay = lacking.filter((tile) => tile.stays).length,
+      short = lacking.length - stay;
     const named = (names: readonly string[]) =>
       `${names.slice(0, FAILED).join(', ')}${names.length > FAILED ? ` and ${names.length - FAILED} more` : ''}`;
     return `<h2>Levels</h2>
@@ -284,6 +310,8 @@ export const levelsSection = (app: PanelApp): Section => ({
         ? `Drawn ${factor.toFixed(1)} times coarser than the rule asks, to stay within the memory set aside.`
         : 'As fine as the rule asks.'
     }</p>
+    ${short ? `<p class="muted">${short === 1 ? '1 tile is' : `${short} tiles are`} drawn without something that did not come over the network, and made again once it does.</p>` : ''}
+    ${stay ? `<p class="muted">${stay === 1 ? '1 tile stays' : `${stay} tiles stay`} without something that could not be had.</p>` : ''}
     ${[...failed].map(([error, names]) => `<p class="muted">${esc(named(names))}: ${esc(error)}</p>`).join('')}`;
   },
   on() {},
@@ -294,13 +322,13 @@ export const levelsSection = (app: PanelApp): Section => ({
 export const nearLine = ({ near }: Pick<Report, 'near'>) => {
   const missing = near.flatMap(({ tile, state, reason }) =>
     state === 'failed'
-      ? [`${tile}: ${reason}`]
+      ? [`${tile}: ${firstLines(reason ?? 'no reason given')}`]
       : state === 'no room'
         ? [`${tile}: no room in the memory set aside`]
         : [],
   );
   const lacking = near.flatMap(({ tile, state, reason }) =>
-    state === 'done' && reason ? [`The near detail of ${tile} lacks ${reason}.`] : [],
+    state === 'done' && reason ? [`The near detail of ${tile} lacks ${firstLines(reason)}.`] : [],
   );
   return [...(missing.length ? [`No near detail on ${missing.join('; ')}.`] : []), ...lacking].join(
     ' ',
