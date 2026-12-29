@@ -15,7 +15,7 @@ export interface ForgetMessage {
 }
 export const forgetMessage = (tile: TileId): ForgetMessage => ({ type: 'forget', id: 0, tile });
 
-/** What a city hangs on beside the lanes and the buildings, which `coreFits` compares: the facts, which
+/** What a city hangs on beside the lanes, which `lanesFit` compares: the facts, which
  * are the same for a tile of a release, and which of them are read. */
 export interface Basis {
   tile: TileId;
@@ -33,7 +33,7 @@ const CORNER_BYTES = 75;
 const THING_BYTES = 300;
 /** About how much heap a city takes: reckoned from its lines, since looking at every object of it takes as
  * long as many a stage (0.2 to 0.6 s). */
-function bytesOf({ city, compiled, waters, outlines }: Core) {
+function bytesOf({ city, compiled, waters }: Core) {
   let corners = 0,
     things = 0;
   const add = (...lines: (readonly Vec2[])[]) => {
@@ -61,7 +61,7 @@ function bytesOf({ city, compiled, waters, outlines }: Core) {
   for (const feature of [...(city.context?.features ?? []), ...waters])
     if (feature.kind === 'area') add(...feature.rings);
     else if (feature.kind === 'line') add(feature.line);
-  return corners * CORNER_BYTES + things * THING_BYTES + outlines.byteLength;
+  return corners * CORNER_BYTES + things * THING_BYTES;
 }
 
 /** No more is kept than this, by `bytesOf`. The most that was found, Osaka's main station, is 240 MB: with it

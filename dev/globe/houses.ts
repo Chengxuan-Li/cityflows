@@ -10,7 +10,7 @@ import { middleOf, quarterAt } from './quarters';
 import { boxOf, type Box } from './units';
 
 /** The buildings on the ground that a block reads. */
-export const housesOn = (
+const housesOn = (
   frame: TileFrame,
   read: Box,
   ...lists: readonly (readonly ContextAreaFeature[])[]

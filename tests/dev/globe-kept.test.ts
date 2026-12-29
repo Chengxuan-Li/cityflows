@@ -263,7 +263,12 @@ async function run(more: Partial<DetailJob> = {}) {
         if (kind === 'bitmap') pictures.push(bitmap as unknown as { picture: string });
         else expect(width).toBeGreaterThan(0);
   const { counts, osm, lanes, errors, lasting, ok, uses } = stats;
-  return { drawn, imports, streets, said: { counts, osm, lanes, errors, lasting, ok, uses } };
+  return {
+    drawn,
+    imports,
+    streets,
+    said: { counts, osm, lanes, errors, lasting, ok, uses },
+  };
 }
 /** As a worker does it that keeps nothing. */
 async function afresh(more: Partial<DetailJob> = {}) {
@@ -374,7 +379,6 @@ describe('an edit of a tile whose city is kept', () => {
     ['the land cover', () => ({ landCover: true })],
     ['the release', () => ({ release: 'later' })],
     ['quarters', () => ({ quarters: [0, 1, 2, 3] })],
-    ['a building that stands elsewhere', () => ((made.moved = true), {})],
   ])('imports again: %s', async (_, edit) => {
     await run();
     const more = edit();
@@ -383,6 +387,19 @@ describe('an edit of a tile whose city is kept', () => {
     // What it made is what is kept now.
     expect((await run(more)).imports).toBe(0);
     expectSame(now, await afresh(more));
+  });
+});
+
+describe('what is to be hosted', () => {
+  it('knows no building: the city is as good for one that stands elsewhere', async () => {
+    const before = await run();
+    made.moved = true;
+    const now = await run();
+    expect(now.imports).toBe(0);
+    expect(changed(before, now)).toContain('buildings 0');
+    for (const name of ['streets 0', 'streets 0 rest', 'ground 0', 'rail 0', 'bridges 0'])
+      expect(changed(before, now)).not.toContain(name);
+    expectSame(now, await afresh());
   });
 });
 
@@ -537,7 +554,6 @@ describe('the place where it is kept', () => {
         ...{ roads: [], movements: [], nodes: [], walk: { links: [] } },
       },
       waters: [],
-      outlines: new Float64Array(0),
       streets: [],
     }) as unknown as Core;
   const basis = { tile: home, release: 'test', landCover: false, quartered: true };
@@ -574,7 +590,6 @@ describe('the place where it is kept', () => {
       bytesOf({ walk: { links: [], nodes: line } }),
       bytesOf({ parking: line }),
       bytesOf({}, { waters: [{ kind: 'area', rings: [line] }] }),
-      bytesOf({}, { outlines: new Float64Array(200) }),
     ])
       expect(more).toBeGreaterThan(none + 1500);
   });

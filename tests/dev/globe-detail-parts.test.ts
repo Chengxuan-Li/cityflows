@@ -133,11 +133,11 @@ const { NetworkFailure } = await import('../../dev/globe/worker-data');
 
 const here = { z: 14, x: 8549, y: 5695 };
 const ORDER = ['streets', 'ground', 'buildings', 'water', 'trees'];
-/** The layers as they come: three of them in two parts, of which the decor's second is made with the
- * buildings, whose roofs it may stand on. */
+/** The layers as they come: first what is made without a building. Three are in two parts, of which the
+ * decor's second is made with the buildings, whose roofs it may stand on. */
 const SENT = [
-  ...['streets', 'streets rest', 'ground', 'buildings', 'decor rest', 'water', 'trees'],
-  ...['bridges', 'bridges rest', 'rail', 'greenery', 'airport', 'decor'],
+  ...['streets', 'streets rest', 'ground', 'bridges', 'rail', 'buildings', 'decor rest'],
+  ...['water', 'trees', 'bridges rest', 'greenery', 'airport', 'decor'],
 ];
 const nameOf = ({ name, rest }: { name: string; rest?: true }) => (rest ? `${name} rest` : name);
 const options: DetailOptions = {
@@ -184,6 +184,38 @@ describe('the parts of a tile’s near detail', () => {
     const { parts, stats } = buildDetail(frame, facts, features, heightAt, { ...options, layers });
     expect(stats.errors).toEqual([]);
     expect(parts.map(({ name }) => name)).toEqual(['streets', 'streets', 'water']);
+  });
+});
+
+describe('what is to be hosted', () => {
+  it('is the same to the byte wherever the buildings stand, and without any', () => {
+    const { frame, facts, features, heightAt } = townAt(here);
+    // Across the streets, and on the slope of the ground.
+    const moved = features.map((house, i) => ({
+      ...house,
+      rings: house.rings.map((ring) => ring.map(({ x, y }) => ({ x: x + 40 + i, y: y - 25 }))),
+    }));
+    const drawn = (buildings: typeof features) => {
+      const { parts, stats } = buildDetail(frame, facts, buildings, heightAt, options);
+      expect(stats.errors).toEqual([]);
+      return new Map(
+        parts.map((part) => [
+          nameOf(part),
+          JSON.stringify([
+            { ...part.layer, textures: undefined, buffers: undefined },
+            part.place,
+            part.layer.buffers.map((buffer) => Buffer.from(buffer).toString('base64')),
+          ]),
+        ]),
+      );
+    };
+    const [as, none, other] = [features, [], moved].map(drawn);
+    for (const name of ['streets', 'streets rest', 'ground', 'bridges', 'rail']) {
+      expect(as!.get(name)!.length).toBeGreaterThan(100);
+      expect(none!.get(name) === as!.get(name), name).toBe(true);
+      expect(other!.get(name) === as!.get(name), name).toBe(true);
+    }
+    expect(other!.get('buildings')).not.toBe(as!.get('buildings'));
   });
 });
 
