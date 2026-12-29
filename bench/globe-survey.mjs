@@ -371,6 +371,15 @@ export function aloneOf(beside, alone, factor) {
   };
 }
 
+/** The measures of a tile with those of a bake of its pack alone. What that lacked for good the tile lacks
+ * too, and says so itself. */
+export function withPack(measures, pack) {
+  measures.packAlone = aloneOf(pack, pack);
+  measures.packMemory = pack.memory;
+  if (isFaulty(pack)) measures.faults.push(...pack.faults.map((fault) => `pack only: ${fault}`));
+  return measures;
+}
+
 /** Every stage of every tile, the slowest first, with the share it has of its tile's time. */
 export const stagesBySeconds = (items) =>
   items
@@ -1349,9 +1358,7 @@ function report(dir) {
     );
     measures.alone = aloneOf(measures, alone, factorOf(item));
     if (pack) {
-      measures.packAlone = aloneOf(pack, pack);
-      measures.packMemory = pack.memory;
-      measures.faults.push(...pack.faults.map((fault) => `pack only: ${fault}`));
+      withPack(measures, pack);
       for (const name of packLayers)
         if (packed.made?.layers[name]?.sha256 !== manifest.made?.layers[name]?.sha256)
           measures.faults.push(`${name}: differs without the other layers`);
