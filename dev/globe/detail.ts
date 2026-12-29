@@ -71,7 +71,7 @@ import { cityMarkingTheme } from '../../src/schema/marking-theme';
 import type { City, ContextAreaFeature, ContextFeature } from '../../src/schema/city';
 import { drivingSideAt } from './driving-side';
 import type { HeightAt } from './ground';
-import { housesOf, housesOn, type Houses } from './houses';
+import { housesOf, housesOn, lampsLeft, type Houses } from './houses';
 import type { LaneStreet } from './lanes';
 import { eachOnce, tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { buildingsWork, givenBlock, isLocal, localLayers } from './near-buildings';
@@ -318,6 +318,15 @@ const viewOf = (compiled: CompiledCity): CompiledCity => {
 
 const isBuilding = (feature: ContextFeature) =>
   feature.kind === 'area' && feature.class === 'building';
+
+/** The city as it is mapped, but for its buildings. */
+const withoutHouses = (city: CityGeometry): CityGeometry => ({
+  ...city,
+  context: {
+    ...city.context,
+    features: (city.context?.features ?? []).filter((feature) => !isBuilding(feature)),
+  },
+});
 
 const cornersOf = ([west, north, east, south]: Box): [number, number][] => {
   const nw = unitToLonLat(west, north),
@@ -1142,10 +1151,13 @@ function* streetsWork(
     const furniture =
       placed && hasRoads
         ? yield* attemptAll('decor: lamps and signs, placement', () =>
-            placeStreetParts(city, mapped, placed.trees),
+            placeStreetParts(city, withoutHouses(mapped), []),
           )
         : undefined;
-    if (furniture) {
+    if (furniture && placed) {
+      furniture.lamps = stage('decor: lamps and signs, placement', () =>
+        lampsLeft(furniture.lamps, houses.all, placed.trees),
+      );
       const street = attempt('decor: lamps and signs, meshes', () => {
         // The kerbs went with the streets.
         const made = buildStreet({ ...furniture, curbs: [] }, city, heights);

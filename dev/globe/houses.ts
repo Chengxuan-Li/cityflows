@@ -1,6 +1,8 @@
-// Prototype (not for main): the buildings that a block of near detail reads, and those of them that it
-// draws. No DOM.
+// Prototype (not for main): the buildings that a block of near detail reads, those of them that it draws,
+// and the lamps that give way to them. No DOM.
+import { distance, preparePolygon } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
+import type { StreetLamp } from '../../src/render/street';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { intoOwn, type PartPlace } from './near-part';
 import { toLocal, type TileFrame } from './overture';
@@ -57,4 +59,55 @@ export function housesOf(
     drawn: new Set(mine.map(({ ref }) => ref)),
     count: mine.length,
   };
+}
+
+/** So far from a house and from a tree the app puts up a lamp, metres (src/render/street.ts
+ * `placeStreetParts`). */
+const LAMP_TO_HOUSE_M = 0.15;
+const LAMP_TO_TREE_M = 8;
+
+/** Whether a line passes a place at less than `by`, reckoned as the app does. */
+const passes = (line: readonly Vec2[], p: Vec2, by: number) =>
+  line.some((b, i) => {
+    if (!i) return false;
+    const a = line[i - 1]!;
+    const dx = b.x - a.x,
+      dy = b.y - a.y,
+      length = Math.hypot(dx, dy);
+    if (!length) return false;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length ** 2));
+    return distance(p, { x: a.x + t * dx, y: a.y + t * dy }) < by;
+  });
+
+/** Of lamps that were placed as if there were neither houses nor trees, those that the app leaves where
+ * there are: a lamp of its own gives way to both, a mapped one to nothing. Each is judged by itself, since
+ * the app's own lamps do not mind each other. */
+export function lampsLeft(
+  lamps: readonly StreetLamp[],
+  houses: readonly ContextAreaFeature[],
+  trees: readonly { pos: Vec2 }[],
+): StreetLamp[] {
+  const by = LAMP_TO_HOUSE_M;
+  const outlines = houses.map(({ rings }) => ({ rings, box: boxOf(rings[0]!) }));
+  const tests = new Map<readonly Vec2[], (p: Vec2) => boolean>();
+  const within = (p: Vec2, ring: readonly Vec2[]) => {
+    let test = tests.get(ring);
+    if (!test) tests.set(ring, (test = preparePolygon(ring)));
+    return test(p);
+  };
+  const byHouse = (p: Vec2) =>
+    outlines.some(
+      ({ rings, box: { minX, minY, maxX, maxY } }) =>
+        p.x >= minX - by &&
+        p.x <= maxX + by &&
+        p.y >= minY - by &&
+        p.y <= maxY + by &&
+        (rings.some((ring) => passes(ring, p, by)) ||
+          (within(p, rings[0]!) && !rings.slice(1).some((hole) => within(p, hole)))),
+    );
+  const byTree = (p: Vec2) =>
+    trees.some(
+      ({ pos }) => Math.abs(pos.x - p.x) <= LAMP_TO_TREE_M && distance(p, pos) < LAMP_TO_TREE_M,
+    );
+  return lamps.filter(({ source, pos }) => source === 'osm' || !(byHouse(pos) || byTree(pos)));
 }
