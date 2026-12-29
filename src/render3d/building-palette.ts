@@ -1,11 +1,13 @@
 import {
   type BufferGeometry,
   DataTexture,
+  Float32BufferAttribute,
   FloatType,
   NearestFilter,
   RGBAFormat,
   Uint16BufferAttribute,
   Uint32BufferAttribute,
+  type Texture,
 } from 'three';
 import type { ContextFeature } from '../schema';
 
@@ -23,6 +25,12 @@ export interface PaletteOwner {
   feature?: ContextFeature;
   first: number;
   count: number;
+}
+
+/** TASK-722: the palette uniform a building material reads, which an app may share between
+ * materials and point at another texture before a mesh draws (Frankfurt's tiles: one a tile). */
+export interface PaletteUniform {
+  value: Texture | null | undefined;
 }
 
 export interface BuildingPalette {
@@ -143,12 +151,27 @@ export function vertexColours(palette: BuildingPalette, geometry: BufferGeometry
   return out;
 }
 
+/** TASK-722: a building geometry's colours made its own again (`vertexColours`), its index all 0:
+ * for geometries of several palettes merged into one (scene.ts, a place built round the camera,
+ * whose tiles are built apart and pooled). The index stays, so the material never reads one left
+ * by another program. */
+export function ownColours(geometry: BufferGeometry, palette: BuildingPalette) {
+  const index = geometry.getAttribute('colourIndex');
+  if (!index) return;
+  geometry.setAttribute('color', new Float32BufferAttribute(vertexColours(palette, geometry), 3));
+  geometry.setAttribute('colourIndex', new Uint16BufferAttribute(new Uint16Array(index.count), 1));
+}
+
 /** The building material's vertex shader code (`buildingMaterial`): after three's colour chunk,
- * an index above 0 takes its palette entry's colour. */
+ * an index above 0 takes its palette entry's colour. TASK-722: only where the material has a
+ * palette (`CF_PALETTE`): a mesh of a material without one (Frankfurt's far buildings, its roofs
+ * layer) carries no index, and an attribute a mesh lacks reads what another program left there. */
 export const paletteVertexHead =
-  'attribute float colourIndex;\nuniform highp sampler2D buildingPalette;\n';
+  '#ifdef CF_PALETTE\nattribute float colourIndex;\nuniform highp sampler2D buildingPalette;\n#endif\n';
 export const paletteVertex = `#include <color_vertex>
+#ifdef CF_PALETTE
 if (colourIndex > 0.5) {
   int cfEntry = int(colourIndex + 0.5), cfRow = textureSize(buildingPalette, 0).x;
   vColor.rgb = texelFetch(buildingPalette, ivec2(cfEntry % cfRow, cfEntry / cfRow), 0).rgb;
-}`;
+}
+#endif`;

@@ -135,6 +135,9 @@ export function roofsTile(ctx: LayerBuildContext, i: number, j: number) {
   // them as it first draws a building mesh, from float normals: the tile's are bytes), as the
   // near 3D tiles carry theirs (D22).
   if (roofMesh) smoothFacadeNormals(roofMesh.geometry);
+  // TASK-722: the guessed roofs keep their own colours (guessed-roofs.ts gives them a zero
+  // `colourIndex`), and the layer's material reads no palette: the layer's tiles carry no index.
+  roofMesh?.geometry.deleteAttribute('colourIndex');
   const instances = propInstances(props.group.children as InstancedMesh[], origin);
   const content: LayerTileContent = {
     ...(roofMesh && { meshes: { roofs: roofMesh.geometry } }),

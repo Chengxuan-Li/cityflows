@@ -107,6 +107,7 @@ import {
   paletteVertex,
   paletteVertexHead,
   type BuildingPalette,
+  type PaletteUniform,
 } from './building-palette';
 
 type Building = Extract<ContextFeature, { kind: 'area' }>;
@@ -505,14 +506,18 @@ export function fadeToFocus(
 /** One facade shader for the whole batch; roof and canopy vertices carry a zero pitch. After
  * dark (`setBuildingLights`) the same window grid lights up cell by cell from each building's
  * seed, by the pattern of `windowLit` in `render/lighting.ts`. TASK-713: each vertex's colour is
- * its entry in `palette` (building-palette.ts), or its own where its index is 0. */
+ * its entry in `palette` (building-palette.ts), or its own where its index is 0. TASK-722: or a
+ * palette uniform the app shares and points at a tile's texture as it draws; without a palette
+ * the material reads its vertices' own colours (`CF_PALETTE`). */
 export function buildingMaterial(
   windowColour = style.buildings.window as number,
-  palette?: BuildingPalette,
+  palette?: BuildingPalette | PaletteUniform,
 ) {
   const material = new MeshLambertMaterial({ vertexColors: true });
   // Not in userData, which a copy (style-pass.ts) clones through JSON.
-  const entries = { value: palette?.texture };
+  const entries: PaletteUniform =
+    palette && 'owners' in palette ? { value: palette.texture } : (palette ?? { value: undefined });
+  if (palette) material.defines = { ...material.defines, CF_PALETTE: '' };
   material.userData.lights = {
     windowShare: { value: 0 },
     windowGlow: { value: 0 },
