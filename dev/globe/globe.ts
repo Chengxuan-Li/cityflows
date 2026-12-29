@@ -17,7 +17,14 @@ import { FOV_DEG, mapOfPose, poseOfMap, type GeoPose, type Side } from './handov
 setWorkerUrl(mapWorkerUrl);
 addProtocol('pmtiles', new Protocol().tile);
 
-const attribution = '© OpenStreetMap · © Overture Maps Foundation';
+/** Whom the data is from, as `dev/globe.html` has it in its footer. The page draws Overture's land cover,
+ * which is made from ESA WorldCover of 2020. */
+const attribution =
+  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>' +
+  ' · © <a href="https://docs.overturemaps.org/attribution" target="_blank" rel="noopener">Overture Maps Foundation</a>' +
+  ' · <a href="https://esa-worldcover.org" target="_blank" rel="noopener">© ESA WorldCover project 2020</a>' +
+  ' / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium' +
+  ' (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>)';
 
 function styleOf(release: string): StyleSpecification {
   const source = (theme: string) => ({
@@ -57,7 +64,8 @@ function styleOf(release: string): StyleSpecification {
         encoding: 'terrarium',
         tileSize: 512,
         maxzoom: 12,
-        attribution: '© Mapterhorn',
+        attribution:
+          'terrain © <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">Mapterhorn</a>',
       },
       region: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
     },
