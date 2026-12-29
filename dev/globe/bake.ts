@@ -18,7 +18,7 @@ import {
   type PartMessage,
 } from './job-detail';
 import { isAsWholeAsCanBe } from './near-lacks';
-import type { CutSummary } from './near-summary';
+import type { Summary } from './near-summary';
 import {
   EXTENT,
   WORLD,
@@ -718,7 +718,7 @@ export async function bakePack(
   const started = performance.now();
   const frame = tileFrame(tile);
   const parts: KeptPart[] = [];
-  let summary: CutSummary | undefined, region!: Region, stats!: DetailStats;
+  let summary: Summary | undefined, region!: Region, stats!: DetailStats;
   const nothing = () => undefined;
   const warnings = await standingIn(options.heights, reads, nothing, async () => {
     const { facts, features, beside, sheets, ...read } = await factsOf(frame);

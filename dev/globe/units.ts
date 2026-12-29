@@ -47,6 +47,10 @@ export type Limits = ReturnType<typeof boxOf>;
 export const meets = (a: Limits, [west, north, east, south]: Box) =>
   a.maxX >= west && a.minX <= east && a.maxY >= north && a.minY <= south;
 
+/** A unit reads nothing further than this from the middle of its tile, metres: the importer takes 50 square
+ * kilometres. */
+export const MOST_M = 3500;
+
 /** The ground whose facts a unit reads. */
 export interface Region {
   own: Box;

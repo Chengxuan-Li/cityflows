@@ -10,11 +10,10 @@ import type { Vec2 } from '../../src/geo/vec2';
 import type { CompiledCity } from '../../src/network';
 import type { CStrip } from '../../src/network/types';
 import { landCoverOf } from '../../src/render/land-cover';
-import { clip } from '../../src/importers/osm/buildings';
 import type { CityGeometry } from '../../src/render/types';
 import { placeTreesParts } from '../../src/render/vegetation';
 import type { ContextFeature } from '../../src/schema';
-import { MOST_M } from './seams';
+import { MOST_M } from './units';
 
 /** So far past the edge the outline goes, metres: more than the widest crown and the shrubs' row. */
 const PAST_M = 8;
@@ -65,12 +64,30 @@ function ringPastEdge(ring: Vec2[], toTile: (p: Vec2) => Vec2, half: number): Ve
   return [...kept, kept[0]!];
 }
 
+/** What of a ring that is not closed lies within a square round the middle: as the importer's `clip`, which
+ * this half of a near detail is to do without (near-local.ts). */
+function within(ring: readonly Vec2[], half: number): Vec2[] {
+  let kept = [...ring];
+  for (const axis of ['x', 'y'] as const)
+    for (const side of [-1, 1]) {
+      const edge = side * half;
+      const isIn = (p: Vec2) => (side < 0 ? p[axis] >= edge : p[axis] <= edge);
+      kept = kept.flatMap((a, i) => {
+        const b = kept[(i + 1) % kept.length]!;
+        const own = isIn(a) ? [a] : [];
+        if (isIn(a) === isIn(b)) return own;
+        const t = (edge - a[axis]) / (b[axis] - a[axis]);
+        return [...own, { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }];
+      });
+    }
+  return kept;
+}
+
 /** How much of an area lies past the edge, square metres. */
 function areaPastEdge(rings: readonly Vec2[][], toTile: (p: Vec2) => Vec2, half: number) {
-  const tile = { min: { x: -half, y: -half }, max: { x: half, y: half } };
   const [outer, ...holes] = rings.map((ring) => {
     const own = ring.map(toTile),
-      inside = clip(own.slice(0, -1), tile);
+      inside = within(own.slice(0, -1), half);
     return areaOf(own) - (inside.length ? areaOf([...inside, inside[0]!]) : 0);
   });
   return Math.max(0, outer! - holes.reduce((sum, hole) => sum + hole, 0));

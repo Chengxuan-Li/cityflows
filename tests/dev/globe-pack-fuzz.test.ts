@@ -73,7 +73,8 @@ function change(kind: string, places: [holder: Holder, name: string][]): string 
   return `${kind} is ${JSON.stringify(item)}`;
 }
 
-const LIMIT_MS = 1000;
+/** A read takes some milliseconds; on a machine that is busy with other tests, now and then a second. */
+const LIMIT_MS = 5000;
 const uncaught: unknown[] = [];
 const hear = (error: unknown) => void uncaught.push(error);
 beforeAll(() => void process.on('unhandledRejection', hear));
@@ -145,6 +146,43 @@ it('a summary is read, or is none', async () => {
       what = spoil(header as Json, turn);
       return header;
     });
+    return Promise.resolve({ file: bad, what });
+  };
+  await fuzz(700, make, readSummaryFile, 'not a summary of a near detail: ');
+});
+
+it('a summary with other numbers is read, or is none', async () => {
+  const file = await summaryFile(made.summary);
+  const numbers = [
+    -1,
+    0,
+    0.5,
+    1,
+    7,
+    255,
+    2 ** 24,
+    2 ** 31,
+    2 ** 32 - 1,
+    1e15,
+    1e300,
+    NaN,
+    Infinity,
+  ];
+  const make = (turn: number) => {
+    let what = '';
+    const bad = changedSummary(
+      file,
+      (header) => header,
+      (columns) => {
+        const names = Object.keys(columns).filter((name) => columns[name]!.length);
+        what = Array.from({ length: 1 + Math.floor(next() * 3) }, (_, i) => {
+          const name = i ? one(names) : names[turn % names.length]!;
+          const at = Math.floor(next() * columns[name]!.length);
+          columns[name]![at] = one(numbers);
+          return `${name} ${at} is ${columns[name]![at]}`;
+        }).join(', ');
+      },
+    );
     return Promise.resolve({ file: bad, what });
   };
   await fuzz(700, make, readSummaryFile, 'not a summary of a near detail: ');

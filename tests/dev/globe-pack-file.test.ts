@@ -430,13 +430,18 @@ it('says of its gzips no machine they were made on', async () => {
 describe('the file of the summary', () => {
   it('makes no more of its header than there is of it', async () => {
     const file = await summaryFile(made.summary);
-    const read = (change: (header: { said: object[] }) => object) =>
-      readSummaryFile(changedSummary(file, (header) => change(header as { said: object[] })));
+    const read = (change: (header: { texts: string[] }) => object) =>
+      readSummaryFile(changedSummary(file, (header) => change(header as { texts: string[] })));
     const fields = (count: number) =>
       Object.fromEntries(Array.from({ length: count }, (_, i) => [`f${i}`, i]));
-    const told = (count: number) => (header: { said: object[] }) => ({
+    // The texts that say what a kind of land is are JSON.
+    const told = (count: number) => (header: { texts: string[] }) => ({
       ...header,
-      said: header.said.map((one) => ({ ...one, ...fields(count) })),
+      texts: header.texts.map((text) =>
+        text.startsWith('{')
+          ? JSON.stringify({ ...(JSON.parse(text) as object), ...fields(count) })
+          : text,
+      ),
     });
     const { land } = await read(told(40));
     expect(land[0]).toMatchObject({ f39: 39 });

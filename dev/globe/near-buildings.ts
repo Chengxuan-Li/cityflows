@@ -1,7 +1,7 @@
-// Prototype (not for main): the half of the work on a near detail that a building's height, roof and colour
-// decide: the buildings themselves, the map of how built up the tile is, and of the decor what may stand
-// on a roof or stands by no street. It is made of the tile's buildings and of a `Summary` of the rest
-// (near-summary.ts), by the app's own generators.
+// Prototype (not for main): what a building's height, roof and colour decide of a near detail: the buildings
+// themselves, the map of how built up the tile is, and of the decor what may stand on a roof or stands by no
+// street. It is made of the tile's buildings and of a `Summary` of the rest (near-summary.ts), by the app's
+// own generators, as all of the local half is (near-local.ts).
 import { DoubleSide, type Object3D } from 'three';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { WalkGraph } from '../../src/network/walk';
@@ -22,33 +22,11 @@ import { rooftopProps } from '../../src/render3d/rooftops';
 import { buildStructures } from '../../src/render3d/structures';
 import { prepareAreas, type Terrain } from '../../src/render3d/terrain';
 import { worksBuildings } from '../../src/render3d/water-barriers';
-import type { ContextAreaFeature, ContextFeature } from '../../src/schema/city';
-import { housesOf, type Houses } from './houses';
-import {
-  benchOf,
-  counted,
-  firstOf,
-  meshOf,
-  newStats,
-  placeOf,
-  secondOf,
-  timer,
-  type Asked,
-  type Bench,
-  type Density,
-  type DetailLayer,
-  type DetailPart,
-  type DetailStats,
-} from './near-part';
+import type { ContextFeature } from '../../src/schema/city';
+import type { Houses } from './houses';
+import { meshOf, type Bench, type Density, type DetailPart } from './near-part';
 import type { Summary } from './near-summary';
-import type { TileFrame } from './overture';
 import { boxOf, meets } from './units';
-
-/** The layers that hold something of this half: the one, and the second part of the other. */
-export const localLayers: readonly DetailLayer[] = ['buildings', 'decor'];
-/** Whether a job makes nothing of the other half. */
-export const isLocal = (asked: Asked) =>
-  asked.layers.every((name) => name === 'buildings' || (name === 'decor' && !firstOf(asked, name)));
 
 /** The ground at which a cliff's rock may end, metres round its line (landforms.ts: 8, or a twelfth of its
  * height). */
@@ -93,8 +71,12 @@ export const decorBuilders = {
 
 /** The land and the houses, a garage that the map does not call one taken for what it is (the app's
  * `withUnlabelledGarages`). */
-function furnished({ land, lines, country, geo }: Summary, houses: Houses): ContextFeature[] {
+export function furnished(
+  { land, streets, country, geo }: Summary,
+  houses: Houses,
+): ContextFeature[] {
   const features = [...land, ...houses.all];
+  const lines = streets.map(({ line }) => line);
   const garages = unlabelledGarages(features, lines, roofRegion(country, geo.origin));
   if (!garages.size) return features;
   return features.map((f) => {
@@ -111,28 +93,22 @@ function densityOf(houses: Houses): Density | undefined {
   return { data: data.slice(), width, height, rect: made.rect };
 }
 
-/** Makes the parts of a block that are of this half, with pauses as detail.ts `detailParts`. */
-export function* buildingsWork(
+/** The second part of the decor: what stands on the ground or on a building, and by no street. `features`:
+ * the land and the buildings (`furnished`). */
+export function decorPart(
   bench: Bench,
-  houses: Houses,
   summary: Summary,
-  asked: Asked,
-): Generator<DetailPart | undefined> {
-  if (!localLayers.some((name) => secondOf(asked, name))) return;
-  const features = bench.stage('buildings: unlabelled garages', () => furnished(summary, houses));
-  if (firstOf(asked, 'buildings')) yield* wallsAndRoofs(bench, houses, summary, features);
-  yield;
-  if (secondOf(asked, 'decor')) {
-    const packer = bench.packing();
-    for (const [name, make] of Object.entries(decorBuilders)) {
-      const made = bench.attempt(`decor: ${name}`, () =>
-        make(features, summary.terrain, summary.cuts),
-      );
-      if (made) packer.add('decor', bench.cut(made.group), undefined, 'furniture');
-      if (make === buildStructures) bench.count('structures', made ? 1 : 0);
-    }
-    yield { ...bench.part('decor', packer), rest: true };
+  features: readonly ContextFeature[],
+): DetailPart {
+  const packer = bench.packing();
+  for (const [name, make] of Object.entries(decorBuilders)) {
+    const made = bench.attempt(`decor: ${name}`, () =>
+      make(features, summary.terrain, summary.cuts),
+    );
+    if (made) packer.add('decor', bench.cut(made.group), undefined, 'furniture');
+    if (make === buildStructures) bench.count('structures', made ? 1 : 0);
   }
+  return { ...bench.part('decor', packer), rest: true };
 }
 
 /** Whether a block draws a feature: a building that is its own, and of what else makes walls (a city wall)
@@ -147,15 +123,17 @@ export const drawsOf =
     return inBlock({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
   };
 
-/** The buildings of a block, and where they stand. */
-function* wallsAndRoofs(
+/** The buildings of a block, and where they stand. `features` as `decorPart` has them; `canopiesOf`: how
+ * high those stand that are the canopy of a footbridge, by their refs (near-city.ts). */
+export function* buildingsWork(
   bench: Bench,
   houses: Houses,
   summary: Summary,
   features: readonly ContextFeature[],
+  canopiesOf: () => ReadonlyMap<string | undefined, number>,
 ): Generator<DetailPart | undefined> {
   const { attempt, packing, part, centre, extent } = bench;
-  const { terrain, canopies, country, geo } = summary;
+  const { terrain, country, geo } = summary;
   const palette = mapPalettes.light;
   const isDrawn = drawsOf(bench, houses);
 
@@ -166,15 +144,16 @@ function* wallsAndRoofs(
   const context =
     houses.count > 0 &&
     attempt('buildings: walls and roofs on graded ground', () => {
-      // As the app's `buildMapContext`, which would work out every footbridge for a few canopies.
+      // As the app's `buildMapContext`.
+      const canopies = canopiesOf();
       const drawn = features.filter(isDrawn).flatMap((f): ContextFeature[] => {
         if (summary.rail && (f.class === 'rail' || f.class === 'tram')) return [];
         if (f.kind !== 'area' || f.class !== 'building') return [f];
-        const minHeightM = canopies.get(f.ref ?? '');
+        const minHeightM = canopies.get(f.ref);
         return [minHeightM === undefined ? f : { ...f, minHeightM }];
       });
-      const walk = { nodes: [], links: summary.walks } as unknown as WalkGraph;
-      const made = buildContext(drawn, terrain, false, palette, walk, summary.airport, region);
+      const walk = { nodes: [], links: summary.lifts } as unknown as WalkGraph;
+      const made = buildContext(drawn, terrain, false, palette, walk, !!summary.airport, region);
       if (made.detailedBuildings.getAttribute('normal'))
         smoothFacadeNormals(made.detailedBuildings);
       return made;
@@ -219,7 +198,7 @@ function* wallsAndRoofs(
       garageDoors(
         context.roofs,
         [
-          ...summary.lines,
+          ...summary.streets.map(({ line }) => line),
           ...features.flatMap((f) =>
             f.kind === 'area' && f.class === 'parking' ? [[...f.rings[0]!, f.rings[0]![0]!]] : [],
           ),
@@ -233,43 +212,4 @@ function* wallsAndRoofs(
   }
   const density = attempt('buildings: built density', () => densityOf(houses));
   if (context !== undefined) yield { ...part('buildings', packer), ...(density && { density }) };
-}
-
-/** A block of this half alone, from what is `given` of the other. */
-export function* givenBlock(
-  frame: TileFrame,
-  given: Summary,
-  buildings: readonly ContextAreaFeature[],
-  beside: readonly ContextAreaFeature[],
-  asked: Asked,
-  quarter: number | undefined,
-  stats: DetailStats,
-): Generator<DetailPart | undefined, boolean> {
-  const place = placeOf(frame, given.geo);
-  const bench = benchOf(frame, quarter, place, stats, timer(stats));
-  const houses = housesOf(frame, given.region.read, place, buildings, beside, quarter);
-  yield* buildingsWork(bench, houses, given, asked);
-  bench.count('buildings', houses.count);
-  return true;
-}
-
-/** The parts of a block that are of this half, a part at a time as detail.ts `detailParts` yields them: for
- * a job that has a summary, and neither the importer nor the compiler. `buildings` are the tile's own, and
- * those `beside` it, both in the tile's frame (assemble.ts, seams.ts `buildingsBeside` with the
- * summary's region). */
-export function* buildingParts(
-  frame: TileFrame,
-  given: Summary,
-  buildings: readonly ContextAreaFeature[],
-  beside: readonly ContextAreaFeature[],
-  { layers = localLayers, quarter }: { layers?: readonly DetailLayer[]; quarter?: number } = {},
-): Generator<DetailPart | undefined, DetailStats> {
-  const started = performance.now();
-  const stats = newStats();
-  stats.ok = yield* counted(
-    stats,
-    givenBlock(frame, given, buildings, beside, { layers, seconds: ['decor'] }, quarter, stats),
-  );
-  stats.totalMs = performance.now() - started;
-  return stats;
 }

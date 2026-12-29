@@ -30,7 +30,7 @@ import {
 } from './overture';
 import type { PlacedPatch } from './patches';
 import type { Sheets } from './sheets';
-import { boxOfUnit, holds, meets, type Box, type Limits, type Region } from './units';
+import { MOST_M, boxOfUnit, holds, meets, type Box, type Limits, type Region } from './units';
 
 export {
   boxOf,
@@ -63,8 +63,6 @@ const FOLLOWED_M = 20;
  * only one of them reaches can have a step at the edge, of up to about the height of the deck. With 500 m
  * the quarters at Shinjuku's east edge had one of 4.5 m, and the whole tiles none. */
 const STRUCTURE_M = 800;
-/** But no further than this from the middle of the tile: the importer takes 50 square kilometres. */
-export const MOST_M = 3500;
 /** An area wider than this both ways, metres, is land: no street is built by it. */
 const LAND_M = 60;
 

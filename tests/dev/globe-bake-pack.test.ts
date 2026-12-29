@@ -19,7 +19,7 @@ import {
 } from '../../dev/globe/bake';
 import { packTile } from '../../dev/globe/cache';
 import type { KeptPart } from '../../dev/globe/job-detail';
-import { summaryBytes, type CutSummary } from '../../dev/globe/near-summary';
+import { summaryBytes, type Summary } from '../../dev/globe/near-summary';
 import { EXTENT, tileKey, type TileId, type Unit } from '../../dev/globe/overture';
 import { checkFile, readLayer, readSummaryFile } from '../../dev/globe/pack-file';
 import { PackSource } from '../../dev/globe/pack-source';
@@ -53,9 +53,9 @@ vi.mock('../../dev/globe/near-live', async (original) => {
   const real = await original<typeof import('../../dev/globe/near-live')>();
   return {
     ...real,
-    cutSummary: (...args: Parameters<typeof real.cutSummary>) => {
+    summaryOf: (...args: Parameters<typeof real.summaryOf>) => {
       if (fails.summary) throw new Error('it cannot be cut, in C:\\Users\\somebody\\a.ts');
-      return real.cutSummary(...args);
+      return real.summaryOf(...args);
     },
   };
 });
@@ -83,7 +83,7 @@ interface Given {
 const jobs = vi.hoisted(() => ({
   page: undefined as Given | undefined,
   pack: undefined as Given | undefined,
-  summary: undefined as CutSummary | undefined,
+  summary: undefined as Summary | undefined,
 }));
 vi.mock('../../dev/globe/detail', async (original) => {
   const real = await original<typeof import('../../dev/globe/detail')>();
@@ -295,7 +295,10 @@ describe('no pack', () => {
     expect(await run(here)).toEqual(none);
     fails.summary = false;
     expect(written).toEqual([]);
-    expect(news[0]!.why).toEqual(['core: cut summary: it cannot be cut, in <path>']);
+    expect(news[0]!.why).toEqual([
+      'core: what the local half needs: it cannot be cut, in <path>',
+      'bridges: what it needs of the streets',
+    ]);
   });
 
   it('is written of a tile whose facts do not come, and the run goes on', async () => {
@@ -372,7 +375,7 @@ describe('a pack on its way to the page', async () => {
     }
     const summary = await readSummaryFile(whole.files.summary!);
     expect(summary.region).toEqual(whole.manifest.region);
-    expect(summary.lines.length).toBeGreaterThan(0);
+    expect(summary.streets.length).toBeGreaterThan(0);
   });
 
   it('is refused for what is wrong with it, by its reason', async () => {

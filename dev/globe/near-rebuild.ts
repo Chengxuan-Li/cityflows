@@ -93,12 +93,10 @@ const readers = [
 
 /** The layers of `readers` that come in two parts (`DetailPart.rest`), of which the second is the one that
  * reads the buildings: an edit makes that alone. By the names of its stages, for its errors. */
+const NEEDS = 'what it needs of the streets';
 const secondParts: Partial<Record<DetailLayer, readonly string[]>> = {
-  bridges: ['footbridges'],
-  decor: [
-    ...['masts, tanks and towers', 'cliffs and boulders', 'power lines'],
-    ...['what it needs of the streets', 'made of the same'],
-  ],
+  bridges: ['footbridges', NEEDS],
+  decor: ['masts, tanks and towers', 'cliffs and boulders', 'power lines', NEEDS],
 };
 export const secondsOf = ({ layers }: NearEdit) => layers.filter((name) => name in secondParts);
 /** Whether an edit makes a part. */

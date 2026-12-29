@@ -6,7 +6,7 @@ import { town } from './globe-town';
 import { buildDetail } from '../../dev/globe/detail';
 import { keptOf, type KeptPart } from '../../dev/globe/job-detail';
 import type { LinkHead } from '../../dev/globe/linked';
-import type { CutSummary } from '../../dev/globe/near-summary';
+import type { Summary } from '../../dev/globe/near-summary';
 import { EXTENT, tileFrame, type TileId, type Unit } from '../../dev/globe/overture';
 import type { PackedLayer } from '../../dev/globe/pack';
 
@@ -37,7 +37,7 @@ export function built(tile: TileId) {
       },
     }),
   );
-  let summary: CutSummary | undefined;
+  let summary: Summary | undefined;
   const { parts, stats } = buildDetail(
     frame,
     facts,
@@ -112,20 +112,37 @@ export function saying(bytes: Uint8Array<ArrayBuffer>, size: number) {
   return other;
 }
 
-/** A summary's file with another header. */
+const kinds = { f64: Float64Array, u32: Uint32Array, i16: Int16Array, u8: Uint8Array };
+type Columns = Record<string, InstanceType<(typeof kinds)[keyof typeof kinds]>>;
+/** A summary's file with another header, or with other numbers in its columns: as many of each. */
 export function changedSummary(
   file: Uint8Array,
   change: (header: Record<string, unknown>) => unknown,
+  others?: (columns: Columns) => void,
 ) {
   const all = gunzipSync(file);
   const padded = (n: number) => Math.ceil(n / 8) * 8;
   const length = all.readUInt32LE(8);
   const header = JSON.parse(all.subarray(16, 16 + length).toString()) as Record<string, unknown>;
+  const rest = all.subarray(16 + padded(length));
+  if (others) {
+    let from = 0;
+    const columns: Columns = {};
+    for (const [name, kind, count] of header.columns as [string, keyof typeof kinds, number][]) {
+      const size = count * kinds[kind].BYTES_PER_ELEMENT;
+      columns[name] = new kinds[kind](Uint8Array.from(rest.subarray(from, from + size)).buffer);
+      from += padded(size);
+    }
+    others(columns);
+    from = 0;
+    for (const { buffer, byteLength } of Object.values(columns)) {
+      rest.set(new Uint8Array(buffer), from);
+      from += padded(byteLength);
+    }
+  }
   const text = Buffer.from(JSON.stringify(change(header)));
   const head = Buffer.from(all.subarray(0, 16));
   head.writeUInt32LE(text.length, 8);
   const gap = Buffer.alloc(padded(text.length) - text.length);
-  return new Uint8Array(
-    gzipSync(Buffer.concat([head, text, gap, all.subarray(16 + padded(length))]), { level: 1 }),
-  );
+  return new Uint8Array(gzipSync(Buffer.concat([head, text, gap, rest]), { level: 1 }));
 }

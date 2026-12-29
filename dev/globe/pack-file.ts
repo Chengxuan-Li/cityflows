@@ -16,7 +16,7 @@ import type { BakedLayer } from './bake';
 import { inflated, packTile, unpackTile } from './cache';
 import type { KeptPart } from './job-detail';
 import { fromLinked, linkable, linked, type Bytes, type LinkHead } from './linked';
-import { readSummary, summaryBytes, type CutSummary } from './near-summary';
+import { readSummary, summaryBytes, type Summary } from './near-summary';
 import { tileFrame, type TileId } from './overture';
 import type { BufferRef, PackedAttribute, PackedGeometry, PackedLayer } from './pack';
 import type { FileCheck } from './pack-source';
@@ -264,10 +264,10 @@ function geometryOf(
   };
 }
 
-export const summaryFile = (summary: CutSummary): Promise<Bytes> =>
+export const summaryFile = (summary: Summary): Promise<Bytes> =>
   gzip(new Uint8Array(summaryBytes(summary)));
 /** Throws where the bytes are of another form, not whole, or come to more than `ROOM`. */
-export const readSummaryFile = (bytes: Bytes): Promise<CutSummary> =>
+export const readSummaryFile = (bytes: Bytes): Promise<Summary> =>
   orNot('a summary of a near detail', async () => readSummary(await inflated(bytes, ROOM.summary)));
 
 /** What a page's `PackSource` asks of a file besides its size and its hash (`PackSourceOptions.check`). A

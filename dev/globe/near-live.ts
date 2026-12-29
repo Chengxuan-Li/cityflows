@@ -1,59 +1,56 @@
-// Prototype (not for main): what an imported city tells the buildings of its near detail
-// (near-summary.ts).
+// Prototype (not for main): what an imported city tells the page's half of its near detail
+// (near-summary.ts). It gets no building, and takes nothing that was made of one.
+import Flatbush from 'flatbush';
+import { distance, pointAtDistance } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
-import type { CompiledCity } from '../../src/network';
+import type { CompiledCity, CRoad } from '../../src/network';
+import { crossingEnabled, crossingPlacement } from '../../src/network/crossings';
 import { isCliff } from '../../src/render/landforms';
+import { zebraBeacons } from '../../src/render/marking-geometry';
+import type { placeStreet } from '../../src/render/street';
+import { markingThemes } from '../../src/render/style';
 import type { CityGeometry } from '../../src/render/types';
-import { liftCanopies } from '../../src/render3d/footbridges';
-import { buildContext } from '../../src/render3d/context';
-import { buildingBase } from '../../src/render3d/footing';
-import { gradedGround, type cityHeights } from '../../src/render3d/heights';
-import { buildStructures } from '../../src/render3d/structures';
+import { isFootbridge } from '../../src/render3d/footbridges';
+import type { buildGeometryParts } from '../../src/render3d/geometry';
+import {
+  gradedGround,
+  liftStepM,
+  roadSurfaceAt,
+  type cityHeights,
+} from '../../src/render3d/heights';
+import { signalMountM, signalRotationY } from '../../src/render3d/signals';
+import { signHeight } from '../../src/render3d/street';
 import { createTerrain, terrainHeights, type Terrain } from '../../src/render3d/terrain';
+import { cityMarkingTheme } from '../../src/schema/marking-theme';
 import type { ContextFeature } from '../../src/schema/city';
-import type { Houses } from './houses';
-import { cliffBox, decorBuilders, drawsOf } from './near-buildings';
-import type { Bench } from './near-part';
-import { terrainOf, type CutSummary, type Summary } from './near-summary';
-import { boxOf, meets, type Box, type Region } from './units';
+import type { Ground, RoadProfile, SummaryRoad, Told, WalkLink, WalkNode } from './near-summary';
+import { cliffBox } from './near-buildings';
+import { boxOf, meets, type Region } from './units';
 
 export type Heights = ReturnType<typeof cityHeights>;
+type Geometry =
+  ReturnType<typeof buildGeometryParts> extends Generator<unknown, infer T> ? T : never;
 
-/** A path is an elevator's if it ends this near its outline, or its place, metres. The app asks for 0.3 round
- * an outline (src/render3d/elevators.ts `elevatorLandings`), and round a place for the same of the shaft that
- * it draws there: a square of 1.6 m, turned any way, so 1.4 from the place. */
-const LIFT_M = 2;
-
-type Boxed = ReturnType<typeof boxOf>;
-const holdsIn = ({ minX, minY, maxX, maxY }: Boxed, { x, y }: { x: number; y: number }, by = 0) =>
-  x >= minX - by && x <= maxX + by && y >= minY - by && y <= maxY + by;
-
-/** The mapped paths that end at an elevator: a building or a part of one that is mapped as such, or one that
- * is mapped as a place, with the outline of the building it stands in. */
-function walksAt(
-  city: CompiledCity,
-  land: readonly ContextFeature[],
-  { all }: Houses,
-): Summary['walks'] {
-  const lifts = land.flatMap((f) => (f.kind === 'point' && f.class === 'elevator' ? [f.pos] : []));
-  const boxes = lifts.map((pos) => boxOf([pos]));
-  for (const { sub, rings, parts = [] } of all) {
-    const box = boxOf(rings[0]!);
-    if (sub === 'elevator' || lifts.some((pos) => holdsIn(box, pos))) boxes.push(box);
-    for (const part of parts) if (part.sub === 'elevator') boxes.push(boxOf(part.rings[0]!));
-  }
-  if (!boxes.length) return [];
-  return city.walk.links
-    .filter(
-      ({ generated, line }) =>
-        !generated &&
-        boxes.some((box) => [line[0]!, line.at(-1)!].some((end) => holdsIn(box, end, LIFT_M))),
-    )
-    .map(({ line, layer }) => ({ line, layer }));
+/** What the streets of a block leave to the stages after them: how things lie, without a house. */
+export interface Streets {
+  /** The network as it is painted. */
+  city: CompiledCity;
+  /** The imported city on the tile's ground, as it is drawn. */
+  land: CityGeometry;
+  /** The water beside the block too, by which the heights go. */
+  waters: readonly ContextFeature[];
+  heights: Heights;
+  /** What is open in the ground: a railway's cutting, and a tunnel's ramp. */
+  cuttings: Vec2[][];
+  trenches: Vec2[][];
+  /** The traffic lights. */
+  signals: Pick<Geometry, 'heads' | 'supports'>;
+  /** The lamps and signs, as if there were neither houses nor trees; none without a street. */
+  placed: ReturnType<typeof placeStreet> | undefined;
 }
 
-/** What is cut from the ground near a cliff: its rock leaves that out. The ground knows no building. */
-function cutsAt(terrain: Terrain, land: readonly ContextFeature[]): Summary['cuts'] {
+/** What is cut from the ground near a cliff: its rock leaves that out. */
+function cutsAt(terrain: Terrain, land: readonly ContextFeature[]): Told['cuts'] {
   const cliffs = land.flatMap((f) => (isCliff(f) ? [cliffBox(f)] : []));
   if (!cliffs.length) return [];
   return terrain.patches
@@ -63,167 +60,265 @@ function cutsAt(terrain: Terrain, land: readonly ContextFeature[]): Summary['cut
     .map(({ rings }) => rings);
 }
 
-/** `source`: the city as it is drawn, `houses` among its features (detail.ts). */
-export function summaryOf(
-  city: CompiledCity,
-  source: CityGeometry,
-  heights: Heights,
-  region: Region,
-  houses: Houses,
-): Summary {
-  const { origin, scale } = source.geo!;
-  const features = source.context?.features ?? [];
-  const land = features.filter((f) => !(f.kind === 'area' && f.class === 'building'));
-  const canopies = new Map<string, number>();
-  liftCanopies(city, source, heights, features).forEach((feature, i) => {
-    if (feature === features[i] || feature.kind !== 'area') return;
-    if (houses.drawn.has(feature.ref)) canopies.set(feature.ref!, feature.minHeightM!);
+/** The terrain does not give its nodes' heights as they are: they are worked out once more. */
+function groundOf(city: CompiledCity, { grid }: Terrain): Ground {
+  const { cols, rows, cellM, baseM, originM } = grid!;
+  const raw = terrainHeights(grid);
+  const all = gradedGround(city, createTerrain(grid, [], raw), raw);
+  const at = Uint32Array.from(raw.keys()).filter((i) => all[i] !== raw[i]);
+  return {
+    ...{ cols, rows, cellM, baseM, originM },
+    raw: Int16Array.from(raw, (n) => Math.round(n * 10)),
+    graded: { at, heights: Float64Array.from(at, (i) => all[i]!) },
+  };
+}
+
+/** Two paths meet at an elevator that is mapped as a place if they end within this of each other, metres:
+ * the app asks for half a metre round it, and round the outline of one for ends that are as near as that
+ * (src/render3d/elevators.ts). */
+const LIFT_M = 1;
+
+/** The mapped paths of which one end lies by an end of another level: wherever an elevator stands, they are
+ * the only ones it can have a door to. */
+function liftsOf({ walk }: CompiledCity): Told['lifts'] {
+  const links = walk.links.filter(({ generated }) => !generated);
+  const ends = links.flatMap(({ line, layer }) =>
+    [line[0]!, line.at(-1)!].map((pos) => ({ pos, layer })),
+  );
+  if (!ends.length) return [];
+  const index = new Flatbush(ends.length);
+  for (const { pos } of ends) index.add(pos.x, pos.y, pos.x, pos.y);
+  index.finish();
+  const isLift = ({ pos: { x, y }, layer }: (typeof ends)[number]) =>
+    index
+      .search(x - LIFT_M, y - LIFT_M, x + LIFT_M, y + LIFT_M)
+      .some((i) => ends[i]!.layer !== layer && distance(ends[i]!.pos, { x, y }) < LIFT_M);
+  return links
+    .filter((_, i) => isLift(ends[2 * i]!) || isLift(ends[2 * i + 1]!))
+    .map(({ line, layer }) => ({ line, layer }));
+}
+
+/** What makes a footbridge asks of what lies this near its edges, metres: a floor that it meets, 0.3; what
+ * covers it; and a road or track that a pier keeps off, under its own middle (footbridges.ts). A path is
+ * drawn 3 m wide at most. */
+const BESIDE_M = 10;
+/** A flight of stairs that no other path goes on from may land on a road within this, metres (walk.ts
+ * `stairEnds`: 2.5). */
+const LANDING_M = 3;
+
+/** The paths of which something is made besides their paving (footbridges.ts `model`): those on a bridge,
+ * stairs with a handrail, covered ways, and those that dip under a deck or climb to one; with all that they
+ * meet, by its place in the city. The paths that go on from what they meet are here too, for how two that
+ * meet are joined. */
+function pathsRound(city: CompiledCity, source: CityGeometry, heights: Heights) {
+  const { nodes, links } = city.walk;
+  const mappedOf = ({ id, generated }: (typeof links)[number]) =>
+    generated ? undefined : source.walk?.links[id.split('/')[0]!];
+  const made = links.filter((link) => {
+    const { handrail, covered } = mappedOf(link) ?? {};
+    return (
+      isFootbridge(city, link) ||
+      !!handrail ||
+      covered === true ||
+      heights.bankDips.has(link.idx) ||
+      heights.rampLinks.has(link.idx)
+    );
   });
+  const pieces = made.flatMap(({ line }) => line.slice(1).map((b, i) => boxOf([line[i]!, b])));
+  const index = new Flatbush(Math.max(1, pieces.length));
+  for (const { minX, minY, maxX, maxY } of pieces) index.add(minX, minY, maxX, maxY);
+  if (!pieces.length) index.add(Infinity, Infinity, Infinity, Infinity);
+  index.finish();
+  const isNear = (points: readonly Vec2[], by = BESIDE_M) => {
+    const { minX, minY, maxX, maxY } = boxOf(points);
+    return index.search(minX - by, minY - by, maxX + by, maxY + by).length > 0;
+  };
+  const beside = links.filter(({ line }) => line.some((b, i) => i && isNear([line[i - 1]!, b])));
+  const kept = new Set(
+    beside.flatMap(({ from, to }) => [...nodes[from]!.links, ...nodes[to]!.links]),
+  );
+  for (const { idx } of made) kept.add(idx);
+  const mine = links.filter(({ idx }) => kept.has(idx));
+  const ends = [...new Set(mine.flatMap(({ from, to }) => [from, to]))].sort((a, b) => a - b);
+  // The roads whose heights are asked for.
+  const landings = mine.flatMap(({ kind, line }) =>
+    kind === 'steps' ? [boxOf([line[0]!]), boxOf([line.at(-1)!])] : [],
+  );
+  const rides = new Set(mine.map(({ road }) => road));
+  const isMet = ({ idx, surface }: CRoad) => {
+    if (rides.has(idx)) return true;
+    if (!surface.length) return false;
+    const { minX, minY, maxX, maxY } = boxOf(surface);
+    const round = [minX - LANDING_M, minY - LANDING_M, maxX + LANDING_M, maxY + LANDING_M] as const;
+    return isNear(surface) || landings.some((landing) => meets(landing, [...round]));
+  };
+
+  const nodeAt = new Map(ends.map((idx, i) => [idx, i])),
+    linkAt = new Map(mine.map(({ idx }, i) => [idx, i]));
+  const walkNodes = ends.map((idx): WalkNode => {
+    const { pos, layer, links: all } = nodes[idx]!;
+    const groundM = heights.walkNodeGround[idx],
+      liftM = heights.walkNodeLift[idx];
+    return {
+      ...{ pos, layer },
+      links: all.flatMap((link) => linkAt.get(link) ?? []),
+      ...(groundM !== undefined && { groundM }),
+      ...(liftM !== undefined && { liftM }),
+    };
+  });
+  const walkLinks = mine.map((link): WalkLink => {
+    const { idx, line, kind, layer, widthM, from, to, generated, road, node, lengthM } = link;
+    const { handrail, covered } = mappedOf(link) ?? {};
+    const lift = heights.walks[idx],
+      span = heights.walkGround[idx];
+    return {
+      ...{ line, lengthM, kind, layer, widthM, generated: !!generated },
+      ...{ from: nodeAt.get(from)!, to: nodeAt.get(to)! },
+      ...(road !== undefined && { road }),
+      ...(node !== undefined && { node }),
+      ...(handrail && { handrail }),
+      ...{ covered: covered === true },
+      ...{ dips: heights.bankDips.has(idx), climbs: heights.rampLinks.has(idx) },
+      ...(lift && { lift }),
+      ...(span && { spans: spanOf(span, lengthM) }),
+    };
+  });
+  return { walkNodes, walkLinks, isMet };
+}
+
+/** The heights that a footbridge's span goes straight between. */
+function spanOf(span: (s: number) => number, lengthM: number) {
+  const count = Math.max(1, Math.ceil(lengthM / liftStepM));
+  return Float64Array.from({ length: count + 1 }, (_, i) => span(i * (lengthM / count)));
+}
+
+function profileOf({ reference, stations }: CRoad, heights: Heights['roads'][number]): RoadProfile {
+  const { lengthM, fromM, toM, deckM, fromSlope, toSlope, lift, ground } = heights;
+  return {
+    ...{ along: reference, startM: stations[0]!, lengthM, fromM, toM, deckM },
+    ...(fromSlope !== undefined && { fromSlope }),
+    ...(toSlope !== undefined && { toSlope }),
+    ...(lift && { lift }),
+    ...(heights.spans && { spans: { from: ground!(0), to: ground!(lengthM) } }),
+  };
+}
+
+/** The trees of these classes of street go by the middle of a lane (src/render/vegetation.ts), and by that
+ * of the road which has the other way of theirs. */
+const planted = new Set(['residential', 'tertiary', 'secondary', 'primary']);
+
+/** `land`: as it is drawn (detail.ts). */
+export function summaryOf(
+  { city, land: source, waters, heights, cuttings, trenches, signals, placed }: Streets,
+  region: Region,
+): Told {
+  const { origin, scale } = source.geo!;
+  const { terrain } = heights;
+  const land = source.context?.features ?? [];
+  const { walkNodes, walkLinks, isMet } = pathsRound(city, source, heights);
+  const streets = Object.values(source.roads ?? {});
+  const surfaceAt = (road: number, p: Vec2) =>
+    roadSurfaceAt(city.roads[road]!, heights.roads[road]!, p);
+  const stripes = city.roads.flatMap((road) =>
+    [false, true].flatMap((end) =>
+      crossingEnabled(city, road, end, source)
+        ? crossingPlacement(city, road, end, source).stripes
+        : [],
+    ),
+  );
+  const lots = Object.values(source.parking ?? {}).flatMap((lot) =>
+    lot.kind === 'lot' && lot.shape?.kind === 'polygon' ? [lot.shape.ring] : [],
+  );
+  const { tracks = [], platforms = [], tramStops = [] } = city.rail ?? {};
   return {
     geo: { origin, scale },
     ...(source.country && { country: source.country }),
-    ...{ region, terrain: heights.terrain, land, canopies },
-    lines: Object.values(source.roads ?? {}).map(({ centerline }) => centerline),
-    walks: walksAt(city, land, houses),
-    cuts: cutsAt(heights.terrain, land),
-    rail: !!city.rail,
-    airport: !!source.airport,
+    ...{ region, rail: !!city.rail },
+    mappedTracks: Object.keys(source.rail?.tracks ?? {}).length,
+    ground: groundOf(city, terrain),
+    ...{ land: [...land], waters: [...waters] },
+    nodes: city.nodes.map(({ pos, grade, outline }, i) => ({
+      ...{ pos, grade, outline, heightM: heights.nodes[i]! },
+    })),
+    roads: city.roads.map((road): SummaryRoad => {
+      const { id, idx, roadClass, corridorId, from, to, grade, surface, lanes } = road;
+      const goesBy = planted.has(roadClass) || corridorId !== null;
+      return {
+        ...{ id, class: roadClass, from, to, grade, surface },
+        widthM: lanes.reduce((sum, i) => sum + city.lanes[i]!.widthM, 0),
+        ...(corridorId !== null && { corridor: corridorId }),
+        ...(goesBy && { lane: city.lanes[lanes[0]!]!.polyline }),
+        ...(isMet(road) && { height: profileOf(road, heights.roads[idx]!) }),
+      };
+    }),
+    streets: streets.map(({ id, from, centerline, lateralOffsetM = 0, lanes = [], provenance }) => {
+      const [way] = provenance.osmIds ?? [],
+        [node] = source.nodes[from]?.provenance.osmIds ?? [];
+      return {
+        ...{ id, line: centerline, offsetM: lateralOffsetM },
+        widthsM: lanes.map(({ widthM }) => widthM),
+        ...(way !== undefined && { way }),
+        ...(node !== undefined && { node }),
+      };
+    }),
+    strips: (city.strips ?? []).map(({ polygon }) => polygon),
+    shut: [...lots, ...stripes],
+    entrances: city.connectors.flatMap(({ parking, lane: idx, positionM }) => {
+      if (parking !== undefined && city.parking[parking]!.kind === 'roadside') return [];
+      const { polyline, cumulative, road } = city.lanes[idx]!;
+      return [{ pos: pointAtDistance(polyline, cumulative, positionM), road }];
+    }),
+    paths: Object.values(source.walk?.links ?? {}).map(({ line, kind }) => ({ line, kind })),
+    lifts: liftsOf(city),
+    ...{ walkNodes, walkLinks },
+    tracks: tracks.map(({ line, layer, kind, service, form, tunnel, bridge, covered }) => ({
+      ...{ line, layer, kind, tunnel: !!tunnel, bridge: !!bridge, covered: !!covered },
+      ...(service !== undefined && { service }),
+      ...(form !== undefined && { form }),
+    })),
+    platforms: platforms.flatMap(({ layer, shape }): Told['platforms'] => {
+      if (shape.kind === 'polygon') return [{ layer, ring: shape.ring }];
+      return shape.kind === 'line' ? [{ layer, line: shape.line }] : [];
+    }),
+    islands: tramStops.flatMap(({ layer, platform }) =>
+      platform?.kind === 'generated' ? [{ layer, ring: platform.ring }] : [],
+    ),
+    ...{ cuttings, trenches, cuts: cutsAt(terrain, land) },
+    lamps: (placed?.lamps ?? []).map(({ pos, road, heightM, heading, source }) => ({
+      ...{ pos, heightM, heading, source },
+      baseM: road === undefined ? terrain.surfaceAt(pos.x, pos.y) : surfaceAt(road, pos),
+    })),
+    signs: (placed?.signs ?? []).map((sign) => {
+      const { pos, heading, rules } = sign;
+      return { pos, heading, rules, baseM: signHeight(sign, city, heights) };
+    }),
+    beacons: placed
+      ? zebraBeacons(city, source, markingThemes[cityMarkingTheme(source)]).map(
+          ({ pos, road }) => ({ pos, baseM: surfaceAt(road, pos) }),
+        )
+      : [],
+    ...(placed && { theme: placed.theme }),
+    supports: signals.supports,
+    heads: signals.heads.map(({ x, y, height, heading }) => ({
+      pos: { x, y },
+      middleM: height + signalMountM,
+      turn: signalRotationY(heading),
+    })),
+    ...(source.airport && { airport: said(source.airport) }),
+    ...(city.airside && { airside: said(city.airside) }),
   };
 }
 
-// --- What lies round the tile ---------------------------------------------------------------------
-
-/** The buildings of a block read what lies within this of them, and of the block, metres: no rule of the
- * app reaches further than the 60 m within which a garage has a street (garage-doors.ts). */
-const ROUND_M = 60;
-
-const grown = (points: readonly Vec2[], by: number): Box => {
-  const { minX, minY, maxX, maxY } = boxOf(points);
-  return [minX - by, minY - by, maxX + by, maxY + by];
-};
-
-/** Whether the buildings and their half of the decor read a feature of the land: `far`, wherever it is. A
- * mast's guys and a power line's wires go by all of them, and a yard's gear is shared out among all. */
-function isRead(f: ContextFeature): 'far' | boolean {
-  if (f.class.startsWith('power_') || f.class === 'structure' || f.sub === 'substation')
-    return 'far';
-  if (f.kind === 'area') return true;
-  if (f.class === 'landform') return ['cliff', 'rock', 'stone'].includes(f.sub ?? '');
-  return f.kind === 'point'
-    ? f.class === 'elevator'
-    : ['rail', 'tram', 'weir', 'dam', 'lock_gate', 'city_wall', 'city_gate'].includes(f.class);
-}
-
-/** The nodes of a grid that are read of a terrain, as `createTerrain` reads them. */
-function recorder({ grid, groundAt, surfaceAt }: Terrain) {
-  const { cols, rows, cellM, originM } = grid!;
-  const read = new Set<number>();
-  const clamp = (n: number, most: number) => Math.max(0, Math.min(most, n));
-  const note = (x: number, y: number) => {
-    const col = Math.floor((x - originM.x) / cellM),
-      row = Math.floor((y - originM.y) / cellM);
-    // `groundAt` keeps to the last whole cell, `surfaceAt` to the last node.
-    for (const [c, r] of [
-      [clamp(col, cols - 2), clamp(row, rows - 2)],
-      [clamp(col, cols - 1), clamp(row, rows - 1)],
-      [clamp(col + 1, cols - 1), clamp(row + 1, rows - 1)],
-    ] as const)
-      for (const dy of [0, 1])
-        for (const dx of [0, 1])
-          read.add(Math.min(rows - 1, r + dy) * cols + Math.min(cols - 1, c + dx));
-  };
-  const terrain: Terrain = {
-    grid,
-    patches: [],
-    groundAt: (x, y) => (note(x, y), groundAt(x, y)),
-    surfaceAt: (x, y) => (note(x, y), surfaceAt(x, y)),
-  };
-  return { terrain, read };
-}
-
-/** Cuts a summary to what the buildings of its block and their half of the decor read, whatever an edit
- * makes of those: their outlines stay. */
-export function cutSummary(
-  city: CompiledCity,
-  summary: Summary,
-  houses: Houses,
-  bench: Pick<Bench, 'limits' | 'inBlock'>,
-): CutSummary {
-  const { limits } = bench;
-  const isDrawn = drawsOf(bench, houses);
-  const corners = [
-    { x: limits.minX, y: limits.minY },
-    { x: limits.maxX, y: limits.maxY },
-  ];
-  // A part of a building may reach out of its outline.
-  const drawn = houses.all
-    .filter(isDrawn)
-    .flatMap((house) => [house, ...(house.parts ?? [])].flatMap(({ rings }) => rings[0]!));
-  const window = grown([...corners, ...drawn], ROUND_M);
-  const near = (points: readonly Vec2[]) => meets(boxOf(points), window);
-  const land = summary.land.filter((f) => {
-    const read = isRead(f);
-    if (read !== true) return read === 'far';
-    return near(f.kind === 'point' ? [f.pos] : f.kind === 'area' ? f.rings[0]! : f.line);
-  });
-
-  const { terrain } = summary;
-  const grid = terrain.grid!;
-  const { cols, rows, cellM, baseM, originM } = grid;
-  // Of what stands or runs far off, the ground that its own makers read; and that under a building which a
-  // mast may stand on.
-  const { terrain: listening, read } = recorder(terrain);
-  const features = [...land, ...houses.all];
-  const listen = (make: () => unknown) => {
-    try {
-      make();
-    } catch {
-      // What it read until then is kept. The buildings' half runs the same maker on the same features, with
-      // its own stage to say what failed; and should an edit let it get further there, the ground that is
-      // missing is an error of that stage (`terrainOf`).
-    }
-  };
-  for (const make of Object.values(decorBuilders))
-    listen(() => make(features, listening, summary.cuts));
-  // A mast on a roof has its guys there, and on the ground once an edit lowers the house.
-  listen(() => buildStructures(land, listening));
-  // A city wall or a gate goes as far as it goes past the block that draws it.
-  const walls = land.filter((f) => f.kind === 'line' && isDrawn(f));
-  listen(() => buildContext(walls, listening, false));
-  const masts = land.flatMap((f) => (f.kind === 'point' && f.class === 'structure' ? [f.pos] : []));
-  for (const { rings } of houses.all) {
-    const box = boxOf(rings[0]!);
-    if (masts.some((pos) => holdsIn(box, pos))) buildingBase(rings, listening);
-  }
-  // The cells that the window touches, with those round them.
-  const clamp = (n: number, most: number) => Math.max(0, Math.min(most, n));
-  const box: Box = [
-    clamp(Math.floor((window[0] - originM.x) / cellM) - 1, cols - 2),
-    clamp(Math.floor((window[1] - originM.y) / cellM) - 1, rows - 2),
-    clamp(Math.ceil((window[2] - originM.x) / cellM) + 1, cols - 1),
-    clamp(Math.ceil((window[3] - originM.y) / cellM) + 1, rows - 1),
-  ];
-  // The terrain does not give its nodes' heights as they are: they are worked out once more.
-  const raw = terrainHeights(grid);
-  const all = gradedGround(city, createTerrain(grid, [], raw), raw);
-  const [west, north, east, south] = box;
-  const width = east - west + 1;
-  const heights = new Float64Array(width * (south - north + 1));
-  for (let row = north; row <= south; row++)
-    heights.set(all.subarray(row * cols + west, row * cols + east + 1), (row - north) * width);
-  const isIn = (at: number) => {
-    const col = at % cols,
-      row = Math.floor(at / cols);
-    return col >= west && col <= east && row >= north && row <= south;
-  };
-  const at = Uint32Array.from([...read].filter((node) => !isIn(node))).sort();
-  const more = { at, heights: Float64Array.from(at, (node) => all[node]!) };
-  const ground = { cols, rows, cellM, baseM, originM, box, heights, more };
-  return {
-    ...summary,
-    ...{ ground, terrain: terrainOf(ground), land },
-    lines: summary.lines.filter(near),
-    // Of the cliffs that are kept.
-    cuts: cutsAt(terrain, land),
-  };
-}
+/** What only the import has a use for. */
+const NOT_SAID = new Set(['provenance', 'osmId', 'osmIds']);
+/** A record as JSON has it: a list of numbers as such, and no index by names (near-local.ts makes that). */
+const said = <T extends object>(value: T) =>
+  JSON.parse(
+    JSON.stringify(value, (name, item: unknown) =>
+      NOT_SAID.has(name) || item instanceof Map
+        ? undefined
+        : ArrayBuffer.isView(item)
+          ? [...(item as Float64Array)]
+          : item,
+    ),
+  ) as T;

@@ -1,0 +1,296 @@
+// Prototype (not for main): records as columns of numbers and back, for the bytes of a summary
+// (near-summary.ts). What a record has is said once, as a `Field`, which writes and reads it: all values of
+// one name lie in one column. A list has a column of its lengths beside those of its entries.
+//
+// The reader takes the columns for a stranger's. Before a field makes anything it holds the number of
+// values it is to give against the length of its column, and those are held against the bytes there are: so
+// no more is made than was sent, but for what an object costs. Texts are looked up by their number.
+import type { Vec2 } from '../../src/geo/vec2';
+
+export function must(holds: boolean, what: string): asserts holds {
+  if (!holds) throw new Error(`not a summary of a near detail: ${what}`);
+}
+
+const kinds = { f64: Float64Array, u32: Uint32Array, i16: Int16Array, u8: Uint8Array };
+type Kind = keyof typeof kinds;
+type Numbers<K extends Kind = Kind> = InstanceType<(typeof kinds)[K]>;
+/** A column as the header names it. */
+export type Column = [name: string, kind: Kind, length: number];
+
+const padded = (n: number) => Math.ceil(n / 8) * 8;
+/** The furthest that a place may lie from the middle of its block, metres: a tile reads some 3,500 (units.ts
+ * `MOST_M`). The generators go along lines step by step. */
+export const MOST_PLACE = 1e5;
+/** The most that a number may be: the ids of OpenStreetMap have some 1e10. */
+const MOST = 2 ** 53;
+
+export class ColumnWriter {
+  private readonly columns = new Map<string, Numbers>();
+  private readonly known = new Map<string, number>();
+  get texts() {
+    return [...this.known.keys()];
+  }
+  get told(): Column[] {
+    return [...this.columns].map(([name, column]) => {
+      const kind = (Object.keys(kinds) as Kind[]).find((kind) => column instanceof kinds[kind])!;
+      return [name, kind, column.length];
+    });
+  }
+  add(name: string, column: Float64Array | Uint32Array | Int16Array | Uint8Array) {
+    if (this.columns.has(name)) throw new Error(`two columns are called ${name}`);
+    this.columns.set(name, column as Numbers);
+  }
+  /** The number of a text. */
+  text(text: string) {
+    if (!this.known.has(text)) this.known.set(text, this.known.size);
+    return this.known.get(text)!;
+  }
+  /** All columns, each from a multiple of eight bytes on. */
+  bytes(): Uint8Array<ArrayBuffer> {
+    const all = [...this.columns.values()];
+    const bytes = new Uint8Array(all.reduce((sum, { byteLength }) => sum + padded(byteLength), 0));
+    let at = 0;
+    for (const { buffer, byteOffset, byteLength } of all) {
+      bytes.set(new Uint8Array(buffer, byteOffset, byteLength), at);
+      at += padded(byteLength);
+    }
+    return bytes;
+  }
+}
+
+export class ColumnReader {
+  private readonly columns = new Map<string, Numbers>();
+  constructor(
+    bytes: Uint8Array,
+    told: readonly Column[],
+    private readonly texts: readonly string[],
+  ) {
+    let at = 0;
+    for (const [name, kind, length] of told) {
+      must(Object.hasOwn(kinds, kind) && !this.columns.has(name), 'its columns');
+      must(Number.isInteger(length) && length >= 0 && length <= bytes.length, 'its columns');
+      const Kind = kinds[kind];
+      const end = at + length * Kind.BYTES_PER_ELEMENT;
+      must(end <= bytes.length, 'cut off');
+      // A copy, which starts where such numbers may.
+      this.columns.set(name, new Kind(bytes.slice(at, end).buffer));
+      at += padded(end - at);
+    }
+    must(at === bytes.length, 'too long');
+  }
+  /** A column that is there, and has as many numbers as are asked for. Each is read once. */
+  take<K extends Kind>(name: string, kind: K, length?: number): Numbers<K> {
+    const column = this.columns.get(name);
+    must(column instanceof kinds[kind], `without its ${name}`);
+    must(length === undefined || column.length === length, `its ${name}`);
+    this.columns.delete(name);
+    return column as Numbers<K>;
+  }
+  text(n: number) {
+    must(n < this.texts.length, 'a text it does not have');
+    return this.texts[n]!;
+  }
+  end() {
+    must(!this.columns.size, 'more than it says');
+  }
+}
+
+/** How some values of a kind are written, and as many read, under a name. */
+export interface Field<T> {
+  write(values: readonly T[], to: ColumnWriter, name: string): void;
+  read(count: number, from: ColumnReader, name: string): T[];
+}
+export type ValueOf<F> = F extends Field<infer T> ? T : never;
+
+const sumOf = (counts: Uint32Array) => counts.reduce((sum, count) => sum + count, 0);
+
+const number = (most: number): Field<number> => ({
+  write: (values, to, name) => to.add(name, Float64Array.from(values)),
+  read(count, from, name) {
+    const column = from.take(name, 'f64', count);
+    must(
+      column.every((n) => Math.abs(n) <= most),
+      `its ${name}`,
+    );
+    return [...column];
+  },
+});
+/** Metres, a level, or an angle. */
+export const num = number(MOST_PLACE);
+/** An id of OpenStreetMap. */
+export const mapId = number(MOST);
+/** A whole number from nothing on. */
+export const whole: Field<number> = {
+  write: (values, to, name) => to.add(name, Uint32Array.from(values)),
+  read: (count, from, name) => [...from.take(name, 'u32', count)],
+};
+export const flag: Field<boolean> = {
+  write: (values, to, name) => to.add(name, Uint8Array.from(values, Number)),
+  read: (count, from, name) => Array.from(from.take(name, 'u8', count), (n) => n === 1),
+};
+export const text: Field<string> = {
+  write: (values, to, name) =>
+    to.add(
+      name,
+      Uint32Array.from(values, (value) => to.text(value)),
+    ),
+  read: (count, from, name) =>
+    Array.from(from.take(name, 'u32', count), (n: number) => from.text(n)),
+};
+export const place: Field<Vec2> = {
+  write(values, to, name) {
+    const points = new Float64Array(2 * values.length);
+    values.forEach(({ x, y }, i) => points.set([x, y], 2 * i));
+    to.add(name, points);
+  },
+  read(count, from, name) {
+    const points = from.take(name, 'f64', 2 * count);
+    must(
+      points.every((n) => Math.abs(n) <= MOST_PLACE),
+      `its ${name}`,
+    );
+    return Array.from({ length: count }, (_, i) => ({ x: points[2 * i]!, y: points[2 * i + 1]! }));
+  },
+};
+
+export const list = <T>(of: Field<T>): Field<T[]> => ({
+  write(values, to, name) {
+    to.add(
+      `${name}#`,
+      Uint32Array.from(values, ({ length }) => length),
+    );
+    of.write(values.flat(), to, `${name}[]`);
+  },
+  read(count, from, name) {
+    const lengths = from.take(`${name}#`, 'u32', count);
+    const all = of.read(sumOf(lengths), from, `${name}[]`);
+    let at = 0;
+    return Array.from(lengths, (length: number) => all.slice(at, (at += length)));
+  },
+});
+export const line = list(place);
+
+/** Metres that stay in a column of their own. */
+export const numbers: Field<Float64Array> = {
+  write(values, to, name) {
+    to.add(
+      `${name}#`,
+      Uint32Array.from(values, ({ length }) => length),
+    );
+    const all = new Float64Array(values.reduce((sum, { length }) => sum + length, 0));
+    let at = 0;
+    for (const some of values) {
+      all.set(some, at);
+      at += some.length;
+    }
+    to.add(name, all);
+  },
+  read(count, from, name) {
+    const lengths = from.take(`${name}#`, 'u32', count);
+    const all = from.take(name, 'f64', sumOf(lengths));
+    must(
+      all.every((n) => Math.abs(n) <= MOST_PLACE),
+      `its ${name}`,
+    );
+    let at = 0;
+    return Array.from(lengths, (length: number) => all.slice(at, (at += length)));
+  },
+};
+
+/** One that may be missing. */
+export const maybe = <T>(of: Field<T>): Field<T | undefined> => ({
+  write(values, to, name) {
+    to.add(
+      `${name}?`,
+      Uint8Array.from(values, (value) => Number(value !== undefined)),
+    );
+    of.write(
+      values.filter((value) => value !== undefined),
+      to,
+      name,
+    );
+  },
+  read(count, from, name) {
+    const there = from.take(`${name}?`, 'u8', count);
+    const some = of.read(there.filter((n) => n === 1).length, from, name);
+    let at = 0;
+    return Array.from(there, (n: number) => (n === 1 ? some[at++] : undefined));
+  },
+});
+
+type Optional<T> = { [K in keyof T as undefined extends T[K] ? K : never]?: T[K] };
+type Needed<T> = { [K in keyof T as undefined extends T[K] ? never : K]: T[K] };
+type RecordOf<S> = Needed<{ [K in keyof S]: ValueOf<S[K]> }> &
+  Optional<{ [K in keyof S]: ValueOf<S[K]> }>;
+
+/** What is said by names. One that is missing is not in the record. */
+export function record<S extends Record<string, Field<unknown>>>(shape: S): Field<RecordOf<S>> {
+  const fields = Object.entries(shape);
+  return {
+    write(values, to, name) {
+      for (const [key, field] of fields)
+        field.write(
+          values.map((value) => (value as Record<string, unknown>)[key]),
+          to,
+          name ? `${name}.${key}` : key,
+        );
+    },
+    read(count, from, name) {
+      const columns = fields.map(
+        ([key, field]) => [key, field.read(count, from, name ? `${name}.${key}` : key)] as const,
+      );
+      return Array.from({ length: count }, (_, i) => {
+        const made: Record<string, unknown> = {};
+        for (const [key, column] of columns) if (column[i] !== undefined) made[key] = column[i];
+        return made as RecordOf<S>;
+      });
+    },
+  };
+}
+
+/** So many things within one another has no value that is sent. */
+const DEEPEST = 16;
+/** Whether a value that was JSON has no number that a generator would never come to the end of. */
+export const isSane = (value: unknown, name = '', depth = 0): boolean => {
+  if (typeof value === 'number')
+    return Math.abs(value) <= (/^[xy]$|M$/.test(name) ? MOST_PLACE : MOST);
+  if (typeof value !== 'object' || value === null) return true;
+  return (
+    depth < DEEPEST && Object.entries(value).every(([key, item]) => isSane(item, key, depth + 1))
+  );
+};
+/** A value as JSON, which gives back the same numbers. */
+export const json = <T extends object>(): Field<T> => ({
+  write(values, to, name) {
+    const texts = values.map((value) => new TextEncoder().encode(JSON.stringify(value)));
+    to.add(
+      `${name}#`,
+      Uint32Array.from(texts, ({ length }) => length),
+    );
+    const all = new Uint8Array(texts.reduce((sum, { length }) => sum + length, 0));
+    let at = 0;
+    for (const text of texts) {
+      all.set(text, at);
+      at += text.length;
+    }
+    to.add(name, all);
+  },
+  read(count, from, name) {
+    const lengths = from.take(`${name}#`, 'u32', count);
+    const all = from.take(name, 'u8', sumOf(lengths));
+    let at = 0;
+    return Array.from(lengths, (length: number) => {
+      const value = parsed(all.subarray(at, (at += length)));
+      must(typeof value === 'object' && value !== null && isSane(value), `its ${name}`);
+      return value as T;
+    });
+  },
+});
+/** What JSON says; nothing if it is none. */
+export function parsed(text: Uint8Array | string): unknown {
+  try {
+    return JSON.parse(typeof text === 'string' ? text : new TextDecoder().decode(text));
+  } catch {
+    return undefined;
+  }
+}
