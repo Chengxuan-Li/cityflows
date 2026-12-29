@@ -19,10 +19,11 @@ import {
   type FactsFile,
   type FootprintsFile,
 } from './facts';
-import { rangesOf, refAt, type MeshKind, type PlainMesh } from './geometry3d';
+import { paletteOf, rangesOf, refAt, type MeshKind, type PlainMesh } from './geometry3d';
 import { BLOCK_ZOOM, NEAR_ZOOM, sizeAt, tileAt, tileSquare, type GlobalGrid } from './grid';
 import { toBufferGeometry } from './three-adapter';
 import type { DecodedTile3d } from './tile-protocol';
+import type { TilePalette } from './tile-palette';
 
 /**
  * TASK-712: what a building of the 3D view is, from a click (docs/decisions/2026-12-28-ids-facts.md).
@@ -110,6 +111,9 @@ export interface PickContext {
   factsJson<T>(path: string): Promise<T | null>;
   /** Adds the highlight to the scene (null: takes it out). */
   setHighlight(object: Object3D | null): void;
+  /** TASK-722: a near tile's building palette as the view draws it, by the tile's key (null: the
+   * tile has none, or is not in the scene). */
+  palette?(key: string): TilePalette | null;
 }
 
 /** The value fields a panel shows, in order. */
@@ -225,6 +229,8 @@ export function createBuildingPicker(ctx: PickContext) {
   const footprints = new Map<string, Promise<FootprintsFile>>();
   const raycaster = new Raycaster();
   let highlight: Mesh | null = null;
+  /** TASK-722: puts back the palette entries the highlight wrote. */
+  let restore: (() => void) | null = null;
 
   const keep = <T>(map: Map<string, T>, key: string, make: () => T, size: number) => {
     let value = map.get(key);
@@ -543,16 +549,33 @@ export function createBuildingPicker(ctx: PickContext) {
     return { ...base(ref, block, key), missing: 'not-found' };
   }
 
-  /** Outlines the picked building lightly (its triangles in the tile, a pale overlay), or none. */
+  /** Highlights the picked building lightly, or none. TASK-722: in a tile with a palette, by
+   * writing its owner's entries (the outline's, a part's building's) lighter, put back when another
+   * is shown; else (a tile from before the palette, an object of no owner there) by its triangles
+   * drawn again as a pale overlay. */
   let shown = 0;
-  async function show(picked: Pick<BuildingPick, 'ref' | 'key'> | null) {
+  async function show(
+    picked: (Pick<BuildingPick, 'ref' | 'key'> & { parent?: { ref: string } }) | null,
+  ) {
     const mine = ++shown;
     if (highlight) {
       ctx.setHighlight(null);
       highlight.geometry.dispose();
       highlight = null;
     }
+    restore?.();
+    restore = null;
     if (!picked?.ref || !picked.key) return;
+    const tilePalette = ctx.palette?.(picked.key);
+    if (tilePalette) {
+      const owner =
+        paletteOf(tilePalette.palette, picked.ref) ??
+        (picked.parent ? paletteOf(tilePalette.palette, picked.parent.ref) : null);
+      if (owner) {
+        restore = tilePalette.atlas.highlight(tilePalette, owner.first, owner.count);
+        return;
+      }
+    }
     const tile = await decoded(picked.key).catch(() => null);
     // Another show since (a later click, or closed).
     if (!tile || mine !== shown) return;
