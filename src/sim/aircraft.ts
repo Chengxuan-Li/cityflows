@@ -367,6 +367,9 @@ export interface AircraftPoseSnapshot {
   state: AircraftState;
   /** Start of bridge retraction, in simulation seconds, while ready for pushback. */
   pushbackReadySinceS?: number;
+  /** TASK-715: ready for pushback, its last try to start refused by the start order (it waits
+   * for another aircraft); absent otherwise. Read only: the fleet does not use it. */
+  startRefused?: true;
   enginesRunning: boolean;
   onRunway: boolean;
   airborne: boolean;
@@ -7271,6 +7274,7 @@ export function createAircraftFleet(
         ...(craft.pushbackReadySinceS === undefined
           ? {}
           : { pushbackReadySinceS: craft.pushbackReadySinceS }),
+        ...(craft.mode === 'parked' && craft.startWhy !== undefined && { startRefused: true }),
         enginesRunning: craft.mode !== 'parked' && !craft.towing,
         onRunway: onRunway(craft),
         airborne,

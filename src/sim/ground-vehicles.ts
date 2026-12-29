@@ -812,6 +812,12 @@ interface Vehicle {
   delayedBy?: string;
   /** When a tug let go of its aircraft: it has the aircraft's 20 s pause to drive clear. */
   detachedS: number;
+  /** TASK-715 (`passHeld`): tries to turn round from an aircraft holding it, the last one's
+   * time, whether it did on this way, and why it last could not (diagnostics). */
+  turnTries: number;
+  turnTryS: number;
+  turned: boolean;
+  turnFail?: string;
 }
 
 export interface GroundVehicleMetrics {
@@ -845,6 +851,10 @@ export interface GroundVehicleMetrics {
   queueRetries: number;
   /** TASK-591 (`stuckLeaveS`): vehicles that left the simulation after standing still that long. */
   stuckLeft: number;
+  /** TASK-715 (`passHeld`): vehicles that turned round from an aircraft holding them, and that
+   * stayed at their base (not yet off it; the visit is sent again). */
+  turnedBack: number;
+  stayedIn: number;
   /** Dropped visits by cause: no room at the stand for the position (`no-room`), no way to the
    * stand (`no-way`), or the cause that stopped the vehicle getting there. */
   droppedBy: Record<string, number>;
@@ -924,7 +934,22 @@ export interface GroundVehicleOptions {
   /** A vehicle standing still this long away from its position (`stuck`) leaves the simulation,
    * as one held off by another does after 15 s. Default: never. */
   stuckLeaveS?: number;
+  /** TASK-715 (docs/decisions/2026-12-28-fra-ground.md): vehicles pass aircraft that are held
+   * where they stand. A push the fleet's start order refuses (`startRefused`) is not taken to be
+   * a minute off (its space is crossed, as a parked aircraft's push a minute or more off), and the
+   * aircraft closes no zone; an aircraft standing still on the ground for `STILL_S` closes a zone
+   * only within its reach (half its size and 30 m), not by its route from up to 250 m, and holds
+   * vehicles short of the near part of its way ahead only. Default false. */
+  passHeld?: boolean;
 }
+
+/** TASK-715 (`passHeld`): an aircraft on the ground standing still this long is held. */
+const STILL_S = 30;
+/** TASK-715 (`passHeld`): a vehicle held by an aircraft this long turns round (`turnBack`), at
+ * most `TURN_BACK_MAX` times on its way, and avoids the lanes this far ahead of it. */
+const TURN_BACK_S = 90;
+const TURN_BACK_MAX = 4;
+const TURN_BACK_AHEAD_M = 60;
 
 export function createGroundVehicles(
   compiled: CompiledCity,
@@ -933,6 +958,13 @@ export function createGroundVehicles(
 ) {
   const startTugs = options.startTugs ?? true;
   const stuckLeaveS = options.stuckLeaveS ?? Infinity;
+  const passHeld = options.passHeld ?? false;
+  /** TASK-715 (`passHeld`): since when each aircraft on the ground has stood still. */
+  const stillSince = new Map<number, number>();
+  const held = (a: AircraftPoseSnapshot) =>
+    passHeld &&
+    (a.startRefused === true ||
+      (!standing(a.state) && nowS - (stillSince.get(a.id) ?? Infinity) >= STILL_S));
   const graph = compiled.airside!;
   const network: ServiceNetwork | null = serviceNetwork(compiled);
   const vehicles: Vehicle[] = [];
@@ -978,6 +1010,8 @@ export function createGroundVehicles(
     queueRelief: 0,
     queueRetries: 0,
     stuckLeft: 0,
+    turnedBack: 0,
+    stayedIn: 0,
     droppedBy: {} as Record<string, number>,
     missingTugsBy: {} as Record<string, number>,
     lateTugsBy: {} as Record<string, number>,
@@ -1259,6 +1293,11 @@ export function createGroundVehicles(
     aircraft = source.snapshot();
     byId.clear();
     for (const a of aircraft) byId.set(a.id, a);
+    if (passHeld)
+      for (const a of aircraft) {
+        if (a.heightM > 1 || standing(a.state) || a.speedMps > 0.1) stillSince.delete(a.id);
+        else if (!stillSince.has(a.id)) stillSince.set(a.id, timeS);
+      }
     parkedBoxes = [];
     parkedOwners = [];
     for (const a of aircraft) {
@@ -1422,6 +1461,8 @@ export function createGroundVehicles(
       release(vehicle);
       vehicle.path = path;
       vehicle.detours = 0;
+      vehicle.turnTries = 0;
+      vehicle.turned = false;
       vehicle.lookS = 0;
       vehicle.s = 0;
       vehicle.phase = 'out';
@@ -1480,16 +1521,26 @@ export function createGroundVehicles(
       if (!due && pose) {
         const ready = Math.min(readyOf.get(id) ?? Infinity, towOf.get(id) ?? Infinity);
         due = pose.state === 'ready-for-pushback' || ready <= timeS + CLEAR_BEFORE_READY_S;
-        soon = pose.state === 'ready-for-pushback' || ready <= timeS + CROSS_BEFORE_S;
+        // TASK-715 (`passHeld`): a push its start order refuses is not taken to be soon.
+        soon =
+          !held(pose) && (pose.state === 'ready-for-pushback' || ready <= timeS + CROSS_BEFORE_S);
       }
       if (!due) continue;
       const near = Math.max(15, 3 * (pose?.speedMps ?? 0));
+      // TASK-715: an aircraft standing still holds vehicles short of the near part of its way.
+      const still = kind === 'moving' && pose !== undefined && held(pose);
       bodies.forEach((body, i) => {
         const imminent =
           (kind === 'moving' && (aheadM?.[i] ?? 0) <= near) ||
           (kind === 'push' && pose !== undefined && !standing(pose.state));
         for (const part of bodyBoxes3(body))
-          boxes.push({ aircraft: id, box: part, due, imminent, soon });
+          boxes.push({
+            aircraft: id,
+            box: part,
+            due,
+            imminent,
+            soon: soon && (!still || imminent),
+          });
       });
     }
     return boxes;
@@ -1604,7 +1655,11 @@ export function createGroundVehicles(
           const entry = inbound(turn, way, candidate);
           if (entry.lengthM >= limitM) continue;
           canReach = true;
-          if (placed || startClear(entry, visit.kind, visit.carts)) {
+          // TASK-715 (`passHeld`): nor from a base whose way out an aircraft holds.
+          if (
+            placed ||
+            (startClear(entry, visit.kind, visit.carts) && !(passHeld && startHeld(entry)))
+          ) {
             path = entry;
             break;
           }
@@ -1625,6 +1680,23 @@ export function createGroundVehicles(
         }
       }
     }
+  }
+
+  /** TASK-715 (`passHeld`): whether an aircraft holds the first 25 m of a path: space it may
+   * sweep soon, or a zone there it closes. */
+  function startHeld(path: Path) {
+    const reachM = Math.min(25, path.lengthM);
+    for (let d = 0; d <= reachM; d += 2) {
+      const p = pointAtDistance(path.points, path.cumulative, d);
+      const heading = headingAtDistance(
+        path.points,
+        path.cumulative,
+        Math.min(d, path.lengthM - 1e-3),
+      );
+      const box = { ...p, heading, lengthM: 6, widthM: 3 };
+      if (space.some((b) => b.soon && boxesOverlap(box, b.box))) return true;
+    }
+    return path.zones.some((z) => z.fromM < reachM && zoneClosed(z, path));
   }
 
   /** Room for a vehicle (with its carts behind) at the start of a path, 1 m all round. */
@@ -1680,6 +1752,9 @@ export function createGroundVehicles(
       reason: '',
       lookReason: '',
       detachedS: -Infinity,
+      turnTries: 0,
+      turnTryS: -Infinity,
+      turned: false,
     };
     // A base inside a zone: the vehicle starts committed to it.
     for (const z of path.zones) if (z.fromM <= 0.5) vehicle.committedS = z.toM;
@@ -1698,24 +1773,28 @@ export function createGroundVehicles(
       for (let s = zone.fromM; s < zone.toM + 2; s += 4)
         zone.samples.push(pointAtDistance(path.points, path.cumulative, Math.min(s, zone.toM)));
     }
-    for (const a of aircraft) {
-      // Its own aircraft, parked, does not hold a vehicle in or out of its stand.
-      if (a.heightM > 60 || (a.id === own && standing(a.state))) continue;
-      const type = typeById.get(a.typeId)!;
-      const radius = Math.max(type.lengthM, type.spanM) / 2;
-      let d = Infinity;
-      for (const p of zone.samples) d = Math.min(d, Math.hypot(p.x - a.x, p.y - a.y));
-      // A parked aircraft starts its push slowly (under 1 m/s2): a vehicle in a zone clears it
-      // first; once it moves it closes the zones near it.
-      if (a.state === 'parked') continue;
-      if (d < radius + 30) return true;
-      if (
-        d < Math.max(250, 40 * a.speedMps) + radius &&
-        a.route.some((e) => zone.edges.includes(e))
-      )
-        return true;
-    }
-    return false;
+    return aircraft.some((a) => closes(a, zone, own));
+  }
+
+  /** Whether one aircraft closes a zone (`zoneClosed`). */
+  function closes(a: AircraftPoseSnapshot, zone: PathZone, own: number) {
+    // Its own aircraft, parked, does not hold a vehicle in or out of its stand.
+    if (a.heightM > 60 || (a.id === own && standing(a.state))) return false;
+    // A parked aircraft starts its push slowly (under 1 m/s2): a vehicle in a zone clears it
+    // first; once it moves it closes the zones near it.
+    if (a.state === 'parked') return false;
+    // TASK-715 (`passHeld`): a push its start order refuses, as a parked one.
+    if (passHeld && a.startRefused) return false;
+    const type = typeById.get(a.typeId)!;
+    const radius = Math.max(type.lengthM, type.spanM) / 2;
+    let d = Infinity;
+    for (const p of zone.samples!) d = Math.min(d, Math.hypot(p.x - a.x, p.y - a.y));
+    if (d < radius + 30) return true;
+    // TASK-715: one standing still does not close it by its route from afar.
+    if (held(a)) return false;
+    return (
+      d < Math.max(250, 40 * a.speedMps) + radius && a.route.some((e) => zone.edges.includes(e))
+    );
   }
 
   function holdBlocker(vehicle: Vehicle, hold: Hold) {
@@ -2358,6 +2437,8 @@ export function createGroundVehicles(
       throw new Error(`ground vehicle ${vehicle.id}: no way back from stand ${turn.stand}`);
     vehicle.path = path;
     vehicle.detours = 0;
+    vehicle.turnTries = 0;
+    vehicle.turned = false;
     vehicle.lookS = 0;
     vehicle.s = 0;
     vehicle.v = 0;
@@ -2410,6 +2491,8 @@ export function createGroundVehicles(
       if (path) {
         vehicle.path = path;
         vehicle.detours = 0;
+        vehicle.turnTries = 0;
+        vehicle.turned = false;
         vehicle.lookS = 0;
         vehicle.s = 0;
         vehicle.v = 0;
@@ -2450,6 +2533,8 @@ export function createGroundVehicles(
     if (!path) throw new Error(`tug ${vehicle.id}: no way back`);
     vehicle.path = path;
     vehicle.detours = 0;
+    vehicle.turnTries = 0;
+    vehicle.turned = false;
     vehicle.lookS = 0;
     vehicle.s = 0;
     vehicle.v = 0;
@@ -2560,8 +2645,36 @@ export function createGroundVehicles(
         withdraw(vehicle);
         continue;
       }
+      // TASK-715: held by an aircraft for 90 s, or queued behind one so held, it turns round
+      // where its road allows.
+      if (
+        passHeld &&
+        vehicle.stoppedS > 0 &&
+        waited > TURN_BACK_S &&
+        nowS - vehicle.turnTryS > TURN_BACK_S &&
+        vehicle.turnTries < TURN_BACK_MAX &&
+        travelCause(queueHead(vehicle)) === 'aircraft-hold'
+      ) {
+        vehicle.turnTryS = nowS;
+        vehicle.turnTries++;
+        if (turnBack(vehicle)) continue;
+        // One that has not left its base stays there: its visit is sent again.
+        if (vehicle.phase === 'in' && vehicle.s < 1 && !vehicle.turned && vehicle.visit) {
+          vehicle.visit.state = 'planned';
+          counts.stayedIn++;
+          remove(vehicle);
+          continue;
+        }
+      }
       // TASK-591: stuck (a hold no rule orders, as a junction's in a jam): it leaves.
-      if (vehicle.stoppedS > 0 && waited > stuckLeaveS) {
+      // TASK-715 (`passHeld`): not one still at the position it is to leave, waiting there.
+      const atPosition =
+        passHeld &&
+        vehicle.phase === 'out' &&
+        vehicle.s < 1 &&
+        !vehicle.turned &&
+        vehicle.detachedS === -Infinity;
+      if (vehicle.stoppedS > 0 && waited > stuckLeaveS && !atPosition) {
         counts.stuckLeft++;
         withdraw(vehicle);
         continue;
@@ -2575,6 +2688,127 @@ export function createGroundVehicles(
       clearOut();
       breakQueueCycles();
     }
+  }
+
+  /** TASK-715: the vehicle at the head of the queue a vehicle stands in (itself if none). */
+  function queueHead(vehicle: Vehicle) {
+    let head = vehicle;
+    for (let i = 0; i < 30 && head.blockedBy >= 0 && head.stoppedS > 0; i++) {
+      const next = vehicles.find((o) => o.id === head.blockedBy);
+      if (!next || next === vehicle) break;
+      head = next;
+    }
+    return head;
+  }
+
+  /** TASK-715 (`passHeld`): a vehicle on a lane held by an aircraft turns round onto its road's
+   * other lane and takes the shortest way that keeps off the lanes ahead of it (60 m): on to its
+   * stand's access and its way in, or (on its way back) to a base. False where its road has no
+   * other lane or no such way is found. */
+  function turnBack(vehicle: Vehicle) {
+    const path = vehicle.path;
+    const e = elementOf(vehicle);
+    vehicle.turnFail = 'off-lanes';
+    if (!e || e.key < -1e5) return false;
+    if (path.reverse && vehicle.s >= path.reverse[0] - 1) return false;
+    // On a junction's link: as at the start of the lane it leads to.
+    const onLane = e.key >= 0 ? e.key : network!.links[-e.key - 1]!.to;
+    const lane = compiled.lanes[onLane]!;
+    const at: ServicePoint = {
+      lane: onLane,
+      positionM: e.key >= 0 ? Math.min(lane.lengthM, e.offsetM + (vehicle.s - e.fromS)) : 0,
+      pos: vehicle.pos,
+    };
+    const back = turned(at);
+    vehicle.turnFail = 'one-way';
+    if (!back) return false;
+    vehicle.turnFail = 'no-way';
+    const avoid = new Set<number>([onLane]);
+    for (const x of path.elements) {
+      if (x.toS < vehicle.s || x.fromS > vehicle.s + TURN_BACK_AHEAD_M) continue;
+      if (x.key >= 0) avoid.add(x.key);
+      else if (x.key > -1e5) avoid.add(network!.links[-x.key - 1]!.to);
+    }
+    avoid.delete(back.lane);
+    const builder = new PathBuilder();
+    const h = headingAtDistance(
+      lane.polyline,
+      lane.cumulative,
+      Math.min(at.positionM, lane.lengthM - 1e-3),
+    );
+    const d = { x: Math.cos(h), y: Math.sin(h) };
+    const mid = {
+      x: (at.pos.x + back.pos.x) / 2 + d.x * 3,
+      y: (at.pos.y + back.pos.y) / 2 + d.y * 3,
+    };
+    addOwn(
+      builder,
+      [at.pos, { x: at.pos.x + d.x * 1.5, y: at.pos.y + d.y * 1.5 }, mid, back.pos],
+      -1,
+      LINK_MPS,
+    );
+    // It waits for the other lane before it pulls out.
+    builder.holds.push({
+      kind: 'merge',
+      lane: back.lane,
+      laneM: back.positionM,
+      atS: vehicle.lengthM / 2,
+      untilS: builder.lengthM,
+      wide: true,
+    });
+    if (vehicle.phase === 'in') {
+      const access = vehicle.turn?.access;
+      const entryS = path.holds.find((x) => x.kind === 'stand' && x.atS > vehicle.s)?.atS;
+      if (!access || entryS === undefined) return false;
+      const steps = serviceRoute(compiled, network!, back, access, avoid);
+      if (!steps) return false;
+      addRoute(builder, steps);
+      builder.addSlice(path, entryS, path.lengthM);
+    } else {
+      let best: ServiceStep[] | null = null,
+        bestM = Infinity;
+      for (const depot of homeDepots!) {
+        const steps = serviceRoute(compiled, network!, back, depot, avoid);
+        const m = steps ? routeLength(network!, steps) : Infinity;
+        if (m < bestM) [best, bestM] = [steps, m];
+      }
+      if (!best) return false;
+      addRoute(builder, best);
+    }
+    replacePath(vehicle, builder.build());
+    vehicle.turnFail = undefined;
+    vehicle.s = 0;
+    vehicle.v = 0;
+    vehicle.lookS = 0;
+    vehicle.stoppedS = 0;
+    vehicle.committedS = -1;
+    vehicle.turned = true;
+    counts.turnedBack++;
+    place(vehicle);
+    return true;
+  }
+
+  /** TASK-715 (diagnostics, `inspect`): the aircraft whose space (`swept`) or coming through a
+   * zone ahead (`zone-closed`) holds the vehicle. */
+  function holdingAircraft(vehicle: Vehicle): number[] {
+    const found = new Set<number>();
+    if (vehicle.reason === 'swept') {
+      for (let d = 1; d <= 30; d++) {
+        const mine = boxAt(vehicle, d, 0.5);
+        if (!mine) break;
+        for (const b of space)
+          if (b.soon && b.aircraft !== (vehicle.turn?.aircraft ?? -1) && boxesOverlap(mine, b.box))
+            found.add(b.aircraft);
+        if (found.size) break;
+      }
+    } else if (vehicle.reason === 'zone-closed') {
+      const front = vehicle.s + vehicle.lengthM / 2;
+      const zone = vehicle.path.zones.find((z) => z.toM > front - 0.01);
+      if (zone?.samples)
+        for (const a of aircraft)
+          if (closes(a, zone, vehicle.turn?.aircraft ?? -1)) found.add(a.id);
+    }
+    return [...found];
   }
 
   function leaveTug(vehicle: Vehicle) {
@@ -2595,6 +2829,8 @@ export function createGroundVehicles(
     }
     vehicle.path = path;
     vehicle.detours = 0;
+    vehicle.turnTries = 0;
+    vehicle.turned = false;
     vehicle.lookS = 0;
     vehicle.s = 0;
     vehicle.phase = 'out';
@@ -2793,6 +3029,52 @@ export function createGroundVehicles(
         active: vehicles.length,
         stuck,
       };
+    },
+    /** TASK-715: behaviour-neutral diagnostics for the benches: each vehicle on its way, what
+     * it stands for (`reason`, `blockedBy`), the element it is on (a lane, `-(link + 1)` a link,
+     * below -1e5 its own way), the junctions it holds and the next hold ahead. */
+    inspect() {
+      return vehicles
+        .filter((v) => v.phase !== 'serving' && v.phase !== 'attached')
+        .map((v) => {
+          const front = v.s + v.lengthM / 2;
+          const next = v.path.holds.find(
+            (h) =>
+              h.atS >= front - 0.01 &&
+              !(h.kind === 'node' && v.nodes.has(h.occurrence)) &&
+              !(h.kind === 'stand' && standHolder.get(h.stand) === v.id),
+          );
+          return {
+            id: v.id,
+            kind: v.kind,
+            phase: v.phase,
+            x: Math.round(v.pos.x * 10) / 10,
+            y: Math.round(v.pos.y * 10) / 10,
+            s: Math.round(v.s * 10) / 10,
+            lengthM: Math.round(v.path.lengthM),
+            v: Math.round(v.v * 100) / 100,
+            reason: v.reason,
+            blockedBy: v.blockedBy,
+            stoppedS: v.stoppedS,
+            key: elementOf(v)?.key ?? null,
+            holds: [...v.nodes.values()].map((h) => h.node),
+            next: next
+              ? {
+                  kind: next.kind,
+                  at: Math.round((next.atS - front) * 10) / 10,
+                  ...(next.kind === 'node'
+                    ? { node: next.node, holder: nodeHolder.get(next.node) ?? -1 }
+                    : next.kind === 'stand'
+                      ? { stand: next.stand, holder: standHolder.get(next.stand) ?? -1 }
+                      : { lane: next.lane }),
+                }
+              : null,
+            stand: v.stand,
+            aircraft: holdingAircraft(v),
+            turnTries: v.turnTries,
+            turnFail: v.turnFail ?? null,
+          };
+        });
     },
     hash(word: (hash: number, value: number) => number, hash: number) {
       hash = word(hash, vehicles.length);

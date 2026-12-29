@@ -33,7 +33,7 @@ import {
 //   node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts \
 //     bench/fra-flight-day.ts --project <unit dir> --out <dir> [--seed 1] [--daily N] [--hours 24]
 //     [--air 20] [--wind HH:MM/FROM/KT ...]
-//     [--rederive-codes] [--wrap 3] [--cyclic]
+//     [--rederive-codes] [--wrap 3] [--cyclic] [--pass-held]
 // --wrap H (TASK-587, docs/decisions/2026-12-26-day-traffic.md): the run goes on H hours past
 // 24:00 (the schedule's carry-outs parked through the night), and the clock's hours before H are
 // written from it, a day later: the evening goes on past midnight with the same aircraft and
@@ -43,6 +43,9 @@ import {
 // registration, the night on the carry-in's stand at the start), the day's delayed movements still
 // go in the curfew, no tug stands at a nose from the start, and a vehicle stuck 10 minutes leaves.
 // The manifest's `run.seam` compares the run at H with the run at 24 h + H.
+// --pass-held (TASK-715, docs/decisions/2026-12-28-fra-ground.md): ground vehicles pass aircraft
+// held where they stand (a push the start order refuses, an aircraft standing still in a queue)
+// instead of queueing behind them on the service lanes (`passHeld`).
 // --daily: fixed-wing movements in place of the airport profile's. --wind: the wind from that time
 // (repeatable), to run the other configuration for part of the day. --rederive-codes: the inferred
 // stand and taxi edge codes again by today's rules (`derivedAirsideCodes`, as the editor does), for
@@ -62,6 +65,7 @@ const seed = Number(flag('seed') ?? 1);
 const hours = Number(flag('hours') ?? 24);
 const wrapH = Number(flag('wrap') ?? 0);
 const cyclic = args.includes('--cyclic');
+const passHeld = args.includes('--pass-held');
 if (cyclic && !wrapH) throw new Error('--cyclic needs --wrap: the clock hours before it');
 const airM = Number(flag('air') ?? 20) * 1000;
 const winds = all('wind').map((w) => {
@@ -132,7 +136,10 @@ const ground = createGroundVehicles(
     movementSpace: () => fleet.movementSpace(),
     drainTurnarounds: () => operations.drainTurnarounds(),
   },
-  cyclic ? { startTugs: false, stuckLeaveS: 600 } : {},
+  {
+    ...(cyclic ? { startTugs: false, stuckLeaveS: 600 } : {}),
+    ...(passHeld ? { passHeld: true } : {}),
+  },
 );
 console.info(`${elapsed()} s: operations ready, ${operations.metrics().scheduled} movements`);
 
@@ -168,6 +175,27 @@ let lastLanded = 0,
   peakAircraft = 0,
   peakVehicles = 0;
 const gridlocks: number[] = [];
+/** TASK-715: the ground vehicles' queues, every 10 s: the most standing still 60 s or more on
+ * their way, and the longest line of them each held by the next (`blockedBy`). */
+const vehicleQueue = { peakStill60: 0, peakAtS: 0, longestLine: 0, lineAtS: 0 };
+function sampleQueues(timeS: number) {
+  const rows = ground.inspect();
+  const still = rows.filter((r) => r.stoppedS > 0 && timeS - r.stoppedS >= 60);
+  if (still.length > vehicleQueue.peakStill60)
+    Object.assign(vehicleQueue, { peakStill60: still.length, peakAtS: timeS });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  for (const r of still) {
+    let n = 0;
+    const seen = new Set<number>();
+    for (let c = r as (typeof rows)[number] | undefined; c && c.stoppedS > 0 && !seen.has(c.id);) {
+      seen.add(c.id);
+      n++;
+      c = byId.get(c.blockedBy);
+    }
+    if (n > vehicleQueue.longestLine)
+      Object.assign(vehicleQueue, { longestLine: n, lineAtS: timeS });
+  }
+}
 const stillSince = new Map<number, number>();
 
 function sample(timeS: number) {
@@ -304,6 +332,7 @@ for (let step = 0; step <= endS * 10; step++) {
   operations.step(timeS);
   fleet.step(timeS);
   ground.step(timeS);
+  if (step % 100 === 0) sampleQueues(timeS);
   if (step % 10 === 0) {
     const m = fleet.metrics();
     if (m.landed !== lastLanded || m.departed !== lastDeparted) lastMovementS = timeS;
@@ -442,6 +471,39 @@ function seamFigures() {
   };
 }
 
+/** TASK-715 (docs/decisions/2026-12-28-fra-ground.md): the movements in the curfew, as the
+ * flight board has them at the run's end: an arrival at its landing, a departure at its
+ * off-block; the planned time and when it went, and the lateness the schedule gave it
+ * (`curfewLate`), if any: the others are the day's own delays. */
+function curfewMovements() {
+  const curfew = profile?.curfew;
+  if (!curfew) return undefined;
+  const board = operations.board(endS);
+  const inCurfew = (s: number) => {
+    const t = ((s % 86400) + 86400) % 86400;
+    return curfew.startS < curfew.endS
+      ? t >= curfew.startS && t < curfew.endS
+      : t >= curfew.startS || t < curfew.endS;
+  };
+  return (['arrival', 'departure'] as const).flatMap((kind) =>
+    (kind === 'arrival' ? board.arrivals : board.departures).flatMap((m) => {
+      const done = m.state === (kind === 'arrival' ? 'arrived' : 'departed');
+      if (!done || m.delayS === null || !inCurfew(m.timeS + m.delayS)) return [];
+      return [
+        {
+          kind,
+          flight: m.id,
+          type: m.typeId,
+          reg: m.registration ?? null,
+          plannedS: Math.round(m.timeS),
+          atS: Math.round(m.timeS + m.delayS),
+          ...(m.lateS !== undefined && { scheduledLateS: m.lateS }),
+        },
+      ];
+    }),
+  );
+}
+
 const flights = operations.metrics();
 const run: AircraftManifestRun = {
   seed,
@@ -459,6 +521,7 @@ const run: AircraftManifestRun = {
   peakAircraft,
   peakVehicles,
   peakStuck5: peakStuck,
+  vehicleQueue,
   gridlocks,
   transitions: fleet.runwayTransitions(),
   approachesDrawnIn: drawnIn,
@@ -471,6 +534,8 @@ const run: AircraftManifestRun = {
   winds: winds.map(({ timeS, wind }) => ({ timeS, ...wind })),
   ...(wrapH ? { wrapS: wrapH * 3600 } : {}),
   ...(cyclic ? { cyclic: true, seam: seamFigures() } : {}),
+  ...(passHeld ? { passHeld: true } : {}),
+  curfewMovements: curfewMovements(),
 };
 const dir = `${out}/airport`;
 mkdirSync(dir, { recursive: true });
