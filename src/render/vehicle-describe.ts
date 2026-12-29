@@ -289,7 +289,8 @@ const identities = new Map<string, ReturnType<typeof flightIdentity>>();
 
 /** An aircraft, by its flight's callsign and registration, and what it does and from or to
  * where. A registration of bare letters (a replay made before TASK-711) is given its airline's
- * series. */
+ * series. TASK-719: a private flight's callsign is its registration without the hyphen; an
+ * aircraft on no flight (a tow) shows its registration alone and says so ("· no flight"). */
 export function describeAircraft(
   pose: {
     id?: number;
@@ -325,9 +326,13 @@ export function describeAircraft(
         ? identity.arrival
         : identity.departure
       : null;
-  const callsign = leg?.callsign ?? null;
+  const callsign = leg ? (leg.callsign ?? (registration.replaceAll('-', '') || null)) : null;
   const other = leg?.airport ?? null;
-  const towards = other ? ` · ${pose.movement === 'arrival' ? 'from' : 'to'} ${other}` : '';
+  const towards = !pose.movement
+    ? ' · no flight'
+    : other
+      ? ` · ${pose.movement === 'arrival' ? 'from' : 'to'} ${other}`
+      : '';
   const stand = pose.stand ? (airport.standRef?.(pose.stand) ?? null) : null;
   const status = aircraftStatus({ ...pose, stand }, labelLineChars - towards.length);
   return {
@@ -336,7 +341,8 @@ export function describeAircraft(
     destination: other,
     badge: null,
     text: callsign ?? registration,
-    aside: callsign ? registration : null,
+    // A US registration, without a hyphen, is its private flight's callsign as it is.
+    aside: callsign && callsign !== registration ? registration : null,
     detail: status + towards,
   };
 }

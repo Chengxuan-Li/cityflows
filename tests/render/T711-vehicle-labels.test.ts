@@ -333,9 +333,9 @@ test('T711 aircraft: a callsign, a registration of its airline, what it does, fr
   );
   expect(out.text).toBe(fra[7]!.departure.callsign);
   expect(out.detail).toBe(`Taxiing to RWY 18 · to ${fra[7]!.departure.airport}`);
-  // Without a flight (a tow) it is its registration and phase.
+  // Without a flight (a tow) it is its registration and phase, and says so (TASK-719).
   expect(plainLabel(describeAircraft({ registration: 'D-AIBA', state: 'tow' }))).toBe(
-    'D-AIBA / Under tow',
+    'D-AIBA / Under tow · no flight',
   );
   // The runway is left out where the data has none, and the stand where it would not fit.
   expect(aircraftStatus({ state: 'takeoff-roll', movement: 'departure' })).toBe('Take-off roll');
