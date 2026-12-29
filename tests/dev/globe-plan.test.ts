@@ -621,6 +621,26 @@ describe('a tile that is drawn without something that did not come', () => {
 });
 
 describe('a tile of an archive that is gone', () => {
+  it.each([1, 0])(
+    'fails, and so does every other of the view (near detail: %i)',
+    async (detail) => {
+      const { plan, log, step } = world(
+        { select: 'levels', detail },
+        {},
+        {
+          fetch: () => Promise.reject(Object.assign(new Error('it is gone'), { permanent: true })),
+        },
+      );
+      plan.see(viewOf(FREIBURG, 900));
+      for (let i = 0; i < 40; i++) await step();
+      const states = [...plan.slots.values()].map(({ state }) => state);
+      expect(states.length).toBeGreaterThan(20);
+      expect(states.filter((state) => state !== 'failed')).toEqual([]);
+      expect(log.failed).toHaveLength(states.length);
+      expect(plan.pending()).toEqual({ first: 0, complete: 0, near: 0 });
+    },
+  );
+
   it('fails for good and at once, and no worker is given it', async () => {
     const { plan, log, settle } = world(
       {},

@@ -307,8 +307,6 @@ export class TilePlan<M, W> {
   private breaks(slot: Slot<M>, error: unknown) {
     this.unstage(slot);
     this.fail(slot, String(error));
-    // If its job is still under way it is cancelled.
-    this.offering = true;
   }
 
   private rule(factor: number, previous: Choice['previous']): Choice {
@@ -747,6 +745,9 @@ export class TilePlan<M, W> {
     this.failures.set(key, { n, at, reason });
     Object.assign(slot, { arrived: false, state: 'failed', sources: undefined });
     this.failedAt(slot);
+    // The next has its place in the queue, also where the tile never had a job; one that is still under
+    // way for it is cancelled.
+    this.offering = true;
     this.host.failed(slot.name, reason);
   }
 
