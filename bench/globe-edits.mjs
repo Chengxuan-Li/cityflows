@@ -49,6 +49,8 @@ const casesFor = (one, two) => ({
   lanes: [{ rules: { 'lanes.primary.one-way': 3 } }],
   samelanes: [{ rules: { 'lanes.primary.one-way': 2 } }],
   region: [{ region: { sheet: { 'height.default': 30 }, halfM: 250 } }],
+  // The agent tools' preview of a rule, and its drop, each until all is drawn.
+  tools: { propose: { rules: [{ rule: 'height.default', value: 20 }] } },
   ten: Array.from({ length: 10 }, (_, i) => ({
     patches: [
       { ...one, set: { ...ROOF, height: 12 + 2 * i } },
@@ -218,7 +220,7 @@ for (let run = 1; run <= options.runs; run++)
     try {
       const page = await open(browser, `${base}/dev/globe.html?lat=${lat}&lon=${lon}&${look}`);
       await isThere(page);
-      const { before: first, edits = cases[which] } = cases[which];
+      const { before: first, propose, edits = cases[which] } = cases[which];
       if (first) {
         await page.evaluate(makeEdits, [first, 0]);
         await page.waitForTimeout(600);
@@ -240,12 +242,29 @@ for (let run = 1; run <= options.runs; run++)
           return setSheets(...rules);
         };
       });
-      const { made, syncMs } = await page.evaluate(makeEdits, [edits, options.pause]);
-      const { ms, longestFrameMs } = await page.evaluate(settling);
+      if (propose) {
+        const previewed = await page.evaluate((edit) => {
+          const { tools } = window.globe;
+          const { status, objects } = tools.preview(tools.propose(edit, tools.read().readVersion));
+          return { status, objects };
+        }, propose);
+        const preview = await page.evaluate(settling);
+        const kept = await page.evaluate(() => window.globe.report().kept);
+        await page.evaluate(() => void window.globe.tools.drop());
+        const drop = await page.evaluate(settling);
+        Object.assign(result, { previewed, previewMs: preview.ms, previewKept: kept });
+        Object.assign(result, { dropMs: drop.ms });
+      }
+      const { made, syncMs } = propose
+        ? { made: [] }
+        : await page.evaluate(makeEdits, [edits, options.pause]);
+      const { ms, longestFrameMs } = propose ? {} : await page.evaluate(settling);
       Object.assign(result, { ms, longestFrameMs, syncMs });
       const said = await page.evaluate(() => ({
         lastChange: window.globe.tiles.lastChange,
         near: window.globe.report().near,
+        // What a worker keeps of the near detail, and whether the last job of it began with that.
+        kept: window.globe.report().kept,
         nearJobs: window.nearJobs,
         parts: window.parts?.map(({ part, hash }) => ({
           part,
@@ -259,7 +278,12 @@ for (let run = 1; run <= options.runs; run++)
       }));
       Object.assign(result, said, { made: made.at(-1) });
       problems.push(...(await pageProblems(page)));
-      if (options.pictures) {
+      if (options.pictures && propose) {
+        // What was dropped leaves the page as it was.
+        await page.evaluate(() => window.globe.tiles.clearBefore());
+        const after = await picture(page, `${which}-after`);
+        result.changed = await difference(page, before, after);
+      } else if (options.pictures) {
         if (options.split) {
           await page.evaluate(cut, options.split);
           await picture(page, `${which}-split`);
