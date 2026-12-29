@@ -76,12 +76,18 @@ MiD has them too. The 84,116 cars at 07:50 move, on purpose.
 ## The build
 
 ```
-node --max-old-space-size=100000 --experimental-strip-types --import ./bench/register.ts   bench/region-traffic.ts --place a2-joined --project-dir <scratch>/a2/projects   --zones E:/cityflows-data/osm/a2-boundary-parts-261215.geojson   --real-population 4000000 --share 0.15   --calibration-from <main checkout>/dist-tiles/luebeck-region/core.bin.gz   --day --passes 4 --workers 24 --batch 250 --lean   --state-cache <scratch>/demand-work/590/a2-joined.state --out <dir> --name a2-day-mid
+node --max-old-space-size=100000 --experimental-strip-types --import ./bench/register.ts \
+  bench/region-traffic.ts --place a2-joined --project-dir <scratch>/a2/projects \
+  --zones E:/cityflows-data/osm/a2-boundary-parts-261215.geojson \
+  --real-population 4000000 --share 0.15 \
+  --calibration-from <main checkout>/dist-tiles/luebeck-region/core.bin.gz \
+  --day --passes 4 --workers 24 --batch 250 --lean \
+  --state-cache <scratch>/demand-work/590/a2-joined.state --out <dir> --name a2-day-mid
 ```
 
 10,750 s (2 h 59 min; the state read 3,267 s on a loaded machine, TASK-590's 2,634), peak 55.6 GB
 by the run's own samples (51.95 GB peak working set from outside, every 20 s); TASK-590's build
-67.2 GB. The pack, `a2298	raffic2-day-mid`: 212.1 MB (215.1), 5,973 files, the network
+67.2 GB. The pack, `a2\r2\718\traffic\a2-day-mid`: 212.1 MB (215.1), 5,973 files, the network
 4.72 MB; 1,242,399 car trips in the day (1,248,319, -0.5 %), 1,227,570 shown (1,233,436), every
 one arriving; 13.9 million keyframes (14.8). The passes: travel mean 1,300, 1,177, 1,177 and
 1,176 s (TASK-590: 1,462 to 1,207 s), p90 2,305 s; the most cars waiting at once 161 in the first
@@ -173,8 +179,8 @@ flat stretch of keyframes); more than 5 minutes late; the mean delay. TASK-590's
   slices 3.40 MB (7.68 MB), 62.9 MB decoded in the worker (129.2 MB); the cars at 07:00, 07:50,
   08:30, 17:30 and 00:10 those of the table. FRA's seams at 03:00 and midnight unchanged (51 of 51
   aircraft within 1 m, max move 0); only the known 404. Pictures (not in git):
-  `E:\cl_github\cityflows-scratch2298\shots\` (`before-city-*`, `after-city-*`,
-  `seamfter-*`).
+  `E:\cl_github\cityflows-scratch\a2\r2\718\shots\` (`before-city-*`, `after-city-*`,
+  `seam\after-*`).
 
 ## Left open
 
