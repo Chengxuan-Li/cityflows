@@ -255,9 +255,13 @@ describe('a bake', () => {
     expect(found.rest).toBe(300 + 400 + 500 + 800 + 900 + 1000);
     expect(found.groups).toMatchObject({ core: 3, streets: 0.5, trees: 0.25 });
     expect(found.packSeconds).toBeCloseTo(0.01 + 3 + 0.5 + (0.1 * 1600) / 5500);
+    expect(found.packCpuSeconds).toBeCloseTo((7 * found.packSeconds) / 4);
+    expect(found.stages).toMatchObject({ 'trees: placement': 0.25 });
   });
 
   it('tells what threw and what is missing, and gives no number for it', () => {
+    const warned = { ...made, warnings: ['nowhere', 'nowhere'] };
+    expect(measuresOf({ tile: '14/1/1', made: warned }).warnings).toEqual({ nowhere: 2 });
     expect(measuresOf({ tile: '14/1/1', error: 'boom' })).toEqual({ faults: ['threw: boom'] });
     const { ground: _, ...others } = layers;
     const errors = ['ground: no triangles'];

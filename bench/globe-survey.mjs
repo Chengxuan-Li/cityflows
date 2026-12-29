@@ -273,6 +273,7 @@ export function resampled(groups, random, turns = 2000) {
   const totals = Array.from({ length: turns }, () => {
     const again = groups.map(({ size, sum, values, known }) => {
       const n = values.length;
+      if (!n) return 0;
       if (n < 2 || n === size) return totalOf({ size, sum, values, known });
       const picks = Array.from({ length: n - 1 }, () => Math.floor(random() * n));
       return totalOf({
@@ -297,8 +298,9 @@ const allLayers = [
 const packStages = ['core', ...packLayers];
 
 /** What one manifest of the baker says, in seconds and bytes, and its faults. What a fault makes
- * unknown has no number. The time is that of the one process on the clock, without the waiting for
- * facts; `cpuSeconds` is the processor's, of all its threads, with its start. */
+ * unknown has no number. `seconds` are those on the clock, without the waiting for facts; `cpuSeconds`
+ * are the processor's, of all threads of the tile's process, with its start. The pack's share of these is
+ * taken to be its share of the others. */
 export function measuresOf({ made, error, memory, cpuMs }) {
   if (!made) return { faults: [`threw: ${error}`] };
   const absent = allLayers.filter((name) => !made.layers[name]);
@@ -318,20 +320,25 @@ export function measuresOf({ made, error, memory, cpuMs }) {
     groups[group] = (groups[group] ?? 0) + ms / 1000;
   }
   const [own, all] = [sum(packLayers), sum(allLayers)];
+  const seconds = (whole - fetch) / 1000;
+  const packSeconds =
+    all === undefined
+      ? undefined
+      : groups.decode +
+        packStages.reduce((s, name) => s + (groups[name] ?? 0), 0) +
+        (all ? (groups.pack * own) / all : 0);
   return {
     faults,
     bytes,
     pack: own,
     rest: sum(allLayers.filter((name) => !packLayers.includes(name))),
-    seconds: (whole - fetch) / 1000,
-    packSeconds:
-      all === undefined
-        ? undefined
-        : groups.decode +
-          packStages.reduce((s, name) => s + (groups[name] ?? 0), 0) +
-          (all ? (groups.pack * own) / all : 0),
+    seconds,
+    packSeconds,
     ...(cpuMs !== undefined && { cpuSeconds: cpuMs / 1000 }),
+    ...(cpuMs !== undefined &&
+      packSeconds !== undefined && { packCpuSeconds: ((cpuMs / 1000) * packSeconds) / seconds }),
     groups,
+    stages: Object.fromEntries(Object.entries(stages).map(([name, ms]) => [name, ms / 1000])),
     ...(memory && { memory }),
     ...(made.warnings?.length && { warnings: tally(made.warnings) }),
   };
@@ -1114,7 +1121,9 @@ const manifestOf = (dir, pass, tile) => {
 };
 
 /** Bakes the sample into `first`, and the drawn tiles once more into `again`, which finds all facts at
- * hand and must give the same bytes. What was not made whole beside others is made once more alone. */
+ * hand and must give the same bytes. What was not made whole beside others is made once more alone. The
+ * light ones, which are most of the world and suffer most from others beside them, are made a third time
+ * one after another, for their time. */
 async function bake(dir, rest) {
   const { from, pause } = optionsOf(rest);
   const items = itemsOf(dir, from);
@@ -1159,6 +1168,8 @@ async function bake(dir, rest) {
     }
     await run(pass, 'alone', broken, 1);
   }
+  const light = items.filter((item) => drawn.has(item.tile) && sortOf(item) === 'light');
+  await run('alone', 'light', light, 1);
 }
 
 // ---- pace -------------------------------------------------------------------------------------
@@ -1240,11 +1251,15 @@ async function pace(dir, rest) {
 
 // ---- report -----------------------------------------------------------------------------------
 
+/** Seconds from which a stage counts as slow. */
+const SLOW_S = 5;
+
 function report(dir) {
   const { strata: rows, drawn, named: places, empty } = readJson(join(dir, 'sample.json'));
   const pacePath = join(dir, 'pace.json');
   const paces = existsSync(pacePath) ? readJson(pacePath) : [];
-  /** What a tile took beside others over what it takes alone, as measured on tiles of its sort. */
+  /** What a tile took beside others over what it takes alone, as measured on tiles of its sort. For
+   * those that were not baked alone. */
   const factorOf = (item, of) => {
     const like = paces.filter((row) => sortOf(row) === sortOf(item));
     return like.length ? mean(like.map((row) => row[of])) : 1;
@@ -1259,13 +1274,18 @@ function report(dir) {
       const other = before?.made?.layers[name];
       if (other && other.sha256 !== layer.sha256) measures.faults.push(`${name}: two bakes differ`);
     }
-    if (item.roadBytes && manifest.made?.layers.streets?.triangles === 0)
-      measures.empty = 'transportation, but no street is drawn';
+    const { streets, rail, bridges } = manifest.made?.layers ?? {};
+    if (streets && rail && bridges)
+      measures.bare = [streets, rail, bridges].every((layer) => layer.triangles === 0);
+    if (item.roadBytes && measures.bare)
+      measures.empty = 'transportation, but no street, rail or bridge is drawn';
     if (measures.seconds !== undefined) {
-      measures.alone = measures.seconds / factorOf(item, 'factor');
+      const alone = manifestOf(dir, 'alone', item.tile);
+      const own = alone?.made && measuresOf(alone);
+      measures.alone = own?.seconds ?? measures.seconds / factorOf(item, 'factor');
+      measures.cpuAlone = own?.cpuSeconds ?? measures.cpuSeconds / factorOf(item, 'cpuFactor');
       if (measures.packSeconds !== undefined)
-        measures.packAlone = measures.packSeconds / factorOf(item, 'factor');
-      measures.cpuAlone = measures.cpuSeconds / factorOf(item, 'cpuFactor');
+        measures.packCpuAlone = (measures.cpuAlone * measures.packSeconds) / measures.seconds;
     }
     return { ...item, measures };
   };
@@ -1291,6 +1311,7 @@ function report(dir) {
       faulty: own.filter((item) => item.measures.faults.length).length,
       seconds: middle(own, (m) => m.seconds),
       alone: middle(own, (m) => m.alone),
+      cpu: middle(own, (m) => m.cpuSeconds),
       cpuAlone: middle(own, (m) => m.cpuAlone),
       stages: Object.fromEntries(
         groupNames.map((group) => [group, middle(own, (m) => m.groups && (m.groups[group] ?? 0))]),
@@ -1303,15 +1324,18 @@ function report(dir) {
     };
   });
 
+  const inHours = (seconds) => (seconds === undefined ? undefined : seconds / 3600);
   // The world: tiles with streets, and those with buildings only beside it.
   const measured = {
     'pack bytes': (m) => m.pack,
     ...Object.fromEntries(packLayers.map((name) => [`pack: ${name}`, (m) => m.bytes?.[name]])),
+    'pack bytes, without tiles where only ground is drawn': (m) => (m.bare ? 0 : m.pack),
     'other layers, bytes': (m) => m.rest,
-    'hours, near detail, alone': (m) => m.alone && m.alone / 3600,
-    'hours, pack only, alone': (m) => m.packAlone && m.packAlone / 3600,
-    'hours, near detail, beside others': (m) => m.seconds && m.seconds / 3600,
-    'processor hours, all threads': (m) => m.cpuAlone && m.cpuAlone / 3600,
+    'tiles where only ground is drawn': (m) => (m.bare === undefined ? undefined : +m.bare),
+    'processor hours, each tile alone': (m) => inHours(m.cpuAlone),
+    'processor hours, pack only, alone': (m) => inHours(m.packCpuAlone),
+    'processor hours, beside others': (m) => inHours(m.cpuSeconds),
+    'hours on the clock, one process alone': (m) => inHours(m.alone),
   };
   const scopes = {
     'tiles with streets': rows.filter((row) => row.roadBytes),
@@ -1340,13 +1364,50 @@ function report(dir) {
         ...(warnings && { warnings }),
       };
     });
+  // The slowest stages, and how common they are in the world: a stage counts as slow from SLOW_S.
+  const everywhere = [...new Map([...sampled, ...shown].map((item) => [item.tile, item])).values()];
+  const slowest = everywhere
+    .flatMap(({ tile, stratum, name, measures: m }) =>
+      Object.entries(m.stages ?? {}).map(([stage, seconds]) => {
+        return { tile, stratum, name, stage, seconds, share: seconds / m.seconds };
+      }),
+    )
+    .sort((a, b) => b.seconds - a.seconds);
+  const streets = scopes['tiles with streets'];
+  const slow = [
+    ...new Set(slowest.filter((row) => row.seconds >= SLOW_S).map((row) => row.stage)),
+  ].map((stage) => {
+    const of = (m) => m.stages && (m.stages[stage] ?? 0);
+    const isSlow = (item) => of(item.measures) >= SLOW_S;
+    return {
+      stage,
+      strata: Object.fromEntries(
+        rows.map(({ name }) => {
+          const own = sampled.filter((item) => item.stratum === name);
+          return [name, `${own.filter(isSlow).length}/${own.length}`];
+        }),
+      ),
+      named: `${shown.filter(isSlow).length}/${shown.length}`,
+      hours: worldOf(streets, sampled, (m) => inHours(of(m))),
+      tiles: worldOf(streets, sampled, (m) => m.stages && +(of(m) >= SLOW_S)),
+    };
+  });
   const about = {
     release: RELEASE,
     seed: SEED,
     empty,
     paces: paces.map(({ alone: _a, among: _b, ...row }) => row),
   };
-  keepJson(join(dir, 'report.json'), { ...about, byStratum, world, faults, sampled, named: shown });
+  keepJson(join(dir, 'report.json'), {
+    ...about,
+    byStratum,
+    world,
+    faults,
+    slowest: slowest.slice(0, 50),
+    slow,
+    sampled,
+    named: shown,
+  });
 
   const mb = (bytes) => (bytes / 1e6).toFixed(2);
   const both = ({ mean: a, median: b }, digits = 1) =>
@@ -1362,6 +1423,8 @@ function report(dir) {
       faulty: row.faulty,
       's mean/median': both(row.seconds),
       'alone s': both(row.alone),
+      'processor s': both(row.cpu),
+      'alone, processor s': both(row.cpuAlone),
       'pack MB': `${mb(row.pack.mean)} / ${mb(row.pack.median)}`,
       ...Object.fromEntries(packLayers.map((name) => [name, mb(row.layers[name].mean)])),
       'other MB': mb(row.rest.mean),
@@ -1377,7 +1440,11 @@ function report(dir) {
     })),
   );
   const show = (name, n) =>
-    name.includes('hours') ? `${Math.round(n)} h` : `${(n / 1e12).toFixed(2)} TB`;
+    name.startsWith('tiles')
+      ? `${(n / 1e6).toFixed(2)} M`
+      : name.includes('hours')
+        ? `${Math.round(n)} h`
+        : `${(n / 1e12).toFixed(2)} TB`;
   for (const [scope, { tiles, ...found }] of Object.entries(world)) {
     console.log(`the world, ${scope}: ${tiles} tiles`);
     console.table(
@@ -1391,6 +1458,61 @@ function report(dir) {
       })),
     );
   }
+  console.log('the slowest stages');
+  console.table(
+    slowest.slice(0, 10).map(({ tile, stratum, name = '', stage, seconds, share }) => {
+      return {
+        tile,
+        stratum,
+        name,
+        stage,
+        s: +seconds.toFixed(1),
+        share: `${Math.round(100 * share)} %`,
+      };
+    }),
+  );
+  console.log(
+    `stages of ${SLOW_S} s or more: tiles drawn, by stratum; and hours on the clock in the world`,
+  );
+  console.table(
+    slow
+      .sort((a, b) => b.hours.total - a.hours.total)
+      .map(({ stage, strata: by, named: n, hours, tiles }) => {
+        const said = (w, digits, unit = 1) =>
+          [w.total, w.low, w.high].map((v) => (v / unit).toFixed(digits)).join(' / ');
+        return {
+          stage,
+          ...by,
+          named: n,
+          'hours, low, high': said(hours, 0),
+          'slow tiles, low, high (M)': said(tiles, 2, 1e6),
+        };
+      }),
+  );
+  console.log('the named places, by kind');
+  console.table(
+    [...new Set(shown.map((item) => item.kind))].map((kind) => {
+      const own = shown.filter((item) => item.kind === kind);
+      const range = (pick, digits) =>
+        [0, 0.5, 0.999]
+          .map((q) =>
+            quantile(
+              own.map((i) => pick(i.measures)),
+              q,
+            ).toFixed(digits),
+          )
+          .join(' / ');
+      return {
+        kind,
+        tiles: own.length,
+        's least/median/most': range((m) => m.seconds, 1),
+        'processor s': range((m) => m.cpuSeconds, 1),
+        'pack MB': range((m) => m.pack / 1e6, 2),
+        'other MB': range((m) => m.rest / 1e6, 2),
+        'peak RSS MB': range((m) => m.memory.peakRss / 1e6, 0),
+      };
+    }),
+  );
   for (const { tile, stratum, name, faults: list, note, warnings = {} } of faults) {
     const said = Object.entries(warnings).map(([text, n]) => `${n} times: ${text}`);
     console.log(
