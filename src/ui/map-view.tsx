@@ -1925,16 +1925,23 @@ export function MapView() {
         if (labelView !== vehicleLabelsIn || !labelKinds.size) vehicleLayout.clear();
         vehicleLabelsIn = labelView;
         const labelsStart = performance.now();
+        // TASK-719: the followed train's or aircraft's label always shows.
+        const followedNow = followedOf(getState());
+        const firstLabel =
+          followedNow?.kind === 'train' || followedNow?.kind === 'aircraft'
+            ? `${followedNow.kind}:${followedNow.id}`
+            : null;
         if (labelKinds.size && labelView)
           vehicleLabels.update(
             vehicleLayout.place(
               labelView === '3d'
-                ? three!.vehicleLabelAnchors(labelKinds, now)
+                ? three!.vehicleLabelAnchors(labelKinds, now, firstLabel)
                 : view.vehicleLabelAnchors(labelKinds),
               labelView === '3d' ? three!.vehicleLabelObstacles() : view.vehicleLabelObstacles(),
               { width: canvas.clientWidth, height: canvas.clientHeight },
               now,
               labelView === '3d' && three!.cameraHeld,
+              firstLabel,
             ),
           );
         else vehicleLabels.clear();

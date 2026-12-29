@@ -24,6 +24,10 @@ import {
  * Nearer vehicles (fewer metres to a pixel) come first. The count is capped by the view's area,
  * and a vehicle shows a label up to `maxMpp` metres a pixel, keeping it up to `hideFactor` times
  * that.
+ *
+ * TASK-719: the followed vehicle's label (`first`) always shows while its vehicle is drawn in
+ * view: it is laid out first, at once, whatever its distance, the count or a held camera, in its
+ * slot or the first free one, else in its slot over what is there; the other labels give way.
  */
 
 /** Each kind's label layer: its switch in Show, Labels. */
@@ -181,13 +185,15 @@ export class VehicleLabelLayout {
   pending = false;
 
   /** Lays out the labels of `anchors` for one frame on `occupied`, adding each chip and its
-   * leader to it. While `held` (the user holds the camera) no new label shows. */
+   * leader to it. While `held` (the user holds the camera) no new label shows. `first`: the key
+   * of the followed vehicle, whose label always shows. */
   place(
     anchors: readonly VehicleAnchor[],
     occupied: Occupancy,
     view: { width: number; height: number },
     nowMs: number,
     held = false,
+    first: string | null = null,
   ): PlacedVehicleLabel[] {
     const cap = Math.min(r.maxCount, Math.floor((view.width * view.height) / r.areaPx));
     const list: { anchor: VehicleAnchor; state: Tracked }[] = [];
@@ -196,7 +202,7 @@ export class VehicleLabelLayout {
       const shown = state?.shownAt != null;
       const margin = shown ? r.marginPx : 0;
       if (
-        anchor.mpp > r.maxMpp[anchor.kind] * (shown ? r.hideFactor : 1) ||
+        (anchor.key !== first && anchor.mpp > r.maxMpp[anchor.kind] * (shown ? r.hideFactor : 1)) ||
         anchor.x < -margin ||
         anchor.y < -margin ||
         anchor.x > view.width + margin ||
@@ -212,6 +218,7 @@ export class VehicleLabelLayout {
     }
     list.sort(
       (a, b) =>
+        Number(b.anchor.key === first) - Number(a.anchor.key === first) ||
         Number(b.state.shownAt !== null) - Number(a.state.shownAt !== null) ||
         a.anchor.mpp - b.anchor.mpp ||
         kindRank.get(a.anchor.kind)! - kindRank.get(b.anchor.kind)! ||
@@ -226,7 +233,8 @@ export class VehicleLabelLayout {
     };
     for (const { anchor, state } of list) {
       const shown = state.shownAt !== null;
-      if (placed.length >= cap || (!shown && (held || nowMs < state.blockedUntil))) {
+      const wins = anchor.key === first;
+      if (!wins && (placed.length >= cap || (!shown && (held || nowMs < state.blockedUntil)))) {
         if (shown) hide(state);
         else state.freeSince = null;
         if (!held && placed.length < cap) this.pending = true;
@@ -252,11 +260,26 @@ export class VehicleLabelLayout {
           break;
         }
       }
+      if (!free && wins) {
+        const slot = state.slot ?? slots[0]!;
+        const box = vehicleSlotBox(anchor.x, anchor.y, width, slot, height);
+        free = {
+          slot,
+          box: [
+            box[0]! - r.paddingPx,
+            box[1]! - r.paddingPx,
+            box[2]! + r.paddingPx,
+            box[3]! + r.paddingPx,
+          ],
+          leader: [anchor.x - 1, box[3]!, anchor.x + 1, anchor.y],
+        };
+      }
       if (!free) {
         hide(state);
         continue;
       }
-      if (!shown) {
+      if (!shown && wins) state.shownAt = nowMs;
+      else if (!shown) {
         state.freeSince ??= nowMs;
         if (nowMs - state.freeSince < r.showMs) {
           this.pending = true;
