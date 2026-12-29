@@ -31,6 +31,17 @@ interface P {
 }
 
 const hash2 = (x: number, y: number) => latticeUnit(x, y);
+/** The jittered point of cell (`k`, `m`) of a lattice of side `step`, hashed by the cell's indices
+ * rather than its corner's float. `latticeUnit` hashes a float's bits, so a corner reached by a
+ * running sum and one reached by a product differ in the last bit and draw unrelated jitters: with
+ * the grid started round each new focus, every tuft and shrub moved at each rebuild. Every grid
+ * that reaches a cell now puts its point at the same place. */
+export function latticePoint(k: number, m: number, step: number, salt = 0) {
+  return {
+    x: k * step + latticeUnit(k, m, salt + 1) * step,
+    y: m * step + latticeUnit(k, m, salt + 2) * step,
+  };
+}
 /** Smooth value noise, 0 to 1. */
 export function valueNoise(x: number, y: number) {
   const ix = Math.floor(x),
@@ -198,18 +209,18 @@ export function* groundCoverParts(
       inside(ring, p) &&
       !holes.some((h) => inside(h, p)) &&
       clear(p, r);
-    for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step) {
+    for (let k = Math.floor(minX / step); k * step < maxX; k++) {
       yield;
-      for (let gy = Math.floor(minY / step) * step; gy < maxY; gy += step) {
-        const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
+      for (let m = Math.floor(minY / step); m * step < maxY; m++) {
+        const p = latticePoint(k, m, step);
         if (on(p, 0.2))
           tuftSpots.push({ ...p, d: Math.hypot(p.x - focus.x, p.y - focus.y), meadow });
       }
     }
-    for (let gx = Math.floor(minX / coarse) * coarse; gx < maxX; gx += coarse) {
+    for (let k = Math.floor(minX / coarse); k * coarse < maxX; k++) {
       yield;
-      for (let gy = Math.floor(minY / coarse) * coarse; gy < maxY; gy += coarse) {
-        const p = { x: gx + hash2(gx + 1, gy) * coarse, y: gy + hash2(gy - 5, gx + 2) * coarse };
+      for (let m = Math.floor(minY / coarse); m * coarse < maxY; m++) {
+        const p = latticePoint(k, m, coarse, 2);
         const r = hash2(p.x * 3.7, p.y * 1.9);
         const g = groveDensity(p.x, p.y);
         // Thickets at the groves' edges, an understorey under them, a lone shrub now and then.
@@ -259,10 +270,10 @@ export function* groundCoverParts(
           !a.f.rings.slice(1).some((h) => inside(h, p)),
       );
     const near = areas.filter((a) => a.d < openM);
-    for (let gx = Math.floor((focus.x - openM) / step) * step; gx < focus.x + openM; gx += step) {
+    for (let k = Math.floor((focus.x - openM) / step); k * step < focus.x + openM; k++) {
       yield;
-      for (let gy = Math.floor((focus.y - openM) / step) * step; gy < focus.y + openM; gy += step) {
-        const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
+      for (let m = Math.floor((focus.y - openM) / step); m * step < focus.y + openM; m++) {
+        const p = latticePoint(k, m, step);
         const d = Math.hypot(p.x - focus.x, p.y - focus.y);
         if (d > openM || !openAt(p.x, p.y)) continue;
         if (near.length && inGreen(p)) continue;

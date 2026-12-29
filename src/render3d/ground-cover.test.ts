@@ -62,6 +62,40 @@ describe('grass and ground cover', () => {
     [a, b, arid].forEach((c) => c.dispose());
   });
 
+  test('tufts on open ground keep their places when the cover is grown round another focus', () => {
+    // Open ground (`openAt`) takes tufts within `openM` of the focus, on a grid started round the
+    // focus: two foci start it at other cells, reached by other sums.
+    const places = (focus: { x: number; y: number }) => {
+      const c = groundCover(
+        [] as unknown as Parameters<typeof groundCover>[0],
+        () => 0,
+        focus,
+        450,
+        'temperate',
+        'summer',
+        () => true,
+        60000,
+        () => true,
+        80,
+      );
+      const out = new Set<string>();
+      const m = c.parts.tufts!.instanceMatrix.array;
+      for (let i = 0; i < c.parts.tufts!.count; i++) {
+        const x = m[i * 16 + 12]!,
+          z = m[i * 16 + 14]!;
+        // Only where both foci reach.
+        if (Math.hypot(x - 1000, z - 1000) < 40) out.add(`${x.toFixed(6)},${z.toFixed(6)}`);
+      }
+      c.dispose();
+      return out;
+    };
+    const a = places({ x: 1000.3, y: 999.6 }),
+      b = places({ x: 1017.9, y: 1011.2 });
+    expect(a.size).toBeGreaterThan(300);
+    expect([...a].filter((k) => !b.has(k))).toEqual([]);
+    expect(b.size).toBe(a.size);
+  });
+
   test("shrubs take the season's colours: green in summer, warm in autumn, twigs in winter", () => {
     const hsl = (hex: number) => new Color(hex).getHSL({ h: 0, s: 0, l: 0 });
     for (let u = 0; u < 1; u += 0.05) {
