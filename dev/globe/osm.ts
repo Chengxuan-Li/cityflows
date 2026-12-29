@@ -8,12 +8,16 @@ import type { OsmData } from '../../src/importers/osm/parse';
 import { lanesOf, type LaneStreet } from './lanes';
 import {
   EXTENT,
+  accessAt,
   bboxOf,
+  flagsAt,
   geometrySource,
-  holdsAt,
-  jsonOf,
+  isLink,
+  listOf,
   polygonsOf,
+  recordOf,
   refOf,
+  rulesAt,
   unitToLonLat,
   type Props,
   type RawFeature,
@@ -90,9 +94,6 @@ function osmSource(props: Props) {
   return match ? { type: match[1]!, id: Number(match[2]) } : undefined;
 }
 
-interface Flags extends Scoped {
-  values?: string[];
-}
 interface Level extends Scoped {
   value?: number;
 }
@@ -105,10 +106,6 @@ interface Width extends Scoped {
 interface Speed extends Scoped {
   max_speed?: { value?: number; unit?: string };
   when?: unknown;
-}
-interface Access extends Scoped {
-  access_type?: string;
-  when?: { heading?: string; mode?: string[]; recognized?: string[]; using?: string[] };
 }
 
 const roadClasses = new Set([
@@ -129,7 +126,6 @@ const roadClasses = new Set([
   'cycleway',
   'bridleway',
 ]);
-const linked = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
 const railClasses: Record<string, string> = {
   standard_gauge: 'rail',
   narrow_gauge: 'narrow_gauge',
@@ -144,16 +140,10 @@ const railClasses: Record<string, string> = {
 /** A segment's OSM tags at a place along it. `undefined`: nothing the importer draws. */
 function segmentTags(props: Props, at: number | undefined): Tags | undefined {
   const tags: Tags = {};
-  const flagsOf = (key: string) =>
-    new Set(
-      jsonOf<Flags[]>(props[key], [])
-        .filter((rule) => holdsAt(rule, at))
-        .flatMap((rule) => rule.values ?? []),
-    );
   const subclass = typeof props.subclass === 'string' ? props.subclass : '';
   const kind = String(props.class ?? '');
   if (props.subtype === 'rail') {
-    const flags = flagsOf('rail_flags');
+    const flags = flagsAt(props.rail_flags, at);
     if (flags.has('is_abandoned') || flags.has('is_disused')) return undefined;
     const railway = railClasses[kind];
     if (!railway) return undefined;
@@ -166,9 +156,8 @@ function segmentTags(props: Props, at: number | undefined): Tags | undefined {
     if (flags.has('is_passenger')) tags.usage = 'main';
   } else if (props.subtype === 'road') {
     if (!roadClasses.has(kind)) return undefined;
-    const flags = flagsOf('road_flags');
-    tags.highway =
-      linked.has(kind) && (subclass === 'link' || flags.has('is_link')) ? `${kind}_link` : kind;
+    const flags = flagsAt(props.road_flags, at);
+    tags.highway = isLink(props, at) ? `${kind}_link` : kind;
     if (kind === 'service' && ['driveway', 'parking_aisle', 'alley'].includes(subclass))
       tags.service = subclass;
     if (kind === 'footway' && subclass === 'sidewalk') tags.footway = 'sidewalk';
@@ -177,33 +166,20 @@ function segmentTags(props: Props, at: number | undefined): Tags | undefined {
     if (flags.has('is_bridge')) tags.bridge = 'yes';
     if (flags.has('is_tunnel')) tags.tunnel = 'yes';
     else if (flags.has('is_covered')) tags.covered = 'yes';
-    const access = jsonOf<Access[]>(props.access_restrictions, []).filter((rule) =>
-      holdsAt(rule, at),
-    );
-    for (const rule of access) {
-      const when = rule.when ?? {};
-      if (rule.access_type !== 'denied') {
-        if (when.recognized?.includes('as_private') && !when.mode) tags.access = 'private';
-        continue;
-      }
-      if (when.heading && !when.mode && !when.using && !when.recognized)
-        tags.oneway = when.heading === 'backward' ? 'yes' : '-1';
-      else if (!when.heading && !when.mode && !when.using && !when.recognized) tags.access = 'no';
-      else if (!when.heading && when.mode?.includes('motor_vehicle')) tags.motor_vehicle = 'no';
-    }
-    const speed = jsonOf<Speed[]>(props.speed_limits, []).find(
-      (rule) => holdsAt(rule, at) && !rule.when && rule.max_speed?.value,
+    Object.assign(tags, accessAt(props, at));
+    const speed = rulesAt<Speed>(props.speed_limits, at).find(
+      (rule) => !rule.when && rule.max_speed?.value,
     )?.max_speed;
     if (speed?.value)
       tags.maxspeed = speed.unit === 'mph' ? `${speed.value} mph` : String(speed.value);
-    const surface = jsonOf<Surface[]>(props.road_surface, []).find((rule) => holdsAt(rule, at));
+    const surface = rulesAt<Surface>(props.road_surface, at)[0];
     if (surface?.value) tags.surface = surface.value;
-    const width = jsonOf<Width[]>(props.width_rules, []).find((rule) => holdsAt(rule, at));
+    const width = rulesAt<Width>(props.width_rules, at)[0];
     if (width?.value) tags.width = String(width.value);
-    const route = jsonOf<{ ref?: string }[]>(props.routes, [])[0];
+    const route = listOf<{ ref?: string }>(props.routes)[0];
     if (route?.ref) tags.ref = route.ref;
   } else return undefined;
-  const level = jsonOf<Level[]>(props.level_rules, []).find((rule) => holdsAt(rule, at))?.value;
+  const level = rulesAt<Level>(props.level_rules, at)[0]?.value;
   if (level) tags.layer = String(level);
   if (typeof props['@name'] === 'string') tags.name = props['@name'];
   return tags;
@@ -389,10 +365,7 @@ export function tileOsm(
   for (const segment of facts.segments) {
     if (segment.type !== 2 || !reaches(segment.geometry)) continue;
     if (segment.props.subtype !== 'road' && segment.props.subtype !== 'rail') continue;
-    const connectors = jsonOf<{ connector_id?: string; at?: number }[]>(
-      segment.props.connectors,
-      [],
-    );
+    const connectors = listOf<{ connector_id?: string; at?: number }>(segment.props.connectors);
     const own = new Set(connectors.map((c) => c.connector_id ?? ''));
     // One a segment passes twice does not say where.
     const listed = connectors.flatMap(({ connector_id: id = '', at = 0 }) => {
@@ -400,11 +373,11 @@ export function tileOsm(
       return p && connectors.filter((c) => c.connector_id === id).length === 1 ? [{ p, at }] : [];
     });
     const source = osmSource(segment.props);
-    const sources = jsonOf<unknown[]>(segment.props.sources, []);
+    const sources = listOf(segment.props.sources);
     const breaks = [
-      ...jsonOf<Scoped[]>(segment.props.road_flags, []),
-      ...jsonOf<Scoped[]>(segment.props.rail_flags, []),
-      ...jsonOf<Scoped[]>(segment.props.level_rules, []),
+      ...listOf<Scoped>(segment.props.road_flags),
+      ...listOf<Scoped>(segment.props.rail_flags),
+      ...listOf<Scoped>(segment.props.level_rules),
     ].flatMap((rule) => rule.between ?? []);
     segment.geometry.forEach((line, part) => {
       const points = line.filter((p, i) => i === 0 || keyOf(p) !== keyOf(line[i - 1]!));
@@ -562,7 +535,7 @@ export function tileOsm(
       const sea = layer === 'water' && feature.type === 3 && feature.props.subtype === 'ocean';
       const tags = sea
         ? { natural: 'water', water: 'sea' }
-        : jsonOf<Tags | undefined>(feature.props.source_tags, undefined);
+        : recordOf<Tags>(feature.props.source_tags);
       if (!tags || !reaches(feature.geometry)) continue;
       for (const [k, v] of Object.entries(tags)) if (typeof v !== 'string') tags[k] = String(v);
       const source = osmSource(feature.props);

@@ -3,7 +3,15 @@
 // where the cover is forest. Runs in a worker (OffscreenCanvas).
 import type { City } from '../../src/schema/city';
 import { latticeUnit } from '../../src/geo/seed';
-import { EXTENT, WORLD, lonLatToUnit, type RawFeature, type TileFrame } from './overture';
+import {
+  EXTENT,
+  WORLD,
+  listOf,
+  lonLatToUnit,
+  type RawFeature,
+  type Scoped,
+  type TileFrame,
+} from './overture';
 import type { Region } from './sheets';
 
 /** Cells of the ground mesh along a tile's side. */
@@ -332,17 +340,13 @@ export function paintRegion(painter: Painter, frame: TileFrame, region: Region |
   ctx.setLineDash([]);
 }
 
-const hasFlag = (value: unknown, flag: string) => {
-  if (typeof value !== 'string' || !value.includes(flag)) return false;
-  try {
-    // A flag with `between` holds for a stretch only: the segment is drawn.
-    return (JSON.parse(value) as { values?: string[]; between?: number[] }[]).some(
-      (rule) => rule.values?.includes(flag) && !rule.between,
-    );
-  } catch {
-    return false;
-  }
-};
+/** Whether a flag holds for the whole of a segment: one that does for a stretch only is drawn. */
+const hasFlag = (value: unknown, flag: string) =>
+  typeof value === 'string' &&
+  value.includes(flag) &&
+  listOf<Scoped & { values?: string[] }>(value).some(
+    (rule) => rule.values?.includes(flag) && !rule.between,
+  );
 
 /** Roads and rails as flat ribbons by class. With `mask`, black over the forest mask. */
 export function paintRoads(
@@ -361,13 +365,10 @@ export function paintRoads(
       const group = String(segment.props.subtype ?? '');
       const tunnel = hasFlag(segment.props.road_flags ?? segment.props.rail_flags, 'is_tunnel');
       let widthM = group === 'rail' ? 2.4 : group === 'road' ? (roadWidth[kind] ?? 5) : 0;
-      if (typeof segment.props.width_rules === 'string' && group === 'road')
-        try {
-          const rule = (JSON.parse(segment.props.width_rules) as { value?: number }[])[0];
-          if (rule?.value && rule.value > 0.5 && rule.value < 40) widthM = rule.value;
-        } catch {
-          // keep the class width
-        }
+      if (group === 'road') {
+        const mapped = listOf<{ value?: number }>(segment.props.width_rules)[0]?.value;
+        if (mapped && mapped > 0.5 && mapped < 40) widthM = mapped;
+      }
       return { segment, kind, group, widthM, tunnel };
     })
     .filter((s) => s.widthM > 0 && !s.tunnel && s.group !== 'water')

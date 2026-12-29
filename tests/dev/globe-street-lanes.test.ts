@@ -122,6 +122,61 @@ describe('a tile’s streets as OSM data', () => {
   });
 });
 
+describe('a rule of access for some vehicles or some hours', () => {
+  const height = { vehicle: [{ dimension: 'height', comparison: 'greater_than', value: 3.7 }] };
+  const hours = { during: 'Mo-Fr 07:00-09:00' };
+  /** The tags of a street with one rule that denies, and its lanes. */
+  const denied = (when?: object) => {
+    const rules = JSON.stringify([{ access_type: 'denied', ...(when && { when }) }]);
+    const facts = {
+      ...none,
+      segments: [street('a', 500, { class: 'primary', access_restrictions: rules })],
+      connectors: [],
+    };
+    const { data, streets } = tileOsm(frame, facts);
+    const { access, oneway, motor_vehicle: motor, lanes } = data.way[0]!.tag;
+    return { tags: { access, oneway, motor, lanes }, oneWay: streets[0]!.oneWay };
+  };
+  const open = { tags: {}, oneWay: false };
+
+  it.each([
+    ['a height', height],
+    ['hours', hours],
+  ])('with %s closes the street to nobody, nor one way of it', (_, when) => {
+    expect(denied(when)).toEqual(open);
+    expect(denied({ ...when, heading: 'backward' })).toEqual(open);
+    expect(denied({ ...when, heading: 'forward' })).toEqual(open);
+    expect(denied({ ...when, mode: ['motor_vehicle'] })).toEqual(open);
+  });
+
+  it('is told from one for all, which closes it', () => {
+    expect(denied()).toEqual({ tags: { access: 'no' }, oneWay: false });
+    expect(denied({ mode: ['motor_vehicle'] })).toEqual({ tags: { motor: 'no' }, oneWay: false });
+    const lanes = '2';
+    expect(denied({ heading: 'backward' })).toEqual({
+      tags: { oneway: 'yes', lanes },
+      oneWay: true,
+    });
+    expect(denied({ heading: 'forward' })).toEqual({ tags: { oneway: '-1', lanes }, oneWay: true });
+  });
+});
+
+describe('a property that is JSON, but not of its kind', () => {
+  it.each(['null', '{}', '[null]', '"text"', '3'])('is taken for none: %s', (text) => {
+    const names = ['road_flags', 'level_rules', 'access_restrictions', 'speed_limits', 'routes'];
+    const more = ['road_surface', 'width_rules', 'connectors', 'sources', 'rail_flags'];
+    const props = Object.fromEntries([...names, ...more].map((name) => [name, text]));
+    const segments = [street('a', 500, { class: 'primary', ...props })];
+    const pond: RawFeature = {
+      ...{ id: 'b', type: 1, crosses: false, geometry: [[at(9, 9)]] },
+      props: { source_tags: text, sources: text },
+    };
+    const { data } = tileOsm(frame, { ...none, segments, connectors: [], water: [pond] });
+    expect(data.way.map(({ tag }) => ({ ...tag }))).toEqual([{ highway: 'primary' }]);
+    expect(data.node.filter(({ tag }) => Object.keys(tag).length)).toEqual([]);
+  });
+});
+
 describe('a street that crosses a tile, and the edge of a region in it', () => {
   // Joints along it, where the pieces that a quarter reads may end.
   const xs = [100, 700, 1300, 1900, 2500, 3100, 3700];
