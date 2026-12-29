@@ -14,6 +14,7 @@ import { withTerminals } from '../src/render/terminals';
 import { paintedCity } from '../src/render/road-paint';
 import { mapPalettes } from '../src/render/style';
 import type { CityGeometry } from '../src/render/types';
+import type { BuildingPalette } from '../src/render3d/building-palette';
 import { smoothFacadeNormals } from '../src/render3d/facade-normals';
 import { buildFarLayerSteps } from '../src/render3d/far';
 import { buildGeometrySteps } from '../src/render3d/geometry';
@@ -28,6 +29,7 @@ import {
   FAR3D_KIND,
   NEAR_MESHES,
   TILE3D_KIND,
+  type PaletteSource,
   type Tile3dMeta,
 } from '../src/tiled/geometry3d';
 import { cutFarLayer } from '../src/tiled/three-adapter';
@@ -225,8 +227,25 @@ export function buildTile3d(
     if (meshes[kind].getAttribute('position')?.count) smoothFacadeNormals(meshes[kind]);
   built.context.ground.dispose();
   built.places.dispose();
+  const palette = tilePalette(built.context.palette);
+  built.context.palette.texture.dispose();
   // TASK-712: which building drew which triangles (smoothing the normals keeps the triangles).
-  return { meshes, piers: built.piers, ids: built.context.buildingRuns };
+  // TASK-722: the palette their colour indices take.
+  return { meshes, piers: built.piers, ids: built.context.buildingRuns, palette };
+}
+
+/** TASK-722: the context build's palette (render3d/building-palette.ts) as the tile format takes
+ * it (geometry3d.ts `PaletteSource`): its texels, and each owner's entries by the ref of the
+ * outline, wall or gate it was built from (an elevator mapped as a node has none). */
+export function tilePalette(palette: BuildingPalette): PaletteSource {
+  return {
+    colours: palette.texture.image.data as Float32Array,
+    owners: palette.owners.map(({ feature, first, count }) => ({
+      ...(feature?.ref && { ref: feature.ref }),
+      first,
+      count,
+    })),
+  };
 }
 
 /** TASK-712: the frame and grid the facts files name (the global grid only). */
@@ -343,7 +362,7 @@ const nearBuilder: PoolBuilder<Ctx3d> = {
   name: '3d',
   grid: 'near',
   tile(ctx, i, j) {
-    const { meshes, piers, ids } = buildTile3d(
+    const { meshes, piers, ids, palette } = buildTile3d(
       ctx.compiled,
       ctx.source,
       ctx.heights,
@@ -369,6 +388,8 @@ const nearBuilder: PoolBuilder<Ctx3d> = {
       piers,
       // TASK-712: the table ref -> triangles (the runs on a mesh not written are dropped).
       ids,
+      // TASK-722: the building colours, the entries the written meshes use.
+      palette,
     );
     for (const g of Object.values(meshes)) g.dispose();
     // TASK-712: on the global grid, the facts and footprints of what its z16 tiles own.
