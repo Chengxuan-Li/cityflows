@@ -32,6 +32,7 @@ import {
 import { explain, type Picked } from './explain';
 import { overviewOf, reportOf, type TileReport } from './patch-report';
 import type { PatchSet, TilePatches } from './patches';
+import type { HeldTile } from './tools';
 import { NEAR_WAIT_MS, type Programs } from './programs';
 import { nearEdit, type NearEdit } from './near-rebuild';
 import { nearestFirst } from './quarters';
@@ -1535,6 +1536,30 @@ export class Tiles {
 
   private rulingAt(tile: TileId): Ruling {
     return { sheets: this.sheets, patches: this.patchesAt(tile)?.patches };
+  }
+
+  /** The rules and patches that the tiles are drawn by, or will be once they are built. */
+  inForce(): { sheets: Sheets; patches?: PatchSet } {
+    return { sheets: this.sheets, ...(this.patches && { patches: this.patches }) };
+  }
+
+  /** The tiles that are held, for the agent tools to read (tools.ts): each at zoom 14 with its buildings, a
+   * coarser one with what it was built by. One that is held at two levels is told of once, as it is
+   * drawn. */
+  held(): HeldTile[] {
+    const tiles = new Map<string, HeldTile>();
+    for (const slot of this.plan.slots.values()) {
+      const { name, tile, level, made } = slot;
+      if (!made || level === 'N') continue;
+      const drawn = this.plan.drawn.has(name),
+        key = tileKey(tile);
+      if (tiles.has(key) && !drawn) continue;
+      tiles.set(key, {
+        ...{ tile, level, drawn, rebuilding: !this.isUpToDate(slot, made) },
+        ...(tile.z === 14 ? { picks: made.picks } : made.uses && { uses: made.uses }),
+      });
+    }
+    return [...tiles.values()];
   }
 
   /** Whether a tile shows the rules and patches in force, colours included. */

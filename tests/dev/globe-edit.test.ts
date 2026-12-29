@@ -101,6 +101,7 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
 });
 const { jobs } = await import('../../dev/globe/jobs');
 const { Tiles } = await import('../../dev/globe/tiles');
+const { agentTools } = await import('../../dev/globe/tools');
 
 type Job = BuildJob | DetailJob | RebuildJob;
 /** The jobs that were sent, with whether they were done. */
@@ -869,6 +870,52 @@ describe('a part that hangs its worker', () => {
   });
 });
 
+type Inner = { inPaint?: unknown; paintNext(): void };
+/** The painting of a frame whose time is used up at once: one step of it. */
+function step(tiles: Page) {
+  let t = performance.now();
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => (t += 10));
+  (tiles as unknown as Inner).paintNext();
+  clock.mockRestore();
+}
+const isInPaint = (tiles: Page) => (tiles as unknown as Inner).inPaint !== undefined;
+/** A page on which a colour is painted by half. */
+async function halfPainted() {
+  const tiles = await open();
+  tiles.setSheets({ world: blue });
+  step(tiles);
+  step(tiles);
+  expect(isInPaint(tiles)).toBe(true);
+  return tiles;
+}
+const blue: Sheet = { ...worldSheet, 'wall.colour': { '#2255cc': 1 } };
+const shapes = (tiles: Page) => slotOf(tiles, 'L1').made!.picks.map(({ drawn }) => drawn);
+
+describe('a height while a colour is being painted', () => {
+  const higher: Sheet = { ...blue, 'height.default': 17 };
+
+  it('is built when it comes again after it was taken back', async () => {
+    const tiles = await halfPainted();
+    tiles.setSheets({ world: higher });
+    while (isInPaint(tiles)) step(tiles);
+    tiles.setSheets({ world: blue });
+    await settle(tiles);
+    tiles.setSheets({ world: higher });
+    await settle(tiles);
+    expect(shapes(tiles)).toEqual(shapes(await open({ world: higher })));
+  });
+
+  it('is built when a rule that nothing here asks comes before it is', async () => {
+    const tiles = await halfPainted();
+    tiles.setSheets({ world: higher });
+    while (isInPaint(tiles)) step(tiles);
+    const both = { world: { ...higher, 'height.outbuilding': 4 } };
+    tiles.setSheets(both);
+    await settle(tiles);
+    expect(shapes(tiles)).toEqual(shapes(await open(both)));
+  });
+});
+
 describe('a mesh that the GPU has', () => {
   /** As three.js does once it has sent a buffer: it tells, whatever the array is then. */
   const upload = (geometry: BufferGeometry) => {
@@ -925,5 +972,134 @@ describe('a mesh that the GPU has', () => {
     upload(geometry);
     expect(buildings!.frustumCulled).toBe(true);
     expect(geometry.attributes.position!.array).toHaveLength(0);
+  });
+});
+
+/** The triangles that a tile's buildings are drawn by, wherever they are in the buffers: a building that
+ * needs less room than the one before it leaves some of it empty (replace.ts). */
+function trianglesOf({ own }: ReturnType<typeof drawn>) {
+  const { index, position } = own as Record<string, Float32Array | undefined>;
+  const at = (i: number) => position!.slice(i * 3, i * 3 + 3).join();
+  const all: string[] = [];
+  for (let i = 0; i < index!.length; i += 3) {
+    const [a, b, c] = [index![i]!, index![i + 1]!, index![i + 2]!];
+    if (a !== b && b !== c && a !== c) all.push([at(a), at(b), at(c)].join(' '));
+  }
+  return all.sort();
+}
+
+/** What is drawn, without what says why: that may be of the rules before an edit that only painted. */
+const seenOf = (tiles: Page) => {
+  const { own, ids, painting, surfaces, picks, near } = drawn(tiles);
+  const shapes = picks.map(({ ref, drawn }) => ({ ref, drawn }));
+  return { own, ids, painting, surfaces, shapes, near };
+};
+
+const toolsOf = (tiles: Page) =>
+  agentTools({
+    inForce: () => tiles.inForce(),
+    held: () => tiles.held(),
+    put(sheets, patches) {
+      tiles.clearBefore();
+      tiles.setSheets(sheets, patches);
+    },
+  });
+
+describe('a preview of a proposal', () => {
+  const proposed = (tools: ReturnType<typeof toolsOf>, edit: unknown) =>
+    tools.propose(edit, tools.read().readVersion);
+  const rules = (rule: Property, value: unknown) => ({ rules: [{ rule, value }] });
+  const file = (record: number, x: number, y: number, set: PatchValues) => {
+    const { header, patches } = patch(record, x, y, set).files[0]!;
+    return { header: { ...header, id: 'agent' }, patches };
+  };
+
+  it.each([
+    ['a height by a rule', rules('height.default', 17)],
+    ['a colour', rules('wall.colour', { '#2255cc': 1 })],
+    ['a patched height', file(200, 2250, 1716, { height: 17 })],
+    ['a patched colour', file(100, 316, 1712, { wallColour: '#2255cc' })],
+  ])('is drawn as an edit is, and leaves nothing behind: %s', async (_, edit) => {
+    // Rules and a patch that came before it, of which some were only painted.
+    const earlier = withRule('roof.colour', { '#884422': 1 });
+    const tiles = await open();
+    tiles.setSheets(earlier, patch(201, 2400, 1716, { height: 12 }));
+    await settle(tiles);
+    const tools = toolsOf(tiles);
+    const before = structuredClone(seenOf(tiles)),
+      where = tools.where('height.default');
+    const preview = tools.preview(proposed(tools, edit));
+    if (preview.status !== 'previewed') throw new Error(JSON.stringify(preview));
+    expect(preview.objects).toBeGreaterThan(0);
+    await settle(tiles);
+    expect(tiles.lastChange!.buildings).toBe(preview.objects);
+    const { sheets, patches } = tiles.inForce();
+    const fresh = await open(sheets, 'quarter', patches);
+    expect(seenOf(tiles)).toEqual(seenOf(fresh));
+    expect(seenOf(tiles)).not.toEqual(before);
+    for (const rule of ['height.default', 'roof.colour', 'wall.colour'])
+      expect(tools.where(rule).tiles).toEqual(toolsOf(fresh).where(rule).tiles);
+    tools.drop();
+    await settle(tiles);
+    expect(seenOf(tiles)).toEqual(before);
+    expect(tools.where('height.default')).toEqual(where);
+  });
+
+  it('of a roof that needs other room draws the very same triangles once it is dropped', async () => {
+    const tiles = await open();
+    const tools = toolsOf(tiles);
+    const before = structuredClone(drawn(tiles));
+    tools.preview(proposed(tools, file(200, 2250, 1716, { height: 17, roofShape: 'pyramidal' })));
+    await settle(tiles);
+    expect(trianglesOf(drawn(tiles))).not.toEqual(trianglesOf(before));
+    tools.drop();
+    await settle(tiles);
+    const now = drawn(tiles);
+    expect(trianglesOf(now)).toEqual(trianglesOf(before));
+    for (const what of ['picks', 'uses', 'near'] as const) expect(now[what]).toEqual(before[what]);
+  });
+
+  it('tells which tiles are still drawn by the rules before', async () => {
+    const tiles = await open();
+    const tools = toolsOf(tiles);
+    expect(tools.where('height.default')).toMatchObject({ won: 10, rebuilding: 0 });
+    tools.preview(proposed(tools, rules('height.default', 17)));
+    // The answer is by the rules in force at once.
+    const now = tools.where('height.default');
+    expect(now).toMatchObject({ won: 10, rebuilding: 1, tiles: [{ rebuilding: true }] });
+    expect(now.tiles[0]!.sample[0]).toMatchObject({ value: '17 m' });
+    await settle(tiles);
+    expect(tools.where('height.default')).toMatchObject({
+      ...{ rebuilding: 0, tiles: [{ rebuilding: false, sample: now.tiles[0]!.sample }] },
+    });
+  });
+
+  it('is drawn once more after it was dropped, over a colour that is being painted', async () => {
+    const tiles = await halfPainted();
+    const tools = toolsOf(tiles);
+    const proposal = proposed(tools, rules('height.default', 17));
+    tools.preview(proposal);
+    while (isInPaint(tiles)) step(tiles);
+    tools.drop();
+    await settle(tiles);
+    expect(tools.preview(proposal)).toMatchObject({ status: 'previewed', objects: 10 });
+    await settle(tiles);
+    expect(tiles.lastChange!.buildings).toBe(10);
+    const { sheets } = tiles.inForce();
+    expect(shapes(tiles)).toEqual(shapes(await open(sheets)));
+  });
+
+  it('leaves `where` to tell of a patch that repeats what a rule gives, also while a colour is painted', async () => {
+    const tiles = await halfPainted();
+    const tools = toolsOf(tiles);
+    expect(tools.where('height.default').won).toBe(10);
+    // The patch says what the rule says: nothing is built, and the rule does not win there any more.
+    const patches = flat({ height: worldSheet['height.default'] });
+    tiles.setSheets({ world: blue }, patches);
+    expect(tools.where('height.default')).toMatchObject({ won: 9, read: 10 });
+    await settle(tiles);
+    const fresh = toolsOf(await open({ world: blue }, 'quarter', patches));
+    for (const rule of ['height.default', 'wall.colour'])
+      expect(tools.where(rule)).toEqual(fresh.where(rule));
   });
 });
