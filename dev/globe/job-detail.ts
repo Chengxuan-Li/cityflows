@@ -266,7 +266,7 @@ export async function detail(job: DetailJob) {
   // Stored before the page hears that the tile is complete, and gives this worker its next job. One
   // that lacks a layer is not, since it may come out whole the next time, unless the importer stops on
   // the facts themselves.
-  const whole = stats.ok && stats.errors.every((error) => stats.leftOut?.includes(error));
+  const whole = stats.ok && stats.errors.every((error) => stats.lasting?.includes(error));
   if (keys && !whole) skipped();
   if (keys && whole)
     for (const [unit, key] of keys.entries())

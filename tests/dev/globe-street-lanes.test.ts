@@ -419,15 +419,15 @@ describe('a tile that the importer stops on', () => {
   it('is told from one that may come out whole the next time', () => {
     // The same facts stop it again.
     const lots = build(lot()).stats;
-    expect(lots.leftOut).toEqual(lots.errors);
+    expect(lots.lasting).toEqual(lots.errors);
     importer.stops = outgoing();
     const streets = build(town(here).facts).stats;
     expect(streets.errors).toHaveLength(1);
-    expect(streets.leftOut).toEqual(streets.errors);
+    expect(streets.lasting).toEqual(streets.errors);
     // A worker that has no room now may have it then.
     importer.stops = new RangeError('Array buffer allocation failed');
     const full = build(town(here).facts).stats;
     expect(full.errors).toHaveLength(1);
-    expect(full.leftOut).toBeUndefined();
+    expect(full.lasting).toBeUndefined();
   });
 });

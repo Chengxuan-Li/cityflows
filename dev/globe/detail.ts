@@ -148,7 +148,7 @@ export interface DetailStats {
   errors: string[];
   /** Those of `errors` that say what was left out because the importer stops on these facts: it does so
    * each time, and the near detail is as whole as it can be. */
-  leftOut?: string[];
+  lasting?: string[];
   /** Milliseconds a stage, named `layer: what`. Of quarters, the sum. No stage counts what another
    * one within it does, and what is in none is `core: the rest`, so together they are all the work. */
   stages: Record<string, number>;
@@ -559,7 +559,7 @@ function* blockParts(
   const leaveOut = (what: string, ...stopped: Imported[]) => {
     const error = `import: ${what} left out after ${brief(stopped[0]!)}`;
     errors.push(error);
-    if (!stopped.some(wasFull)) (stats.leftOut ??= []).push(error);
+    if (!stopped.some(wasFull)) (stats.lasting ??= []).push(error);
   };
   let made = yield* cityOf(osm.data);
   const stopped = [made];
