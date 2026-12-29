@@ -2567,6 +2567,14 @@ export function createView3d(
       const p = new Projector(view);
       const labels = sceneLabels(scene);
       const anchors: VehicleAnchor[] = [];
+      // TASK-719: the followed vehicle's label always shows (the layout's `first`), hidden or not.
+      const followed = riding?.follow ? riding.target : null;
+      const first =
+        followed?.kind === 'train'
+          ? `train:${followed.route}`
+          : followed?.kind === 'aircraft'
+            ? `aircraft:${followed.id}`
+            : null;
       const add = (key: string, words: VehicleDescription, x: number, y: number, z: number) => {
         if (!kinds.has(words.kind) || !p.project(x, z, y)) return;
         const sx = p.sx,
@@ -2577,7 +2585,7 @@ export function createView3d(
           seen = { atMs: now, hidden: !!labels?.hides(p, x, z, y) };
           vehicleSight.set(key, seen);
         }
-        if (!seen.hidden) anchors.push({ ...words, key, x: sx, y: sy, mpp });
+        if (key === first || !seen.hidden) anchors.push({ ...words, key, x: sx, y: sy, mpp });
       };
       for (const a of trainLabelAnchors) add(a.key, a, a.x, a.y, a.z);
       for (const a of aircraftLabelAnchors) add(a.key, a, a.x, a.y, a.z);
@@ -2590,6 +2598,7 @@ export function createView3d(
         view,
         now,
         held,
+        first,
       );
     },
     /** TASK-711: forgets the vehicle labels (the 2D map shown). */

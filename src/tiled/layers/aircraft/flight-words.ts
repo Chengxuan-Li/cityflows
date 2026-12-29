@@ -7,7 +7,9 @@ import type { AircraftKey } from './format';
  * state), not its flight, stand or runway; the replay knows the hour's whole track, so these are
  * read from the track around the clock:
  * - whether it is on its arrival or its departure: by its state, and for a taxi or a hold by the
- *   state it had before (a landing, a pushback) or will have next (a take-off, its stand);
+ *   state it had before (a landing, a pushback) or will have next (a take-off, its stand: parked,
+ *   or ready for pushback as the sim's turnaround begins); TASK-719: a pushback, or the wait for
+ *   one, that ends in a tow is a positioning move, on no flight;
  * - its runway: the airfield's runway (`airfieldRunways`, from the airfield tiles) whose centreline
  *   it rolls along or whose extended centreline it flies along, or, taxiing out or holding, the one
  *   its take-off roll uses later in the file. None where nothing fits: the label leaves it out.
@@ -68,7 +70,8 @@ export function keyIndex(keys: readonly { t: number }[], t: number) {
   return lo;
 }
 
-/** The flight an aircraft is on at keyframe `i` of its track, or undefined where unknown. */
+/** The flight an aircraft is on at keyframe `i` of its track, or undefined where it is on none
+ * (a tow) or the file cannot say. */
 export function movementAt(
   keys: readonly AircraftKey[],
   i: number,
@@ -76,6 +79,13 @@ export function movementAt(
   const st = keys[i]!.state;
   if (st === S.tow) return undefined;
   if (arriving.has(st)) return 'arrival';
+  if (st === S.ready || st === S.pushback)
+    for (let j = i + 1; j < keys.length; j++) {
+      const s = keys[j]!.state;
+      if (s === S.ready || s === S.pushback) continue;
+      if (s === S.tow) return undefined;
+      break;
+    }
   if (departing.has(st)) return 'departure';
   // A taxi or a hold: by what came before it, else by what follows.
   for (let j = i - 1; j >= 0; j--) {
@@ -89,7 +99,7 @@ export function movementAt(
     const s = keys[j]!.state;
     if (s === S.taxi || s === S.holding) continue;
     if (s === S.lineUp || s === S.takeoffRoll) return 'departure';
-    if (s === S.parked) return 'arrival';
+    if (s === S.parked || s === S.ready || s === S.pushback) return 'arrival';
     break;
   }
   return undefined;
