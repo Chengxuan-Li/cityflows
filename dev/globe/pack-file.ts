@@ -26,15 +26,23 @@ const MAGIC = 0x4b434150;
 const HEAD = 16;
 
 const MB = 2 ** 20;
-/** The most bytes that a file may come to. Of the packs that were baked, central Tokyo among them, the
- * largest came to 0.1 MB of the rest, 35 MB of list and streams, 126 MB of arrays and 1.1 MB of a summary:
- * each has some four times that, or more. The baker reads what it writes, so none is written that a page
- * would refuse. */
+/** The most bytes that a file may come to, and how much more that is than the largest of the packs that were
+ * baked, central Tokyo among them. The baker reads what it writes: for a tile that needs more, in a denser
+ * city, it writes no pack and says which limit was met ("a mesh larger than there is room for", "a gzip of
+ * ... bytes, of ... at most"). The page then builds the tile itself. */
 export const ROOM = {
-  rest: 16 * MB,
+  /** The rest, inflated: 40 times. */
+  rest: 4 * MB,
+  /** The text in it: 60 times. */
+  text: MB,
+  /** The list of the linked meshes: 300 times. */
+  list: MB,
+  /** The list and the streams, inflated: 3.8 times. */
   linked: 128 * MB,
-  /** All arrays of a layer, as they are drawn. */
+  /** All arrays of a layer as they are drawn, and what it takes to read the last of them: 2.6 times what the
+   * streets of Shinjuku need, which is some 200 MB. */
   drawn: 512 * MB,
+  /** A summary, inflated: 16 times. */
   summary: 16 * MB,
 };
 
@@ -131,12 +139,17 @@ function must(holds: boolean, what: string): asserts holds {
 /** The parts of a layer, each with a `layer` that unpack.ts `unpack` draws, as they were given to `layerFile`
  * but for the least step of a place, the bits of a normal, and the numbers of a linked mesh's vertices and
  * triangles. Throws where the bytes are of another form, not whole, or come to more than `ROOM`. */
-export async function readLayer(bytes: Bytes): Promise<BakedLayer> {
+export const readLayer = (bytes: Bytes): Promise<BakedLayer> =>
+  orNot('a layer of a street pack', () => layerOf(bytes));
+
+/** Whatever goes wrong in reading is told as one error, which says what the bytes are not. */
+async function orNot<T>(what: string, read: () => Promise<T>): Promise<T> {
   try {
-    return await layerOf(bytes);
+    return await read();
   } catch (cause) {
     const why = cause instanceof Error ? cause.message : String(cause);
-    throw new Error(`not a layer of a street pack: ${why}`, { cause });
+    const own = `not ${what}: `;
+    throw new Error(why.startsWith(own) ? why : own + why, { cause });
   }
 }
 
@@ -148,10 +161,12 @@ async function layerOf(bytes: Bytes): Promise<BakedLayer> {
     version === Number(packForm.linked),
     `form ${version}, and this code reads ${packForm.linked}`,
   );
+  must(length! <= ROOM.list, `a list of ${length} bytes, of ${ROOM.list} at most`);
   const from = HEAD + size!;
   must(from <= bytes.length, 'cut off');
+  const { rest, text, drawn } = ROOM;
   const [value, all] = await Promise.all([
-    unpackTile<BakedLayer>(bytes.subarray(HEAD, from), { inflated: ROOM.rest, drawn: ROOM.drawn }),
+    unpackTile<BakedLayer>(bytes.subarray(HEAD, from), { inflated: rest, text, drawn }),
     inflated(bytes.subarray(from), ROOM.linked),
   ]);
   must(length! <= all.length, 'cut off');
@@ -189,7 +204,9 @@ async function layerOf(bytes: Bytes): Promise<BakedLayer> {
     // What it takes to draw: a linked mesh has fewer vertices, and shorter normals.
     const took = layer.buffers.reduce((sum, { byteLength }) => sum + byteLength, 0);
     about.bytes = took;
-    if (layer.sizes[about.name]) layer.sizes[about.name]!.bytes = took;
+    // Not one that every object has: it would be written to.
+    must(Object.hasOwn(layer.sizes, about.name), 'a part without its size');
+    layer.sizes[about.name]!.bytes = took;
   }
   return value;
 }
@@ -200,15 +217,17 @@ const widthOf = (type: string) => Number(/(8|16|32|64)(Clamped)?Array$/.exec(typ
 /** The list of linked meshes, as far as what reads it builds on it; the rest is for `fromLinked` to hold. */
 function listOf(text: Uint8Array): Linked[] {
   const list = JSON.parse(new TextDecoder().decode(text)) as (Partial<Linked> | null)[] | null;
-  const isSize = (size: unknown) => Number.isSafeInteger(size) && (size as number) >= 0;
+  const isWhole = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
   must(
     Array.isArray(list) &&
       list.every(
         (one) =>
           !!one?.head &&
+          isWhole(one.part) &&
+          isWhole(one.geometry) &&
           typeof one.head === 'object' &&
           Array.isArray(one.sizes) &&
-          one.sizes.every(isSize),
+          one.sizes.every(isWhole),
       ),
     'its list',
   );
@@ -247,9 +266,9 @@ function geometryOf(
 
 export const summaryFile = (summary: CutSummary): Promise<Bytes> =>
   gzip(new Uint8Array(summaryBytes(summary)));
-/** Throws where the bytes are of another form, or not whole. */
-export const readSummaryFile = async (bytes: Bytes): Promise<CutSummary> =>
-  readSummary(await inflated(bytes, ROOM.summary));
+/** Throws where the bytes are of another form, not whole, or come to more than `ROOM`. */
+export const readSummaryFile = (bytes: Bytes): Promise<CutSummary> =>
+  orNot('a summary of a near detail', async () => readSummary(await inflated(bytes, ROOM.summary)));
 
 /** What a page's `PackSource` asks of a file besides its size and its hash (`PackSourceOptions.check`). A
  * summary is looked through because its reader holds only its form: that comes after the hash, and does not

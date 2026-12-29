@@ -2,13 +2,22 @@
 // built, two tiles meet at their edge, and what is no such file is refused.
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { town } from './globe-town';
+import {
+  built,
+  changed,
+  changedSummary,
+  names,
+  saying,
+  west,
+  type Entry,
+  type Marked,
+  type StoredBuffer,
+} from './globe-pack-fixture';
 import { inflated, packTile, unpackTile } from '../../dev/globe/cache';
-import { buildDetail } from '../../dev/globe/detail';
-import { keptOf, type KeptPart } from '../../dev/globe/job-detail';
+import type { KeptPart } from '../../dev/globe/job-detail';
 import { fromLinked, linkable, linked, planes, type LinkHead } from '../../dev/globe/linked';
-import { summaryBytes, type CutSummary } from '../../dev/globe/near-summary';
-import { EXTENT, tileFrame, type TileId, type Unit } from '../../dev/globe/overture';
+import { summaryBytes } from '../../dev/globe/near-summary';
+import { tileFrame, type TileId } from '../../dev/globe/overture';
 import type { BufferRef, PackedLayer } from '../../dev/globe/pack';
 import {
   checkFile,
@@ -20,59 +29,7 @@ import {
 import { packForm } from '../../dev/globe/street-pack';
 import { unpack } from '../../dev/globe/unpack';
 
-const west = { z: 14, x: 8549, y: 5695 },
-  east = { ...west, x: 8550 };
-const heightAt = (ux: number, uy: number) => 280 + 9 * Math.sin(ux / 700) + 6 * Math.cos(uy / 900);
-
-const names = ['streets', 'ground', 'rail', 'bridges'] as const;
-/** The hosted layers of the town, with a road on a bridge and one in a tunnel. */
-function built(tile: TileId) {
-  const { facts } = town(tile);
-  const frame = tileFrame(tile);
-  const at = (x: number, y: number): Unit => [tile.x * EXTENT + x, tile.y * EXTENT + y];
-  const [road] = facts.segments;
-  [
-    [900, 'is_bridge', 1, 2300],
-    [901, 'is_tunnel', -1, 2700],
-  ].forEach(([number, flag, level, y]) =>
-    facts.segments.push({
-      ...road!,
-      id: `gers-w${number}`,
-      geometry: [[at(2500, Number(y)), at(3300, Number(y))]],
-      props: {
-        ...road!.props,
-        sources: road!.props.sources!.toString().replace('w1@', `w${number}@`),
-        connectors: '[]',
-        road_flags: JSON.stringify([{ values: [flag] }]),
-        level_rules: JSON.stringify([{ value: level }]),
-      },
-    }),
-  );
-  let summary: CutSummary | undefined;
-  const { parts, stats } = buildDetail(
-    frame,
-    facts,
-    [],
-    heightAt,
-    { layers: names, cells: 80, landCover: false, crowns: 'model' },
-    [],
-    { handOver: (_, made) => void (summary = made) },
-  );
-  expect(stats.errors).toEqual([]);
-  const layers = Object.fromEntries(
-    names.map((name) => [
-      name,
-      parts
-        .filter((part) => part.name === name && !(name === 'bridges' && part.rest))
-        .map(({ transfer, ...part }) => {
-          void transfer;
-          for (const texture of part.layer.textures) delete texture.bitmap;
-          return keptOf(part);
-        }),
-    ]),
-  ) as Record<(typeof names)[number], KeptPart[]>;
-  return { frame, layers, summary: summary! };
-}
+const east = { ...west, x: west.x + 1 };
 const made = built(west);
 
 type Attributes = Record<string, ArrayLike<number>>;
@@ -206,7 +163,8 @@ it('refuses what is no such file, of another version, or not whole', async () =>
     [new TextEncoder().encode('<!doctype html><title>'), 'other bytes'],
     [word(4, 99), `form 99, and this code reads ${packForm.linked}`],
     [word(8, 2 ** 31), 'cut off'],
-    [word(12, 2 ** 31), 'cut off'],
+    [word(12, 2 ** 20), 'cut off'],
+    [word(12, 2 ** 31), 'a list of 2147483648 bytes'],
     [new Uint8Array([...file.subarray(0, start), ...gzipSync(inner.subarray(0, -9))]), 'cut off'],
     [
       new Uint8Array([
@@ -219,49 +177,6 @@ it('refuses what is no such file, of another version, or not whole', async () =>
     await expect(readLayer(bytes)).rejects.toThrow(what);
   await expect(readLayer(file.slice(0, -9))).rejects.toThrow();
 });
-
-/** A layer's file of other contents: what stands in the rest, and the list with its streams. */
-type Marked = { parts: { layer: { layer: PackedLayer; buffers: StoredBuffer[] } }[] };
-interface StoredBuffer {
-  byteLength: number;
-  parts: Record<string, unknown>[];
-}
-async function changed(
-  file: Uint8Array<ArrayBuffer>,
-  change: {
-    rest?: (value: Marked) => void;
-    list?: (list: Entry[]) => unknown;
-    streams?: Uint8Array;
-  },
-) {
-  const [, , size, length] = new Uint32Array(file.slice(0, 16).buffer);
-  const rest = gunzipSync(file.subarray(16, 16 + size!)),
-    all = gunzipSync(file.subarray(16 + size!));
-  const text = rest.readUInt32LE(4);
-  const value = JSON.parse(rest.subarray(8, 8 + text).toString()) as Marked;
-  change.rest?.(value);
-  const told = Buffer.from(JSON.stringify(value));
-  const head = Buffer.from(rest.subarray(0, 8));
-  head.writeUInt32LE(told.length, 4);
-  const packed = gzipSync(Buffer.concat([head, told, rest.subarray(8 + text)]));
-  const list = JSON.parse(all.subarray(0, length).toString()) as Entry[];
-  const other = Buffer.from(JSON.stringify(change.list ? change.list(list) : list));
-  const streams = change.streams ?? all.subarray(length);
-  return new Uint8Array(
-    Buffer.concat([
-      file.subarray(0, 8),
-      new Uint8Array(Uint32Array.of(packed.length, other.length).buffer),
-      packed,
-      gzipSync(Buffer.concat([other, streams])),
-    ]),
-  );
-}
-interface Entry {
-  part: number;
-  geometry: number;
-  head: LinkHead;
-  sizes: number[];
-}
 
 describe('a file from a server that agrees with its manifest', async () => {
   const file = await layerFile(west, made.layers.rail);
@@ -309,21 +224,68 @@ describe('a file from a server that agrees with its manifest', async () => {
     await expect(readLayer(bad)).rejects.toThrow('not a layer of a street pack: a buffer');
   });
 
-  it('has no picture that makes room', async () => {
-    const picture = { $: 'blob', type: '', at: 0, size: -(2 ** 40) };
+  it('has no picture: it could be small as a file and huge as one', async () => {
+    const picture = { $: 'blob', type: '', at: 0, size: 1 };
     const bad = await changed(file, { rest: (value) => void Object.assign(value, { picture }) });
     await expect(readLayer(bad)).rejects.toThrow('not a layer of a street pack: a picture');
+  });
+
+  it('has no name that every object knows of itself', async () => {
+    const inherited = ['constructor', '__proto__', 'toString'];
+    const own = [Object, Object.prototype].map((has) => Reflect.ownKeys(has).length);
+    for (const name of inherited) {
+      const typed = await changed(file, {
+        rest: ({ parts }) => {
+          const { buffers } = parts[0]!.layer;
+          buffers[0]!.parts = [{ type: name, offset: 0, length: 0, at: 0 }];
+        },
+      });
+      await expect(readLayer(typed)).rejects.toThrow(`: cannot store a ${name}`);
+      // The sizes are looked up by a layer's name, and written to.
+      const called = await changed(file, {
+        rest: ({ parts }) => Object.assign((parts as unknown as KeptPart[])[0]!.about, { name }),
+      });
+      await expect(readLayer(called)).rejects.toThrow(': a part without its size');
+      const listed = await changed(file, {
+        list: (all) => all.map((one) => ({ ...one, geometry: name })),
+      });
+      await expect(readLayer(listed)).rejects.toThrow(': its list');
+    }
+    expect([Object, Object.prototype].map((has) => Reflect.ownKeys(has).length)).toEqual(own);
+    const hidden = await changed(file, {
+      rest: (value) =>
+        void Object.defineProperty(value, '__proto__', { value: { more: 1 }, enumerable: true }),
+    });
+    await expect(readLayer(hidden)).rejects.toThrow(': a name that is none');
+  });
+
+  it('has steps to measure by, and columns with a name', async () => {
+    const headed = (change: (head: LinkHead) => object) =>
+      changed(file, {
+        list: (all) => all.map((one) => ({ ...one, head: { ...one.head, ...change(one.head) } })),
+      });
+    for (const steps of [{ sideM: 0 }, { tileBits: -1 }, { heightStep: null }]) {
+      const bad = await headed(({ fine }) => ({ fine: { ...fine, ...steps } }));
+      await expect(readLayer(bad)).rejects.toThrow(': steps of no length');
+    }
+    const named = await headed(({ table }) => ({
+      table: { names: [...(table?.names ?? []), 7], strides: [...(table?.strides ?? []), 1] },
+    }));
+    await expect(readLayer(named)).rejects.toThrow(': other columns told than a table has');
+  });
+
+  it('has no text that is longer than a tile needs', async () => {
+    const many = Array.from({ length: 4e5 }, () => ({}));
+    const rest = await changed(file, { rest: (value) => void Object.assign(value, { many }) });
+    await expect(readLayer(rest)).rejects.toThrow('a text of 1');
+    const list = await changed(file, { list: (all) => [...all, ...many] });
+    await expect(readLayer(list)).rejects.toThrow('a list of 1');
   });
 
   it('is not inflated past a limit, whatever it says of itself', async () => {
     const zeros = new Uint8Array(gzipSync(Buffer.alloc(3e6)));
     expect(await inflated(zeros, 3e6)).toHaveLength(3e6);
     await expect(inflated(zeros, 3e6 - 1)).rejects.toThrow('3000000 bytes, of 2999999 at most');
-    const saying = (bytes: Uint8Array<ArrayBuffer>, size: number) => {
-      const other = bytes.slice();
-      new DataView(other.buffer).setUint32(other.length - 4, size, true);
-      return other;
-    };
     // It says fewer, and goes on.
     await expect(inflated(saying(zeros, 1000), 3e6)).rejects.toThrow('more bytes than it says');
     await expect(inflated(new Uint8Array(3), 9)).rejects.toThrow('cut off');
@@ -466,6 +428,31 @@ it('says of its gzips no machine they were made on', async () => {
 });
 
 describe('the file of the summary', () => {
+  it('makes no more of its header than there is of it', async () => {
+    const file = await summaryFile(made.summary);
+    const read = (change: (header: { said: object[] }) => object) =>
+      readSummaryFile(changedSummary(file, (header) => change(header as { said: object[] })));
+    const fields = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, i) => [`f${i}`, i]));
+    const told = (count: number) => (header: { said: object[] }) => ({
+      ...header,
+      said: header.said.map((one) => ({ ...one, ...fields(count) })),
+    });
+    const { land } = await read(told(40));
+    expect(land[0]).toMatchObject({ f39: 39 });
+    // Every feature copies what is said of its kind.
+    await expect(read(told(100))).rejects.toThrow('not a summary of a near detail: its land');
+    const long = read((header) => ({ ...header, more: 'x'.repeat(2 ** 20) }));
+    await expect(long).rejects.toThrow('not a summary of a near detail: its header');
+    // What is wrong further in is told by its own error too.
+    await expect(read((header) => ({ ...header, geo: { scale: 1 } }))).rejects.toThrow(
+      'not a summary of a near detail: ',
+    );
+    await expect(readSummaryFile(new Uint8Array(30))).rejects.toThrow(
+      'not a summary of a near detail: ',
+    );
+  });
+
   it('gives the summary back, and is looked through before it is used', async () => {
     const file = await summaryFile(made.summary);
     expect(summaryBytes(await readSummaryFile(file))).toEqual(summaryBytes(made.summary));

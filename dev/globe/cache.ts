@@ -272,9 +272,9 @@ const arrayTypes = {
   Int8Array,
 };
 const typeOf = (name: string) => {
-  const type = arrayTypes[name as keyof typeof arrayTypes];
-  if (!type) throw new Error(`cannot store a ${name}`);
-  return type;
+  // What every object has, such as `constructor`, is none.
+  if (!Object.hasOwn(arrayTypes, name)) throw new Error(`cannot store a ${name}`);
+  return arrayTypes[name as keyof typeof arrayTypes];
 };
 /** Those stored by columns; the rest are pictures and the like, kept as bytes. */
 const isNumbers = (array: ArrayBufferView): array is Numbers =>
@@ -670,12 +670,15 @@ export async function inflated(bytes: Uint8Array<ArrayBuffer>, most: number) {
 export interface Room {
   /** Of the stored form, once it is no longer packed. */
   inflated: number;
-  /** Of all arrays, buffers and pictures together. */
+  /** Of the text in it: a list in three bytes takes some fifty once it is read. */
+  text: number;
+  /** Of all arrays and buffers together. */
   drawn: number;
 }
 
 /** The value `packTile` was given. Throws where the bytes are damaged or of another form. Bytes from
- * elsewhere than the browser's own store are to be given a `room`: a small file may ask for a large one. */
+ * elsewhere than the browser's own store are to be given a `room`: a small file may ask for a large one.
+ * They may hold no picture then: how large one is nobody knows before it is drawn. */
 export async function unpackTile<T extends object>(
   bytes: Uint8Array<ArrayBuffer>,
   room?: Room,
@@ -685,6 +688,8 @@ export async function unpackTile<T extends object>(
     : await through(new Blob([bytes]), new DecompressionStream('gzip'));
   const [format, length] = new Uint32Array(all, 0, 2);
   if (format !== FORMAT) throw new Error('another stored form');
+  if (room && length! > room.text)
+    throw new Error(`a text of ${length} bytes, of ${room.text} at most`);
   let left = room?.drawn ?? Infinity;
   const take = (what: string, size: number) => {
     left -= size;
@@ -729,12 +734,13 @@ export async function unpackTile<T extends object>(
       }
       case 'blob':
       case 'bitmap':
-        if (!isCount(mark.at) || !isCount(mark.size)) throw new Error('a picture of no size');
-        take('a picture', mark.size);
+        if (room) throw new Error('a picture');
         return new Blob([body.slice(mark.at, mark.at + mark.size)], { type: mark.type });
     }
     const out = Array.isArray(value) ? [] : {};
     for (const [key, item] of Object.entries(value)) {
+      // Given to an object it would not be a name of its own.
+      if (key === '__proto__') throw new Error('a name that is none');
       const opened = open(item);
       Object.assign(out, { [key]: opened });
       if ((item as Mark | null)?.$ === 'bitmap')

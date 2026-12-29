@@ -848,8 +848,8 @@ class Vertices {
 }
 
 /** Throws where head and streams do not belong together, or where reading the mesh would take more than
- * `room` bytes. What it gives never points outside itself, whatever was put in: no index is beyond the last vertex,
- * no row beyond the table. */
+ * `room` bytes. What it gives never points outside itself, whatever was put in: no index is beyond the last
+ * vertex, no row beyond the table. */
 export function fromLinked({ head, streams }: Stored<LinkHead>, room = Infinity): DrawnMesh {
   const { fine, triangles, points: count, across, vertices, loose, far } = head;
   const { octBits, stated, uvM, table } = head;
@@ -871,10 +871,14 @@ export function fromLinked({ head, streams }: Stored<LinkHead>, room = Infinity)
   ] as const)
     if (!Number.isInteger(told) || told < 0 || told > most)
       throw new Error(`${told} told, where there can be ${most}`);
+  const { sideM, tileBits, heightStep } = fine;
+  if (![sideM, tileBits, heightStep, uvM ?? 1].every((n) => Number.isFinite(n) && n > 0))
+    throw new Error('steps of no length');
   const { names, strides } = table ?? { names: [], strides: [] };
   if (
     !(Array.isArray(names) && Array.isArray(strides) && names.length === strides.length) ||
     names.length > COLUMNS ||
+    !names.every((name) => typeof name === 'string') ||
     new Set(names).size !== names.length ||
     !strides.every((size) => Number.isInteger(size) && size > 0 && size <= COLUMNS)
   )

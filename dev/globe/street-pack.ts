@@ -3,8 +3,9 @@
 // never the source: the page builds a tile itself where there is none, or where it refuses the one there
 // is. Nothing in it is to be made of a building: all that reads one is built by the page. That holds once
 // Tasks 4F3 (houses out of the hosted stages) and 4F4 (raised roofs, the reach of the kept ground and the
-// count of buildings out of summary and manifest) are merged, and not before. Here is the manifest, why a pack is refused, and which edits it outlives. pack-file.ts writes and reads its files, and
-// pack-source.ts fetches them. No DOM, no network.
+// count of buildings out of summary and manifest) are merged, and not before. Here is the manifest, why a
+// pack is refused, and which edits it outlives. pack-file.ts writes and reads its files, and pack-source.ts
+// fetches them. No DOM, no network.
 import { z } from 'zod';
 import type { HeightSource, Sources } from './bake';
 import type { DetailOptions } from './detail';
