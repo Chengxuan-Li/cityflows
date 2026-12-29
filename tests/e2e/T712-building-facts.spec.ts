@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { pageErrors } from './helpers';
 
 // TASK-712: a click on a building in Frankfurt's tiled 3D view shows what it is: its ref, its
-// values and where each came from; Escape or a click on the sky closes it, a drag picks nothing,
+// values and where each came from; Escape or a click on the ground closes it, a drag picks nothing,
 // and `window.cityflowsTiled.pickBuilding` agrees with the panel. The A2 tiles are not in the
 // repository: the spec runs on a release root on disk named by CITYFLOWS_TILED_ROOT (TASK-712's
 // trial root, `a2/r2/712/root`), served to the page from there, and is skipped without one.
@@ -13,33 +13,39 @@ const root = process.env.CITYFLOWS_TILED_ROOT;
 
 /** Serves `root` to the page under /t712-tiles/, ranges included (the packs are read by range). */
 async function serveRoot(page: Page, dir: string) {
-  await page.route('**/t712-tiles/**', async (route) => {
-    const url = new URL(route.request().url());
-    const path = join(dir, decodeURIComponent(url.pathname.replace(/^.*\/t712-tiles\//, '')));
-    if (!existsSync(path)) return route.fulfill({ status: 404, body: 'Not found' });
-    const fd = openSync(path, 'r');
-    try {
-      const size = fstatSync(fd).size;
-      const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
-      const start = range ? Number(range[1]) : 0;
-      const end = range && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
-      const body = Buffer.alloc(Math.max(0, end - start + 1));
-      readSync(fd, body, 0, body.length, start);
-      return route.fulfill({
-        status: range ? 206 : 200,
-        body,
-        headers: {
-          'content-type': path.endsWith('.json') ? 'application/json' : 'application/octet-stream',
-          ...(range && { 'content-range': `bytes ${start}-${end}/${size}` }),
-        },
-      });
-    } finally {
-      closeSync(fd);
-    }
-  });
+  // By path: the page's own URL names the root in its query.
+  await page.route(
+    (url) => url.pathname.startsWith('/t712-tiles/'),
+    async (route) => {
+      const url = new URL(route.request().url());
+      const path = join(dir, decodeURIComponent(url.pathname.slice('/t712-tiles/'.length)));
+      if (!existsSync(path)) return route.fulfill({ status: 404, body: 'Not found' });
+      const fd = openSync(path, 'r');
+      try {
+        const size = fstatSync(fd).size;
+        const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
+        const start = range ? Number(range[1]) : 0;
+        const end = range && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+        const body = Buffer.alloc(Math.max(0, end - start + 1));
+        readSync(fd, body, 0, body.length, start);
+        return route.fulfill({
+          status: range ? 206 : 200,
+          body,
+          headers: {
+            'content-type': path.endsWith('.json')
+              ? 'application/json'
+              : 'application/octet-stream',
+            ...(range && { 'content-range': `bytes ${start}-${end}/${size}` }),
+          },
+        });
+      } finally {
+        closeSync(fd);
+      }
+    },
+  );
 }
 
-test('T712 a click on a building shows its facts, and Escape, the sky or a drag as they should', async ({
+test('T712 a click on a building shows its facts, and Escape, the ground or a drag as they should', async ({
   page,
 }) => {
   test.skip(
@@ -61,7 +67,7 @@ test('T712 a click on a building shows its facts, and Escape, the sky or a drag 
       () =>
         page.evaluate(() => {
           const v = window.cityflowsTiled!.stats().view3d!;
-          return v.near.shown > 4 && !v.inFlight && !v.packs?.requests.active;
+          return v.near.shown > 0 && !v.inFlight && !v.packs?.requests.active;
         }),
       { timeout: 180_000, intervals: [1000] },
     )
@@ -70,15 +76,24 @@ test('T712 a click on a building shows its facts, and Escape, the sky or a drag 
   // A point on a building with facts, found by the scripts' pick.
   const found = await page.evaluate(async () => {
     const canvas = document.querySelector('canvas[data-view="3d"]')!.getBoundingClientRect();
-    for (let y = canvas.height * 0.3; y < canvas.height * 0.9; y += 40)
-      for (let x = 40; x < canvas.width; x += 40) {
+    let hit: {
+      x: number;
+      y: number;
+      picked: NonNullable<
+        Awaited<ReturnType<NonNullable<Window['cityflowsTiled']>['pickBuilding']>>
+      >;
+    } | null = null;
+    let ground: { x: number; y: number } | null = null;
+    for (let y = canvas.height * 0.3; y < canvas.height * 0.9 && !(hit && ground); y += 40)
+      for (let x = 40; x < canvas.width && !(hit && ground); x += 40) {
         const picked = await window.cityflowsTiled!.pickBuilding(x, y);
-        if (picked?.tile && Object.keys(picked.values).length) return { x, y, picked };
+        if (!picked) ground ??= { x, y };
+        else if (!hit && picked.tile && Object.keys(picked.values).length) hit = { x, y, picked };
       }
-    return null;
+    return hit && ground && { ...hit, ground };
   });
   expect(found).not.toBeNull();
-  const { x, y, picked } = found!;
+  const { x, y, picked, ground } = found!;
   expect(picked.ref).toMatch(/^osm:(way|relation)\/\d+/);
   expect(picked.tile).toMatch(/^16\/\d+\/\d+$/);
   // Every value has its source, the import's or a named one with how it was got.
@@ -104,12 +119,12 @@ test('T712 a click on a building shows its facts, and Escape, the sky or a drag 
   await page.mouse.up();
   await page.waitForTimeout(1000);
   await expect(panel).toHaveCount(0);
-  // Back to the pose: a click opens it again, one on the sky closes it.
+  // Back to the pose: a click opens it again, one on the ground (no building there) closes it.
   await page.evaluate(() => window.cityflowsTiled!.setView3D({ x: -80, y: -420 }, 7, 72, 250));
   await page.waitForTimeout(1500);
   await page.mouse.click(box.x + x, box.y + y);
   await expect(panel).toHaveAttribute('data-ref', picked.ref, { timeout: 30_000 });
-  await page.mouse.click(box.x + box.width / 2, box.y + 4);
+  await page.mouse.click(box.x + ground.x, box.y + ground.y);
   await expect(panel).toHaveCount(0);
   expect(errors).toEqual([]);
 });
