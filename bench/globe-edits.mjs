@@ -2,7 +2,9 @@
 // settled, and saves how long it takes until it has settled again, what was built for it, and pictures.
 //   node bench/globe-with-server.mjs node bench/globe-edits.mjs <out-dir> <name> [key=value ...]
 //     view=lon|lat|dist|pitch|bearing   Freiburg's old town without it
-//     query=detail=0                    added to the page's address
+//     query=detail=0                    added to the page's address. With `cache=0` a near detail that was
+//                                       there before is made again, as the drop of a preview wants it, and
+//                                       not taken from the browser's store: that times the kept city
 //     cases=roof,height                 the names in `casesFor` below; all without it
 //     one=0.29|0.67 two=osm:way/1|lon|lat   the buildings that are patched: a place on the picture, or a ref
 //                                       and a place on it
@@ -13,6 +15,8 @@
 //     parts=1                           which parts of the near detail were sent, and which of them are
 //                                       others than the page had (it hashes them, which takes time)
 //     pause=100                         milliseconds between the edits of `ten`
+// The case `tools` has the agent tools preview a rule and drop it; `dropNear` says of each near detail that
+// the drop had made whether it came from the browser's store (`hit`) or a worker made it (`miss`).
 // Everything is written to <out-dir>/<name>.json, the pictures beside it. For an older commit run it by its
 // path with that commit's globe-with-server.mjs, in that commit's folder: it asks nothing that has not been
 // there since Task 3C. The file says which commit was measured, and whether the folder had changes beside
@@ -236,6 +240,13 @@ for (let run = 1; run <= options.runs; run++)
       // The time counts from the last edit; with several, that is when no more come.
       await page.evaluate(() => {
         const { tiles } = window.globe;
+        // Where each near detail comes from that is made from now on.
+        const caches = (window.nearCaches = []);
+        const received = tiles.received.bind(tiles);
+        tiles.received = (worker, message) => {
+          if (message.type === 'detail') caches.push(message.stats.cache);
+          return received(worker, message);
+        };
         const setSheets = tiles.setSheets.bind(tiles);
         tiles.setSheets = (...rules) => {
           window.editAt = performance.now();
@@ -245,15 +256,24 @@ for (let run = 1; run <= options.runs; run++)
       if (propose) {
         const previewed = await page.evaluate((edit) => {
           const { tools } = window.globe;
-          const { status, objects } = tools.preview(tools.propose(edit, tools.read().readVersion));
-          return { status, objects };
+          const { status, objects, message } = tools.preview(
+            tools.propose(edit, tools.read().readVersion),
+          );
+          return { status, objects, message };
         }, propose);
+        if (previewed.status !== 'previewed')
+          throw new Error(`not previewed: ${previewed.status}, ${previewed.message}`);
         const preview = await page.evaluate(settling);
-        const kept = await page.evaluate(() => window.globe.report().kept);
+        const seen = await page.evaluate(() => ({
+          previewKept: window.globe.report().kept,
+          previewChange: window.globe.tiles.lastChange,
+          previewNear: window.nearCaches.splice(0),
+        }));
         await page.evaluate(() => void window.globe.tools.drop());
         const drop = await page.evaluate(settling);
-        Object.assign(result, { previewed, previewMs: preview.ms, previewKept: kept });
-        Object.assign(result, { dropMs: drop.ms });
+        const dropNear = await page.evaluate(() => window.nearCaches);
+        Object.assign(result, { previewed, previewMs: preview.ms, ...seen });
+        Object.assign(result, { dropMs: drop.ms, dropNear });
       }
       const { made, syncMs } = propose
         ? { made: [] }
