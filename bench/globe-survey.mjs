@@ -60,7 +60,17 @@ const themes = ['transportation', 'buildings'];
 /** What a step of the survey, or the baker, wrote to a file: of another release it is not taken. */
 export function ofRelease(found, what, release = RELEASE) {
   if (found.release !== release)
-    throw new Error(`${what} is of release ${found.release}, not ${release}`);
+    throw new Error(`${what} is of release ${found.release ?? '(none named)'}, not ${release}`);
+  return found;
+}
+/** What another form of a pack's four layers weighs, and the processor time it adds, by tile:
+ * `{ release, from, tiles: { '14/x/y': { bytes, cpuSeconds } } }`. The survey does not measure it. */
+export function otherForm(found, what, release = RELEASE) {
+  const tiles = Object.entries(ofRelease(found, what, release).tiles ?? {});
+  if (!tiles.length) throw new Error(`${what} names no tile`);
+  for (const [tile, { bytes, cpuSeconds }] of tiles)
+    if (!Number.isFinite(bytes) || !Number.isFinite(cpuSeconds))
+      throw new Error(`${what}: ${tile} has no \`bytes\` or no \`cpuSeconds\``);
   return found;
 }
 
@@ -1276,7 +1286,7 @@ async function pace(dir, rest) {
       factor: mean(among.map((run) => run.seconds)) / middle(alone, 'seconds'),
       cpuFactor: mean(among.map((run) => run.cpuSeconds)) / middle(alone, 'cpuSeconds'),
     });
-    keepJson(join(dir, 'pace.json'), rows);
+    keepJson(join(dir, 'pace.json'), { release: RELEASE, rows });
   }
   console.table(
     rows.map(({ alone, among, ...row }) => ({
@@ -1302,17 +1312,17 @@ const SLOW_S = 5;
 function report(dir) {
   const { strata: rows, drawn, named: places, empty } = sampleOf(dir);
   const pacePath = join(dir, 'pace.json');
-  const paces = existsSync(pacePath) ? readJson(pacePath) : [];
+  const paces = existsSync(pacePath) ? ofRelease(readJson(pacePath), 'pace.json').rows : [];
   /** How much longer a tile takes beside others, as measured on tiles of its sort (`pace`). */
   const factorOf = (item) => {
     const like = paces.filter((row) => sortOf(row) === sortOf(item));
     const of = (name) => mean(like.map((row) => row[name]));
     return like.length ? { clock: of('factor'), cpu: of('cpuFactor') } : undefined;
   };
-  // What another form of the four layers weighs, and the processor time it adds, if that was measured:
-  // `{ tiles: { '14/x/y': { bytes, cpuSeconds } } }`.
   const linkedPath = join(dir, 'linked.json');
-  const linked = existsSync(linkedPath) ? readJson(linkedPath) : undefined;
+  const linked = existsSync(linkedPath)
+    ? otherForm(readJson(linkedPath), 'linked.json')
+    : undefined;
   const withMeasures = (item) => {
     const again = manifestOf(dir, 'again', item.tile);
     const manifest = again ?? manifestOf(dir, 'first', item.tile);
@@ -1393,7 +1403,7 @@ function report(dir) {
   const inHours = (seconds) => (seconds === undefined ? undefined : seconds / 3600);
   /** The same, but nothing where no street, rail or bridge is drawn: such a tile gets no pack. */
   const drawing = (pick) => (m) => (m.bare ? 0 : pick(m));
-  // The world: tiles with streets, and those with buildings only beside it. Each tile alone, unless
+  // The world: tiles with transportation, whether or not any of it is drawn, and those with buildings only beside it. Each tile alone, unless
   // said otherwise.
   const measured = {
     'pack bytes': (m) => m.pack,
@@ -1416,7 +1426,7 @@ function report(dir) {
     }),
   };
   const scopes = {
-    'tiles with streets': rows.filter((row) => row.roadBytes),
+    'tiles with transportation': rows.filter((row) => row.roadBytes),
     'with buildings only': rows.filter((row) => row.roadBytes || row.name === 'buildings only'),
   };
   const world = Object.fromEntries(
@@ -1445,7 +1455,7 @@ function report(dir) {
   // The slowest stages, and how common they are in the world: a stage counts as slow from SLOW_S.
   const everywhere = [...new Map([...sampled, ...shown].map((item) => [item.tile, item])).values()];
   const slowest = stagesBySeconds(everywhere);
-  const streets = scopes['tiles with streets'];
+  const streets = scopes['tiles with transportation'];
   const slow = [
     ...new Set(slowest.filter((row) => row.seconds >= SLOW_S).map((row) => row.stage)),
   ].map((stage) => {

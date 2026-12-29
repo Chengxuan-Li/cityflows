@@ -5,7 +5,16 @@ import * as survey from '../../bench/globe-survey.mjs';
 
 const { allocate, aloneOf, centreOf, continentOf, drawRanks, eachTile, estimate, fromUpwards } =
   survey;
-const { inZoom, measuresOf, ofRelease, readDirectory, resampled, seeded, stagesBySeconds } = survey;
+const {
+  inZoom,
+  measuresOf,
+  ofRelease,
+  otherForm,
+  readDirectory,
+  resampled,
+  seeded,
+  stagesBySeconds,
+} = survey;
 const { strata, stratumOf, t95, tileAt, within, worldOf } = survey;
 const nameOf = (roads: number, buildings: number): string =>
   strata[stratumOf(roads, buildings)].name;
@@ -242,6 +251,21 @@ describe('the archives', () => {
     expect(() => ofRelease(counts, 'counts.json', '2027-01-20.0')).toThrow(
       'counts.json is of release 2026-12-16.0, not 2027-01-20.0',
     );
+    expect(() => ofRelease([], 'pace.json')).toThrow('pace.json is of release (none named)');
+  });
+
+  it('take the weights of another form only of the same release, and with both numbers', () => {
+    const release = '2026-12-16.0';
+    const own = (tile: object) => ({ release, tiles: { '14/1/1': tile } });
+    const good = own({ bytes: 5, cpuSeconds: 0 });
+    const read = (found: object) => otherForm(found, 'linked.json', release);
+    expect(read(good)).toBe(good);
+    expect(() => read({ ...good, release: undefined })).toThrow('(none named)');
+    expect(() => read({ ...good, release: '2027-01-20.0' })).toThrow('of release 2027-01-20.0');
+    expect(() => read(own({ bytes: 5 }))).toThrow('14/1/1 has no');
+    // As it is measured, layer by layer: not the form that is read.
+    expect(() => read(own({ linked: { bytes: { streets: 5 }, cpuMs: 7 } }))).toThrow('has no');
+    expect(() => read({ release })).toThrow('names no tile');
   });
 
   it('are read side by side, each tile once', () => {
