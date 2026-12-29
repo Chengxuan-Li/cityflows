@@ -11,6 +11,7 @@ import { View } from './view';
 import { Globe } from './globe';
 import { Flight } from './flight';
 import { Handover } from './handover';
+import { NearMark } from './near-mark';
 import { shiftPoint } from './scene-frame';
 import { explainSection } from './explain';
 import { patchSet, patchText, readPatchFile, type PatchFile } from './patches';
@@ -44,7 +45,9 @@ const settings = {
   near: number('near', 1),
   far: number('far', 2),
   useCache: params.get('cache') !== '0',
-  workers: number('workers', Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))),
+  // Three at most: with four, a camera that moves over Shinjuku while tiles load brought the page and its
+  // workers to 2.7 GB of the 4 GB of JavaScript heap they share, where a near detail needs room.
+  workers: number('workers', Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2))),
   // The near detail: on how many tiles, which layers, how fine a terrain grid.
   detail: number('detail', 1),
   layers: (params.get('layers')?.split(',') ?? [...detailLayers]).filter((name) =>
@@ -57,6 +60,10 @@ const settings = {
   block: params.get('block') === 'quarter' ? ('quarter' as const) : ('tile' as const),
 };
 
+const mark = new NearMark(sessionStorage);
+// Left in order: nothing to tell the next load.
+addEventListener('pagehide', () => mark.set(undefined));
+
 const state: PanelState = {
   sheets: { world: structuredClone(worldSheet) },
   mode: 'globe',
@@ -64,6 +71,7 @@ const state: PanelState = {
   cacheText: '',
   patchFiles: [],
   refusedPatches: [],
+  endedAt: mark.left,
 };
 const tiles = new Tiles(state.sheets, settings);
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
@@ -174,6 +182,7 @@ for (const element of [canvas, document.querySelector<HTMLElement>('#map')!])
     element.addEventListener(type, endFlight, { capture: true, passive: true });
 
 view.onFrame = (now) => {
+  mark.set(tiles.nearBuilding());
   flight.follow(now);
   if (handsOver) {
     handover.update(now);

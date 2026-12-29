@@ -5,6 +5,7 @@ import { detailLayers, type DetailLayer } from './detail';
 import { esc } from './esc';
 import type { Picked } from './explain';
 import type { Globe } from './globe';
+import { endedLine } from './near-mark';
 import type { PatchFile } from './patches';
 import type { StoreCounts } from './stored';
 import { places, regions } from './places';
@@ -34,6 +35,8 @@ export interface PanelState {
   /** The patch files in force, and why others were not taken. */
   patchFiles: readonly PatchFile[];
   refusedPatches: readonly string[];
+  /** The tile the last visit was building near detail for when it ended, not in order (near-mark.ts). */
+  endedAt?: string;
 }
 
 /** What main.ts lends the sections. */
@@ -246,6 +249,18 @@ export const levelsSection = (app: PanelApp): Section => ({
   on() {},
 });
 
+/** Which tiles that are to have near detail go without it, and why; empty while none does. */
+export const nearLine = ({ near }: Pick<Report, 'near'>) => {
+  const missing = near.flatMap(({ tile, state, reason }) =>
+    state === 'failed'
+      ? [`${tile}: ${reason}`]
+      : state === 'no room'
+        ? [`${tile}: no room in the memory set aside`]
+        : [],
+  );
+  return missing.length ? `No near detail on ${missing.join('; ')}.` : '';
+};
+
 /** The near detail: what each layer cost in the tiles that have it, and a switch for each. */
 export const detailSection = (app: PanelApp): Section => ({
   id: 'detail',
@@ -260,11 +275,16 @@ export const detailSection = (app: PanelApp): Section => ({
           `<option value="${count}" ${settings.detail === count ? 'selected' : ''}>${count ? `the ${count} nearest tile${count > 1 ? 's' : ''}` : 'no tile'}</option>`,
       )
       .join('')}</select></label></p>`;
-    if (!settings.detail) return `<h2>Near detail</h2>${choice}`;
+    // Before all else: it must be seen without scrolling.
+    const lines = [endedLine(app.state.endedAt), settings.detail ? nearLine(report) : '']
+      .filter(Boolean)
+      .map((line) => `<p><b>${esc(line)}</b></p>`);
+    const head = `<h2>Near detail</h2>${lines.join('')}${choice}`;
+    if (!settings.detail) return head;
     const done = report.tiles.flatMap((tile) =>
       tile.detailState === 'done' && tile.detailStats ? [tile] : [],
     );
-    const failed = report.tiles.filter((tile) => tile.detailState === 'failed');
+    const failed = report.near.filter(({ state }) => state === 'failed');
     const ms: Record<string, number> = {},
       bytes: Record<string, number> = {},
       triangles: Record<string, number> = {};
@@ -281,7 +301,7 @@ export const detailSection = (app: PanelApp): Section => ({
     const n = Math.max(1, done.length);
     const total = done.reduce((sum, tile) => sum + tile.detailStats!.totalMs, 0);
     const slowest = Math.max(0, ...done.map((tile) => tile.detailDoneMs ?? 0));
-    return `<h2>Near detail</h2>${choice}
+    return `${head}
     <p class="muted">${done.length} of ${report.detailWanted} tiles${failed.length ? `, ${failed.length} failed` : ''}${report.detailWanted < settings.detail ? `; ${settings.detail} were asked for, and no more are near enough or fit the memory set aside` : ''}. Times are a tile's average in a worker.</p>
     <table>
       <tr><td>Shared work (import, network, heights)</td><td>${fmt((ms.core ?? 0) / n)}</td><td></td></tr>
@@ -294,8 +314,7 @@ export const detailSection = (app: PanelApp): Section => ({
         .join('')}
       <tr><td>All of it, a tile</td><td>${fmt(total / n)}</td><td></td></tr>
       <tr><td>Slowest tile, asked to drawn</td><td>${fmt(slowest || undefined)}</td><td></td></tr>
-    </table>
-    ${failed.map((tile) => `<p class="muted">${esc(tile.tile)}: ${esc(tile.detailError ?? '')}</p>`).join('')}`;
+    </table>`;
   },
   on(event) {
     if (event.type !== 'change') return;

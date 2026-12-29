@@ -59,6 +59,20 @@ vi.mock('../../src/render3d/water', async (original) => {
     },
   };
 });
+/** The footpaths of a near detail, as each of those who draw from them got them. */
+const footpaths = vi.hoisted(() => [] as unknown[]);
+vi.mock('../../src/render/walk-geometry', async (original) => {
+  const real = await original<typeof import('../../src/render/walk-geometry')>();
+  return {
+    ...real,
+    walkGeometry: (...asked: Parameters<typeof real.walkGeometry>) => {
+      const shapes = real.walkGeometry(...asked);
+      footpaths.push(shapes);
+      return shapes;
+    },
+  };
+});
+
 const loads = vi.hoisted(() => ({
   /** What the job asked for again, and how much it had posted by then. */
   signs: [] as [theme: string, posted: number][],
@@ -157,6 +171,16 @@ describe('the parts of a tile’s near detail', () => {
 });
 
 describe('what a tile costs', () => {
+  it('its footpaths are computed once, whoever draws from them', () => {
+    footpaths.length = 0;
+    const { frame, facts, features } = townAt(here);
+    const layers: DetailLayer[] = ['streets', 'ground', 'buildings', 'bridges'];
+    buildDetail(frame, facts, features, heightAt, { ...options, layers });
+    // The streets, the canopies over footbridges, and the footbridges.
+    expect(footpaths.length).toBeGreaterThan(3);
+    expect(new Set(footpaths).size).toBe(1);
+  });
+
   const { frame, facts, features, heightAt } = townAt(here);
   const layers: DetailLayer[] = ['streets', 'ground'];
   const { parts, stats } = buildDetail(frame, facts, features, heightAt, { ...options, layers });
@@ -766,7 +790,8 @@ describe('on the page', () => {
   for (const [how, fail] of Object.entries(failures)) {
     it(`a job that ${how} after some parts leaves nothing of them`, async () => {
       const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const wait = how === 'is not heard of again' ? STUCK_MS / 100 + 20 : 10;
+      // It is tried once more before it has failed.
+      const wait = how === 'is not heard of again' ? (2 * STUCK_MS) / 100 + 20 : 10;
       const tiles = await page();
       sendPart('streets', 'streets:1');
       sendPart('buildings', 'buildings:1');
@@ -783,7 +808,8 @@ describe('on the page', () => {
 
     it(`a job for new rules that ${how} after some parts leaves no mixture`, async () => {
       const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const wait = how === 'is not heard of again' ? STUCK_MS / 100 + 20 : 10;
+      // It is tried once more before it has failed.
+      const wait = how === 'is not heard of again' ? (2 * STUCK_MS) / 100 + 20 : 10;
       const tiles = await madeAgain();
       sendPart('streets', 'streets:2');
       await frames(tiles, 4);

@@ -25,7 +25,8 @@ export const turns = {
   /** What the picture shows now. */
   view: 0,
   /** The near detail. It keeps a worker for seconds, and what comes after it waits until it has started:
-   * but not while it lacks only facts from beside its tile (`TilePlan.offer`). */
+   * but not while it lacks only facts from beside its tile, nor for a second one while a first is built
+   * (`TilePlan.offer`). */
   near: 1,
   /** Just out of view. */
   margin: 2,
@@ -49,10 +50,13 @@ export interface Choice {
   leaves: Wanted[];
   /** All that is to be held: the leaves, and what stands in for them. In the order it is asked for. */
   asks: Ask[];
+  /** The near detail that the view is to have by the settings, the nearest first: also what there is no
+   * room for, which is not asked for. */
+  near: Wanted[];
   /** What `selectLevels` gave, for its next call. */
   previous: Wanted[];
 }
-export const noChoice: Choice = { leaves: [], asks: [], previous: [] };
+export const noChoice: Choice = { leaves: [], asks: [], near: [], previous: [] };
 
 /** Tiles between two, along the longer way, round the Earth either way. */
 export function ringsApart(a: TileId, b: TileId) {
@@ -83,6 +87,7 @@ export function ringRule(
       inView: ringsApart(leaf.tile, centre) <= rings.near,
       leaf: leaf.level !== 'N',
     })),
+    near: leaves.filter(({ level }) => level === 'N'),
     previous: [],
   };
 }
@@ -219,6 +224,7 @@ export function levelRule(view: PlanView, load: LevelLoad): Choice {
   return {
     leaves: [...leaves, ...detailed],
     asks: [...asks.values()].sort((a, b) => a.turn - b.turn || a.rank - b.rank),
+    near: nearest,
     previous,
   };
 }

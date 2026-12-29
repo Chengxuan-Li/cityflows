@@ -1,11 +1,16 @@
 // Prototype (not for main): flies fixed journeys through the globe prototype and measures, at each
 // step, what it loads, what a frame costs and whether the picture has holes.
 //   node bench/globe-journey.mjs <out.json> [pictures-dir] [journey ...]
-// Journeys: frankfurt-opening, frankfurt-street, frankfurt-apron, freiburg-zoom, freiburg-basel.
+// Journeys: frankfurt-opening, frankfurt-street, frankfurt-apron, freiburg-zoom, freiburg-basel,
+// shinjuku-streets.
 // Without names it flies them all, each in a new browser context (empty caches).
 // Uses the server at GLOBE_URL (bench/globe-with-server.mjs sets it), else the dev server on port
 // 5173. GLOBE_QUERY is added to the page's address, for example "detail=4"; GLOBE_NOTE is written
 // into the output's header.
+//
+// Whatever is asked of the page has a time limit. A page whose process is gone (globe-crash.ts), or that
+// gives no answer within the limit, ends its journey: what was measured so far is written with `ended`,
+// the other journeys are flown, and the bench ends with exit code 1.
 //
 // It reads the page through `window.globe` only. A member it needs and does not find is listed under
 // `members.missing`, and what depends on it is null. The keys are always the same and in the same
@@ -14,8 +19,11 @@
 // `definitions` below, which the output repeats.
 import { chromium } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PageProcess, crashIn, pause, within } from './globe-crash.ts';
 
 const definitions = {
   readyMs: 'navigation start to the first animation frame that finds window.globe',
@@ -34,6 +42,12 @@ const definitions = {
   uncoveredShare:
     'of the pixels below the horizon, those no geometry covers, from a plain draw over a key colour. Should be zero',
   nearestUncoveredM: 'ground distance from the camera to the nearest of them',
+  nearDetail:
+    'the tiles that are to have near detail by the settings, the nearest first, and what became of each: done, queued, building, failed (with the reason) or no room; null when the page does not say',
+  errors:
+    "the page's console errors and exceptions since the last step, and what of this step could not be measured. An answer 404 is not among them: an archive says so of a tile it does not hold",
+  ended:
+    'why the journey ended before its last step: crashed (its process is gone; `crash` is what the browser wrote down of it) or no answer; null when it did not',
   factor:
     'how many times larger an error on screen the tiles may have than their rule asks, so that they fit the memory budget: 1 to 8, null when the page does not say',
   doubles:
@@ -96,6 +110,12 @@ const journeys = {
     ...zoomOut.slice(0, -1).reverse().map(zoomStep('back')),
   ],
   'freiburg-basel': flight,
+  // The densest near detail there is, at the lines between three tiles.
+  'shinjuku-streets': [
+    ['west', 139.669],
+    ['station', 139.6802],
+    ['east', 139.70215],
+  ].map(([name, lon]) => ({ name, lon, lat: 35.6802, dist: 160, ...street, travelS: 15 })),
 };
 
 /** What the driver reads of `window.globe`: what for, and what it does without it. */
@@ -124,6 +144,7 @@ const members = [
   ['tiles.jobs', 'settled, without tiles.running', null],
   ['tiles.detailJobs', 'settled, without tiles.running', null],
   ['tiles.fetcher.inFlight', 'settled', "the browser's network events"],
+  ['report().near', 'what became of the near detail', null],
   ['report().tiles[].level', 'tiles by level', "the tile's zoom, near or far"],
   ['report().tiles[].drawn', 'doubles', 'none while every tile has one zoom, else null'],
 ];
@@ -142,6 +163,9 @@ if (pictures) mkdirSync(pictures, { recursive: true });
 
 const QUIET_MS = 2000;
 const SETTLE_LIMIT_MS = 180000;
+/** What is asked of the page, all of its answer, may take this long; a flight or a wait longer by its own
+ * time. */
+const ANSWER_LIMIT_MS = 60000;
 const viewport = { width: 1600, height: 900 };
 const flags = [
   '--use-angle=d3d11',
@@ -267,8 +291,10 @@ function watchStart() {
 const membersIn = (page) =>
   page.evaluate(
     (paths) => {
-      const tile = window.globe?.report?.().tiles?.[0];
+      const report = window.globe?.report?.();
+      const tile = report?.tiles?.[0];
       return paths.map((path) => {
+        if (path === 'report().near') return report?.near !== undefined;
         const [, ofTile] = path.split('report().tiles[].');
         if (ofTile) return tile?.[ofTile] !== undefined;
         return path.split('.').reduce((at, key) => at?.[key], window.globe) !== undefined;
@@ -389,7 +415,7 @@ const state = (page) =>
       mode === 'globe' ? centre && { lon: centre.lng, lat: centre.lat } : g.centreLonLat?.();
     const camera = pose && g.view.camera?.position;
     const ground = camera && g.tiles?.groundAt?.(camera.x, camera.z);
-    const { tiles, factor } = g.report?.() ?? {};
+    const { tiles, factor, near } = g.report?.() ?? {};
     const count = (key) => {
       const counts = {};
       for (const tile of tiles) counts[key(tile)] = (counts[key(tile)] ?? 0) + 1;
@@ -433,8 +459,7 @@ const state = (page) =>
         held: tiles.length,
         byLevel: count((tile) => tile.level ?? `z${parse(tile)[0]} ${tile.detail}`),
         byState: count((tile) => tile.state),
-        nearDetail: tiles.filter((tile) => tile.detailState === 'done').length,
-        nearDetailFailed: tiles.filter((tile) => tile.detailState === 'failed').length,
+        nearDetail: near ?? null,
         doubles,
         factor: Number.isFinite(factor) ? Number(factor.toFixed(2)) : null,
       },
@@ -605,7 +630,56 @@ const frames = (page) =>
     return { times, calls, triangles };
   });
 
-const browser = await chromium.launch({ channel: 'chromium', args: flags });
+/** Where the browser writes down its crashes. */
+const crashes = mkdtempSync(join(tmpdir(), 'globe-journey-'));
+const browser = await chromium.launch({
+  channel: 'chromium',
+  args: flags,
+  env: { ...process.env, BREAKPAD_DUMP_LOCATION: crashes },
+});
+const system = await browser.newBrowserCDPSession();
+
+/** The page is gone, or gives no answer: the journey cannot go on. */
+class Ended extends Error {}
+
+/** Watches the page of one journey, and says when it is of no use any more. */
+function watchPage() {
+  const started = Date.now();
+  const process = new PageProcess();
+  let answeredMs, end;
+  const ended = new Promise((_, reject) => (end = (why) => reject(new Ended(why))));
+  // Nobody may be waiting when it ends.
+  ended.catch(() => undefined);
+  let watching = true;
+  void (async () => {
+    for (; watching; await pause(500)) {
+      const info = await within(5000, system.send('SystemInfo.getProcessInfo'));
+      if (!info) continue;
+      const renderers = info.processInfo
+        .filter(({ type }) => type === 'renderer')
+        .map(({ id, cpuTime }) => ({ id, weight: cpuTime }));
+      if (process.see(Date.now(), renderers, answeredMs)) return end('crashed');
+    }
+  })();
+  return {
+    started,
+    /** What some work with the page gives, unless the page ends first or it takes too long. */
+    async answer(work, limitMs) {
+      let timer;
+      const late = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Ended('no answer')), limitMs);
+      });
+      try {
+        const answer = await Promise.race([work(), ended, late]);
+        answeredMs = Date.now();
+        return answer;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    stop: () => (watching = false),
+  };
+}
 
 /** Whether a request made inside one of the page's workers is counted, tried on the page itself.
  * Null, and why, if that could not be tried. */
@@ -662,9 +736,34 @@ const result = {
   workerRequestsProblem: workers.problem,
   definitions,
   members: { used: [], missing: [] },
+  /** Of all journeys: how many ended early, near details that were missing when a step was measured, and
+   * errors. */
+  summary: null,
   journeys: [],
 };
-const write = () => writeFileSync(out, `${JSON.stringify(result, null, 1)}\n`);
+const summary = () => {
+  const steps = result.journeys.flatMap((journey) => journey.steps);
+  const near = steps.flatMap(({ tiles }) => tiles?.nearDetail ?? []);
+  const count = (state) => near.filter((tile) => tile.state === state).length;
+  return {
+    steps: steps.length,
+    crashed: result.journeys.filter(({ ended }) => ended === 'crashed').length,
+    noAnswer: result.journeys.filter(({ ended }) => ended === 'no answer').length,
+    neverSettled: steps.filter(({ load }) => load.settledMs === null).length,
+    nearDetail: Object.fromEntries(
+      ['done', 'queued', 'building', 'failed', 'no room'].map((state) => [state, count(state)]),
+    ),
+    errors: result.journeys.reduce(
+      (sum, { steps, errors = [] }) =>
+        sum + errors.length + steps.reduce((all, step) => all + step.errors.length, 0),
+      0,
+    ),
+  };
+};
+const write = () => {
+  result.summary = summary();
+  writeFileSync(out, `${JSON.stringify(result, null, 1)}\n`);
+};
 
 async function header(page) {
   const found = await membersIn(page);
@@ -694,20 +793,39 @@ async function header(page) {
   );
 }
 
-/** Runs a part of a step; what fails is noted, and the rest of the step goes on. */
-const attempt = async (errors, what, work) => {
-  try {
-    return await work();
-  } catch (error) {
-    errors.push(`${what}: ${String(error).split('\n')[0].slice(0, 300)}`);
-    return null;
-  }
-};
+/** Runs a part of a step; what fails is noted, and the rest of the step goes on, unless the page is of no
+ * use any more. */
+const attemptOn =
+  (watch) =>
+  async (errors, what, work, moreMs = 0) => {
+    try {
+      return await watch.answer(work, ANSWER_LIMIT_MS + moreMs);
+    } catch (error) {
+      if (error instanceof Ended) throw error;
+      // The browser says so before `watchPage` sees that the process is gone.
+      if (/(Target|Page) crashed/.test(String(error))) throw new Ended('crashed');
+      errors.push(`${what}: ${String(error).split('\n')[0].slice(0, 300)}`);
+      return null;
+    }
+  };
+
+/** How many near details there are of those that are to be, and each that is not. */
+const nearText = (near) =>
+  near
+    ? [
+        `${near.filter(({ state }) => state === 'done').length} of ${near.length}`,
+        ...near
+          .filter(({ state }) => state !== 'done')
+          .map(({ tile, state, reason }) => `${tile} ${state}${reason ? ` (${reason})` : ''}`),
+      ].join(', ')
+    : 'unknown';
 
 async function fly(name) {
   const steps = journeys[name];
-  const journey = { name, url: null, steps: [] };
+  const journey = { name, url: null, ended: null, endedAt: null, crash: null, steps: [] };
   result.journeys.push(journey);
+  const watch = watchPage();
+  const attempt = attemptOn(watch);
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
   await page.addInitScript(watchStart);
@@ -720,7 +838,33 @@ async function fly(name) {
       errors.push(message.text().slice(0, 300));
   });
 
-  for (const [i, step] of steps.entries()) {
+  let at = 0;
+  try {
+    for (at = 0; at < steps.length; at++) await flyStep(at);
+  } catch (error) {
+    if (!(error instanceof Ended)) throw error;
+    const crashed = error.message === 'crashed';
+    // The report is written while the process ends.
+    if (crashed) await pause(1500);
+    Object.assign(journey, {
+      ended: error.message,
+      endedAt: steps[at].name,
+      crash: (crashed && crashIn(crashes, watch.started)) || null,
+      // What the page said since the last step that was measured.
+      errors,
+    });
+    write();
+    console.log(
+      `${name} ${steps[at].name}: ENDED, ${error.message}${journey.crash ? ` (${journey.crash.thread}, ${journey.crash.v8 ?? journey.crash.code})` : ''}`,
+    );
+  } finally {
+    watch.stop();
+    await within(10000, context.close());
+  }
+
+  /** One step: the way there, and what is measured there. */
+  async function flyStep(i) {
+    const step = steps[i];
     const problems = errors;
     let flown = null,
       onArrival = null,
@@ -730,14 +874,24 @@ async function fly(name) {
       const at = `lat=${step.lat}&lon=${step.lon}&dist=${step.dist}&pitch=${step.pitch}&bearing=${step.bearing}`;
       const path = `/dev/globe.html?${at}${query ? `&${query}` : ''}`;
       journey.url = path;
-      await attempt(problems, 'open', async () => {
-        await page.goto(`${base}${path}`);
-        await page.waitForFunction(() => window.globe, null, { timeout: 120000 });
-      });
+      await attempt(
+        problems,
+        'open',
+        async () => {
+          await page.goto(`${base}${path}`);
+          await page.waitForFunction(() => window.globe, null, { timeout: 120000 });
+        },
+        120000,
+      );
       began = await attempt(problems, 'clock', () => page.evaluate(() => performance.timeOrigin));
     } else {
       const seconds = step.travelS ?? 2;
-      const times = await attempt(problems, 'travel', () => travel(page, step, seconds));
+      const times = await attempt(
+        problems,
+        'travel',
+        () => travel(page, step, seconds),
+        seconds * 1000,
+      );
       began = Date.now();
       if ((await attempt(problems, 'busy', () => busy(page, net))) === false) quietSince = began;
       onArrival = await attempt(problems, 'arrival', async () =>
@@ -750,11 +904,16 @@ async function fly(name) {
         uncoveredShareOnArrival: round(onArrival?.share, 5),
       };
     }
-    const rest = await attempt(problems, 'settle', () => settle(page, net, quietSince));
+    const rest = await attempt(
+      problems,
+      'settle',
+      () => settle(page, net, quietSince),
+      SETTLE_LIMIT_MS,
+    );
     const start = i
       ? null
       : await attempt(problems, 'start', () => page.evaluate(() => window.__journey));
-    const traffic = await net.take();
+    const traffic = (await attempt(problems, 'network', () => net.take())) ?? {};
     if (!result.gpu) await attempt(problems, 'header', () => header(page));
 
     const now = await attempt(problems, 'state', () => state(page));
@@ -828,15 +987,16 @@ async function fly(name) {
     journey.steps.push(row);
     write();
     console.log(
-      `${name} ${step.name}: ${row.reached.distanceM} of ${row.asked.distanceM} m (${row.reached.mode}), settled ${row.load.settledMs} ms, ${traffic.requests} requests, ${traffic.MB} MB, frame ${row.frame.medianMs} / ${row.frame.p95Ms} ms, ${row.frame.triangles} triangles, ${row.frame.calls} calls, uncovered ${row.holes.uncoveredShare}, background ${row.holes.backgroundShare}${problems.length ? `, ERRORS ${problems.slice(0, 3).join(' | ')}` : ''}`,
+      `${name} ${step.name}: ${row.reached.distanceM} of ${row.asked.distanceM} m (${row.reached.mode}), settled ${row.load.settledMs} ms, ${traffic.requests} requests, ${traffic.MB} MB, frame ${row.frame.medianMs} / ${row.frame.p95Ms} ms, ${row.frame.triangles} triangles, ${row.frame.calls} calls, uncovered ${row.holes.uncoveredShare}, background ${row.holes.backgroundShare}, near detail ${nearText(now?.tiles?.nearDetail)}${problems.length ? `, ERRORS ${problems.slice(0, 3).join(' | ')}` : ''}`,
     );
   }
-  await context.close();
 }
 
 try {
   for (const name of names.length ? names : Object.keys(journeys)) await fly(name);
 } finally {
   write();
-  await browser.close();
+  await within(10000, browser.close());
+  rmSync(crashes, { recursive: true, force: true, maxRetries: 5 });
 }
+if (result.journeys.some(({ ended }) => ended)) process.exitCode = 1;

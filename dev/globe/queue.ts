@@ -147,6 +147,11 @@ export const MAX_FETCHES = 8;
 export const bytesFor = (priority: number) =>
   priority < 1000 ? 4e6 : priority < 3000 ? 2.5e6 : 1.5e6;
 
+/** A fetch without an end is given up after this long, milliseconds, and counts as failed: a job that
+ * waits for it goes on without it or fails, and with it the only near detail there may be. What may be
+ * in flight at once comes within it on a link of half a megabit a second. */
+export const FETCH_MS = 90_000;
+
 /** Milliseconds until a fetch that failed `failures` times is asked for again. */
 export const retryAfter = (failures: number) => Math.min(120000, 4000 * 2 ** (failures - 1));
 
@@ -261,8 +266,11 @@ export class RequestQueue<T extends TileRequest, W> {
   private entries = new Map<string, Entry<T>>();
   /** What the entries need, by source, in the order of service. */
   private loads = new Map<string, Load>();
-  /** The job each worker is on; without an entry once it is cancelled. */
-  private readonly busy = new Map<W, { id: number; entry?: Entry<T> }>();
+  /** The job each worker is on; without an entry once it is cancelled. Its level stays: a job holds its
+   * memory until its worker says that it stopped. */
+  private readonly busy = new Map<W, { id: number; level: Level; entry?: Entry<T> }>();
+  /** The worker that built a near detail last. */
+  private lastNear?: W;
   /** Sources that failed: how often, and when to ask again (never, for a final failure). Kept when
    * the tile is dropped, so that a camera that moves does not ask a failing host again at once. */
   private readonly failed = new Map<string, { n: number; at: number; error: Error }>();
@@ -451,10 +459,16 @@ export class RequestQueue<T extends TileRequest, W> {
     load.state = 'loading';
     this.counts.fetched++;
     const fetched = async () => this.options.fetch(load.source, abort.signal);
+    let limit: ReturnType<typeof setTimeout>;
+    const late = new Promise<never>((_, reject) => {
+      limit = setTimeout(() => reject(new Error(`no answer for ${FETCH_MS / 1000} s`)), FETCH_MS);
+      abort.signal.addEventListener('abort', () => clearTimeout(limit), { once: true });
+    });
     // An aborted fetch was let go of already: whatever it still gives is too late.
-    fetched().then(
+    Promise.race([fetched(), late]).then(
       ({ data, bytes }) => {
         if (abort.signal.aborted) return;
+        clearTimeout(limit);
         this.landed(load);
         this.failed.delete(key);
         if (data && bytes) this.estimates.seen(load.source, bytes);
@@ -462,6 +476,8 @@ export class RequestQueue<T extends TileRequest, W> {
       },
       (error: unknown) => {
         if (abort.signal.aborted) return;
+        // Also what the time ran out for: the request itself goes on otherwise.
+        abort.abort();
         this.landed(load);
         const n = (this.failed.get(key)?.n ?? 0) + 1;
         const final = (error as { permanent?: boolean } | undefined)?.permanent === true;
@@ -512,10 +528,13 @@ export class RequestQueue<T extends TileRequest, W> {
     /** A tile's own view is still on its way: the near detail, which keeps a worker for seconds,
      * is not started before it. One that waits out a pause does not count. */
     let coming = false;
+    /** One near detail at a time: while it is built it holds 1 GB and more of the 4 GB of JavaScript
+     * heap that the page and all its workers share, and without room there the page's process ends. */
+    let near = [...this.busy.values()].some(({ level }) => level === 'N');
     for (const entry of this.entries.values()) {
       if (!free.length) return;
       const { item } = entry;
-      if (entry.job !== undefined || (coming && item.level === 'N')) continue;
+      if (entry.job !== undefined || ((coming || near) && item.level === 'N')) continue;
       const missing = this.missing(item);
       if (missing.length) {
         const now = performance.now();
@@ -525,9 +544,16 @@ export class RequestQueue<T extends TileRequest, W> {
         continue;
       }
       if (this.options.mayStart && !this.options.mayStart(item)) continue;
-      const worker = free.shift()!;
+      let worker: W = free[0]!;
+      if (item.level === 'N') {
+        near = true;
+        // What the last one left is not collected before that worker needs the room, or is long idle.
+        if (this.lastNear !== undefined && free.includes(this.lastNear)) worker = this.lastNear;
+        this.lastNear = worker;
+      }
+      free.splice(free.indexOf(worker), 1);
       entry.job = this.nextId();
-      this.busy.set(worker, { id: entry.job, entry });
+      this.busy.set(worker, { id: entry.job, level: item.level, entry });
       this.options.start(worker, entry.job, item);
     }
   }

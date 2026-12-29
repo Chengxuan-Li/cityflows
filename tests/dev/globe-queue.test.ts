@@ -14,6 +14,7 @@ import { Fetcher } from '../../dev/globe/fetcher';
 import { EXTENT, tileKey, type TileId } from '../../dev/globe/overture';
 import {
   Estimates,
+  FETCH_MS,
   MAX_FETCHES,
   Queue,
   RequestQueue,
@@ -508,6 +509,103 @@ describe('RequestQueue', () => {
     await refused;
     expect(sent).toHaveLength(1);
     expect(sent[0]!.signal.aborted).toBe(false);
+  });
+});
+
+describe('near detail, which holds most of the memory a page has', () => {
+  const free = ['a', 'b', 'c', 'd'];
+  const [one, two] = [0, 1].map((k) => ask('N', at(k), { sources: [] })) as [
+    TileRequest,
+    TileRequest,
+  ];
+
+  it('is built one at a time, whatever workers are free', () => {
+    const { queue, started } = rig({ workers: free });
+    queue.want([one, two], view);
+    expect(started.map((s) => s.key)).toEqual([one.key]);
+    queue.pump();
+    expect(started).toHaveLength(1);
+    // The next begins once the first has ended.
+    expect(queue.finish(started[0]!.worker, started[0]!.id)).toBe(one);
+    queue.pump();
+    expect(started.map((s) => s.key)).toEqual([one.key, two.key]);
+  });
+
+  it('keeps no other tile from the free workers', () => {
+    const { queue, started } = rig({ workers: free });
+    queue.want([one, two], view);
+    const plain = ask('L1', at(3), { sources: [] });
+    queue.want([one, two, plain], view);
+    expect(started.map((s) => s.key)).toEqual([one.key, plain.key]);
+  });
+
+  it('goes to the worker that built the last one, where the memory is that this has left', () => {
+    const { queue, started } = rig({ workers: free });
+    const plain = ask('L1', at(3), { sources: [] });
+    queue.want([plain, one, two], view);
+    expect(started.map((s) => s.worker)).toEqual(['a', 'b']);
+    queue.finish('a', started[0]!.id);
+    queue.finish('b', started[1]!.id);
+    queue.pump();
+    expect(started.at(-1)).toMatchObject({ key: two.key, worker: 'b' });
+  });
+
+  it('still holds its memory when it is cancelled, until its worker says that it stopped', () => {
+    const { queue, started, cancelled } = rig({ workers: free });
+    queue.want([one], view);
+    const [{ worker, id }] = started as [(typeof started)[number]];
+    queue.want([two], view);
+    expect(cancelled).toEqual([{ worker, id }]);
+    queue.pump();
+    expect(started).toHaveLength(1);
+    expect(queue.finish(worker, id)).toBeUndefined();
+    queue.pump();
+    expect(started.map((s) => s.key)).toEqual([one.key, two.key]);
+  });
+});
+
+describe('a fetch that never ends', () => {
+  it('fails after a while, is given up on the network, and is asked for again', async () => {
+    const { queue, sent, started } = rig({ workers: ['a'] });
+    queue.want([ask('L1')], view);
+    await vi.advanceTimersByTimeAsync(FETCH_MS - 1);
+    expect(sent[0]!.signal.aborted).toBe(false);
+    expect(queue.stats().loading).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent[0]!.signal.aborted).toBe(true);
+    expect(queue.stats()).toMatchObject({ loading: 0, loadingBytes: 0, failing: 1 });
+    // What it still gives is too late.
+    await sent[0]!.arrive();
+    expect(started).toEqual([]);
+    await vi.advanceTimersByTimeAsync(retryAfter(1));
+    expect(sent).toHaveLength(2);
+    await sent[1]!.arrive();
+    expect(started).toHaveLength(1);
+  });
+
+  it('does not keep the near detail that waits for it from failing, and the next from its turn', async () => {
+    const { queue, started } = rig({ workers: ['a', 'b'] });
+    const [one, two] = [0, 1].map((k) => ask('N', at(k), { sources: [] }));
+    queue.want([one!, two!], view);
+    const { worker, id } = started[0]!;
+    const refused = expect(
+      queue.need(worker, id, { theme: 'transportation', tile: at(2) }),
+    ).rejects.toThrow('no answer');
+    await vi.advanceTimersByTimeAsync(FETCH_MS);
+    await refused;
+    // As job-detail.ts does then.
+    expect(queue.finish(worker, id)).toBe(one);
+    queue.pump();
+    expect(started.map((s) => s.key)).toEqual([one!.key, two!.key]);
+  });
+
+  it('is no fetch that ended in time', async () => {
+    const { queue, sent } = rig();
+    queue.want([ask('L1')], view);
+    await sent[0]!.arrive();
+    await vi.advanceTimersByTimeAsync(2 * FETCH_MS);
+    expect(sent[0]!.signal.aborted).toBe(false);
+    expect(queue.stats().failing).toBe(0);
   });
 });
 

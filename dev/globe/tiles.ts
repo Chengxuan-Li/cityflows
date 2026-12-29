@@ -550,6 +550,9 @@ export class Tiles {
     return worker;
   }
 
+  /** The tile whose near detail a worker is on, if one is. */
+  nearBuilding = () => this.plan.nearBuilding();
+
   /** What a tile is made of; nothing if the browser has it stored. */
   private sourcesFor(slot: TileSlot): Source[] | Promise<Source[]> {
     const { tile, level } = slot;
@@ -1594,6 +1597,8 @@ export class Tiles {
     const centre = { z: 14, x: Math.floor(wrapUnit(ux) / EXTENT), y: Math.floor(uy / EXTENT) };
     const wanted = this.plan.wanted(),
       leaves = this.plan.leaves();
+    const nearDetail = this.plan.nearDetail();
+    const nears = new Map(nearDetail.map((near) => [near.tile, near]));
     const tiles = [...this.plan.slots.values()].flatMap((slot) => {
       const { tile, level, made } = slot;
       if (level === 'N') return [];
@@ -1601,6 +1606,8 @@ export class Tiles {
       const k = 14 - tile.z;
       const over = { z: tile.z, x: centre.x >> k, y: centre.y >> k };
       const done = near?.state === 'complete';
+      // One that is to have near detail and does not hold any has a state all the same.
+      const told = level === 'L1' || level === 'L1-plain' ? nears.get(tileKey(tile)) : undefined;
       return [
         {
           tile: tileKey(tile),
@@ -1622,7 +1629,9 @@ export class Tiles {
           /** How many shader programs it is drawn with, its near detail and its shadows included. */
           programs: made && this.programs?.programsOf(made.group),
           error: this.plan.failureOf(slot),
-          detailState: near && (done ? 'done' : near.state === 'first' ? 'building' : near.state),
+          detailState:
+            told?.state ??
+            (near && (done ? 'done' : near.state === 'first' ? 'building' : near.state)),
           detailStats: made?.detail?.stats ?? this.detailStats.get(`N ${tileKey(tile)}`),
           /** What is in of it, in the order it joined: when each part was made in its job, and when it
            * was drawn after the near detail was asked for. */
@@ -1632,7 +1641,7 @@ export class Tiles {
             [...made.detail.parts.values()].reduce((sum, { unpackMs }) => sum + unpackMs, 0),
           detailDoneMs: made?.detail?.doneMs,
           detailTrees: made?.detail && this.details.treesDrawn([made], this.eye),
-          detailError: near && this.plan.failureOf(near),
+          detailError: told?.reason ?? (near && this.plan.failureOf(near)),
         },
       ];
     });
@@ -1659,6 +1668,9 @@ export class Tiles {
       pending: this.pending(),
       /** Tiles whose near detail is still to come. */
       detailPending: this.plan.pending().near,
+      /** What became of the near detail of every tile that is to have it by the settings, the nearest
+       * first. The page is at rest also where it failed or has no room: this says so. */
+      near: nearDetail,
       detailWanted: [...wanted].filter((name) => name.startsWith('N ')).length,
       lastChange: this.lastChange,
       /** The near detail's trees by what stands for them. */

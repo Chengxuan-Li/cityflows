@@ -85,16 +85,27 @@ const timed = <T>(data: ArrayBuffer, work: () => T): T => {
   return result;
 };
 
-/** A small cache of decoded tiles: neighbours are asked for again by the next tile. */
-function remembered<T>(limit: number) {
+/** What `forgetTiles` empties. */
+const memories: Map<string, unknown>[] = [];
+/** Lets go of every decoded tile: the end of a job does (worker.ts). At Shinjuku a tile of buildings
+ * takes 12 to 30 MB of the JavaScript heap, which all threads of a page share, and 13 to 31 ms to
+ * decode again; the page has it at hand still. A job under way keeps what it has read. */
+export const forgetTiles = () => {
+  for (const memory of memories) memory.clear();
+};
+
+/** A small cache, of decoded tiles or, with `forJob` false, of what is outside the JavaScript heap and
+ * stays from one job to the next. */
+function remembered<T>(limit: number, forJob = true) {
   const map = new Map<string, Promise<T>>();
+  if (forJob) memories.push(map);
   return (key: string, make: () => Promise<T>) => {
     let value = map.get(key);
     if (value) {
       map.delete(key);
     } else {
       const made = make();
-      made.catch(() => map.delete(key));
+      made.catch(() => map.get(key) === made && map.delete(key));
       value = made;
       if (map.size >= limit) map.delete(map.keys().next().value!);
     }
@@ -103,7 +114,9 @@ function remembered<T>(limit: number) {
   };
 }
 
-const buildingTiles = remembered<TileBuildings>(48);
+/** A tile and those beside it. */
+const ROUND = 9;
+const buildingTiles = remembered<TileBuildings>(ROUND);
 export const loadBuildings = (job: number, tile: TileId) =>
   buildingTiles(tileKey(tile), async () => {
     const data = await request(job, 'buildings', tile);
@@ -118,7 +131,8 @@ export const loadBuildings = (job: number, tile: TileId) =>
   });
 
 type Base = BaseLayers & { boxes: Map<RawFeature, ReturnType<typeof bboxOf>> };
-const baseTiles = remembered<Base>(6);
+/** Four are over a tile and the eight beside it. */
+const baseTiles = remembered<Base>(4);
 export const loadBase = (job: number, tile: TileId) =>
   baseTiles(tileKey(tile), async () => {
     const data = await request(job, 'base', tile);
@@ -176,8 +190,7 @@ interface Streets {
   segments: RawFeature[];
   connectors: RawFeature[];
 }
-/** The near detail of a tile reads nine (job-detail.ts), and the next tile beside it six of them again. */
-const streetTiles = remembered<Streets>(12);
+const streetTiles = remembered<Streets>(ROUND);
 export const loadStreets = (job: number, tile: TileId) =>
   streetTiles(tileKey(tile), async () => {
     const data = await request(job, 'transportation', tile);
@@ -195,7 +208,7 @@ export const loadStreets = (job: number, tile: TileId) =>
 
 /** The base layers of a coarse tile, without what is smaller than a pixel of its picture or does
  * not say what it is. */
-const coarseBases = remembered<BaseLayers & { kept: number; skipped: number }>(4);
+const coarseBases = remembered<BaseLayers & { kept: number; skipped: number }>(1);
 export const loadCoarseBase = (job: number, tile: TileId, level: CoarseLevel) =>
   coarseBases(tileKey(tile), async () => {
     const base = {
@@ -237,7 +250,7 @@ export const loadCoarseBase = (job: number, tile: TileId, level: CoarseLevel) =>
   });
 
 /** The building footprints of a coarse tile, from a pixel of its picture up. */
-const footprintTiles = remembered<{ features: RawFeature[]; skipped: number }>(4);
+const footprintTiles = remembered<{ features: RawFeature[]; skipped: number }>(1);
 export const loadFootprints = (job: number, tile: TileId) =>
   footprintTiles(tileKey(tile), async () => {
     const data = await request(job, 'buildings', tile);
@@ -257,7 +270,7 @@ const ancestor = ({ z, x, y }: TileId, zoom: number): TileId => ({
   y: y >> (z - zoom),
 });
 
-const segmentTiles = remembered<ReturnType<typeof decodeSegments>>(4);
+const segmentTiles = remembered<ReturnType<typeof decodeSegments>>(1);
 const keyTiles = remembered<ReturnType<typeof segmentKeys>>(6);
 /** What `linesFor` reads for a tile: the segments, and the numbers of those in the coarser tiles
  * that tell their class. */
@@ -331,7 +344,7 @@ async function readRaster(z: number, x: number, y: number) {
   return heights;
 }
 
-const coarseRasters = remembered<{ heights: Float32Array | null }>(12);
+const coarseRasters = remembered<{ heights: Float32Array | null }>(12, false);
 /** The heights a coarse tile's corners read, a pixel to a cell. They are the caller's to keep: no
  * other tile's heights can push them out while it works. */
 export async function loadCoarseHeights(tile: TileId) {
