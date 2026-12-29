@@ -43,6 +43,9 @@ const casesFor = (one, two) => ({
     edits: [{ region: { sheet: { 'height.default': 12, 'height.outbuilding': 5 }, halfM: 40 } }],
   },
   colour: [{ rules: { 'wall.colour': { '#2255cc': 1 } } }],
+  // Of the main streets that are two one-way halves, and what the table has for them already.
+  lanes: [{ rules: { 'lanes.primary.one-way': 3 } }],
+  samelanes: [{ rules: { 'lanes.primary.one-way': 2 } }],
   region: [{ region: { sheet: { 'height.default': 30 }, halfM: 250 } }],
   ten: Array.from({ length: 10 }, (_, i) => ({
     patches: [
