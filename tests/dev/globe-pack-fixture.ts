@@ -119,6 +119,10 @@ export function full(tile: TileId) {
     ...{ ...foot, road_flags: flags(['is_bridge']), level_rules: level(1) },
   });
   way(817, [at(1800, 2866), at(1998, 2866)], { ...foot, class: 'steps', nodes: ['n8161'] });
+  // A road that climbs onto a bridge beside the footbridge.
+  way(823, [at(2050, 1695), at(2150, 1695), at(2300, 1695), at(2500, 1695)], {
+    ...{ ...road, road_flags: flags(['is_bridge'], [0.3, 0.7]), level_rules: level(1, [0.3, 0.7]) },
+  });
   way(813, [at(500, 2200), at(900, 2300)], foot);
   way(814, [at(3000, 800), at(3000, 860)], foot);
   way(815, [at(3000, 800), at(3060, 800)], {

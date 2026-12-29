@@ -46,7 +46,8 @@ export function withWaters(
   return [...land.filter(({ ref }) => !known.has(ref)), ...waters];
 }
 
-/** How a road lies, as the app has it (src/render3d/heights.ts `cityHeights`, on terrain). */
+/** How a road lies, as the app has it (src/render3d/heights.ts `cityHeights`, on terrain). A test holds it, what
+ * a footbridge spans and `foundationAt` against the app's (tests/dev/globe-near-copies.test.ts). */
 function heightOf(
   profile: RoadProfile,
   { grade, from: a, to: b }: Summary['roads'][number],

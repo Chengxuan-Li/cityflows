@@ -65,8 +65,8 @@ function ringPastEdge(ring: Vec2[], toTile: (p: Vec2) => Vec2, half: number): Ve
 }
 
 /** What of a ring that is not closed lies within a square round the middle: as the importer's `clip`, which
- * this half of a near detail is to do without (near-local.ts). */
-function within(ring: readonly Vec2[], half: number): Vec2[] {
+ * this half of a near detail is to do without (near-local.ts), and against which a test holds it. */
+export function within(ring: readonly Vec2[], half: number): Vec2[] {
   let kept = [...ring];
   for (const axis of ['x', 'y'] as const)
     for (const side of [-1, 1]) {

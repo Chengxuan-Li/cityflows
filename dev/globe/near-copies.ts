@@ -1,7 +1,12 @@
 // Prototype (not for main): makers of the app that the local half of a near detail (near-local.ts) needs and
 // cannot call, since they look for what they draw in the compiled network, or stand in a module that brings
-// the compiler with it. Each is a copy that takes a summary's own (near-summary.ts), and is held against the
-// app's by a test.
+// the compiler with it. Each is a copy that takes a summary's own (near-summary.ts).
+//
+// What holds them to the app's (tests/dev/globe-near-copies.test.ts): the shapes of the paving and the beacons
+// are compared with its makers'. Not so the lights (`signalMeshes`) and the material of the paving
+// (near-local.ts `airportPart`), which the app makes within its view (src/render3d/scene.ts): they were the
+// same bytes as those of a build by the whole city when this half was split off, and a change there has to be
+// made here by hand.
 import {
   BoxGeometry,
   Color,
