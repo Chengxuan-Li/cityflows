@@ -13,6 +13,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { Protocol } from 'pmtiles';
 import { goneStatus, themes } from './fetcher';
+import { MapReread } from './map-reread';
 import { FOV_DEG, mapOfPose, poseOfMap, type GeoPose, type Side } from './handover';
 
 setWorkerUrl(mapWorkerUrl);
@@ -234,7 +235,7 @@ export class Globe implements Side {
   drawing = false;
   private points: [number, number][] = [];
   private shown?: [number, number][];
-  private looks = false;
+  private readonly reread: MapReread;
   /** Nothing is loading or fading since the last `goTo`. */
   ready = false;
 
@@ -258,12 +259,13 @@ export class Globe implements Side {
       // The page's footer names all of its sources, and the map (dev/globe.html).
       attributionControl: false,
     });
+    this.reread = new MapReread(events.isGone, () => this.read());
     this.map.setVerticalFieldOfView(FOV_DEG);
     this.map.on('idle', () => (this.ready = true));
     // With a listener the map says nothing of an error itself.
     this.map.on('error', ({ error }) => {
       console.error('globe map', error);
-      if (goneStatus(error) && !this.looks) void this.lookAgain();
+      if (goneStatus(error)) void this.reread.refused();
     });
     this.map.on('click', (event) => {
       if (!this.drawing) return;
@@ -272,13 +274,8 @@ export class Globe implements Side {
     });
   }
 
-  /** One answer that an archive is gone can be a stray. If it was, the archives are read anew: the map
-   * does not ask again for one whose opening failed. */
-  private async lookAgain() {
-    this.looks = true;
-    const gone = await this.events.isGone();
-    this.looks = false;
-    if (gone) return;
+  /** Has the map read its archives anew. */
+  private read() {
     protocol.tiles.clear();
     for (const theme of themes)
       this.map.getSource<VectorTileSource>(theme)?.setUrl(urlOf(this.release, theme));
