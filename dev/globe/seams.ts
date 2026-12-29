@@ -346,7 +346,8 @@ export function regionOf(
 
 /** The box the importer is given for a unit that reads `read`: west, south, east, north, in degrees. It
  * is as wide to either side of the tile's middle, where the importer puts its origin, so the tile and
- * its quarters are all built in the tile's own frame, and the tiles of a row at one scale. */
+ * its quarters are all built in the tile's own frame, and the tiles of a row at one scale. At the date line,
+ * past which the importer takes no box, it ends there, and its middle lies a little off the tile's. */
 export function boundsRound(
   { origin: { lon, lat } }: TileFrame,
   [west, north, east, south]: Box,
@@ -356,7 +357,7 @@ export function boundsRound(
     Math.max(Math.abs(from.lon - lon), Math.abs(to.lon - lon)),
     Math.max(Math.abs(from.lat - lat), Math.abs(to.lat - lat)),
   ];
-  return [lon - dLon, lat - dLat, lon + dLon, lat + dLat];
+  return [Math.max(-180, lon - dLon), lat - dLat, Math.min(180, lon + dLon), lat + dLat];
 }
 
 /** Where a street is said to be: the point in the middle of its line's points. */
