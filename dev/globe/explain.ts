@@ -465,7 +465,7 @@ export function explain(
       const { height, levels } = properties;
       height!.partsGet = {
         value: Math.round(((drawn.levels ?? 1) * storeyM + ROOF_OVER_FLOORS_M) * 100) / 100,
-        note: 'the height of the floors, and 4 m for the roof',
+        note: `the height of the floors, and ${ROOF_OVER_FLOORS_M} m for the roof`,
       };
       levels!.partsGet = { value: null, note: 'only the height that the floors make' };
     }
