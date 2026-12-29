@@ -84,7 +84,15 @@ import {
 } from '../src/tiled/release';
 import { deriveFarJoin, type FarDerived } from './tiles-far-derive';
 import { globalPlan, shardKeys, zoomOfGrid, type PlaceInfo } from './tiles-plan';
-import { builderVersion, cached, inputHash, optionsOf, sha256, type Entry } from './tiles-pool';
+import {
+  builderVersion,
+  cached,
+  cachedFiles,
+  inputHash,
+  optionsOf,
+  sha256,
+  type Entry,
+} from './tiles-pool';
 
 // Large regions, Stage 1 (docs/decisions/2026-12-20-large-regions-plan.md, "Shipping"): the packs,
 // the release and `current.json` of a place built on the global grid (bench/tiles-build-3d.ts and
@@ -113,6 +121,11 @@ import { builderVersion, cached, inputHash, optionsOf, sha256, type Entry } from
 // the tiles were built with. With --far-derive [clumps,roofs] (both by default), the far tier's tree
 // clumps and its buildings' roof colours derived from the packs' built near tiles into the join
 // (bench/tiles-far-derive.ts; --threads n), the packs as they are.
+// TASK-712: --facts-out <dir> (pack): the facts and footprints the near 3D build wrote beside each
+// block (bench/tiles-build-3d.ts `blockFacts`) copied into <dir>/16/<x>-<y>.facts.json.gz and
+// .footprints.json.gz (z16 keys), shared by the units. --facts <dir> (release): that folder joined as
+// the extension `facts` (src/tiled/extensions.ts), copied into <root>/facts/<hash>/ with an index a
+// z12 tile (index/12-<x>-<y>.json: the z16 keys holding facts), never in an opening bundle.
 
 /** The grid kind of each layer: the 3D near tiles and far layer, and the registry's. */
 function layerKinds(): [string, 'near' | 'far' | 'ground' | 'coarse'][] {
@@ -506,6 +519,7 @@ function pack(options: {
   option: (name: string) => string | undefined;
 }) {
   const { place, info, cacheDir, root, version, osmDate, option } = options;
+  const factsOut = option('facts-out');
   const input = inputHash(options.project);
   const plan = globalPlan(info, option);
   const latestPath = `${root}/packs/latest.json`;
@@ -545,6 +559,16 @@ function pack(options: {
         void _;
         entries[k.key] = entry;
         tiles.push({ z: zoom, x: k.i, y: k.j, data: new Uint8Array(readFileSync(hit.file)) });
+        // TASK-712: the block's facts and footprints, by z16 key.
+        if (factsOut && layer === '3d')
+          for (const [name, f] of Object.entries(cachedFiles(sink, layer, k.key))) {
+            const [kind, key] = [
+              name.slice(0, name.indexOf('-')),
+              name.slice(name.indexOf('-') + 1),
+            ];
+            mkdirSync(`${factsOut}/16`, { recursive: true });
+            copyFileSync(f.file, `${factsOut}/16/${key}.${kind}.json.gz`);
+          }
       }
       // An optional layer (`LayerBuilder.optional`) is packed only where it was built.
       if (!tiles.length && layerBuilders.find((b) => b.name === layer)?.optional) continue;
@@ -717,12 +741,67 @@ function openBundles(root: string, path: string, file: PackFile) {
   return names;
 }
 
+/**
+ * TASK-712: the facts folder (`--facts-out`'s) joined as extension `facts`: its z16 files and an
+ * index a z12 tile, copied into <root>/facts/<hash>/ (the hash of the files' list and bytes).
+ */
+function joinFacts(root: string, dir: string): JoinEntry {
+  const list = filesOf(dir).filter((f) => /^16\/\d+-\d+\.(facts|footprints)\.json\.gz$/.test(f));
+  if (!list.some((f) => f.endsWith('.facts.json.gz'))) throw new Error(`${dir}: no facts files`);
+  const index = new Map<string, string[]>();
+  for (const f of list) {
+    if (!f.endsWith('.facts.json.gz')) continue;
+    const key = f.slice(3, -'.facts.json.gz'.length);
+    const [x, y] = key.split('-').map(Number) as [number, number];
+    const z12 = `12-${x >> 4}-${y >> 4}`;
+    (index.get(z12) ?? index.set(z12, []).get(z12)!).push(key);
+  }
+  const indexFiles = [...index].map(
+    ([z12, keys]) =>
+      [
+        `index/${z12}.json`,
+        new TextEncoder().encode(JSON.stringify({ facts: keys.sort() })),
+      ] as const,
+  );
+  const hash = sha256(
+    [
+      ...list.map((f) => `${f} ${sha256(readFileSync(`${dir}/${f}`))}`),
+      ...indexFiles.map(([f, bytes]) => `${f} ${sha256(bytes)}`),
+    ].join('\n'),
+  );
+  const path = `facts/${hash.slice(0, 16)}`;
+  if (!existsSync(`${root}/${path}`)) {
+    const tmp = `${root}/${path}.tmp`;
+    rmSync(tmp, { recursive: true, force: true });
+    mkdirSync(`${tmp}/16`, { recursive: true });
+    mkdirSync(`${tmp}/index`, { recursive: true });
+    for (const f of list) copyFileSync(`${dir}/${f}`, `${tmp}/${f}`);
+    for (const [f, bytes] of indexFiles) writeFileSync(`${tmp}/${f}`, bytes);
+    renameSync(tmp, `${root}/${path}`);
+  }
+  const bytes = list.reduce((n, f) => n + fstatSize(`${dir}/${f}`), 0);
+  console.info(
+    `facts: ${list.length} files (${index.size} z12 indices), ${(bytes / 1e6).toFixed(2)} MB -> ${path}/`,
+  );
+  return { path: `${path}/`, sha256: hash, files: list.length + indexFiles.length };
+}
+
+const fstatSize = (path: string) => {
+  const fd = openSync(path, 'r');
+  try {
+    return fstatSync(fd).size;
+  } finally {
+    closeSync(fd);
+  }
+};
+
 async function release(
   root: string,
   trafficDir: string | undefined,
   bundles = false,
   placeNamesOsm?: string,
   farDerive?: { kinds: FarDerived[]; threads?: number },
+  factsDir?: string,
 ) {
   const latest = JSON.parse(readFileSync(`${root}/packs/latest.json`, 'utf8')) as Record<
     string,
@@ -845,6 +924,8 @@ async function release(
     join: {
       traffic,
       coarse: await joinCoarse(root, packs, files),
+      // TASK-712: the facts, an extension the page registers (fetched on a click only).
+      ...(factsDir && { ext: { facts: joinFacts(root, factsDir) } }),
       ...(joinLayers && Object.keys(joinLayers).length ? { layers: joinLayers } : {}),
       ...(placeNamesOsm && {
         placeNames: joinPlaceNames(
@@ -906,6 +987,7 @@ async function main() {
             threads: option('threads') ? Number(option('threads')) : undefined,
           }
         : undefined,
+      option('facts'),
     );
 }
 
