@@ -18,6 +18,7 @@
 //   (`airportPart`), and in `localWork` the water, the trees, the greenery and the decor along the streets;
 // - local: the buildings, where they stand, and the second part of the decor (near-buildings.ts
 //   `buildingsWork`), by a summary of the network (near-summary.ts).
+// After an edit of a building only the last two kinds run (`editWork`).
 import {
   BoxGeometry,
   DoubleSide,
@@ -56,6 +57,7 @@ import { withUnlabelledGarages } from '../../src/render3d/garage-doors';
 import { buildGeometryParts } from '../../src/render3d/geometry';
 import { greeneryParts } from '../../src/render3d/greenery';
 import { groundTier, setGroundTier } from '../../src/render3d/ground-depth';
+import { cityHeights } from '../../src/render3d/heights';
 import { groveDensity, modelShrub } from '../../src/render3d/ground-cover';
 import { groveTrees } from '../../src/render3d/groves';
 import { asMapped, copiedFrom } from '../../src/render3d/mapped-source';
@@ -261,6 +263,22 @@ export interface Core extends Notes {
   compiled: CompiledCity;
   /** The water round the block. */
   waters: ContextFeature[];
+  /** What a build has left, once its streets were done: with it an edit makes none of them. */
+  left?: Left;
+}
+
+/** What the streets of a block leave to an edit of its buildings (`editWork`). The network itself is not in
+ * here: with the heights and all that the app keeps by the painted city it would take as much again as the
+ * whole `Core` (Freiburg 95 MB, Shinjuku 330 MB). */
+export interface Left {
+  /** `DetailOptions.cells`: another grid is another ground. */
+  cells: number;
+  /** The ground as the heights came. */
+  terrain: NonNullable<City['terrain']>;
+  /** It knows where the buildings stand, which no edit changes. */
+  summary: Summary;
+  /** What is paved of an airport, which no building changes. */
+  airside: Geometry['airside'];
 }
 
 /** The cores of a tile, by block: those that a build is to take, and what it does with those it makes.
@@ -606,15 +624,60 @@ function* blockParts(
   const place = placeOf(frame, core.city.geo!);
   const bench = benchOf(frame, quarter, place, stats, times);
   const houses = housesOf(frame, core.region.read, place, buildings, beside, quarter);
+  if (core.left?.cells === options.cells && isEdit(options)) {
+    yield* editWork(bench, houses, core, core.left, options);
+    return true;
+  }
   const streets = yield* streetsWork(bench, core, heightAt, options);
   yield* localWork(bench, houses, core, streets, options, (summary) => {
-    if (!lasts || !cores.handOver || core.counts.streetless) return;
+    if (!lasts) return;
+    // A copy: what is packed leaves this thread.
+    const airside = streets.drawn.airside?.map(({ kind, geometry }) => {
+      return { kind, geometry: geometry.clone() };
+    });
+    const { cells } = options;
+    cores.keep({ ...core, left: { cells, terrain: streets.land.terrain!, summary, airside } });
+    if (!cores.handOver || core.counts.streetless) return;
     const own = bench.attempt('core: cut summary', () =>
       cutSummary(streets.city, summary, houses, bench),
     );
     if (own) bench.attempt('core: hand over summary', () => cores.handOver!(own));
   });
   return true;
+}
+
+/** Whether it asks for no more than an edit of a building does (near-rebuild.ts `nearEdit`). */
+const isEdit = (asked: Asked) =>
+  asked.layers.every((name) => ['buildings', 'airport'].includes(name) || !firstOf(asked, name));
+
+/** The parts that an edit of a building makes of a block, from what the last build has `left`: no stage of
+ * `streetsWork` runs. A footbridge is still made of the live network, and goes by its heights: these are
+ * worked out in here, without all that the streets make of them. */
+function* editWork(
+  bench: Bench,
+  houses: Houses,
+  core: Core,
+  { terrain, summary, airside }: Left,
+  options: DetailOptions,
+): Generator<DetailPart | undefined> {
+  const land: CityGeometry = { ...core.city, terrain };
+  yield* buildingsWork(bench, houses, summary, options);
+  const drawn = withRoundaboutIslands(land);
+  const { source, rendered } = withHouses(bench, land, drawn, houses);
+  if (secondOf(options, 'bridges')) {
+    yield;
+    const city = paintedCity(viewOf(core.compiled));
+    const heights = bench.attempt('bridges: footbridges, the heights they go by', () =>
+      cityHeights(city, withWaters(drawn, core.waters)),
+    );
+    yield;
+    if (heights) yield footbridgesPart(bench, city, rendered, heights);
+  }
+  if (firstOf(options, 'airport')) {
+    const { airside: field } = viewOf(core.compiled);
+    yield airportPart(bench, field, source, rendered, summary.terrain, airside);
+  }
+  countAll(bench, source, rendered, houses);
 }
 
 /** A city as it is drawn, with the water beside its block as well: for the heights. */

@@ -1,7 +1,9 @@
 // Prototype (not for main): what a worker keeps of the near detail that it built last, for the next edit of
 // that tile: the imported and compiled city of each of its blocks (detail.ts `Core`). An edit of a roof or a
-// height then begins where the drawing does. Of one tile at a time, since a city is a hundred megabytes and
+// height then begins where the drawing does; and once the
+// streets were done, with what they left for it (`Left`), so that none of them is made again. Of one tile at a time, since a city is a hundred megabytes and
 // more, and the page and its workers share one heap.
+import type { BufferGeometry } from 'three';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { Core } from './detail';
 import { tileKey, type TileId } from './overture';
@@ -31,9 +33,17 @@ const keyOf = ({ tile, release, landCover, quartered }: Basis) =>
  * within 5 % of that in towns, 8 % at an airport. */
 const CORNER_BYTES = 75;
 const THING_BYTES = 300;
+/** And of a node of the terrain's grid, with all else that a build left there: 35 to 105 at three places
+ * with 2 to 16 MB. */
+const NODE_BYTES = 80;
+const sizeOf = (sum: number, { geometry: { attributes, index } }: { geometry: BufferGeometry }) =>
+  Object.values(attributes).reduce(
+    (all, { array }) => all + array.byteLength,
+    sum + (index?.array.byteLength ?? 0),
+  );
 /** About how much heap a city takes: reckoned from its lines, since looking at every object of it takes as
  * long as many a stage (0.2 to 0.6 s). */
-function bytesOf({ city, compiled, waters }: Core) {
+function bytesOf({ city, compiled, waters, left }: Core) {
   let corners = 0,
     things = 0;
   const add = (...lines: (readonly Vec2[])[]) => {
@@ -61,7 +71,10 @@ function bytesOf({ city, compiled, waters }: Core) {
   for (const feature of [...(city.context?.features ?? []), ...waters])
     if (feature.kind === 'area') add(...feature.rings);
     else if (feature.kind === 'line') add(feature.line);
-  return corners * CORNER_BYTES + things * THING_BYTES;
+  const leftBytes = left
+    ? left.terrain.cols * left.terrain.rows * NODE_BYTES + (left.airside ?? []).reduce(sizeOf, 0)
+    : 0;
+  return corners * CORNER_BYTES + things * THING_BYTES + leftBytes;
 }
 
 /** No more is kept than this, by `bytesOf`. The most that was found, Osaka's main station, is 240 MB: with it
@@ -91,10 +104,11 @@ export class KeptCity {
     return had;
   }
 
-  /** Keeps a block of the tile that was claimed: nothing of one that was let go meanwhile, and all that
+  /** Keeps a block of the tile that was claimed, in place of what is kept of it: nothing of one that was let go meanwhile, and all that
    * its tile has or nothing, since an edit mostly reaches all. */
   keep(basis: Basis, region: Region, block: number, core: Core) {
     if (this.near?.key !== keyOf(basis) || this.over) return;
+    this.drop([block]);
     this.region = region;
     this.cores.set(block, core);
     this.bytes += bytesOf(core);
