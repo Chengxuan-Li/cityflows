@@ -39,10 +39,12 @@ Round 6b of the A2 tiled pilot (lead, 2026-12-28), on top of TASK-710 and TASK-7
   need, and what each costs.
 - **Place names sized by screen and importance** (`src/render3d/labels.ts` `screenEm`, shared;
   `src/tiled/place-names.ts` `placeNameNear`, core, added to each candidate by
-  `src/tiled/layers/labels/view.ts`; the pinned candidates of T703 are unchanged): a name keeps its kind's em from far, and nearer than its
-  kind's `nearZoom` shrinks with the map scale towards its kind's floor (`minEmPx`: a city's the
-  largest); it is never wider than 40 % of the view; and while the camera moves it keeps that size
-  on screen instead of the metres it was placed at. The region and city views are as before.
+  `src/tiled/layers/labels/view.ts`; the pinned candidates of T703 are unchanged): a name keeps
+  its kind's em from far; a settlement's (city, town, suburb, village), nearer than its kind's
+  `nearZoom`, shrinks with the map scale towards its kind's floor (`minEmPx`: a city's the
+  largest), while stations, summits, quarters, hamlets and neighbourhoods keep their em; it is
+  never wider than 40 % of the view; and while the camera moves it keeps that size on screen
+  instead of the metres it was placed at. The region and city views are as before.
 - **The followed vehicle's label always shows** (`src/render/vehicle-labels.ts`, shared; the city
   view's and the tiled view's callers): laid out first and at once, whatever its distance, the
   count or a held camera, in its slot or a free one, else over what is there; the other labels
@@ -57,10 +59,10 @@ Round 6b of the A2 tiled pilot (lead, 2026-12-28), on top of TASK-710 and TASK-7
 - `tests/tiled/T719-flight-words.test.ts`: a taxi at a file's start that ends at the stand is an
   arrival; a pushback that ends in a tow has no flight; the pushback before a take-off is the
   departure's.
-- `tests/tiled/T719-place-name-size.test.ts`: a name's em from far is its kind's; nearer it
-  shrinks, never under its floor; placed in a region view at its kind's em, at street level at its
-  floor, on a phone-wide view no wider than its share; zoomed in before it is placed again, it
-  keeps the rule's size on screen.
+- `tests/tiled/T719-place-name-size.test.ts`: a settlement's em from far is its kind's; nearer it
+  shrinks, never under its floor; the small kinds keep their em; placed in a region view at its
+  kind's em, a station at street level at its em, on a phone-wide view no wider than its share;
+  zoomed in before it is placed again, it keeps the rule's size on screen.
 - `tests/render/T719-followed-label.test.ts`: the followed label shows at once, far, with the
   camera held and over a taken box, in one slot; among eight crossing trams it shows every frame
   and no two labels overlap.

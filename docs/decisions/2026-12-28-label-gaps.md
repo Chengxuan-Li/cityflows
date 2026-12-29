@@ -106,21 +106,26 @@ The changes:
   place name keeps the size on screen that the rule gives it for the camera now, not the metres
   it was placed at. A zoom or a jump no longer lays a name across the scene until the next
   placement. Other labels keep their metres, as before.
-- **By scale and importance.** A name keeps its kind's em from far. Nearer than its kind's
-  `nearZoom` the em shrinks with the scale's ratio to the power 0.4, down to its kind's `minEmPx`:
+- **By scale and importance, for settlements.** A settlement's name keeps its kind's em from
+  far. Nearer than its kind's `nearZoom` the em shrinks with the scale's ratio to the power 0.4,
+  down to its kind's `minEmPx`:
   - city: 24 px, from 0.15 px/m, down to 17 px;
   - town: 19 px, from 0.2 px/m, down to 14 px;
-  - suburb and village: 16 and 15 px, from 0.25 px/m, down to 12 px;
-  - station: 13 px, from 0.3 px/m, down to 10 px;
-  - quarter, hamlet and neighbourhood: 13 or 14 px, from 0.3 to 0.5 px/m, down to 10 px.
+  - suburb and village: 16 and 15 px, from 0.25 px/m, down to 12 px.
+
+  The small kinds (station, summit, quarter, hamlet and neighbourhood, 13 or 14 px) keep their
+  em at every scale. A first version shrank them too, a station to 10 px at street level. The
+  italic serif lying on the ground is foreshortened further, so "Frankfurt (Main) Hauptbahnhof"
+  drew about 8 px high and did not read (lead, round 6b follow-up). Their size was never the
+  fault; the passing state after a jump was, and the on-screen sizing above removes that.
 
   The table is the core's (`PLACE_NAME_KINDS`, `placeNameNear`). The tiled labels add the two
   values to each candidate (`emNearZoom`, `emMinPx`). `placeNameCandidates` itself is unchanged
   because T703 pins its output.
 
   The scale is the one at the label's own depth. In a tilted view the names nearest the camera,
-  over what it looks at, are therefore the smallest. The region and city views (under 0.15 px/m
-  for a city) keep their sizes.
+  over what it looks at, are therefore the smallest among the settlements. The region and city
+  views (under 0.15 px/m for a city) keep their sizes.
 - **A cap.** A name is never wider than 40 % of the view, and none shows with an em under 8 px.
   This matters on narrow views: on a phone-wide view, "Frankfurt (Main) Hauptbahnhof" shows at
   about 9 px.
