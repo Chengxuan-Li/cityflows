@@ -23,6 +23,8 @@ const page = vi.hoisted(() => ({
   fails: '',
   /** Set: a job of this type is never heard of again, once. */
   hangs: '',
+  /** Set: not once, but each time. */
+  always: false,
   /** Set: the type of the job that does not get the tile in the west. */
   lacks: '',
   /** Set: the flats have a floor more on the map than they had. */
@@ -127,11 +129,14 @@ class Worker {
       const { id, type } = copy;
       page.at = type;
       if (page.hangs === type) {
-        page.hangs = '';
+        if (!page.always) page.hangs = '';
         await new Promise(() => undefined);
       }
       try {
-        if (page.fails === type) throw new Error(((page.fails = ''), 'made to fail'));
+        if (page.fails === type) {
+          if (!page.always) page.fails = '';
+          throw new Error('made to fail');
+        }
         await jobs[type]!(copy as never);
       } catch (error) {
         page.post({ type: 'error', id, message: String((error as Error).stack), late: false });
@@ -152,7 +157,7 @@ beforeEach(() => {
   sent = [];
   Object.assign(page, {
     ...{ fails: '', hangs: '', lacks: '', across: undefined },
-    ...{ grown: false, spoils: '' },
+    ...{ grown: false, spoils: '', always: false },
   });
   vi.stubGlobal(
     'OffscreenCanvas',
@@ -199,14 +204,29 @@ async function settle(tiles: Page) {
   }
   sent = sent.filter(({ tile }) => tile);
 }
-async function open(sheets = world, block: 'tile' | 'quarter' = 'quarter', patches = patchSet([])) {
+/** Lets a second go by a frame for the plan, until it has another worker in the place of its one. */
+async function wait(tiles: Page) {
+  const start = performance.now(),
+    had = opened;
+  for (let s = 0; opened === had; s++) {
+    expect(s).toBeLessThan(90);
+    tiles.tick(start + s * 1000);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+}
+const allLayers: DetailLayer[] = ['streets', 'ground', 'buildings', 'trees', 'bridges', 'decor'];
+async function open(
+  sheets = world,
+  block: 'tile' | 'quarter' = 'quarter',
+  patches = patchSet([]),
+  layers = allLayers,
+) {
   const tiles = new Tiles(
     structuredClone(sheets),
     {
       ...{ select: 'rings' as const, near: 0, far: 1, detail: 1, release: 'test' },
       ...{ useCache: false, workers: 1, cells: 80, landCover: false, crowns: 'kit' as const },
-      layers: ['streets', 'ground', 'buildings', 'trees', 'bridges', 'decor'],
-      block,
+      ...{ layers, block },
     },
     () => new Worker() as never,
   );
@@ -382,6 +402,15 @@ describe('an edit on the page', () => {
     tiles.show('buildings', true);
     tiles.clearBefore();
     expect(tiles.parts.has(was.buildings!)).toBe(false);
+  });
+
+  it('is over only once all that it paints is painted', async () => {
+    const tiles = await open();
+    expect(tiles.painting).toBe(false);
+    tiles.setSheets(withRule('wall.colour', { '#2255cc': 1 }));
+    expect(tiles.painting).toBe(true);
+    await settle(tiles);
+    expect(tiles.painting).toBe(false);
   });
 
   it('that only paints builds the near detail’s buildings, by blocks', async () => {
@@ -718,6 +747,18 @@ describe('a part that fails', () => {
     warn.mockRestore();
   });
 
+  it('of the tile’s own view takes a near detail with it that was to stay, and counts it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // Without its buildings an edit of one is nothing to the near detail.
+    const tiles = await open(world, 'quarter', patchSet([]), ['streets', 'ground', 'trees']);
+    page.fails = 'rebuild';
+    tiles.setSheets(tiles.sheets, flat({ height: 17 }));
+    await settle(tiles);
+    expect(done()).toEqual([`rebuild ${key}`, `build ${key}`, `detail ${key}`]);
+    expect(did(tiles)).toMatchObject({ whole: { failed: 1 }, nearWhole: { under: 1 } });
+    warn.mockRestore();
+  });
+
   it('in one of its layers has the near detail built whole too', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const tiles = await open();
@@ -727,6 +768,35 @@ describe('a part that fails', () => {
     expect(done()).toEqual([`detail buildings 0 ${key}`, `detail ${key}`]);
     expect(did(tiles)).toMatchObject({ nearWhole: { failed: 1 } });
     expect(warn.mock.calls.join()).toMatch(/^N .*trees: made to fail$/);
+    warn.mockRestore();
+  });
+});
+
+describe('a near detail that fails for good after an edit', () => {
+  it.each(['fails', 'hangs'] as const)('goes, and the edit is seen without it: %s', async (how) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tiles = await open();
+    Object.assign(page, { [how]: 'detail', always: true });
+    tiles.setSheets(tiles.sheets, flat({ height: 17 }));
+    // The part, and the two tries of all of it.
+    if (how === 'hangs') for (let i = 0; i < 3; i++) await wait(tiles);
+    await settle(tiles);
+    expect(tiles.report().near).toMatchObject([{ tile: key, state: 'failed' }]);
+    const own = slotOf(tiles, 'L1');
+    expect(own.madeWith).toBe(own.rules);
+    // Its old parts have the building as it was, and hid the tile's own.
+    expect(slotOf(tiles, 'N').made).toBeUndefined();
+    expect([...(own.made!.detail?.parts.keys() ?? [])]).toEqual([]);
+    expect(own.made!.buildings!.visible).toBe(true);
+
+    Object.assign(page, { [how]: '', always: false });
+    const patches = flat({ height: 18 });
+    tiles.setSheets(tiles.sheets, patches);
+    await settle(tiles);
+    expect(tiles.report().near).toEqual([{ tile: key, state: 'done' }]);
+    expect(drawn(tiles)).toEqual(drawn(await open(world, 'quarter', patches)));
+    error.mockRestore();
     warn.mockRestore();
   });
 });
@@ -762,16 +832,6 @@ describe('a near detail that lacks a layer', () => {
 });
 
 describe('a part that hangs its worker', () => {
-  /** Lets a second go by a frame for the plan, until it has another worker in the place of its one. */
-  async function wait(tiles: Page) {
-    const start = performance.now(),
-      had = opened;
-    for (let s = 0; opened === had; s++) {
-      expect(s).toBeLessThan(90);
-      tiles.tick(start + s * 1000);
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
-  }
   it.each(['rebuild', 'detail'])('has the tile built whole: %s', async (type) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const tiles = await open();

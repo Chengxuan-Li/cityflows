@@ -852,6 +852,7 @@ describe('the page at rest', () => {
       tiles: {
         pending: () => ({ first: 0, complete: 0 }),
         running: () => 0,
+        painting: false,
         report: () => ({ detailPending: 0, trees: { due: 0 } }),
       },
       view: { chosenLook: 'model', style: 'model', programs: { report: () => ({ waiting: 0 }) } },
@@ -868,6 +869,7 @@ describe('the page at rest', () => {
       'a tile',
       ({ tiles }) => ({ tiles: { ...tiles, pending: () => ({ first: 0, complete: 1 }) } }),
     ],
+    ['a tile that is to be painted', ({ tiles }) => ({ tiles: { ...tiles, painting: true } })],
     ['a job', ({ tiles }) => ({ tiles: { ...tiles, running: () => 1 } })],
     [
       'a near detail',

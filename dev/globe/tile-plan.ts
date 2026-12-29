@@ -583,10 +583,11 @@ export class TilePlan<M, W> {
 
   /** The job of a near detail stopped, or failed. What it made is half of a picture: some layers
    * near, the ground lowered under them, the rest the tile's own or of older rules. So that all goes
-   * and the tile is drawn without it. What is there of an older job alone is whole, and stays. */
-  private takeBack(slot: Slot<M>) {
+   * and the tile is drawn without it. What is there of an older job alone is whole, and stays while
+   * another is to come; if none is (`forGood`), it would hide for ever what the rules say now. */
+  private takeBack(slot: Slot<M>, forGood = false) {
     for (const piece of this.staging.drop(slot.name)) piece.discard?.();
-    if (!slot.partly) return;
+    if (!slot.partly && !(forGood && slot.madeWith !== slot.rules)) return;
     if (slot.made !== undefined) this.host.discard(slot, slot.made);
     Object.assign(slot, { made: undefined, madeWith: undefined, partly: false });
     this.budget.release(slot.name);
@@ -597,7 +598,8 @@ export class TilePlan<M, W> {
    * was the tile under it that failed, the near detail cannot go on. */
   private failedAt({ tile, level }: Slot<M>) {
     const near = this.slots.get(nameOf({ tile, level: 'N' }));
-    if (near && !near.arrived && (level === 'N' || level === 'L1')) this.takeBack(near);
+    if (near && !near.arrived && (level === 'N' || level === 'L1'))
+      this.takeBack(near, this.failures.get(keyOf(near))?.at === Infinity);
   }
 
   /** What has come of a tile and has not joined does not join. */

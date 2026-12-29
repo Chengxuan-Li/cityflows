@@ -836,10 +836,14 @@ export class Tiles {
   }
 
   /** The next job of a tile is for all of it: counted, and said if something went wrong. Without that
-   * partial rebuilding could stop working, and the page would only be slow. */
+   * partial rebuilding could stop working, and the page would only be slow. A near detail that was to
+   * stay as it is (`TilePlan.keep`) goes with its tile's own view, and counts too. */
   private givesUp(slot: TileSlot, why: Why, reason?: string) {
     this.edits.delete(slot);
     if (this.lastChange) this.lastChange[slot.level === 'N' ? 'nearWhole' : 'whole'][why]++;
+    const near = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'N' }));
+    const stood = slot.level === 'L1' && near?.made && near.madeWith === near.rules;
+    if (this.lastChange && stood) this.lastChange.nearWhole.under++;
     if (reason !== undefined)
       console.warn(`${slot.name}: a part of it ${why}, all of it is built. ${reason}`);
   }
@@ -1175,7 +1179,7 @@ export class Tiles {
 
   /** Goes on painting the tiles that wait for it, for `PAINT_MS` of a frame. */
   private paintNext() {
-    if (!this.inPaint && !this.unpainted.length) return;
+    if (!this.painting) return;
     const end = performance.now() + PAINT_MS;
     const here = (slot: TileSlot, layer: Layer) =>
       this.plan.slots.get(slot.name) === slot && slot.made === layer;
@@ -1349,7 +1353,7 @@ export class Tiles {
   /** A tile of the last rule change shows its new view, or never will. */
   private settleChange(name: string) {
     this.changing.delete(name);
-    const over = !this.changing.size && !this.unpainted.length && !this.inPaint;
+    const over = !this.changing.size && !this.painting;
     if (this.lastChange && this.lastChange.ms === undefined && over)
       this.lastChange.ms = performance.now() - this.lastChange.startedAt;
   }
@@ -1403,6 +1407,11 @@ export class Tiles {
   pending() {
     const { first, complete } = this.plan.pending();
     return { first, complete };
+  }
+
+  /** Tiles are still being painted in the colours of the rules in force, some in each frame. */
+  get painting() {
+    return this.unpainted.length > 0 || this.inPaint !== undefined;
   }
 
   /** Jobs the workers are busy with, those for tiles that are no longer wanted included. */
