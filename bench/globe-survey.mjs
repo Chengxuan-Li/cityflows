@@ -1073,7 +1073,8 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
  * or because the file `pause` is there. Its exit code is 1 if a tile is not whole. */
 function runBaker(dir, args, log, pause) {
   return new Promise((done, failed) => {
-    const run = spawn(process.execPath, [baker, ...args, '--store', join(dir, 'store')], {
+    const all = [baker, ...args, '--store', join(dir, 'store'), '--release', RELEASE];
+    const run = spawn(process.execPath, all, {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stopped = false;
@@ -1121,14 +1122,14 @@ const manifestOf = (dir, pass, tile) => {
 };
 
 /** Bakes the sample into `first`, and the drawn tiles once more into `again`, which finds all facts at
- * hand and must give the same bytes. What was not made whole beside others is made once more alone. The
- * light ones, which are most of the world and suffer most from others beside them, are made a third time
- * one after another, for their time. */
+ * hand and must give the same bytes. What was not made whole beside others is made once more alone. For
+ * their time the drawn ones are then made one after another, with none beside them: whole into `alone`,
+ * and only the layers of a pack into `pack`. */
 async function bake(dir, rest) {
   const { from, pause } = optionsOf(rest);
   const items = itemsOf(dir, from);
   const drawn = new Set(readJson(join(dir, 'sample.json')).drawn.map((item) => item.tile));
-  const run = async (pass, name, own, most) => {
+  const run = async (pass, name, own, most, layers) => {
     const list = join(dir, `${name.replace(' ', '-')}.txt`);
     keep(list, `${own.map((item) => item.tile).join('\n')}\n`);
     for (let ended = !own.length; !ended;) {
@@ -1140,6 +1141,7 @@ async function bake(dir, rest) {
       console.log(`${pass}: ${own.length} ${name} tiles, ${jobs} at a time`);
       const started = Date.now();
       const args = [join(dir, pass), '--from', list, '--jobs', String(jobs), '--leave-incomplete'];
+      if (layers) args.push('--layers', layers.join(','));
       ended = await runBaker(dir, args, join(dir, 'bake.log'), pause);
       const about = { at: new Date().toISOString(), pass, name, tiles: own.length, jobs, ended };
       const seconds = (Date.now() - started) / 1000;
@@ -1168,8 +1170,11 @@ async function bake(dir, rest) {
     }
     await run(pass, 'alone', broken, 1);
   }
-  const light = items.filter((item) => drawn.has(item.tile) && sortOf(item) === 'light');
-  await run('alone', 'light', light, 1);
+  for (const [pass, layers] of [['alone'], ['pack', packLayers]])
+    for (const name of Object.keys(sorts)) {
+      const own = items.filter((item) => drawn.has(item.tile) && sortOf(item) === name);
+      await run(pass, name, own, 1, layers);
+    }
 }
 
 // ---- pace -------------------------------------------------------------------------------------
