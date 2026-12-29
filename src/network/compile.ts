@@ -27,6 +27,8 @@ import {
   farThrough,
   junctionCuts,
   junctionPolygon,
+  rememberedPolygon,
+  type JunctionMemory,
   MAX_SHIFT_M,
   markSignalCrossing,
   isMiniRoundabout,
@@ -108,15 +110,71 @@ export function centroid(shape: Place['shape']): Vec2 | null {
   return { x: origin.x + x / (3 * area), y: origin.y + y / (3 * area) };
 }
 
+/** By a city's own record of nodes, which its copies share. */
+const junctionMemories = new WeakMap<City['nodes'], JunctionMemory>();
+/** For the importer, which compiles a city it is still making several times: its compiles from now on
+ * keep the outlines of junctions that did not change, until `forgetJunctions` or up to and with the
+ * first whole one. */
+export const rememberJunctions = (city: City) => void junctionMemories.set(city.nodes, new Map());
+export const forgetJunctions = (city: City) => void junctionMemories.delete(city.nodes);
+
 /** TASK-523: a compile for the importer's own passes, which read the road network and parking but
  * not the pedestrian graph or the signals' walk phases: those stay empty (Lübeck's region spent a
  * quarter of its import building walk graphs nobody read). */
 export const compileWithoutWalk = (city: City) => compile(city, () => {});
 
+/** For the importer's compiles before its last one, whose network it reads and throws away: that of
+ * `compileWithoutWalk`, and more is missing from it. A car stops at the lane's end (`stopM`), the
+ * paths from neighbouring lanes are not parted, there is no way through a car park (`circulation`, and
+ * no `lot_stalls_unreachable`) or out of a bay, and no rail. A network that is handed on, or whose
+ * diagnostics are, needs `compileWithoutWalk` or `compile`. */
+export const compileImportPass = (city: City) => compile(city, () => {}, true);
+
+/** The signals of a compiled network, from the programs its source has now. */
+function compilePrograms(city: City, compiled: CompiledCity, diagnostics: Diagnostic[]) {
+  const programs = new Map<number, { program: SignalProgram; vehicles: boolean[] }>();
+  for (const node of compiled.nodes) {
+    if (node.control !== 'signal') continue;
+    const group = node.group === undefined ? undefined : compiled.groups![node.group];
+    const own = group ? undefined : city.nodes[node.id]!.signal!;
+    const entry = group
+      ? memberProgram(city, compiled, group, node.idx, diagnostics)
+      : {
+          program: own!,
+          vehicles: own!.phases.map((p) => p.groups.length > 0),
+          free: new Set<number>(),
+        };
+    programs.set(node.idx, entry);
+    node.signal = compileSignal(node, entry.program, compiled, diagnostics, entry.free);
+  }
+  return programs;
+}
+
+/** For the importer: `compileWithoutWalk` of a city that differs from the one `compiled` was made of
+ * in nothing but its signals' programs. The roads, lanes and junctions are kept, the signals and the
+ * movements they never serve are made anew. */
+export function recompileSignals(city: City, compiled: CompiledCity): CompileResult {
+  const diagnostics: Diagnostic[] = [];
+  // Another object: what is kept for the first network is not found for it. What is kept for its roads
+  // (`crossingPlacement`) still is, as the first signals had it; the importer reads none of this network.
+  const again = { ...compiled };
+  for (const movement of again.movements) movement.neverGreen = false;
+  compilePrograms(city, again, diagnostics);
+  if (diagnostics.some((item) => item.severity === 'error')) return { ok: false, diagnostics };
+  return { ok: true, compiled: again, diagnostics };
+}
+
 /** `deferWalk`, when given, receives the step that compiles the pedestrian graph (and the
  * signals' walk phases) instead of compile running it: the caller runs it before using the walk
  * graph, which is empty until then (TASK-198: the landing city draws its first frame first). */
-export function compile(city: City, deferWalk?: (finish: () => void) => void): CompileResult {
+export function compile(
+  city: City,
+  deferWalk?: (finish: () => void) => void,
+  /** `compileImportPass`. */
+  importPass = false,
+): CompileResult {
+  const memory = junctionMemories.get(city.nodes);
+  if (!deferWalk) junctionMemories.delete(city.nodes);
   const diagnostics: Diagnostic[] = [];
   const sourceNodes = sortedValues(city.nodes);
   const sourceRoads = sortedValues(city.roads);
@@ -280,9 +338,10 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
   // TASK-089: converging carriageways, found on the lines as drawn, cross their node as strips:
   // each direction's two carriageways join as a through pair (`convergingFlows`).
   const drawn = [...references];
-  const unshifted = nodes.map(
-    (node) => junctionCuts(node, incident[node.idx]!, sourceRoads, drawn, stopPositions).setbacks,
+  const drawnCuts = nodes.map((node) =>
+    junctionCuts(node, incident[node.idx]!, sourceRoads, drawn, stopPositions),
   );
+  const unshifted = drawnCuts.map(({ setbacks }) => setbacks);
   const converging = convergingShifts(
     nodes,
     incident,
@@ -328,7 +387,13 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
   const approaches = nodes.map(() => ({ approaches: [] as number[][], hidden: [] as number[] }));
   const trims = roads.map(() => ({ start: 0, end: 0 }));
   for (const node of nodes) {
-    const cuts = junctionCuts(node, incident[node.idx]!, sourceRoads, references, stopPositions);
+    // The same where no road of the node was moved.
+    const cuts = incident[node.idx]!.every(
+      ({ idx, startShift, endShift }) =>
+        references[idx] === drawn[idx] && !startShift.length && !endShift.length,
+    )
+      ? drawnCuts[node.idx]!
+      : junctionCuts(node, incident[node.idx]!, sourceRoads, references, stopPositions);
     node.setbacks = cuts.setbacks;
     approaches[node.idx] = cuts;
     node.radiusM = Math.max(0, ...node.setbacks);
@@ -629,7 +694,7 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
               : undefined
         : undefined,
     );
-    node.outline = junctionPolygon(
+    const junction = [
       node,
       incident[node.idx]!,
       approaches[node.idx]!.approaches,
@@ -638,9 +703,10 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       lanes,
       movements,
       medianRoads,
-    );
+    ] as const;
+    node.outline = memory ? rememberedPolygon(memory, ...junction) : junctionPolygon(...junction);
     // TASK-502: paths from neighbouring lanes of one road part, on the surface the outline paves.
-    partPaths(node, movements, lanes);
+    if (!importPass) partPaths(node, movements, lanes);
     populateConflicts(node, movements, lanes);
   }
   corridorSurfaces(roads);
@@ -776,20 +842,7 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       if (diagnostics[i]!.code === 'road_too_short' && innerRoads.has(diagnostics[i]!.refs[0]!))
         diagnostics.splice(i, 1);
   }
-  const programs = new Map<number, { program: SignalProgram; vehicles: boolean[] }>();
-  for (const node of nodes) {
-    if (node.control !== 'signal') continue;
-    const group = node.group === undefined ? undefined : compiled.groups![node.group];
-    const entry = group
-      ? memberProgram(city, compiled, group, node.idx, diagnostics)
-      : {
-          program: sourceNodes[node.idx]!.signal!,
-          vehicles: sourceNodes[node.idx]!.signal!.phases.map((p) => p.groups.length > 0),
-          free: new Set<number>(),
-        };
-    programs.set(node.idx, entry);
-    node.signal = compileSignal(node, entry.program, compiled, diagnostics, entry.free);
-  }
+  const programs = compilePrograms(city, compiled, diagnostics);
   if (diagnostics.some((item) => item.severity === 'error')) return { ok: false, diagnostics };
   for (const lane of lanes) {
     if (!lane.taperEndM || lane.out.length) continue;
@@ -805,14 +858,16 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
   // Before the stops: a stop keeps clear of crossings, and lot aisles add none (`crossingDefault`).
   if (Object.values(city.parking ?? {}).some((lot) => lot.kind === 'lot'))
     compiled.lots = generateStalls(city, compiled);
-  populateStops(compiled, city);
+  if (!importPass) populateStops(compiled, city);
   compileVisibleParking(city, compiled, centroid);
-  compileLotPaths(city, compiled, diagnostics);
-  compileBayDepartures(compiled);
+  if (!importPass) {
+    compileLotPaths(city, compiled, diagnostics);
+    compileBayDepartures(compiled);
+  }
   for (const lane of lanes)
     lane.connectors.sort((a, b) => connectors[a]!.positionM - connectors[b]!.positionM || a - b);
   warnAboutConnectivity(compiled, diagnostics);
-  if (city.rail) compiled.rail = compileRail(city, compiled);
+  if (city.rail && !importPass) compiled.rail = compileRail(city, compiled);
   if (city.airport) compiled.airside = compileAirside(city.airport, city, compiled);
   if (city.transit) {
     const transit = compileTransit(city, city.transit, compiled, diagnostics);

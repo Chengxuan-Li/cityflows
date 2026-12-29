@@ -1,6 +1,12 @@
 import { polylineLength } from '../../geo/polyline';
 import { lonLatToLocal } from '../../geo/projection';
-import { compileWithoutWalk, type Diagnostic } from '../../network';
+import {
+  compileImportPass,
+  recompileSignals,
+  forgetJunctions,
+  rememberJunctions,
+  type Diagnostic,
+} from '../../network';
 import { groupAngle, groupExits } from '../../network/groups';
 import { MINI_ROUNDABOUT, STOP_POSITION, STOP_POSITION_CROSSING } from '../../network/junctions';
 import { addImplicitGarages } from '../../network/parking';
@@ -475,11 +481,11 @@ export function importOsmData(
   );
   const groupedSignals = new Set(signalGroups.flatMap((g) => g.nodes));
   const nodeSignals = signalIds.filter((id) => !groupedSignals.has(id));
-  let base = compileWithoutWalk(city);
+  rememberJunctions(city);
+  let base = compileImportPass(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
-  if (assignSignalLanes(city, [...nodeSignals, ...groupedSignals], base.compiled))
-    base = compileWithoutWalk(city);
-  if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
+  // The lanes it changes are compiled below, with the signals.
+  assignSignalLanes(city, [...nodeSignals, ...groupedSignals], base.compiled);
   // Signal control changes junction geometry. Fix it before choosing compatible greens.
   const placeholder = () => ({
     offsetS: 0,
@@ -499,7 +505,7 @@ export function importOsmData(
     }
     group.signal = placeholder();
   }
-  base = compileWithoutWalk(city);
+  base = compileImportPass(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
   for (const group of signalGroups)
     addGroupSignal(city, group.id, base.compiled, diagnostics, data);
@@ -514,7 +520,7 @@ export function importOsmData(
     );
   }
   // Connector access must use the real programs, never the geometry-only signal pass.
-  base = compileWithoutWalk(city);
+  base = recompileSignals(city, base.compiled);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
   mark('signals and compiles');
   addGateways(city, roads, base.compiled);
@@ -614,8 +620,10 @@ export function importOsmData(
     return fail('osm_invalid_city', `${issue.path.join('.')}: ${issue.message}`);
   }
   mark('validation');
+  // The caller's own compile finds the outlines still there, and lets go of them.
   if (options.finalCompile === false) return { ok: true, city, diagnostics };
   const final = compileDroppingParking(city, diagnostics);
+  forgetJunctions(city);
   geo.source.inferredCount = [
     ...Object.values(city.nodes),
     ...Object.values(city.nodes).flatMap((node) => node.turnRules),

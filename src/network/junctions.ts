@@ -1740,6 +1740,138 @@ function crossesItself(ring: PathD): boolean {
   return false;
 }
 
+/** Mixes numbers and texts into 64 bits. */
+class Digest {
+  private a = 0x9e3779b9;
+  private b = 0x7f4a7c15;
+  private readonly number = new Float64Array(1);
+  private readonly words = new Uint32Array(this.number.buffer);
+  add(value: number) {
+    this.number[0] = value;
+    for (const word of this.words) {
+      this.a = Math.imul(this.a ^ word, 0x85ebca6b);
+      this.a ^= this.a >>> 15;
+      this.b = Math.imul(this.b ^ word, 0xc2b2ae35);
+      this.b ^= this.b >>> 13;
+    }
+  }
+  points(line: readonly Vec2[]) {
+    this.add(line.length);
+    for (const { x, y } of line) {
+      this.add(x);
+      this.add(y);
+    }
+  }
+  text(value: string | null) {
+    this.add(value === null ? -1 : value.length);
+    for (let i = 0; i < (value?.length ?? 0); i++) this.add(value!.charCodeAt(i));
+  }
+  done() {
+    return `${this.a >>> 0},${this.b >>> 0}`;
+  }
+}
+
+/** What `junctionPolygon` reads of a node, its roads by their place in `roads`, not by their index. */
+function polygonDigest(
+  node: CNode,
+  roads: CRoad[],
+  approaches: number[][],
+  hidden: number[],
+  through: ThroughPair[],
+  lanes: CLane[],
+  movements: CMovement[],
+  inner: ReadonlySet<string>,
+) {
+  const sum = new Digest();
+  const place = (road: number) => sum.add(roads.findIndex(({ idx }) => idx === road));
+  sum.points([node.pos]);
+  sum.add(roads.length);
+  roads.forEach((road, i) => {
+    sum.add(node.setbacks[i]!);
+    sum.add(Number(road.from === node.idx) + 2 * Number(road.to === node.idx));
+    sum.points(road.surface);
+    sum.points(road.reference);
+    sum.add(road.stations.length);
+    for (const station of road.stations) sum.add(station);
+    sum.add(
+      Number(road.startShift.length > 0) +
+        2 * Number(road.endShift.length > 0) +
+        4 * Number(!!road.lotAisle) +
+        8 * Number(inner.has(road.id)),
+    );
+    sum.add(road.lengthM);
+    sum.add(road.classRank);
+    sum.text(road.roadClass);
+    // Only whether two carriageways are of one street counts.
+    sum.add(road.streetGroupId === null ? 0 : 1);
+    sum.add(
+      road.corridorId === null
+        ? -1
+        : roads.findIndex(({ corridorId }) => corridorId === road.corridorId),
+    );
+  });
+  for (const list of [...approaches, hidden]) {
+    sum.add(list.length);
+    for (const i of list) sum.add(i);
+  }
+  sum.add(through.length);
+  for (const { from, to, at } of through) {
+    place(from);
+    place(to);
+    sum.points([at]);
+  }
+  for (const i of node.movements) {
+    const { lengthM, polyline, fromLane, toLane } = movements[i]!;
+    sum.add(lengthM);
+    sum.points(polyline);
+    for (const lane of [lanes[fromLane]!, lanes[toLane]!]) {
+      place(lane.road);
+      sum.add(lane.widthM);
+      sum.points(lane.polyline);
+      sum.points(lane.normals);
+    }
+  }
+  return sum.done();
+}
+
+interface KnownJunction {
+  digest: string;
+  outline: Vec2[];
+  corners: JunctionCorner[];
+  /** The indices `corners` name roads by, in the order of the node's roads. */
+  roads: number[];
+}
+/** The junctions of the last compile, by node id. */
+export type JunctionMemory = Map<string, KnownJunction>;
+
+/** `junctionPolygon`, or what it gave for the same junction before. */
+export function rememberedPolygon(
+  memory: JunctionMemory,
+  ...junction: Required<Parameters<typeof junctionPolygon>>
+): Vec2[] {
+  const [node, incident] = junction;
+  const digest = polygonDigest(...junction);
+  const roads = incident.map(({ idx }) => idx);
+  const known = memory.get(node.id);
+  if (known?.digest !== digest) {
+    const outline = junctionPolygon(...junction);
+    memory.set(node.id, { digest, outline, corners: junctionCorners(node), roads });
+    return outline;
+  }
+  const renamed = (road: number) => roads[known.roads.indexOf(road)]!;
+  cornersByNode.set(
+    node,
+    known.corners.map((corner) => ({
+      ...corner,
+      roads: [renamed(corner.roads[0]), renamed(corner.roads[1])],
+    })),
+  );
+  // Points of its own, the closing one the first again, as `junctionPolygon` makes them.
+  const outline = known.outline.map((p) => ({ ...p }));
+  if (outline.length) outline[outline.length - 1] = outline[0]!;
+  return outline;
+}
+
 /** `CNode.outline` (architecture 5.1, TASK-083): the clipper union of the region between the road
  * ends' cuts (`cutRegion`), each through road's surface across the node and every movement
  * surface; the outer ring of the union, closed. Empty at through and continuation nodes. */
