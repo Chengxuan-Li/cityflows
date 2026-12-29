@@ -420,6 +420,18 @@ describe('what is kept', () => {
     expect(held.bytes).toBe(bytes);
   });
 
+  it('stays with the job that began with it, though it is let go meanwhile', async () => {
+    const quarters = [0, 1, 2, 3];
+    await run({ quarters });
+    const edit = { quarters, sheets: withRule('height.default', 22) };
+    made.atPart = () => held.letGo(home);
+    const kept = await run(edit);
+    made.atPart = undefined;
+    expect(kept.imports).toBe(0);
+    expect(held.bytes).toBe(0);
+    expectSame(kept, await afresh(edit));
+  });
+
   it('goes with the first job of another tile', async () => {
     await run();
     expect((await run({ tile: elsewhere })).imports).toBe(1);

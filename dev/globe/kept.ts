@@ -92,7 +92,8 @@ export class KeptCity {
   of(basis: Basis, blocks: readonly number[]) {
     const { region, cores } = this;
     const all = this.near?.key === keyOf(basis) && blocks.every((block) => cores.has(block));
-    return all && region ? { region, cores: cores as ReadonlyMap<number, Core> } : undefined;
+    // A list of its own: the job that asks goes on with it, also if the tile is let go of meanwhile.
+    return all && region ? { region, cores: new Map(cores) } : undefined;
   }
 
   /** Lets go of what is kept, though the tile stays the one that is near. */
