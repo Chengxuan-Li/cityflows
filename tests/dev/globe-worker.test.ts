@@ -126,7 +126,8 @@ describe('the garbage of a worker', () => {
     const basis = { tile: near, release: 'test', landCover: false, quartered: false };
     const compiled = { roads: [], lanes: [], movements: [], nodes: [], walk: { links: [] } };
     kept.claim(basis);
-    kept.keep(basis, {} as never, 0, { city: {}, compiled } as never);
+    const core = { city: {}, compiled, waters: [], outlines: new Float64Array(0) };
+    kept.keep(basis, {} as never, 0, core as never);
     // The jobs of others leave it, and so does the sweep after them.
     await run('detail');
     expect(kept.of(basis, [0])).toBeDefined();

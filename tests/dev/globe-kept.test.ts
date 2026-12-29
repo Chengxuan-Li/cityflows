@@ -507,6 +507,28 @@ describe('the place where it is kept', () => {
     expect(kept.of(basis, [2])).toBeUndefined();
   });
 
+  it('counts the rails, an airport, the car parks and the water round a block too', () => {
+    const line = Array.from({ length: 100 }, () => ({ x: 0, y: 0 }));
+    const bytesOf = (compiled: object, rest: object = {}) => {
+      const kept = new KeptCity(1e9),
+        plain = core(1);
+      kept.claim(basis);
+      const all = { ...plain, compiled: { ...plain.compiled, ...compiled }, ...rest };
+      kept.keep(basis, ground, 0, all as Core);
+      return kept.bytes;
+    };
+    const none = bytesOf({});
+    for (const more of [
+      bytesOf({ rail: { nodes: [], tracks: [{ line }] } }),
+      bytesOf({ airside: { nodes: [], edges: [{ line }] } }),
+      bytesOf({ walk: { links: [], nodes: line } }),
+      bytesOf({ parking: line }),
+      bytesOf({}, { waters: [{ kind: 'area', rings: [line] }] }),
+      bytesOf({}, { outlines: new Float64Array(200) }),
+    ])
+      expect(more).toBeGreaterThan(none + 1500);
+  });
+
   it('gives all the blocks that are asked, or none', () => {
     const kept = new KeptCity(1e9);
     kept.claim(basis);

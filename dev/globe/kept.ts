@@ -31,7 +31,7 @@ const CORNER_BYTES = 48;
 const THING_BYTES = 1000;
 /** About how much heap a city takes: reckoned from its lines, since looking at every object of it takes as
  * long as many a stage (0.2 to 0.6 s). */
-function bytesOf({ city, compiled }: Core) {
+function bytesOf({ city, compiled, waters, outlines }: Core) {
   let corners = 0,
     things = 0;
   const add = (...lines: (readonly Vec2[])[]) => {
@@ -42,12 +42,24 @@ function bytesOf({ city, compiled }: Core) {
     add(surface, reference, ...corridorSurface);
   for (const { polyline, normals } of compiled.lanes) add(polyline, normals);
   for (const { polyline } of compiled.movements) add(polyline);
-  for (const { line } of compiled.walk.links) add(line);
+  const { walk, rail, airside } = compiled;
+  for (const { line } of walk.links) add(line);
   for (const { outline } of compiled.nodes) add(outline);
-  for (const feature of city.context?.features ?? [])
+  for (const { line } of rail?.tracks ?? []) add(line);
+  for (const { line } of airside?.edges ?? []) add(line);
+  // Without a line that is worth a look.
+  for (const list of [
+    walk.nodes,
+    compiled.parking,
+    compiled.parkingSpaces,
+    rail?.nodes,
+    airside?.nodes,
+  ])
+    things += list?.length ?? 0;
+  for (const feature of [...(city.context?.features ?? []), ...waters])
     if (feature.kind === 'area') add(...feature.rings);
     else if (feature.kind === 'line') add(feature.line);
-  return corners * CORNER_BYTES + things * THING_BYTES;
+  return corners * CORNER_BYTES + things * THING_BYTES + outlines.byteLength;
 }
 
 /** No more is kept than this, by `bytesOf`. */
