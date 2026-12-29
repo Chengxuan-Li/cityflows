@@ -1,5 +1,5 @@
 // Prototype (not for main): the buildings that a block of near detail reads, and those of them that it
-// draws. No DOM, no three.js.
+// draws. No DOM.
 import type { Vec2 } from '../../src/geo/vec2';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { intoOwn, type PartPlace } from './near-part';

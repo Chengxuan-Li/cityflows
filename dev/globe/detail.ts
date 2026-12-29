@@ -267,7 +267,9 @@ export interface Cores {
   keep?(block: number, core: Core): void;
   given?: ReadonlyMap<number, Summary>;
   /** Gets it cut to what lies round the block, so that it can be stored. None comes of a block that had to
-   * do without its streets (`DetailStats.errors` says why): it would tell nobody that they are missing. */
+   * do without its streets, or without anything for want of room (`DetailStats.errors` says so): a job from
+   * it would tell nobody what is missing. If it cannot be cut or taken, that is an error of the job, which
+   * goes on without. */
   handOver?(block: number, summary: CutSummary): void;
 }
 
@@ -530,9 +532,10 @@ function* coreOf(
 
 // --- What is drawn of it ------------------------------------------------------------------------
 
-/** The near detail of a tile, a part at a time: yields each layer once it is made, in the order of
- * `detailLayers`, and nothing in between where the caller may pause; returns what was measured. A
- * layer that failed is left out; of a tile in quarters, it fails the whole (`stats.ok`). A part's buffers may be handed over before the next step.
+/** The near detail of a tile, a part at a time: yields each layer once it is made, and nothing in between
+ * where the caller may pause; returns what was measured. In the order of `detailLayers`, but that the second
+ * part of the decor comes right after the buildings. A layer that failed is left out; of a tile in quarters,
+ * it fails the whole (`stats.ok`). A part's buffers may be handed over before the next step.
  * `facts` reach past the tile's edge (seams.ts `factsRound`), as far as they are at hand.
  * `buildings` are the tile's own (assemble.ts), in the tile's frame: they replace what the importer
  * would read, so a sheet's rules decide them here too. Those `beside` the tile, in the same frame,
@@ -630,7 +633,8 @@ function* blockParts(
   else stats.osm = { ...core.osm };
   if (!('city' in core)) return false;
   // One that went without something for want of room may come out whole the next time.
-  if (!cores.kept && core.errors.length === core.lasting) cores.keep(core);
+  const lasts = core.errors.length === core.lasting;
+  if (!cores.kept && lasts) cores.keep(core);
   // Not between the compile and this: an edit that stops the build here finds the city.
   yield;
   const place = placeOf(frame, core.city.geo!);
@@ -639,7 +643,7 @@ function* blockParts(
   const { region, counts } = core;
   yield* streetsWork(bench, houses, core, heightAt, options, function* (city, source, heights) {
     const names = localLayers.filter((name) => secondOf(options, name));
-    const handOver = counts.streetless ? undefined : cores.handOver;
+    const handOver = lasts && !counts.streetless ? cores.handOver : undefined;
     if (!handOver && !names.length) return;
     const summary = times.attempt(`${names[0] ?? 'core'}: what it needs of the streets`, () =>
       summaryOf(city, source, heights, region, houses),
@@ -648,9 +652,10 @@ function* blockParts(
       for (const name of names.slice(1)) errors.push(`${name}: made of the same`);
       return;
     }
-    handOver?.(
-      times.stage('core: cut summary', () => cutSummary(city, summary, houses, bench.limits)),
-    );
+    const own =
+      handOver &&
+      times.attempt('core: cut summary', () => cutSummary(city, summary, houses, bench.limits));
+    if (own) times.attempt('core: hand over summary', () => handOver(own));
     yield* buildingsWork(bench, houses, summary, options);
   });
   return true;

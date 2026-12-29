@@ -12,7 +12,8 @@ import { Packer, type LayerSize, type PackedLayer } from './pack';
 import { cutObject } from './quarters';
 import { boxOf, boxOfUnit, holds, settled } from './units';
 
-/** The layers of a tile's detail, in the order they are made, sent, listed and switched. */
+/** The layers of a tile's detail, in the order they are made, sent, listed and switched; but the second part of
+ * the decor is made and sent right after the buildings. */
 export const detailLayers = [
   'streets',
   'ground',

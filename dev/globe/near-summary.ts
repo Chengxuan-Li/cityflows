@@ -50,9 +50,37 @@ export interface CutSummary extends Summary {
   ground: Ground;
 }
 
+/** The nodes that a grid may have: some twenty times those of the largest that was met. */
+const MOST_NODES = 2 ** 22;
+
+function must(holds: boolean, what: string): asserts holds {
+  if (!holds) throw new Error(`not a summary of a near detail: ${what}`);
+}
+const isWhole = (n: unknown, from: number, to: number): n is number =>
+  Number.isInteger(n) && (n as number) >= from && (n as number) <= to;
+const isPlace = (p: unknown) => {
+  const { x, y } = (p ?? {}) as Partial<Vec2>;
+  return Number.isFinite(x) && Number.isFinite(y);
+};
+const isBox = (box: unknown): box is Box =>
+  Array.isArray(box) && box.length === 4 && box.every(Number.isFinite);
+
 /** It as terrain, on the lattice of the whole grid: a height next to a node of its own is the same number as
- * on that. What is not there is no number, so that nothing can be read of it unseen. */
+ * on that. Asked for one that was not kept it throws, and so the layer that asks is an error of its job: what
+ * the app makes of no number (footing.ts) is a building at a wrong height, of which nobody would hear. */
 export function terrainOf({ box, heights, more, ...grid }: Ground): Terrain {
+  const { cols, rows, cellM, baseM, originM } = grid;
+  must(isWhole(cols, 2, MOST_NODES) && isWhole(rows, 2, MOST_NODES / cols), 'its grid');
+  must(cellM > 0 && Number.isFinite(cellM) && Number.isFinite(baseM), 'its grid');
+  must(isPlace(originM), 'its grid');
+  must(isBox(box) && isWhole(box[0], 0, box[2]) && isWhole(box[2], 0, cols - 1), 'its ground');
+  must(isWhole(box[1], 0, box[3]) && isWhole(box[3], 0, rows - 1), 'its ground');
+  must(heights.length === (box[2] - box[0] + 1) * (box[3] - box[1] + 1), 'its ground');
+  must(more.at.length === more.heights.length, 'its ground');
+  must(
+    more.at.every((at) => at < cols * rows),
+    'its ground',
+  );
   const all = new Float64Array(grid.cols * grid.rows).fill(NaN);
   const [west, north, east, south] = box;
   const width = east - west + 1;
@@ -61,7 +89,18 @@ export function terrainOf({ box, heights, more, ...grid }: Ground): Terrain {
     all.set(heights.subarray(from, from + width), row * grid.cols + west);
   }
   more.at.forEach((at, i) => (all[at] = more.heights[i]!));
-  return createTerrain({ ...grid, source: 'Mapterhorn (prototype)', heights: '' }, [], all);
+  const terrain = createTerrain(
+    { ...grid, source: 'Mapterhorn (prototype)', heights: '' },
+    [],
+    all,
+  );
+  const kept = (heightAt: Terrain['groundAt']) => (x: number, y: number) => {
+    const height = heightAt(x, y);
+    if (Number.isNaN(height))
+      throw new Error(`no height was kept of the ground at ${x.toFixed(1)}, ${y.toFixed(1)}`);
+    return height;
+  };
+  return { ...terrain, groundAt: kept(terrain.groundAt), surfaceAt: kept(terrain.surfaceAt) };
 }
 
 // --- As bytes -------------------------------------------------------------------------------------
@@ -174,20 +213,38 @@ export function summaryBytes(summary: CutSummary): Uint8Array {
   return bytes;
 }
 
-/** The same summary. Throws on bytes that are of another form, or not whole. */
+/** The header, as far as what follows builds on it. */
+function headerOf(bytes: Uint8Array): Header {
+  let header: Partial<Header> | null = null;
+  try {
+    header = JSON.parse(new TextDecoder().decode(bytes)) as Partial<Header> | null;
+  } catch {
+    // It is none.
+  }
+  must(typeof header === 'object' && header !== null, 'its header');
+  const { geo, region, grid, canopies, walks, cuts, said, refs, columns } = header;
+  must([canopies, walks, cuts, said, refs, columns].every(Array.isArray), 'its header');
+  must(!!geo && geo.scale > 0 && Number.isFinite(geo.scale), 'its frame');
+  must(isPlace({ x: geo.origin?.lon, y: geo.origin?.lat }), 'its frame');
+  must(!!region && [region.own, region.near, region.read].every(isBox), 'its region');
+  must(Array.isArray(region.along) && region.along.every(isBox), 'its region');
+  must(!!grid, 'its grid');
+  return header as Header;
+}
+
+/** The same summary. Throws on bytes that are of another form, not whole, or that contradict themselves: each
+ * count is held against what there is before room is made for it. */
 export function readSummary(bytes: Uint8Array): CutSummary {
-  const must = (holds: boolean, what: string) => {
-    if (!holds) throw new Error(`not a summary of a near detail: ${what}`);
-  };
   must(bytes.length >= 16, 'too short');
   const [magic, form, size] = new Uint32Array(bytes.slice(0, 16).buffer);
   must(magic === MAGIC, 'other bytes');
   must(form === FORM, `form ${form}, and this code reads ${FORM}`);
   let at = 16 + padded(size!);
   must(at <= bytes.length, 'cut off');
-  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(16, 16 + size!))) as Header;
+  const header = headerOf(bytes.subarray(16, 16 + size!));
   const columns = new Map<string, Column>();
   for (const [name, type, length] of header.columns) {
+    must(Object.hasOwn(columnsOf, type) && isWhole(length, 0, bytes.length), 'its columns');
     const Kind = columnsOf[type];
     const end = at + length * Kind.BYTES_PER_ELEMENT;
     must(end <= bytes.length, 'cut off');
@@ -198,7 +255,7 @@ export function readSummary(bytes: Uint8Array): CutSummary {
   must(at === bytes.length, 'too long');
   const column = <T extends Column>(name: string, Kind: new (...args: never[]) => T): T => {
     const found = columns.get(name);
-    if (!(found instanceof Kind)) throw new Error(`a summary without its ${name}`);
+    must(found instanceof Kind, `without its ${name}`);
     return found;
   };
   const points = column('points', Float64Array),
@@ -207,23 +264,30 @@ export function readSummary(bytes: Uint8Array): CutSummary {
     point = 0;
   const next = (): Vec2[] => {
     must(path < lengths.length, 'too few lines');
-    const line = Array.from({ length: lengths[path++]! }, (_, i) => ({
+    const length = lengths[path++]!;
+    must(2 * (point + length) <= points.length, 'too few points');
+    const line = Array.from({ length }, (_, i) => ({
       x: points[2 * (point + i)]!,
       y: points[2 * (point + i) + 1]!,
     }));
-    point += line.length;
-    must(2 * point <= points.length, 'too few points');
+    point += length;
     return line;
   };
-  const some = (count: number) => Array.from({ length: count }, next);
+  const some = (count: number) => {
+    must(isWhole(count, 0, lengths.length - path), 'too few lines');
+    return Array.from({ length: count }, next);
+  };
   const lines = some(header.lines);
   const walks = header.walks.map((layer) => ({ line: next(), layer }));
   const kinds = column('kinds', Uint32Array),
     rings = column('rings', Uint32Array);
   must(kinds.length === rings.length && kinds.length === header.refs.length, 'its land');
   const land = header.refs.map((ref, i) => {
-    const about = header.said[kinds[i]!] as ContextFeature;
+    const about = header.said[kinds[i]!] as ContextFeature | undefined;
+    must(!!about && ['area', 'line', 'point'].includes(about.kind), 'its land');
     const paths = some(rings[i]!);
+    must(about.kind === 'area' || paths.length === 1, 'its land');
+    must(about.kind !== 'point' || paths[0]!.length === 1, 'its land');
     const place =
       about.kind === 'area'
         ? { rings: paths }
@@ -234,15 +298,11 @@ export function readSummary(bytes: Uint8Array): CutSummary {
   });
   const cuts = header.cuts.map(some);
   must(path === lengths.length && 2 * point === points.length, 'more than it says');
-  const { grid } = header;
-  const [west, north, east, south] = grid.box;
   const ground: Ground = {
-    ...grid,
+    ...header.grid,
     heights: column('heights', Float64Array),
     more: { at: column('moreAt', Uint32Array), heights: column('more', Float64Array) },
   };
-  must(ground.heights.length === (east - west + 1) * (south - north + 1), 'its ground');
-  must(ground.more.at.length === ground.more.heights.length, 'its ground');
   const { geo, country, region, rail, airport } = header;
   return {
     ...{ geo, ...(country && { country }), region, rail, airport },

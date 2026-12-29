@@ -16,9 +16,10 @@ import { boxOf, meets, type Box, type Region } from './units';
 
 export type Heights = ReturnType<typeof cityHeights>;
 
-/** A path is an elevator's if it ends this near its outline, or its place, metres: the app asks for 0.3 and
- * for 0.5 (src/render3d/elevators.ts). */
-const LIFT_M = 1;
+/** A path is an elevator's if it ends this near its outline, or its place, metres. The app asks for 0.3 round
+ * an outline (src/render3d/elevators.ts `elevatorLandings`), and round a place for the same of the shaft that
+ * it draws there: a square of 1.6 m, turned any way, so 1.4 from the place. */
+const LIFT_M = 2;
 
 type Boxed = ReturnType<typeof boxOf>;
 const holdsIn = ({ minX, minY, maxX, maxY }: Boxed, { x, y }: { x: number; y: number }, by = 0) =>
@@ -168,7 +169,9 @@ export function cutSummary(
     try {
       make(features, listening, summary.cuts);
     } catch {
-      // The buildings' half says so itself.
+      // What it read until then is kept. The buildings' half runs the same maker on the same features, with
+      // its own stage to say what failed; and should an edit let it get further there, the ground that is
+      // missing is an error of that stage (`terrainOf`).
     }
   const masts = land.flatMap((f) => (f.kind === 'point' && f.class === 'structure' ? [f.pos] : []));
   for (const { rings } of houses.all) {
