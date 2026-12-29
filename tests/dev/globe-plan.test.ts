@@ -308,6 +308,41 @@ describe('a tile that fails', () => {
   });
 });
 
+describe('a network that is away for longer than a tile has tries', () => {
+  it.each<Level>(['L1', 'N'])('leaves no tile out once it is back (%s)', async (level) => {
+    const { plan, workers, log, step, settle } = world({ near: 0, far: 0 });
+    const rests = () => {
+      const { first, complete, near } = plan.pending();
+      return first + complete + near + plan.running() === 0;
+    };
+    plan.see(viewOf(FREIBURG, 900));
+    const tries: number[] = [];
+    let atRest = 0;
+    for (let i = 0; i < (10 * 60_000) / 25; i++) {
+      await step((slot) => slot.level === level);
+      for (const worker of workers) {
+        if (worker.jobs[0]?.slot.level !== level) continue;
+        tries.push(performance.now());
+        const { id } = worker.jobs.shift()!;
+        plan.fail(plan.finish(worker, id)!, 'height tile: 503', { late: true });
+        plan.pump();
+      }
+      if (rests()) atRest++;
+    }
+    // Four tries in half a minute, then one in two minutes.
+    expect(tries.length).toBeGreaterThan(6);
+    expect(tries.length).toBeLessThan(10);
+    // Between them the page is at rest: nothing is said to be on its way.
+    expect(atRest * 25).toBeGreaterThan(8 * 60_000);
+    expect(plan.failureOf(plan.slots.get(`${level} 14/8549/5695`)!)).toBe('height tile: 503');
+    // The network is back, and nobody touches the page.
+    for (let i = 0; i < 130_000 / 25; i++) await step();
+    await settle();
+    expect(log.drawn.has(`${level} 14/8549/5695`)).toBe(true);
+    expect(plan.pending()).toEqual({ first: 0, complete: 0, near: 0 });
+  });
+});
+
 describe('a tile of an archive that is gone', () => {
   it('fails for good and at once, and no worker is given it', async () => {
     const { plan, log, settle } = world(

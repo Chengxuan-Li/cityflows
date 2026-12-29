@@ -48,8 +48,11 @@ const WINDOW = 16;
  * tiles late. */
 const FRAME_MS = 33;
 const MOST_GOES = 8;
-/** A tile whose job fails this often is left alone. */
+/** A tile whose job fails this often is left alone, but for the next. */
 const TRIES = 4;
+/** One that failed so often for the network alone is asked for again this much later, milliseconds, and
+ * so on until it comes: half a minute without a network would else leave it out for good. */
+const LATE_MS = 120_000;
 /** Frames further apart than this: the page was hidden or the computer slept, and what a worker did
  * meanwhile, or did not, says nothing. */
 const SLEPT_MS = 5000;
@@ -147,6 +150,9 @@ interface Failure {
   reason: string;
   stuck?: boolean;
 }
+/** It had its tries, and nothing is to count on it: it may still come if it was only late. */
+const isOver = (failure?: Failure) =>
+  failure !== undefined && (failure.at === Infinity || failure.n >= TRIES);
 
 export class TilePlan<M, W> {
   readonly slots = new Map<string, Slot<M>>();
@@ -289,12 +295,12 @@ export class TilePlan<M, W> {
     });
   }
 
-  /** How many of the tiles that would get the near detail fit, the nearest first. One that failed for good
-   * holds nothing and will not, whatever it came to before. */
+  /** How many of the tiles that would get the near detail fit, the nearest first. One that had its tries
+   * holds nothing, whatever it came to before. */
   private nearLimit(nearest: readonly Wanted[]) {
     const failed = nearest.filter(({ tile, level }) => {
       const name = nameOf({ tile, level });
-      return this.failures.get(keyOf({ name, rules: this.rulesOf(tile, level) }))?.at === Infinity;
+      return isOver(this.failures.get(keyOf({ name, rules: this.rulesOf(tile, level) })));
     });
     return this.budget.nearLimit(nearest.map(nameOf), new Set(failed.map(nameOf)));
   }
@@ -611,7 +617,7 @@ export class TilePlan<M, W> {
   private failedAt({ tile, level }: Slot<M>) {
     const near = this.slots.get(nameOf({ tile, level: 'N' }));
     if (near && !near.arrived && (level === 'N' || level === 'L1'))
-      this.takeBack(near, this.failures.get(keyOf(near))?.at === Infinity);
+      this.takeBack(near, isOver(this.failures.get(keyOf(near))));
   }
 
   /** What has come of a tile and has not joined does not join. */
@@ -641,12 +647,13 @@ export class TilePlan<M, W> {
 
   /** A job failed: the tile is asked for again after a pause, the near detail not at all (the same
    * facts fail the same way), unless it was only `late`: the network did not bring what it needs.
-   * `forGood`: what it is made of is not there any more. */
+   * Those are asked for until they come. `forGood`: what it is made of is not there any more. */
   fail(slot: Slot<M>, reason: string, { late = false, forGood = false } = {}) {
     const key = keyOf(slot);
     const n = (this.failures.get(key)?.n ?? 0) + 1;
-    const final = forGood || (slot.level === 'N' && !late) || n >= TRIES;
-    const at = final ? Infinity : performance.now() + retryAfter(n);
+    const final = forGood || (!late && (slot.level === 'N' || n >= TRIES));
+    const pause = n < TRIES ? retryAfter(n) : LATE_MS;
+    const at = final ? Infinity : performance.now() + pause;
     this.failures.set(key, { n, at, reason });
     Object.assign(slot, { arrived: false, state: 'failed', sources: undefined });
     this.failedAt(slot);
@@ -835,7 +842,7 @@ export class TilePlan<M, W> {
         return { tile, state: 'done', ...(slot.lacks && { reason: slot.lacks }) };
       const rules = slot?.rules ?? this.rulesOf(wanted.tile, 'N');
       const failure = this.failures.get(keyOf({ name, rules }));
-      if (failure && (slot?.state === 'failed' || failure.at === Infinity))
+      if (failure && (slot?.state === 'failed' || isOver(failure)))
         return { tile, state: 'failed', reason: failure.reason };
       const under = this.slots.get(nameOf({ tile: wanted.tile, level: 'L1' }));
       if (under?.state === 'failed')
