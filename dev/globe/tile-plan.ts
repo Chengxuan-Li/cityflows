@@ -723,8 +723,9 @@ export class TilePlan<M, W> {
   redo(slot: Slot<M>, anew = false) {
     Object.assign(slot, { arrived: false, state: 'queued' });
     if (anew) slot.sources = undefined;
-    // One that is no longer asked for goes: the next selection sees to it.
-    this.again = this.offering = true;
+    this.offering = true;
+    // One that is no longer asked for goes: a selection sees to it.
+    if (!this.choice.asks.some((ask) => nameOf(ask) === slot.name)) this.again = true;
   }
 
   /** A tile holds `bytes` in all. `soFar`: more of it is to come, and this much of what it will be
