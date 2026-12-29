@@ -59,6 +59,8 @@ class FakeWorker {
   static jobs: string[] = [];
   /** The jobs of near detail among them. */
   static near: { tile: Tile; quarters?: number[] }[] = [];
+  /** What went wrong in the stages of a near detail that is done. */
+  static lacks: string[] = [];
   /** How many buildings a tile has colours for. */
   static buildings = 1;
   /** Set: how long a tile takes, milliseconds. */
@@ -174,7 +176,7 @@ class FakeWorker {
     part('others', 'way/1', 0);
     sendPart('buildings', packer);
     sendPart('decor', new Packer().add('decor', wires()));
-    send({ type: 'detail', id, stats: { ok: true, errors: [], sizes: {} } });
+    send({ type: 'detail', id, stats: { ok: true, errors: FakeWorker.lacks, sizes: {} } });
   }
 }
 
@@ -1186,6 +1188,21 @@ describe('the near detail of two tiles', () => {
     expect(report.detailPending).toBe(0);
     expect(nearLine(report)).toBe(`No near detail on ${home}: ${reason}.`);
     vi.restoreAllMocks();
+  });
+
+  it('is done, and says what it lacks, where a layer could not be made', async () => {
+    FakeWorker.lacks = ['rail: Array buffer allocation failed', 'decor: no such ring'];
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    FakeWorker.lacks = [];
+    const report = tiles.report();
+    const { tile } = report.near[0]!;
+    const reason = 'rail: Array buffer allocation failed; decor: no such ring';
+    expect(report.near).toEqual([{ tile, state: 'done', reason }]);
+    expect(nearLine(report)).toBe(`The near detail of ${tile} lacks ${reason}.`);
+    const near = [...report.near, { tile: '14/1/1', state: 'no room' as const }];
+    expect(nearLine({ near })).toBe(
+      `No near detail on 14/1/1: no room in the memory set aside. The near detail of ${tile} lacks ${reason}.`,
+    );
   });
 
   it('is said to have no room, also in the row of its tile', async () => {

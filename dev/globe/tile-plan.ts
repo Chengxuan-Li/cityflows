@@ -80,6 +80,8 @@ export interface Slot<M> {
   arrived: boolean;
   /** What is fetched for it; undefined until that is known. */
   sources?: readonly Source[] | 'asked';
+  /** Complete, but for these layers, with the reason of each. */
+  lacks?: string;
   /** Page clock: asked for, first drawn, complete. */
   asked: number;
   firstAt?: number;
@@ -123,7 +125,7 @@ export interface NearDetail {
   tile: string;
   /** `no room`: the near details of nearer tiles take all the memory set aside. */
   state: 'queued' | 'building' | 'done' | 'failed' | 'no room';
-  /** Why it failed. */
+  /** Why it failed; of one that is done, the layers that could not be made, and why. */
   reason?: string;
 }
 
@@ -175,8 +177,8 @@ export class TilePlan<M, W> {
   private moved = false;
   private again = false;
   private offering = false;
-  /** The near detail that holds back later turns (`offer`), by its key. */
-  private holding: string[] = [];
+  /** The near detail that holds back later turns (`offer`). */
+  private holding: Slot<M>[] = [];
   private drawing = false;
 
   constructor(
@@ -206,8 +208,9 @@ export class TilePlan<M, W> {
         if (under?.state !== 'complete' || under.madeWith !== under.rules) return false;
         // What the near details before it came to may have left it no room: a tile takes a minute to
         // build, and would be dropped at the next selection, which says that there is `no room`.
-        const nearest = this.choice.near.map(nameOf);
-        if (nearest.indexOf(nameOf({ tile, level })) < this.budget.nearLimit(nearest)) return true;
+        const { near } = this.choice;
+        const place = near.findIndex((wanted) => sameId(wanted.tile, tile));
+        if (place < this.nearLimit(near)) return true;
         this.again = true;
         return false;
       },
@@ -261,7 +264,7 @@ export class TilePlan<M, W> {
     for (const { join } of joined) join();
     if (this.retryDue(now)) this.again = true;
     const wait = this.moved ? MOVING_MS : RESTING_MS;
-    if (this.holding.some((key) => this.queue.waitsBeside(key))) this.offering = true;
+    if (this.holding.some((slot) => this.waitsLong(slot))) this.offering = true;
     if (this.view && (this.moved || this.again) && now - this.selectedAt >= wait) this.select(now);
     else if (this.offering) this.offer();
     if (this.drawing) this.show();
@@ -281,8 +284,26 @@ export class TilePlan<M, W> {
       full,
       bytesOf: (name, level) => this.budget.bytesOf(name, level),
       limit: (this.settings.budget ?? BUDGET_BYTES).L1,
-      nearLimit: (names) => this.budget.nearLimit(names),
+      nearLimit: (nearest) => this.nearLimit(nearest),
     });
+  }
+
+  /** How many of the tiles that would get the near detail fit, the nearest first. One that failed for good
+   * holds nothing and will not, whatever it came to before. */
+  private nearLimit(nearest: readonly Wanted[]) {
+    const failed = nearest.filter(({ tile, level }) => {
+      const name = nameOf({ tile, level });
+      return this.failures.get(keyOf({ name, rules: this.rulesOf(tile, level) }))?.at === Infinity;
+    });
+    return this.budget.nearLimit(nearest.map(nameOf), new Set(failed.map(nameOf)));
+  }
+
+  /** The rules a tile is asked for with. */
+  private rulesOf(tile: TileId, level: Level) {
+    const name = nameOf({ tile, level });
+    let rules = this.versions.get(name);
+    if (rules === undefined) this.versions.set(name, (rules = this.host.rules(tile, level)));
+    return rules;
   }
 
   private select(now: number) {
@@ -363,8 +384,7 @@ export class TilePlan<M, W> {
 
   private hold({ tile, level }: Ask, now: number) {
     const name = nameOf({ tile, level });
-    let rules = this.versions.get(name);
-    if (rules === undefined) this.versions.set(name, (rules = this.host.rules(tile, level)));
+    const rules = this.rulesOf(tile, level);
     let slot = this.slots.get(name);
     if (!slot) {
       slot = { name, tile, level, rules, state: 'queued', arrived: false, asked: now };
@@ -406,11 +426,16 @@ export class TilePlan<M, W> {
     if (!this.view) return;
     const list: Request<M>[] = [];
     const offered = new Set<string>();
-    /** The near detail is to start before a worker is given anything of a later turn: but for one
-     * that waits only for facts from beside its tile, which may not come, or for its turn while
-     * another is being built (queue.ts `startJobs`). */
+    /** The first near detail of a view is to start before a worker is given anything of a later turn:
+     * but not while it waits for what may never come (`waitsLong`), nor while one is built whose job was
+     * cancelled (queue.ts `startJobs`). Once one has started nothing is held back any more. */
     this.holding = [];
-    const nearBuilds = this.nearBuilding() !== undefined;
+    const nearBegan =
+      this.nearBuilding() !== undefined ||
+      this.choice.asks.some((ask) => {
+        const slot = ask.turn === turns.near && this.slots.get(nameOf(ask));
+        return slot && slot.state !== 'queued';
+      });
     let room = this.settings.select === 'rings' ? Infinity : WINDOW;
     // It is drawn over the tile's own view, which a tile out of view has in a later turn.
     const under = new Set(
@@ -428,10 +453,7 @@ export class TilePlan<M, W> {
       )
         continue;
       room--;
-      if (ask.turn === turns.near && slot.state !== 'building' && !nearBuilds) {
-        const key = keyOf(slot);
-        if (!this.queue.waitsBeside(key)) this.holding.push(key);
-      }
+      if (ask.turn === turns.near && !nearBegan && !this.waitsLong(slot)) this.holding.push(slot);
       if (slot.sources === undefined) this.findSources(slot);
       if (slot.sources === undefined || slot.sources === 'asked') continue;
       offered.add(slot.name);
@@ -441,6 +463,15 @@ export class TilePlan<M, W> {
     this.offered = offered;
     const { camera, target } = this.view;
     this.queue.want(list, { ux: target.ux, uy: target.uy, heightM: camera.heightM });
+  }
+
+  /** Whether a near detail waits for what may never come, itself or the view of its tile that it is
+   * drawn over. */
+  private waitsLong(slot: Slot<M>) {
+    const under = this.slots.get(nameOf({ tile: slot.tile, level: 'L1' }));
+    return (
+      this.queue.waitsLong(keyOf(slot)) || (under ? this.queue.waitsLong(keyOf(under)) : false)
+    );
   }
 
   private findSources(slot: Slot<M>) {
@@ -535,9 +566,11 @@ export class TilePlan<M, W> {
     this.again = true;
   }
 
-  /** A tile is all there: called as its last piece joins, with the rules it was asked with. */
-  complete(slot: Slot<M>, rules = slot.rules) {
-    slot.partly = false;
+  /** A tile is all there: called as its last piece joins, with the rules it was asked with. `lacks`: but
+   * for these layers, which could not be made. */
+  complete(slot: Slot<M>, rules = slot.rules, lacks?: string) {
+    // True of what is there now, also if other rules have come: they may leave it as it is (`keep`).
+    Object.assign(slot, { partly: false, lacks });
     if (rules !== slot.rules) return;
     slot.state = 'complete';
     slot.completeAt = performance.now();
@@ -782,8 +815,9 @@ export class TilePlan<M, W> {
       const name = nameOf(wanted),
         tile = tileKey(wanted.tile);
       const slot = this.slots.get(name);
-      if (slot?.state === 'complete') return { tile, state: 'done' };
-      const rules = slot?.rules ?? this.host.rules(wanted.tile, 'N');
+      if (slot?.state === 'complete')
+        return { tile, state: 'done', ...(slot.lacks && { reason: slot.lacks }) };
+      const rules = slot?.rules ?? this.rulesOf(wanted.tile, 'N');
       const failure = this.failures.get(keyOf({ name, rules }));
       if (failure && (slot?.state === 'failed' || failure.at === Infinity))
         return { tile, state: 'failed', reason: failure.reason };
@@ -822,6 +856,8 @@ const above = ({ z, x, y }: TileId): TileId[] =>
     x: x >> (2 * (i + 1)),
     y: y >> (2 * (i + 1)),
   }));
+
+const sameId = (a: TileId, b: TileId) => a.z === b.z && a.x === b.x && a.y === b.y;
 
 /** Names the work: a tile at a level, by certain rules. */
 const keyOf = (slot: { name: string; rules: string }) => `${slot.name}|${slot.rules}`;

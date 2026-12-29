@@ -9,6 +9,14 @@ export const pause = (ms: number) => new Promise<void>((done) => setTimeout(done
 /** What a promise gives, or nothing if it fails or takes longer: a stuck browser must not stop a bench. */
 export const within = <T>(ms: number, promise: Promise<T> | undefined): Promise<T | undefined> =>
   Promise.race([promise, pause(ms).then(() => undefined)]).catch(() => undefined);
+/** What a promise gives; an error if that takes longer: the bench cannot go on without it. */
+export const inTime = <T>(ms: number, promise: Promise<T>, what: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what}: no answer in ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
 
 /** Gone for so long, with no answer of the page after it: the page has crashed. */
 const GONE_MS = 1500;

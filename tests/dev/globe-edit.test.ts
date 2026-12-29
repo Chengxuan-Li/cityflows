@@ -27,8 +27,8 @@ const page = vi.hoisted(() => ({
   lacks: '',
   /** Set: the flats have a floor more on the map than they had. */
   grown: false,
-  /** Set: the next near detail says that a layer of it failed. */
-  spoils: false,
+  /** Set: the next near detail says that this layer of it failed. */
+  spoils: '',
   /** The type of the job at work. */
   at: '',
   /** Set: a building stands across the west edge. With `west` the tile there has a second outline of
@@ -119,8 +119,8 @@ class Worker {
       page.post = (data) => {
         const { stats } = data as Partial<DetailMessage>;
         if (page.spoils && (data as DetailMessage).type === 'detail') {
-          page.spoils = false;
-          stats!.errors.push('trees: made to fail');
+          stats!.errors.push(`${page.spoils}: made to fail`);
+          page.spoils = '';
         }
         this.onmessage?.({ data });
       };
@@ -152,7 +152,7 @@ beforeEach(() => {
   sent = [];
   Object.assign(page, {
     ...{ fails: '', hangs: '', lacks: '', across: undefined },
-    ...{ grown: false, spoils: false },
+    ...{ grown: false, spoils: '' },
   });
   vi.stubGlobal(
     'OffscreenCanvas',
@@ -721,13 +721,43 @@ describe('a part that fails', () => {
   it('in one of its layers has the near detail built whole too', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const tiles = await open();
-    page.spoils = true;
+    page.spoils = 'trees';
     tiles.setSheets(tiles.sheets, house({ wallColour: '#2255cc' }));
     await settle(tiles);
     expect(done()).toEqual([`detail buildings 0 ${key}`, `detail ${key}`]);
     expect(did(tiles)).toMatchObject({ nearWhole: { failed: 1 } });
     expect(warn.mock.calls.join()).toMatch(/^N .*trees: made to fail$/);
     warn.mockRestore();
+  });
+});
+
+describe('a near detail that lacks a layer', () => {
+  const saysOf = (tiles: Page) => tiles.report().near;
+  it('still says so after an edit of the others, until that layer is made anew', async () => {
+    page.spoils = 'trees';
+    const tiles = await open(world, 'tile');
+    const reason = 'trees: made to fail';
+    expect(saysOf(tiles)).toEqual([{ tile: key, state: 'done', reason }]);
+    sent = [];
+    tiles.setSheets(tiles.sheets, house({ wallColour: '#2255cc' }));
+    await settle(tiles);
+    expect(done()).toEqual([`detail buildings 0 ${key}`]);
+    expect(saysOf(tiles)).toEqual([{ tile: key, state: 'done', reason }]);
+    // An edit that leaves it as it is does too.
+    tiles.setSheets(withRule('urban.built-missing', 0.2));
+    await settle(tiles);
+    expect(saysOf(tiles)).toEqual([{ tile: key, state: 'done', reason }]);
+  });
+
+  it('is whole once the edit has made that layer', async () => {
+    page.spoils = 'buildings: rooftop props';
+    const tiles = await open(world, 'tile');
+    expect(saysOf(tiles)[0]!.reason).toMatch(/^buildings: /);
+    sent = [];
+    tiles.setSheets(tiles.sheets, house({ wallColour: '#2255cc' }));
+    await settle(tiles);
+    expect(done()).toEqual([`detail buildings 0 ${key}`]);
+    expect(saysOf(tiles)).toEqual([{ tile: key, state: 'done' }]);
   });
 });
 

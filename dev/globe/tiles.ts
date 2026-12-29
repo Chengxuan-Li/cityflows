@@ -1077,7 +1077,7 @@ export class Tiles {
         if (edit && stats.uses.known !== layer.detail?.stats?.uses.known)
           return this.buildWhole(slot, 'read');
         if (!arrival.drawn) this.plan.ready(slot, layer, rules);
-        this.details.finish(layer, id, stats, asked, edit !== undefined);
+        this.details.finish(layer, id, stats, asked, edit?.near);
         if (edit) {
           this.edits.delete(slot);
           if (this.lastChange) {
@@ -1088,7 +1088,8 @@ export class Tiles {
           if (made) this.nearStands(layer, made, rules);
           this.plan.weigh(slot, this.details.bytesOf(layer));
         }
-        this.plan.complete(slot, rules);
+        // After an edit also what it lacked before, of layers that were not made anew.
+        this.plan.complete(slot, rules, layer.detail?.stats?.errors.join('; ') || undefined);
       },
     };
     this.stage(slot, piece, [], { over: layer });

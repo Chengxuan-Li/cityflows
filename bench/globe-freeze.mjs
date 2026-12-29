@@ -986,7 +986,10 @@ for (let run = 1; run <= options.runs; run++) {
     const { settledMs, stalls, longestGapMs, failed, frozen, crashed, errors, busiest, edited } =
       result;
     const how = frozen ? 'frozen to the end, ' : crashed ? 'crashed, ' : '';
-    const near = result.end?.near.map(({ tile, detailState }) => `${tile} ${detailState}`);
+    const near = result.end?.near.map(
+      ({ tile, detailState, detailError }) =>
+        `${tile} ${detailState}${detailState === 'done' && detailError ? `, lacks ${detailError}` : ''}`,
+    );
     console.log(
       failed
         ? `${name}: failed: ${failed}`

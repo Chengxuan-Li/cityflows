@@ -151,6 +151,12 @@ export const bytesFor = (priority: number) =>
  * waits for it goes on without it or fails, and with it the only near detail there may be. What may be
  * in flight at once comes within it on a link of half a megabit a second. */
 export const FETCH_MS = 90_000;
+/** A fetch was not answered in time. The signal of the request it ends has it as its reason. */
+export class OutOfTime extends Error {
+  constructor(ms: number) {
+    super(`no answer for ${ms / 1000} s`);
+  }
+}
 
 /** Milliseconds until a fetch that failed `failures` times is asked for again. */
 export const retryAfter = (failures: number) => Math.min(120000, 4000 * 2 ** (failures - 1));
@@ -376,12 +382,17 @@ export class RequestQueue<T extends TileRequest, W> {
     };
   }
 
-  /** Whether a tile waits for nothing but what is fetched `ahead` for it. */
-  waitsBeside(key: string) {
+  /** Whether a tile waits for what may never come: for nothing but what is fetched `ahead` for it, or for
+   * a source that failed, until that is there. */
+  waitsLong(key: string) {
     const entry = this.entries.get(key);
     if (!entry || entry.job !== undefined) return false;
     const missing = this.missing(entry.item);
-    return missing.length > 0 && missing.every(({ ahead }) => ahead);
+    if (!missing.length) return false;
+    return (
+      missing.every(({ ahead }) => ahead) ||
+      missing.some((source) => this.failed.has(sourceKey(source)))
+    );
   }
 
   /** What a tile's job cannot start without yet. A source fetched `ahead` is no longer waited for
@@ -461,7 +472,7 @@ export class RequestQueue<T extends TileRequest, W> {
     const fetched = async () => this.options.fetch(load.source, abort.signal);
     let limit: ReturnType<typeof setTimeout>;
     const late = new Promise<never>((_, reject) => {
-      limit = setTimeout(() => reject(new Error(`no answer for ${FETCH_MS / 1000} s`)), FETCH_MS);
+      limit = setTimeout(() => reject(new OutOfTime(FETCH_MS)), FETCH_MS);
       abort.signal.addEventListener('abort', () => clearTimeout(limit), { once: true });
     });
     // An aborted fetch was let go of already: whatever it still gives is too late.
@@ -477,7 +488,7 @@ export class RequestQueue<T extends TileRequest, W> {
       (error: unknown) => {
         if (abort.signal.aborted) return;
         // Also what the time ran out for: the request itself goes on otherwise.
-        abort.abort();
+        abort.abort(error);
         this.landed(load);
         const n = (this.failed.get(key)?.n ?? 0) + 1;
         const final = (error as { permanent?: boolean } | undefined)?.permanent === true;
@@ -547,7 +558,8 @@ export class RequestQueue<T extends TileRequest, W> {
       let worker: W = free[0]!;
       if (item.level === 'N') {
         near = true;
-        // What the last one left is not collected before that worker needs the room, or is long idle.
+        // What a near detail leaves in its worker for good (compiled code, what the app's modules keep)
+        // is then in one of them, not in each. Its garbage is no reason: that is swept after every job.
         if (this.lastNear !== undefined && free.includes(this.lastNear)) worker = this.lastNear;
         this.lastNear = worker;
       }

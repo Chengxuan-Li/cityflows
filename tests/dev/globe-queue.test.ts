@@ -16,6 +16,7 @@ import {
   Estimates,
   FETCH_MS,
   MAX_FETCHES,
+  OutOfTime,
   Queue,
   RequestQueue,
   Unwanted,
@@ -573,6 +574,8 @@ describe('a fetch that never ends', () => {
     expect(queue.stats().loading).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(sent[0]!.signal.aborted).toBe(true);
+    // Told from one that is no longer wanted (fetcher.ts `giveUp`).
+    expect(sent[0]!.signal.reason).toBeInstanceOf(OutOfTime);
     expect(queue.stats()).toMatchObject({ loading: 0, loadingBytes: 0, failing: 1 });
     // What it still gives is too late.
     await sent[0]!.arrive();
@@ -783,6 +786,27 @@ describe('Fetcher', () => {
     await expect(got).rejects.toMatchObject({ name: 'AbortError' });
     failOpening(new TypeError('Failed to fetch'));
     await settle();
+    vi.stubGlobal('fetch', served);
+    expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
+  });
+
+  it('opens an archive again whose opening was not answered in time, not one given up', async () => {
+    const fetcher = new Fetcher('test');
+    const served = globalThis.fetch;
+    let opened = 0;
+    vi.stubGlobal('fetch', () => (opened++, new Promise(() => {})));
+    const ask = async (reason?: Error) => {
+      const abort = new AbortController();
+      const got = fetcher.get('base', tile, abort.signal);
+      await settle();
+      abort.abort(reason);
+      await expect(got).rejects.toBe(abort.signal.reason);
+    };
+    await ask();
+    await ask();
+    expect(opened).toBe(1);
+    // As the queue ends a fetch.
+    await ask(new OutOfTime(FETCH_MS));
     vi.stubGlobal('fetch', served);
     expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
   });

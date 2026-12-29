@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PageProcess, crashIn } from '../../bench/globe-crash';
+import { PageProcess, crashIn, inTime } from '../../bench/globe-crash';
+import { nearCounts, nearText } from '../../bench/globe-near';
 
 const page = { id: 7, weight: 500 },
   spare = { id: 8, weight: 20 };
@@ -33,6 +34,38 @@ describe('the page a bench watches', () => {
     expect(watch.see(9000, [{ id: 9, weight: 60 }], 8900)).toBe(false);
     expect(watch.see(10000, [], 8900)).toBe(false);
     expect(watch.see(12000, [], 8900)).toBe(true);
+  });
+});
+
+describe('a step of a bench', () => {
+  it('ends with an error where the browser does not answer, else with its answer', async () => {
+    await expect(inTime(5, new Promise(() => {}), 'a new page')).rejects.toThrow(
+      'a new page: no answer in 5 ms',
+    );
+    await expect(inTime(1000, Promise.resolve(7), 'a new page')).resolves.toBe(7);
+    await expect(inTime(1000, Promise.reject(new Error('gone')), 'x')).rejects.toThrow('gone');
+  });
+});
+
+describe('what a bench says of the near detail', () => {
+  const near = [
+    { tile: '14/1/1', state: 'done' },
+    { tile: '14/1/2', state: 'done', reason: 'rail: no such ring' },
+    { tile: '14/1/3', state: 'failed', reason: 'no answer' },
+    { tile: '14/1/4', state: 'no room' },
+  ];
+
+  it('counts one that lacks something apart from those that are whole', () => {
+    expect(nearCounts(near)).toEqual({
+      ...{ done: 1, lacking: 1, queued: 0, building: 0, failed: 1, 'no room': 1 },
+    });
+  });
+
+  it('names each that is not whole, and why', () => {
+    expect(nearText(near)).toBe(
+      '1 of 4, 14/1/2 done, lacks rail: no such ring, 14/1/3 failed (no answer), 14/1/4 no room',
+    );
+    expect(nearText(undefined)).toBe('unknown');
   });
 });
 
