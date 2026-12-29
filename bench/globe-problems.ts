@@ -149,8 +149,27 @@ export const problemsIn = ({ tiles, near }: Report, atRest = true) => [
 interface Asked {
   evaluate<T>(work: () => T): Promise<T>;
 }
-/** `problemsIn` of a page that is open. */
+/** Waits until a page tries no tile again within seconds, and is at rest with what came (`atRest`): it rests
+ * between two tries too. A tile's four tries take 28 s and what the network needs; after `UNTIL_MS` the page
+ * is taken as it is. Nothing is waited for on a sound page, nor for a tile that had its tries. */
+export async function untilTried(page: Asked, atRest = true) {
+  for (let waited = 0; waited < UNTIL_MS; waited += 1000) {
+    const { trying, rests } = await page.evaluate(() => {
+      const { globe } = window as unknown as {
+        globe: { report(): { trying?: number }; settled?(): boolean };
+      };
+      return { trying: globe.report().trying, rests: globe.settled?.() !== false };
+    });
+    if (!trying && (rests || !atRest)) return;
+    if (!waited) note('a tile is tried again: waiting for it');
+    await new Promise((done) => setTimeout(done, 1000));
+  }
+}
+const UNTIL_MS = 40_000;
+
+/** `problemsIn` of a page that is open, once it has tried again what failed (`untilTried`). */
 export async function pageProblems(page: Asked, atRest = true) {
+  await untilTried(page, atRest);
   const report = await page.evaluate(() => {
     const { globe } = window as unknown as { globe: { report(): Report } };
     const { tiles, near } = globe.report();

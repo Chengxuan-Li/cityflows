@@ -1815,6 +1815,8 @@ export class Tiles {
       completeNearMs: done('completeAt', (t) => t.detail === 'near'),
       completeAllMs: done('completeAt', () => true),
       pending: this.pending(),
+      /** Tiles that failed or lack something, and are tried again within seconds. */
+      trying: this.plan.trying(),
       /** Tiles whose near detail is still to come. */
       detailPending: this.plan.pending().near,
       /** What became of the near detail of every tile that is to have it by the settings, the nearest

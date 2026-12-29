@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PageProcess, crashIn, endBench, inTime, pause, within } from './globe-crash.ts';
-import { listenTo, nearCounts, nearText } from './globe-problems.ts';
+import { listenTo, nearCounts, nearText, untilTried } from './globe-problems.ts';
 
 const definitions = {
   readyMs: 'navigation start to the first animation frame that finds window.globe',
@@ -912,6 +912,8 @@ async function fly(name) {
       () => settle(page, net, quietSince),
       SETTLE_LIMIT_MS,
     );
+    // What failed and is tried again within seconds is no fault of the page; the time of rest is the first.
+    if (rest?.at) await attempt(problems, 'tries', () => untilTried(page), 60_000);
     const start = i
       ? null
       : await attempt(problems, 'start', () => page.evaluate(() => window.__journey));

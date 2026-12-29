@@ -164,7 +164,7 @@ interface Failure {
   stuck?: boolean;
 }
 /** It had its tries, and nothing is to count on it: it may still come if it was only late. */
-const isOver = (failure?: Failure) =>
+const isOver = (failure?: Pick<Failure, 'n' | 'at'>) =>
   failure !== undefined && (failure.at === Infinity || failure.n >= TRIES);
 
 export class TilePlan<M, W> {
@@ -780,6 +780,17 @@ export class TilePlan<M, W> {
   private comes({ state, level, tile }: Slot<M>) {
     if (state === 'complete' || state === 'failed') return false;
     return level !== 'N' || this.slots.get(nameOf({ tile, level: 'L1' }))?.state !== 'failed';
+  }
+
+  /** How many of the tiles asked for failed, or are drawn without something, and are tried again within
+   * seconds: whoever judges the page waits for those. None after the last of its tries, though it may
+   * still come (`LATE_MS`), nor one whose near detail hides what it lacks. */
+  trying() {
+    return this.choice.asks.filter((ask) => {
+      const slot = this.slots.get(nameOf(ask));
+      if (slot?.state === 'failed') return !isOver(this.failures.get(keyOf(slot)));
+      return slot?.short && !isOver(slot.short) && this.mends(slot, Infinity);
+    }).length;
   }
 
   private retryDue(now: number) {

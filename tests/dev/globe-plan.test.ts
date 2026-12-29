@@ -522,6 +522,40 @@ describe('a network that is away for longer than a tile has tries', () => {
   });
 });
 
+describe('the tiles that have a try left', () => {
+  const failing = async (late: boolean, settings: Partial<PlanSettings> = {}) => {
+    const { plan, step } = world({ near: 0, far: 0, detail: 0, ...settings });
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < 20; i++) await step(() => true);
+    const slot = plan.slots.get('L1 14/8549/5695')!;
+    const seen = [plan.trying()];
+    for (let n = 0; n < 4; n++) {
+      plan.fail(slot, 'cut off', { late });
+      seen.push(plan.trying());
+    }
+    return { plan, slot, seen };
+  };
+
+  it('are counted until it had its four, whatever the cause', async () => {
+    expect((await failing(true)).seen).toEqual([0, 1, 1, 1, 0]);
+    expect((await failing(false)).seen).toEqual([0, 1, 1, 1, 0]);
+  });
+
+  it('are none of an archive that is gone', async () => {
+    const { plan, step } = world(
+      { detail: 0 },
+      {},
+      {
+        fetch: () => Promise.reject(Object.assign(new Error('it is gone'), { permanent: true })),
+      },
+    );
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < 20; i++) await step();
+    expect([...plan.slots.values()].some(({ state }) => state === 'failed')).toBe(true);
+    expect(plan.trying()).toBe(0);
+  });
+});
+
 describe('a tile that is drawn without something that did not come', () => {
   const L1 = 'L1 14/8549/5695';
   /** The tile comes short; then `answers` settles each job that is to mend it. */
@@ -598,7 +632,8 @@ describe('a tile that is drawn without something that did not come', () => {
     const pauses = tries.slice(1).map((at, i) => Math.round((at - tries[i]!) / 1000));
     expect(pauses.slice(0, 3)).toEqual([4, 8, 16]);
     expect(pauses.slice(3)).toEqual([120, 120, 120, 120]);
-    // Between them the page is at rest.
+    // Only the first four are worth waiting for: between the others the page is at rest.
+    expect(plan.trying()).toBe(0);
     expect(atRest * 25).toBeGreaterThan(9 * 60_000);
     expect(log.drawn.has(L1)).toBe(true);
     isAway = false;
