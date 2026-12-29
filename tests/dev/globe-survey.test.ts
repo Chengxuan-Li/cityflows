@@ -263,7 +263,8 @@ describe('a bake', () => {
     const warned = { ...made, warnings: ['nowhere', 'nowhere'] };
     expect(measuresOf({ tile: '14/1/1', made: warned }).warnings).toEqual({ nowhere: 2 });
     expect(measuresOf({ tile: '14/1/1', error: 'boom' })).toEqual({ faults: ['threw: boom'] });
-    const { ground: _, ...others } = layers;
+    const others = { ...layers };
+    delete others.ground;
     const errors = ['ground: no triangles'];
     const found = measuresOf({ tile: '14/1/1', made: { ...made, layers: others, errors }, memory });
     expect(found.faults).toEqual(['ground: no triangles', 'no layer: ground']);
