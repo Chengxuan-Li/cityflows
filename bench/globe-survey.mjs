@@ -3,6 +3,12 @@
 //   node bench/globe-survey.mjs count  <dir>        the bytes of every tile, by stratum and continent
 //   node bench/globe-survey.mjs check  <dir>        how bytes relate to segments and buildings
 //   node bench/globe-survey.mjs sample <dir>        draws the sample, and looks up the named places
+//   node bench/globe-survey.mjs bake   <dir> [--from <file>] [--pause <file>]
+//                                                   bakes it, by bench/globe-bake.mjs; stops while the
+//                                                   file `pause` is there
+//   node bench/globe-survey.mjs pace   <dir> --tiles 14/x/y,...
+//                                                   how much longer a tile takes with others beside it
+//   node bench/globe-survey.mjs report <dir>        what came of it, and the estimate for the world
 // `dir` lies outside the repository. Every step keeps what it has read there and goes on from it.
 //
 // The counts come from Overture's own archives alone. A PMTiles directory gives the length of every
@@ -18,10 +24,24 @@
 //    each run with a fixed seed. Every tile of a stratum has the same chance, and each continent
 //    gets its share.
 // 4. The named places are baked as well, but never enter an estimate for the world.
+// Tiles without streets get no pack: the estimate is of the strata with streets, and is given once more
+// with the tiles that have buildings only.
 // A tile covers less ground towards the poles (by the squared cosine of the latitude). Packs are made
 // by the tile, so the counts are right as they stand; "dense" means much in a tile, not in a km2.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { cpus, freemem } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
@@ -193,25 +213,50 @@ export function t95(df) {
   return z + g1 / df + g2 / df ** 2 + g3 / df ** 3;
 }
 
+const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length;
+
+/** A stratum's total: its tiles times the sample's mean, moved along a line through the sample to the
+ * stratum's true mean of bytes, where those are known. */
+function totalOf({ size, sum, values, known }) {
+  const level = mean(values);
+  if (!known || sum === undefined || values.length < 3) return size * level;
+  const middle = mean(known);
+  const squares = known.reduce((a, x) => a + (x - middle) ** 2, 0);
+  if (!squares) return size * level;
+  const slope = known.reduce((a, x, i) => a + (x - middle) * (values[i] - level), 0) / squares;
+  return size * (level + slope * (sum / size - middle));
+}
+
+/** That with its variance and the degrees of freedom: from the totals that come with each tile left out
+ * in turn (the jackknife). For a plain mean it is the usual variance; for a line it also sees that
+ * tiles with more bytes lie farther from it. */
+function partOf({ known: bytes, ...rest }) {
+  const { size, values } = rest;
+  const n = values.length;
+  // Too few for a line.
+  const known = n < 5 ? undefined : bytes;
+  const group = { ...rest, known };
+  if (!n) return { total: 0, variance: size ? Infinity : 0, df: 0 };
+  const total = totalOf(group);
+  if (n === size) return { total, variance: 0, df: 0 };
+  if (n === 1) return { total, variance: Infinity, df: 0 };
+  const without = values.map((_, i) => {
+    const others = (list) => list.filter((_v, j) => j !== i);
+    return totalOf({ ...group, values: others(values), known: known && others(known) });
+  });
+  const middle = mean(without);
+  const spread = without.reduce((a, t) => a + (t - middle) ** 2, 0);
+  const df = known ? Math.max(1, n - 2) : n - 1;
+  return { total, variance: ((1 - n / size) * (n - 1) * spread) / n, df };
+}
+
 /** The sum over all tiles of what was measured on a stratified sample, with its 95 % interval.
  * A group is `{ size, sum?, values, known? }`: the tiles in the stratum, and what was measured. Where
- * `known` gives the archive bytes of the same tiles and `sum` those of the whole stratum, the mean
- * per byte is used (a ratio estimate) in place of the mean per tile. The spread is that of a plain
- * random draw, which is a little too wide for one tile from each run. */
+ * `known` gives the archive bytes of the same tiles and `sum` those of the whole stratum, a line is
+ * laid through the sample (so much a tile and so much a byte) and read at the stratum's true mean.
+ * The spread is that of a plain random draw, which is a little too wide for one tile from each run. */
 export function estimate(groups) {
-  const parts = groups.map(({ size, sum, values, known }) => {
-    const n = values.length;
-    if (!n) return { total: 0, variance: size ? Infinity : 0, df: 0, missing: size > 0 };
-    const mean = values.reduce((a, b) => a + b, 0) / n;
-    const base = known ? known.reduce((a, b) => a + b, 0) / n : 0;
-    const ratio = base > 0 && sum !== undefined;
-    const total = ratio ? (sum * mean) / base : size * mean;
-    if (n === size) return { total, variance: 0, df: 0 };
-    if (n === 1) return { total, variance: Infinity, df: 0 };
-    const off = values.map((v, i) => (ratio ? v - (mean / base) * known[i] : v - mean));
-    const s2 = off.reduce((a, e) => a + e * e, 0) / (n - 1);
-    return { total, variance: (size ** 2 * (1 - n / size) * s2) / n, df: n - 1 };
-  });
+  const parts = groups.map(partOf);
   const total = parts.reduce((a, p) => a + p.total, 0);
   const variance = parts.reduce((a, p) => a + p.variance, 0);
   // Satterthwaite's degrees of freedom.
@@ -220,6 +265,102 @@ export function estimate(groups) {
   const half =
     variance === 0 ? 0 : Number.isFinite(variance) ? t95(df) * Math.sqrt(variance) : Infinity;
   return { total, half, low: total - half, high: total + half, df, parts };
+}
+
+/** The 95 % interval without the belief that errors are even on both sides: the sample is drawn again
+ * from itself many times, each time one tile fewer a stratum (Rao and Wu), and estimated anew. */
+export function resampled(groups, random, turns = 2000) {
+  const totals = Array.from({ length: turns }, () => {
+    const again = groups.map(({ size, sum, values, known }) => {
+      const n = values.length;
+      if (n < 2 || n === size) return totalOf({ size, sum, values, known });
+      const picks = Array.from({ length: n - 1 }, () => Math.floor(random() * n));
+      return totalOf({
+        size,
+        sum,
+        values: picks.map((i) => values[i]),
+        known: known && picks.map((i) => known[i]),
+      });
+    });
+    return again.reduce((a, b) => a + b, 0);
+  }).sort((a, b) => a - b);
+  return { low: totals[Math.floor(0.025 * turns)], high: totals[Math.ceil(0.975 * turns) - 1] };
+}
+
+/** The layers of a street pack, and all that a near detail has. */
+export const packLayers = ['streets', 'ground', 'rail', 'bridges'];
+const allLayers = [
+  ...packLayers,
+  ...['buildings', 'water', 'trees', 'greenery', 'airport', 'decor'],
+];
+/** The stages, by the word before the colon, that a street pack needs. */
+const packStages = ['core', ...packLayers];
+
+/** What one manifest of the baker says, in seconds and bytes, and its faults. What a fault makes
+ * unknown has no number. The time is that of the one process on the clock, without the waiting for
+ * facts; `cpuSeconds` is the processor's, of all its threads, with its start. */
+export function measuresOf({ made, error, memory, cpuMs }) {
+  if (!made) return { faults: [`threw: ${error}`] };
+  const absent = allLayers.filter((name) => !made.layers[name]);
+  const faults = [...made.errors, ...absent.map((name) => `no layer: ${name}`)];
+  if (!made.ok && !faults.length) faults.push('no near detail');
+  const bytes = Object.fromEntries(
+    Object.entries(made.layers).map(([name, layer]) => [name, layer.packedBytes]),
+  );
+  const sum = (names) =>
+    names.some((name) => bytes[name] === undefined)
+      ? undefined
+      : names.reduce((all, name) => all + bytes[name], 0);
+  const { fetch, decode, assemble, stages, pack, whole } = made.ms;
+  const groups = { decode: decode / 1000, assemble: assemble / 1000, pack: pack / 1000 };
+  for (const [name, ms] of Object.entries(stages)) {
+    const group = name.split(':')[0];
+    groups[group] = (groups[group] ?? 0) + ms / 1000;
+  }
+  const [own, all] = [sum(packLayers), sum(allLayers)];
+  return {
+    faults,
+    bytes,
+    pack: own,
+    rest: sum(allLayers.filter((name) => !packLayers.includes(name))),
+    seconds: (whole - fetch) / 1000,
+    packSeconds:
+      all === undefined
+        ? undefined
+        : groups.decode +
+          packStages.reduce((s, name) => s + (groups[name] ?? 0), 0) +
+          (all ? (groups.pack * own) / all : 0),
+    ...(cpuMs !== undefined && { cpuSeconds: cpuMs / 1000 }),
+    groups,
+    ...(memory && { memory }),
+    ...(made.warnings?.length && { warnings: tally(made.warnings) }),
+  };
+}
+
+/** What `pick` finds in the tiles drawn, weighed up to all tiles of the strata `rows`. A tile where it
+ * finds nothing is left out, which takes it for one like the others of its stratum. The interval is
+ * the wider of the two ways on each side. */
+export function worldOf(rows, drawn, pick) {
+  const own = rows.map((row) => drawn.filter((item) => item.stratum === row.name));
+  const groups = rows.map((row, i) => {
+    const found = own[i].filter((item) => pick(item.measures) !== undefined);
+    const values = found.map((item) => pick(item.measures));
+    const known = found.map((item) => item.roadBytes);
+    return { size: row.tiles, values, ...(row.roadBytes && { sum: row.roadBytes, known }) };
+  });
+  const byLine = estimate(groups);
+  const again = resampled(groups, seeded(SEED));
+  const byTile = estimate(groups.map(({ size, values }) => ({ size, values })));
+  const used = groups.reduce((n, group) => n + group.values.length, 0);
+  return {
+    total: byLine.total,
+    low: Math.min(byLine.low, again.low),
+    high: Math.max(byLine.high, again.high),
+    strata: rows.map((row, i) => ({ name: row.name, total: byLine.parts[i].total })),
+    byTile: { total: byTile.total, low: byTile.low, high: byTile.high },
+    used,
+    lacking: own.reduce((n, items) => n + items.length, 0) - used,
+  };
 }
 
 // ---- Directories ------------------------------------------------------------------------------
@@ -609,7 +750,6 @@ const quantile = (values, q) => {
     : undefined;
 };
 function correlation(a, b) {
-  const mean = (v) => v.reduce((x, y) => x + y, 0) / v.length;
   const [ma, mb] = [mean(a), mean(b)];
   const sum = (f) => a.reduce((s, _, i) => s + f(a[i] - ma, b[i] - mb), 0);
   return sum((x, y) => x * y) / Math.sqrt(sum((x) => x * x) * sum((_, y) => y * y));
@@ -903,16 +1043,372 @@ async function sample(dir) {
   console.log(`${drawn.length} drawn, ${places.length} named, ${all.length} different tiles`);
 }
 
+// ---- bake -------------------------------------------------------------------------------------
+
+const baker = fileURLToPath(new URL('globe-bake.mjs', import.meta.url));
+/** The most tiles at a time and the memory a process may come to, by sort. */
+const sorts = {
+  light: { most: 9, bytes: 0.8e9 },
+  dense: { most: 3, bytes: 3.6e9 },
+  'very dense': { most: 3, bytes: 3.6e9 },
+};
+const sortOf = ({ stratum }) => (stratum in sorts ? stratum : 'light');
+/** What stays free for others; with less than LOW_BYTES a run is stopped, and goes on later. */
+const FREE_BYTES = 3e9;
+const LOW_BYTES = 1.5e9;
+const atOnceOf = (sort) => {
+  const { most, bytes } = sorts[sort];
+  return Math.min(most, Math.floor((freemem() - FREE_BYTES) / bytes));
+};
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Runs the baker on tiles, and adds what it says to a file. False if it was stopped, for want of memory
+ * or because the file `pause` is there. Its exit code is 1 if a tile is not whole. */
+function runBaker(dir, args, log, pause) {
+  return new Promise((done, failed) => {
+    const run = spawn(process.execPath, [baker, ...args, '--store', join(dir, 'store')], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stopped = false;
+    const watch = setInterval(() => {
+      if (freemem() > LOW_BYTES && !(pause && existsSync(pause))) return;
+      stopped = true;
+      run.kill();
+    }, 3000);
+    for (const from of [run.stdout, run.stderr])
+      from.on('data', (text) => {
+        appendFileSync(log, text);
+        if (from === run.stdout) process.stdout.write(text);
+      });
+    run.on('error', failed);
+    run.on('close', (code) => {
+      clearInterval(watch);
+      if (stopped || code === 0 || code === 1) done(!stopped);
+      else failed(new Error(`the baker ended with ${code}: ${log}`));
+    });
+  });
+}
+
+const optionsOf = (rest) => {
+  const text = { type: 'string' };
+  return parseArgs({ args: rest, options: { from: text, pause: text, tiles: text } }).values;
+};
+
+/** The tiles of the sample, each once; with `from`, those that a file names. */
+function itemsOf(dir, from) {
+  const { drawn, named: places } = readJson(join(dir, 'sample.json'));
+  const all = new Map([...places, ...drawn].map((item) => [item.tile, item]));
+  if (!from) return [...all.values()];
+  const names = readFileSync(from, 'utf8')
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/)[0]);
+  return names.filter(Boolean).map((name) => {
+    if (!all.has(name)) throw new Error(`${name} is not in the sample`);
+    return all.get(name);
+  });
+}
+
+const manifestOf = (dir, pass, tile) => {
+  const path = join(dir, pass, tile.replaceAll('/', '-'), 'manifest.json');
+  return existsSync(path) ? readJson(path) : undefined;
+};
+
+/** Bakes the sample into `first`, and the drawn tiles once more into `again`, which finds all facts at
+ * hand and must give the same bytes. What was not made whole beside others is made once more alone. */
+async function bake(dir, rest) {
+  const { from, pause } = optionsOf(rest);
+  const items = itemsOf(dir, from);
+  const drawn = new Set(readJson(join(dir, 'sample.json')).drawn.map((item) => item.tile));
+  const run = async (pass, name, own, most) => {
+    const list = join(dir, `${name.replace(' ', '-')}.txt`);
+    keep(list, `${own.map((item) => item.tile).join('\n')}\n`);
+    for (let ended = !own.length; !ended;) {
+      const jobs = Math.min(most, atOnceOf(sortOf(own[0])));
+      if (jobs < 1 || (pause && existsSync(pause))) {
+        await wait(10_000);
+        continue;
+      }
+      console.log(`${pass}: ${own.length} ${name} tiles, ${jobs} at a time`);
+      const started = Date.now();
+      const args = [join(dir, pass), '--from', list, '--jobs', String(jobs), '--leave-incomplete'];
+      ended = await runBaker(dir, args, join(dir, 'bake.log'), pause);
+      const about = { at: new Date().toISOString(), pass, name, tiles: own.length, jobs, ended };
+      const seconds = (Date.now() - started) / 1000;
+      appendFileSync(join(dir, 'runs.jsonl'), `${JSON.stringify({ ...about, seconds })}\n`);
+    }
+  };
+  for (const [pass, all] of [
+    ['first', items],
+    ['again', items.filter((item) => drawn.has(item.tile))],
+  ]) {
+    for (const name of Object.keys(sorts))
+      await run(
+        pass,
+        name,
+        all.filter((item) => sortOf(item) === name),
+        Infinity,
+      );
+    const broken = all.filter((item) => manifestOf(dir, pass, item.tile)?.state !== 'made');
+    // The baker tries again what failed; what is incomplete it would leave, so that goes first.
+    for (const { tile } of broken) {
+      const before = manifestOf(dir, pass, tile);
+      const { state, error, made } = before ?? {};
+      const line = { pass, tile, state, error, errors: made?.errors };
+      appendFileSync(join(dir, 'broken.jsonl'), `${JSON.stringify(line)}\n`);
+      rmSync(join(dir, pass, tile.replaceAll('/', '-')), { recursive: true, force: true });
+    }
+    await run(pass, 'alone', broken, 1);
+  }
+}
+
+// ---- pace -------------------------------------------------------------------------------------
+
+/** The share of the processors that is busy over a second. */
+async function busy() {
+  const read = () =>
+    cpus().reduce(
+      ([idle, all], { times }) => [
+        idle + times.idle,
+        all + Object.values(times).reduce((a, b) => a + b, 0),
+      ],
+      [0, 0],
+    );
+  const before = read();
+  await new Promise((done) => setTimeout(done, 1000));
+  const after = read();
+  return 1 - (after[0] - before[0]) / (after[1] - before[1]);
+}
+
+/** How much longer a tile takes with others beside it: each of `--tiles` by itself, then as many times
+ * at once as `bake` does, each time by a baker of its own. */
+async function pace(dir, rest) {
+  const { tiles } = optionsOf(rest);
+  if (!tiles) throw new Error('--tiles 14/x/y,14/x/y');
+  const all = new Map(itemsOf(dir).map((item) => [item.tile, item]));
+  const rows = [];
+  for (const tile of tiles.split(',')) {
+    const item = all.get(tile);
+    if (!item) throw new Error(`${tile} is not in the sample`);
+    const beside = sorts[sortOf(item)].most;
+    const measure = async (n) => {
+      const outs = Array.from({ length: n }, (_, i) => join(dir, 'pace', String(i)));
+      rmSync(join(dir, 'pace'), { recursive: true, force: true });
+      mkdirSync(join(dir, 'pace'));
+      await Promise.all(outs.map((out) => runBaker(dir, [out, tile], join(dir, 'pace.log'))));
+      return outs.map((out) => {
+        const found = measuresOf(readJson(join(out, tile.replaceAll('/', '-'), 'manifest.json')));
+        if (found.faults.length) throw new Error(`${tile}: ${found.faults.join('; ')}`);
+        return { seconds: found.seconds, cpuSeconds: found.cpuSeconds };
+      });
+    };
+    await measure(1); // Its facts are fetched.
+    const before = await busy();
+    const alone = [...(await measure(1)), ...(await measure(1)), ...(await measure(1))];
+    const among = await measure(beside);
+    const middle = (list, of) =>
+      quantile(
+        list.map((run) => run[of]),
+        0.5,
+      );
+    rows.push({
+      tile,
+      stratum: item.stratum,
+      beside,
+      othersBusy: before,
+      alone,
+      among,
+      factor: mean(among.map((run) => run.seconds)) / middle(alone, 'seconds'),
+      cpuFactor: mean(among.map((run) => run.cpuSeconds)) / middle(alone, 'cpuSeconds'),
+    });
+    keepJson(join(dir, 'pace.json'), rows);
+  }
+  console.table(
+    rows.map(({ alone, among, ...row }) => ({
+      ...row,
+      'alone s': alone.map((run) => run.seconds.toFixed(1)).join(' '),
+      'among s': [0, 0.5, 0.999]
+        .map((q) =>
+          quantile(
+            among.map((r) => r.seconds),
+            q,
+          ).toFixed(1),
+        )
+        .join(' '),
+    })),
+  );
+}
+
+// ---- report -----------------------------------------------------------------------------------
+
+function report(dir) {
+  const { strata: rows, drawn, named: places, empty } = readJson(join(dir, 'sample.json'));
+  const pacePath = join(dir, 'pace.json');
+  const paces = existsSync(pacePath) ? readJson(pacePath) : [];
+  /** What a tile took beside others over what it takes alone, as measured on tiles of its sort. */
+  const factorOf = (item, of) => {
+    const like = paces.filter((row) => sortOf(row) === sortOf(item));
+    return like.length ? mean(like.map((row) => row[of])) : 1;
+  };
+  const withMeasures = (item) => {
+    const again = manifestOf(dir, 'again', item.tile);
+    const manifest = again ?? manifestOf(dir, 'first', item.tile);
+    if (!manifest) return undefined;
+    const measures = measuresOf(manifest);
+    const before = again && manifestOf(dir, 'first', item.tile);
+    for (const [name, layer] of Object.entries(manifest.made?.layers ?? {})) {
+      const other = before?.made?.layers[name];
+      if (other && other.sha256 !== layer.sha256) measures.faults.push(`${name}: two bakes differ`);
+    }
+    if (item.roadBytes && manifest.made?.layers.streets?.triangles === 0)
+      measures.empty = 'transportation, but no street is drawn';
+    if (measures.seconds !== undefined) {
+      measures.alone = measures.seconds / factorOf(item, 'factor');
+      if (measures.packSeconds !== undefined)
+        measures.packAlone = measures.packSeconds / factorOf(item, 'factor');
+      measures.cpuAlone = measures.cpuSeconds / factorOf(item, 'cpuFactor');
+    }
+    return { ...item, measures };
+  };
+  const [sampled, shown] = [drawn, places].map((list) => list.map(withMeasures).filter(Boolean));
+
+  // By stratum, of the tiles drawn.
+  const middle = (items, pick) => {
+    const values = items.map((item) => pick(item.measures)).filter((v) => v !== undefined);
+    return {
+      mean: values.length ? mean(values) : 0,
+      median: quantile(values, 0.5) ?? 0,
+      most: Math.max(0, ...values),
+    };
+  };
+  const groupNames = ['decode', 'assemble', 'core', ...allLayers, 'pack'];
+  const byStratum = rows.map(({ name, drawn: wanted }) => {
+    const own = sampled.filter((item) => item.stratum === name);
+    return {
+      name,
+      wanted,
+      baked: own.length,
+      threw: own.filter((item) => item.measures.seconds === undefined).length,
+      faulty: own.filter((item) => item.measures.faults.length).length,
+      seconds: middle(own, (m) => m.seconds),
+      alone: middle(own, (m) => m.alone),
+      cpuAlone: middle(own, (m) => m.cpuAlone),
+      stages: Object.fromEntries(
+        groupNames.map((group) => [group, middle(own, (m) => m.groups && (m.groups[group] ?? 0))]),
+      ),
+      pack: middle(own, (m) => m.pack),
+      rest: middle(own, (m) => m.rest),
+      layers: Object.fromEntries(allLayers.map((l) => [l, middle(own, (m) => m.bytes?.[l])])),
+      peakHeap: middle(own, (m) => m.memory?.peakHeap),
+      peakRss: middle(own, (m) => m.memory?.peakRss),
+    };
+  });
+
+  // The world: tiles with streets, and those with buildings only beside it.
+  const measured = {
+    'pack bytes': (m) => m.pack,
+    ...Object.fromEntries(packLayers.map((name) => [`pack: ${name}`, (m) => m.bytes?.[name]])),
+    'other layers, bytes': (m) => m.rest,
+    'hours, near detail, alone': (m) => m.alone && m.alone / 3600,
+    'hours, pack only, alone': (m) => m.packAlone && m.packAlone / 3600,
+    'hours, near detail, beside others': (m) => m.seconds && m.seconds / 3600,
+    'processor hours, all threads': (m) => m.cpuAlone && m.cpuAlone / 3600,
+  };
+  const scopes = {
+    'tiles with streets': rows.filter((row) => row.roadBytes),
+    'with buildings only': rows.filter((row) => row.roadBytes || row.name === 'buildings only'),
+  };
+  const world = Object.fromEntries(
+    Object.entries(scopes).map(([scope, own]) => [
+      scope,
+      {
+        tiles: own.reduce((n, row) => n + row.tiles, 0),
+        ...Object.fromEntries(
+          Object.entries(measured).map(([name, pick]) => [name, worldOf(own, sampled, pick)]),
+        ),
+      },
+    ]),
+  );
+  const faults = [...sampled, ...shown]
+    .filter(({ measures: m }) => m.faults.length || m.empty || m.warnings)
+    .map(({ tile, stratum, name, measures: { faults: list, empty: none, warnings } }) => {
+      return {
+        tile,
+        stratum,
+        ...(name && { name }),
+        faults: list,
+        ...(none && { note: none }),
+        ...(warnings && { warnings }),
+      };
+    });
+  const about = {
+    release: RELEASE,
+    seed: SEED,
+    empty,
+    paces: paces.map(({ alone: _a, among: _b, ...row }) => row),
+  };
+  keepJson(join(dir, 'report.json'), { ...about, byStratum, world, faults, sampled, named: shown });
+
+  const mb = (bytes) => (bytes / 1e6).toFixed(2);
+  const both = ({ mean: a, median: b }, digits = 1) =>
+    `${a.toFixed(digits)} / ${b.toFixed(digits)}`;
+  console.log(
+    `${sampled.length} of ${drawn.length} drawn tiles, ${shown.length} of ${places.length} named`,
+  );
+  console.table(
+    byStratum.map((row) => ({
+      stratum: row.name,
+      baked: `${row.baked}/${row.wanted}`,
+      threw: row.threw,
+      faulty: row.faulty,
+      's mean/median': both(row.seconds),
+      'alone s': both(row.alone),
+      'pack MB': `${mb(row.pack.mean)} / ${mb(row.pack.median)}`,
+      ...Object.fromEntries(packLayers.map((name) => [name, mb(row.layers[name].mean)])),
+      'other MB': mb(row.rest.mean),
+      'peak heap MB': Math.round(row.peakHeap.most / 1e6),
+      'peak RSS MB': Math.round(row.peakRss.most / 1e6),
+    })),
+  );
+  console.log('mean seconds by stage');
+  console.table(
+    byStratum.map((row) => ({
+      stratum: row.name,
+      ...Object.fromEntries(groupNames.map((name) => [name, +row.stages[name].mean.toFixed(2)])),
+    })),
+  );
+  const show = (name, n) =>
+    name.includes('hours') ? `${Math.round(n)} h` : `${(n / 1e12).toFixed(2)} TB`;
+  for (const [scope, { tiles, ...found }] of Object.entries(world)) {
+    console.log(`the world, ${scope}: ${tiles} tiles`);
+    console.table(
+      Object.entries(found).map(([name, w]) => ({
+        what: name,
+        total: show(name, w.total),
+        '95 %': `${show(name, w.low)} to ${show(name, w.high)}`,
+        'by the tile alone': `${show(name, w.byTile.total)} (${show(name, w.byTile.low)} to ${show(name, w.byTile.high)})`,
+        tiles: w.used,
+        'left out': w.lacking,
+      })),
+    );
+  }
+  for (const { tile, stratum, name, faults: list, note, warnings = {} } of faults) {
+    const said = Object.entries(warnings).map(([text, n]) => `${n} times: ${text}`);
+    console.log(
+      `${tile} (${name ?? stratum}): ${[...list, ...(note ? [note] : []), ...said].join('; ')}`,
+    );
+  }
+}
+
 // -----------------------------------------------------------------------------------------------
 
-const commands = { count, check, sample };
+const commands = { count, check, sample, bake, pace, report };
 if (process.argv[1] && resolve(process.argv[1]).endsWith('globe-survey.mjs')) {
-  const [command, folder] = process.argv.slice(2);
+  const [command, folder, ...rest] = process.argv.slice(2);
   if (!commands[command] || !folder) {
     console.error(`usage: node bench/globe-survey.mjs <${Object.keys(commands).join('|')}> <dir>`);
     process.exit(2);
   }
   const dir = resolve(folder);
   mkdirSync(dir, { recursive: true });
-  await commands[command](dir);
+  await commands[command](dir, rest);
 }

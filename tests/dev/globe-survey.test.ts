@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import * as survey from '../../bench/globe-survey.mjs';
 
 const { allocate, centreOf, continentOf, drawRanks, eachTile, estimate, readDirectory } = survey;
-const { seeded, strata, stratumOf, t95, tileAt, within } = survey;
+const { measuresOf, resampled, seeded, strata, stratumOf, t95, tileAt, within, worldOf } = survey;
 const nameOf = (roads: number, buildings: number): string =>
   strata[stratumOf(roads, buildings)].name;
 
@@ -131,8 +131,11 @@ describe('the estimate', () => {
 
   it('has no error where all is known, by a full count or by the bytes', () => {
     expect(estimate([{ size: 3, values: [1, 2, 6] }])).toMatchObject({ total: 9, half: 0 });
-    const byBytes = estimate([{ size: 100, sum: 1500, values: [20, 40, 60], known: [10, 20, 30] }]);
-    expect(byBytes.total).toBeCloseTo(3000);
+    // 5 for each tile and 2 for each byte.
+    const byBytes = estimate([
+      { size: 100, sum: 1500, values: [25, 45, 65, 85, 105], known: [10, 20, 30, 40, 50] },
+    ]);
+    expect(byBytes.total).toBeCloseTo(100 * 5 + 1500 * 2);
     expect(byBytes.half).toBeCloseTo(0);
   });
 
@@ -141,34 +144,54 @@ describe('the estimate', () => {
     expect(estimate([{ size: 5, values: [3] }]).half).toBe(Infinity);
   });
 
-  it('holds the truth in about 95 of 100 draws', () => {
-    // Two strata with skewed values that go with known bytes, drawn again and again.
+  // Two strata with skewed values, which go with known bytes or do not, drawn again and again.
+  const heldBy = (loose: number, byBytes: boolean) => {
     const make = seeded(11);
     const world = [2000, 300].map((size, s) =>
       Array.from({ length: size }, () => {
         const known = (1 + 9 * make() ** 3) * (s ? 20 : 1);
-        return { known, value: known * (0.6 + 0.8 * make()) + 1 };
+        return { known, value: 3 + known * (1 + loose * make() ** 2) };
       }),
     );
     const truth = world.flat().reduce((sum, item) => sum + item.value, 0);
     const random = seeded(12);
-    let held = 0;
-    for (let turn = 0; turn < 400; turn++) {
-      const found = estimate(
-        world.map((items) => {
-          const drawn = drawRanks(items.length, 20, random).map((rank: number) => items[rank]!);
-          return {
-            size: items.length,
+    const held = { plain: 0, widest: 0 };
+    for (let turn = 0; turn < 300; turn++) {
+      const groups = world.map((items) => {
+        const drawn = drawRanks(items.length, 20, random).map((rank: number) => items[rank]!);
+        return {
+          size: items.length,
+          values: drawn.map((item: { value: number }) => item.value),
+          ...(byBytes && {
             sum: items.reduce((sum, item) => sum + item.known, 0),
-            values: drawn.map((item: { value: number }) => item.value),
             known: drawn.map((item: { known: number }) => item.known),
-          };
-        }),
-      );
-      if (found.low <= truth && truth <= found.high) held++;
+          }),
+        };
+      });
+      const found = estimate(groups);
+      const again = resampled(groups, seeded(turn), 200);
+      if (found.low <= truth && truth <= found.high) held.plain++;
+      const [low, high] = [Math.min(found.low, again.low), Math.max(found.high, again.high)];
+      if (low <= truth && truth <= high) held.widest++;
     }
-    expect(held).toBeGreaterThan(400 * 0.92);
-    expect(held).toBeLessThan(400 * 0.985);
+    return { plain: held.plain / 300, widest: held.widest / 300 };
+  };
+
+  // Skewed values cost a small sample some of its 95 %: what is reported is the wider of the two.
+  it('holds the truth in nine of ten draws at least, by the tile and by the bytes', () => {
+    for (const byBytes of [false, true]) {
+      const { plain, widest } = heldBy(0.8, byBytes);
+      expect(plain).toBeGreaterThan(0.87);
+      expect(widest).toBeGreaterThan(0.9);
+    }
+  });
+
+  it('is told apart from a skewed spread by drawing again from the sample', () => {
+    const skewed = { size: 1000, values: [1, 1, 1, 1, 2, 2, 2, 3, 3, 40] };
+    const { low, high } = resampled([skewed], seeded(1));
+    expect(resampled([skewed], seeded(1))).toEqual({ low, high });
+    const { total } = estimate([skewed]);
+    expect(high - total).toBeGreaterThan(1.3 * (total - low));
   });
 
   it('knows the usual values of t', () => {
@@ -210,5 +233,54 @@ describe('the archives', () => {
       [5, 0, 8],
       [9, 90, 0],
     ]);
+  });
+});
+
+describe('a bake', () => {
+  const layer = (packedBytes: number, triangles = 1) => ({ packedBytes, triangles, objects: 1 });
+  const names = ['streets', 'ground', 'buildings', 'water', 'trees', 'bridges', 'rail'];
+  const layers = Object.fromEntries(
+    [...names, 'greenery', 'airport', 'decor'].map((name, i) => [name, layer(100 * (i + 1))]),
+  );
+  const stages = { 'core: import': 3000, 'streets: markings': 500, 'trees: placement': 250 };
+  const ms = { fetch: 9000, decode: 10, assemble: 20, stages, pack: 100, whole: 13000 };
+  const made = { layers, ok: true, errors: [] as string[], ms };
+  const memory = { peakHeap: 5e8, peakLive: 1e8, peakRss: 1e9 };
+
+  it('is measured without the waiting for facts, and with the pack apart from the rest', () => {
+    const found = measuresOf({ tile: '14/1/1', made, memory, cpuMs: 7000 });
+    expect(found).toMatchObject({ seconds: 4, cpuSeconds: 7, faults: [] });
+    // Streets, ground, bridges and rail; and the other six.
+    expect(found.pack).toBe(100 + 200 + 600 + 700);
+    expect(found.rest).toBe(300 + 400 + 500 + 800 + 900 + 1000);
+    expect(found.groups).toMatchObject({ core: 3, streets: 0.5, trees: 0.25 });
+    expect(found.packSeconds).toBeCloseTo(0.01 + 3 + 0.5 + (0.1 * 1600) / 5500);
+  });
+
+  it('tells what threw and what is missing, and gives no number for it', () => {
+    expect(measuresOf({ tile: '14/1/1', error: 'boom' })).toEqual({ faults: ['threw: boom'] });
+    const { ground: _, ...others } = layers;
+    const errors = ['ground: no triangles'];
+    const found = measuresOf({ tile: '14/1/1', made: { ...made, layers: others, errors }, memory });
+    expect(found.faults).toEqual(['ground: no triangles', 'no layer: ground']);
+    expect(found.pack).toBeUndefined();
+    expect(found.rest).toBe(3900);
+  });
+
+  it('is weighed up to the world, one stratum with a tile that failed', () => {
+    const rows = [
+      { name: 'a', tiles: 100, roadBytes: 0 },
+      { name: 'b', tiles: 10, roadBytes: 0 },
+    ];
+    const drawn = [
+      { stratum: 'a', roadBytes: 0, measures: { pack: 1 } },
+      { stratum: 'a', roadBytes: 0, measures: { pack: 3 } },
+      { stratum: 'a', roadBytes: 0, measures: {} },
+      { stratum: 'b', roadBytes: 0, measures: { pack: 50 } },
+      { stratum: 'b', roadBytes: 0, measures: { pack: 70 } },
+    ];
+    const pick = (measures: { pack?: number }) => measures.pack;
+    expect(worldOf(rows, drawn, pick)).toMatchObject({ total: 800, used: 4, lacking: 1 });
+    expect(worldOf(rows.slice(1), drawn, pick)).toMatchObject({ total: 600, used: 2, lacking: 0 });
   });
 });
