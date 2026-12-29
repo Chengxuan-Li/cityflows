@@ -102,9 +102,11 @@ export interface Tile3dMeta {
   /** The box of every position, world metres, y up; absent for an empty tile. */
   box?: { min: [number, number, number]; max: [number, number, number] };
   /** TASK-712: which object drew which triangles; absent when the build gave none. `refs` are
-   * the objects' refs in code-unit order; `ranges`, by mesh, how many runs `<mesh>:ids` holds:
-   * Uint32, the runs' ref indices, then their first triangles, then their triangle counts, the
-   * runs in triangle order and apart. Triangles in no run are no object's. */
+   * the objects' refs in code-unit order; `ranges`, by mesh, how many runs `<mesh>:ids` holds,
+   * the runs in triangle order and apart: n Uint32 values each of the runs' ref indices, then of
+   * the triangles before each run since the last one ended (0 where they meet), then of their
+   * triangle counts, stored a byte plane after another (as the index: all the values' low bytes,
+   * then the next ones'). Triangles in no run are no object's. */
   ids?: { refs: string[]; ranges: Record<string, number> };
 }
 
@@ -117,7 +119,8 @@ export interface RefRange {
 /** The runs of each mesh, as a build gives them (any order; runs of a ref that meet are joined). */
 export type RefRanges = Partial<Record<MeshKind, readonly RefRange[]>>;
 
-/** A decoded tile's table (`Tile3dMeta.ids`): the refs, and each mesh's runs as stored. */
+/** A decoded tile's table (`Tile3dMeta.ids`): the refs, and each mesh's runs: n ref indices, n
+ * first triangles, n triangle counts. */
 export interface Tile3dIds {
   refs: string[];
   ranges: Partial<Record<MeshKind, Uint32Array>>;
@@ -185,17 +188,20 @@ function idsTable(ranges: RefRanges, triangles: Record<string, number>) {
   if (!byMesh.length) return null;
   const sorted = [...refs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const index = new Map(sorted.map((ref, k) => [ref, k]));
-  const arrays: Record<string, Uint32Array> = {};
+  const arrays: Record<string, Uint8Array> = {};
   const counts: Record<string, number> = {};
   for (const [mesh, runs] of byMesh) {
     const n = runs.length;
     const out = new Uint32Array(3 * n);
+    let end = 0;
     runs.forEach((run, r) => {
       out[r] = index.get(run.ref)!;
-      out[n + r] = run.first;
+      out[n + r] = run.first - end;
       out[2 * n + r] = run.count;
+      end = run.first + run.count;
     });
-    arrays[`${mesh}:ids`] = out;
+    // Gaps of 0 and byte planes: a third of the bytes gzipped of absolute firsts in place.
+    arrays[`${mesh}:ids`] = planes(out);
     counts[mesh] = n;
   }
   return { meta: { refs: sorted, ranges: counts }, arrays };
@@ -409,9 +415,15 @@ export function decodeTile3d(file: TiledFile | Uint8Array) {
   if (meta.ids) {
     ids = { refs: meta.ids.refs, ranges: {} };
     for (const [name, n] of Object.entries(meta.ids.ranges)) {
-      const runs = tiled.arrays[`${name}:ids`];
-      if (!(runs instanceof Uint32Array) || runs.length !== 3 * n)
+      const stored = tiled.arrays[`${name}:ids`];
+      if (!(stored instanceof Uint8Array) || stored.length !== 12 * n)
         throw new Error(`3D tile: no table for ${name}`);
+      const runs = unplanes(stored, 4) as Uint32Array;
+      // The gaps back to first triangles.
+      for (let r = 0, end = 0; r < n; r++) {
+        runs[n + r]! += end;
+        end = runs[n + r]! + runs[2 * n + r]!;
+      }
       ids.ranges[name as MeshKind] = runs;
     }
   }

@@ -46,7 +46,7 @@ const GOLDEN: Record<string, string> = {
 
 // TASK-712: the near tile with its ref table (additive: `near3d` above is unchanged).
 const GOLDEN_IDS: Record<string, string> = {
-  near3dIds: '1c9bdcbfd34580ef9f77cda19ee6a69c114bb2c87325a86671a9f9490a437ab9',
+  near3dIds: '0ea8f95572b0779b6459027f871cb07b2e885b42d713d7c9bc2806d33fd0de79',
 };
 
 const lib: GoldenLib = {
