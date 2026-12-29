@@ -51,7 +51,7 @@ export const WEEKDAY_PROFILE: readonly number[] = [
 export interface PurposeParams {
   kinds: readonly PlaceKind[];
   scaleM: number;
-  /** Hourly weights (0 to 23) of the hour its tour leaves home. */
+  /** Hourly weights (0 to 23; TASK-718 any number of equal bins) of the time its tour leaves home. */
   hours: readonly number[];
   /** The stay there, uniform, seconds. */
   stayS: readonly [number, number];
@@ -153,13 +153,44 @@ export const SPREAD_DAY: DayParams = {
  * a standard deviation of 36 minutes (54 before), so the way home has its peak too. The morning's
  * hour 07:00 to 08:00 then holds 15 % of the day's trips on A2 (8.1 % in the survey's curve), and
  * the cars on the road at 07:50 are about those of the morning pack (TASK-587) at the share's
- * scale.
+ * scale. TASK-718: the A2 day until then (`DEFAULT_DAY` is now `MID_DAY`).
  */
-export const DEFAULT_DAY: DayParams = {
+export const PEAK_DAY: DayParams = {
   ...SPREAD_DAY,
   workOut: commuteOut(0.75, 7.4, 0.55),
   fullTimeS: { meanS: 9 * H, sdS: 0.6 * H },
 };
+
+/**
+ * TASK-718 (docs/decisions/2026-12-29-morning-peak.md): the departures of car trips on a weekday
+ * by quarter hour (96, per cent of the day's), from Mobilität in Deutschland 2023 (infas, DLR,
+ * IVT and infas 360 for the BMDV): the departures that give the share of private cars on the road
+ * by hour of Monday to Friday in the Ergebnisbericht's Abbildung 29 (read from its vector paths,
+ * each value the hour before it), with car trips of MiD's mean driving time (Tabelle 21), and the
+ * start-time bands of car drivers' trips of the Tabellenband (Tabelle A W7, "MIV (Fahrer)", moved
+ * to the weekday by Tabelle B W7). MiD publishes no quarter hours: they are those of the fitted
+ * curve (piecewise linear by half hours). The hours: `MID_CAR_WEEKDAY`.
+ */
+// prettier-ignore
+export const MID_CAR_WEEKDAY_QUARTERS: readonly number[] = [
+  0.002, 0.005, 0.008, 0.01, 0.011, 0.009, 0.009, 0.008,
+  0.009, 0.013, 0.017, 0.021, 0.022, 0.019, 0.021, 0.025,
+  0.045, 0.08, 0.132, 0.201, 0.287, 0.388, 0.53, 0.714,
+  0.961, 1.272, 1.573, 1.862, 2.018, 2.038, 1.944, 1.734,
+  1.538, 1.355, 1.246, 1.21, 1.237, 1.325, 1.411, 1.496,
+  1.537, 1.535, 1.526, 1.508, 1.509, 1.529, 1.553, 1.583,
+  1.586, 1.562, 1.531, 1.492, 1.489, 1.52, 1.579, 1.664,
+  1.748, 1.829, 1.907, 1.98, 2.064, 2.16, 2.254, 2.344,
+  2.404, 2.429, 2.422, 2.376, 2.29, 2.165, 2.012, 1.831,
+  1.647, 1.46, 1.296, 1.155, 1.034, 0.933, 0.829, 0.724,
+  0.631, 0.55, 0.494, 0.461, 0.446, 0.451, 0.449, 0.439,
+  0.4, 0.332, 0.253, 0.161, 0.088, 0.035, 0.006, 0.002,
+];
+
+/** TASK-718: `MID_CAR_WEEKDAY_QUARTERS` by the hour (24, per cent of the day's car trips). */
+export const MID_CAR_WEEKDAY: readonly number[] = Array.from({ length: 24 }, (_, h) =>
+  MID_CAR_WEEKDAY_QUARTERS.slice(4 * h, 4 * h + 4).reduce((a, b) => a + b, 0),
+);
 
 /** A trip of the day: its purpose is the activity it goes to. */
 export interface DayTrip {
@@ -393,3 +424,54 @@ export function hourlyShares(departures: Iterable<number>) {
   }
   return counts.map((c) => (n ? c / n : 0));
 }
+
+/**
+ * TASK-718 (docs/decisions/2026-12-29-morning-peak.md): the A2 day whose car departures follow
+ * MiD's weekday car profile (`MID_CAR_WEEKDAY_QUARTERS`). The persons, purposes, chains and shares
+ * of `PEAK_DAY`; the work departures by quarter hour, the trips out from work and the tours' hours
+ * fitted to the profile (iterative proportional fitting on the A2 persons at 15 %, the ratios
+ * smoothed over neighbouring bins: `a2/r2/718/scripts/fit-day.ts`), with no work departure from
+ * 14:00 and no leisure tour from 21:00 on (their way home would fall in MiD's quiet night), and a
+ * full-time day of 9 hours with TASK-587's standard deviation of 54 minutes. Weights in per cent;
+ * their bins are hours, or quarter hours for `workOut`.
+ */
+// prettier-ignore
+export const MID_DAY: DayParams = {
+  ...PEAK_DAY,
+  workOut: [
+    0, 0, 0, 0.0203, 0.0281, 0.0237, 0.0363, 0.0264, 0.0269, 0.0546, 0.0673, 0.0709,
+    0.0769, 0.051, 0.104, 0.0825, 0.206, 0.299, 0.56, 0.591, 1.1, 1.35, 2.03, 2.7,
+    3.47, 4.55, 5.92, 6.65, 6.79, 6.73, 6.19, 5.38, 4.56, 3.95, 3.61, 3.34,
+    3.18, 3.22, 3.47, 3.62, 2.91, 3.03, 2.53, 2.78, 0.613, 1.09, 0.719, 0.623,
+    0.381, 0.157, 0.0828, 0.0799, 0.0982, 0.14, 0.244, 0.396, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  ],
+  fullTimeS: { meanS: 9 * H, sdS: 0.9 * H },
+  fromWork: [
+    0, 0, 0, 0, 0, 0, 0, 0, 1.63, 3.74, 7.75, 18,
+    16.6, 14.6, 17.4, 13.5, 6.21, 0.554, 0, 0, 0, 0, 0, 0,
+  ],
+  purposes: {
+    escort: { ...PEAK_DAY.purposes.escort, hours: [
+      0, 0, 0, 0, 0, 0, 2.14, 38.6, 6.78, 0.649, 0.807, 2.68,
+      9.61, 13.3, 12.1, 8.41, 4.31, 0.577, 0, 0, 0, 0, 0, 0,
+    ] },
+    shopping: { ...PEAK_DAY.purposes.shopping, hours: [
+      0, 0, 0, 0, 0, 0, 0.575, 3.12, 5.47, 6.28, 9.54, 15.9,
+      9.3, 8.17, 13, 13.6, 11.6, 3.1, 0.146, 0.00267, 0.00171, 0.26, 0, 0,
+    ] },
+    errand: { ...PEAK_DAY.purposes.errand, hours: [
+      0, 0, 0, 0, 0, 0, 1.08, 3.92, 7.74, 7.9, 9.82, 15,
+      7.8, 6.74, 13.8, 14.2, 9.85, 2.05, 0.0688, 0.00101, 0, 0, 0, 0,
+    ] },
+    leisure: { ...PEAK_DAY.purposes.leisure, hours: [
+      0, 0, 0, 0, 0, 0, 0, 0.847, 2.97, 4.55, 7.07, 11.8,
+      8.43, 8.32, 15.9, 17.2, 17, 5.57, 0.327, 0.00697, 0.00557, 0, 0, 0,
+    ] },
+  },
+};
+
+/** The day `dayTrips` makes unless told otherwise: TASK-718's. */
+export const DEFAULT_DAY: DayParams = MID_DAY;

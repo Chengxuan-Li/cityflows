@@ -11,6 +11,7 @@ import {
   dayTripRequests,
   dayTrips,
   hourlyShares,
+  MID_CAR_WEEKDAY,
   WEEKDAY_PROFILE,
   type DayTrip,
 } from '../src/demand/day';
@@ -95,7 +96,7 @@ import { globalGrid, keyOf, SHARD_ZOOM, tileAt } from '../src/tiled/grid';
 //     [--until 10] [--passes 4] [--workers 8] [--batch 1000] [--check-serial] [--out dist-tiles]
 //     [--calibration cells-calibration.json | --calibration-from <engine pack>/core.bin.gz]
 //     [--name <pack name>] [--no-write] [--parallel-compile [workers]] [--state-cache <file>]
-//     [--day [--seam 3] [--tail 4] [--slice 900] [--sample 1] [--tolerance 0.25]]
+//     [--day [--seam 3] [--tail 4] [--slice 900] [--sample 1] [--tolerance 0.25]] [--lean]
 // --day (TASK-587, docs/decisions/2026-12-26-day-traffic.md): a whole weekday (src/demand/day.ts)
 // in place of the morning. The run starts at 00:00 and the trips leaving before --seam hours run
 // twice, then and a day later: the first warm the network up, the shown day is from the seam a day
@@ -632,6 +633,24 @@ async function main() {
   console.info(
     `demand: ${counted} residents counted, ${personsPerResident.toFixed(4)} persons a resident, ${persons.length} persons, ${all.length} trips in the day, ${ends.trip.length} car trips before ${untilS / 3600} h with both ends; ${(summary.sameZoneShare * 100).toFixed(1)} % in their zone, ${summary.meanStraightKm} km straight on the mean`,
   );
+  if (args.includes('--lean')) {
+    // TASK-718: what the passes and the writing no longer read (they take the roads, nodes, lanes
+    // and movements), dropped, for the region's build to stay under 60 GB; the pack is the same.
+    const drop = (holder: object, keys: string[]) => {
+      for (const key of keys) (holder as Record<string, unknown>)[key] = undefined;
+    };
+    drop(compiled, [
+      'parking',
+      'parkingSpaces',
+      'lots',
+      'strips',
+      'connectors',
+      'places',
+      'laneSpatial',
+    ]);
+    drop(city, ['roads', 'parking', 'places', 'nodes']);
+    lap('lean');
+  }
 
   // The routes and the congestion passes.
   const freeFlowS = Float64Array.from(compiled.roads, (r) => r.lengthM / r.speedLimitMps);
@@ -864,6 +883,8 @@ async function main() {
       demand: { trips: dayList.length, carTrips: ends.trip.length, purposes },
       hourly: hourlyShares(paths.map((p) => p.departS)).map((v) => Number(v.toFixed(4))),
       profile: WEEKDAY_PROFILE.map((v) => Number((v / profileTotal).toFixed(4))),
+      // TASK-718: MiD's weekday departures of car trips, the day's target (src/demand/day.ts).
+      carProfile: MID_CAR_WEEKDAY.map((v) => Number((v / 100).toFixed(4))),
     };
   } else add('core.bin.gz', encodeCore(input!));
   const map = buildMapTiles(compiled, layout.cellOfRoad, 2000, 1.5);
