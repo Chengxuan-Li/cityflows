@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain script, without types
 import * as survey from '../../bench/globe-survey.mjs';
 
-const { allocate, centreOf, continentOf, drawRanks, eachTile, estimate, readDirectory } = survey;
-const { measuresOf, resampled, seeded, strata, stratumOf, t95, tileAt, within, worldOf } = survey;
+const { allocate, aloneOf, centreOf, continentOf, drawRanks, eachTile, estimate, fromUpwards } =
+  survey;
+const { inZoom, measuresOf, ofRelease, readDirectory, resampled, seeded, stagesBySeconds } = survey;
+const { strata, stratumOf, t95, tileAt, within, worldOf } = survey;
 const nameOf = (roads: number, buildings: number): string =>
   strata[stratumOf(roads, buildings)].name;
 
@@ -220,6 +222,28 @@ describe('the archives', () => {
     expect(() => readDirectory(bytes.subarray(0, 8))).toThrow(/too early/);
   });
 
+  it('give the tiles of a run that lie in zoom 14, counted from its first', () => {
+    // Zoom 13 has 4^13 tiles, and as many ids lie below zoom 14 as all zooms before it have tiles.
+    const first = (4 ** 14 - 1) / 3;
+    expect(inZoom(first, 1)).toEqual({ from: 0, tiles: 1 });
+    expect(inZoom(first + 7, 3)).toEqual({ from: 7, tiles: 3 });
+    // The last of zoom 13, alone and with the two after it, and a run that stays below.
+    expect(inZoom(first - 1, 1).tiles).toBe(0);
+    expect(inZoom(first - 1, 3)).toEqual({ from: 0, tiles: 2 });
+    expect(inZoom(first - 9, 4).tiles).toBe(0);
+    // The last of zoom 14, and zoom 15.
+    expect(inZoom(first + 4 ** 14 - 2, 5)).toEqual({ from: 4 ** 14 - 2, tiles: 2 });
+    expect(inZoom(first + 4 ** 14, 5).tiles).toBe(0);
+  });
+
+  it('are not mixed with those of another release', () => {
+    const counts = { release: '2026-12-16.0', strata: [] };
+    expect(ofRelease(counts, 'counts.json', '2026-12-16.0')).toBe(counts);
+    expect(() => ofRelease(counts, 'counts.json', '2027-01-20.0')).toThrow(
+      'counts.json is of release 2026-12-16.0, not 2027-01-20.0',
+    );
+  });
+
   it('are read side by side, each tile once', () => {
     const seen: number[][] = [];
     eachTile(
@@ -247,15 +271,13 @@ describe('a bake', () => {
   const made = { layers, ok: true, errors: [] as string[], ms };
   const memory = { peakHeap: 5e8, peakLive: 1e8, peakRss: 1e9 };
 
-  it('is measured without the waiting for facts, and with the pack apart from the rest', () => {
+  it('is measured without the waiting for facts, and with the bytes of a pack apart', () => {
     const found = measuresOf({ tile: '14/1/1', made, memory, cpuMs: 7000 });
     expect(found).toMatchObject({ seconds: 4, cpuSeconds: 7, faults: [] });
     // Streets, ground, bridges and rail; and the other six.
     expect(found.pack).toBe(100 + 200 + 600 + 700);
     expect(found.rest).toBe(300 + 400 + 500 + 800 + 900 + 1000);
     expect(found.groups).toMatchObject({ core: 3, streets: 0.5, trees: 0.25 });
-    expect(found.packSeconds).toBeCloseTo(0.01 + 3 + 0.5 + (0.1 * 1600) / 5500);
-    expect(found.packCpuSeconds).toBeCloseTo((7 * found.packSeconds) / 4);
     expect(found.stages).toMatchObject({ 'trees: placement': 0.25 });
   });
 
@@ -270,6 +292,80 @@ describe('a bake', () => {
     expect(found.faults).toEqual(['ground: no triangles', 'no layer: ground']);
     expect(found.pack).toBeUndefined();
     expect(found.rest).toBe(3900);
+  });
+
+  it('lacks only what it was asked for', () => {
+    const pack = ['streets', 'ground', 'bridges', 'rail'];
+    const own = Object.fromEntries(pack.map((name) => [name, layers[name]!]));
+    const of = { made: { ...made, layers: own }, options: { layers: pack } };
+    expect(measuresOf(of)).toMatchObject({ faults: [], pack: 1600, rest: undefined });
+    const three = { ...own };
+    delete three.rail;
+    expect(measuresOf({ ...of, made: { ...made, layers: three } }).faults).toEqual([
+      'no layer: rail',
+    ]);
+  });
+
+  it('takes the times of a tile that was made alone, and else divides by what others cost', () => {
+    const beside = {
+      seconds: 10,
+      cpuSeconds: 30,
+      stages: { 'trees: placement': 6, 'core: import': 2 },
+      groups: { trees: 6, core: 2 },
+    };
+    const times = { ...beside, seconds: 7, cpuSeconds: 20 };
+    const factor = { clock: 2, cpu: 1.5 };
+    expect(aloneOf(beside, { ...times, pack: 5 }, factor)).toEqual(times);
+    expect(aloneOf(beside, undefined, factor)).toEqual({
+      seconds: 5,
+      cpuSeconds: 20,
+      stages: { 'trees: placement': 3, 'core: import': 1 },
+      groups: { trees: 3, core: 1 },
+    });
+    // One that threw alone has no times, and an unknown factor is not taken for 1.
+    expect(aloneOf(beside, { faults: ['threw'] }, factor)).toMatchObject({ seconds: 5 });
+    expect(aloneOf(beside, undefined, undefined)).toBeUndefined();
+    expect(aloneOf({ faults: ['threw'] }, undefined, factor)).toBeUndefined();
+  });
+
+  it('has its stages put in order by their time alone, not by that beside others', () => {
+    const item = (tile: string, seconds: number, stages: object) => ({
+      tile,
+      stratum: 'dense',
+      measures: { seconds: 99, stages: { 'core: import': 98 }, alone: { seconds, stages } },
+    });
+    const rows = stagesBySeconds([
+      item('14/1/1', 10, { 'trees: placement': 4, 'core: import': 1 }),
+      { tile: '14/3/3', stratum: 'dense', measures: { faults: ['threw'] } },
+      item('14/2/2', 8, { 'trees: placement': 6 }),
+    ]) as { tile: string; stage: string; seconds: number; share: number }[];
+    expect(rows.map(({ tile, stage, share }) => [tile, stage, share])).toEqual([
+      ['14/2/2', 'trees: placement', 0.75],
+      ['14/1/1', 'trees: placement', 0.4],
+      ['14/1/1', 'core: import', 0.1],
+    ]);
+  });
+
+  it('is shared between packs and the browser from a stratum upwards', () => {
+    const rows = [
+      { name: 'buildings only', roadBytes: 0 },
+      { name: 'rural', roadBytes: 5 },
+      { name: 'dense', roadBytes: 50 },
+    ];
+    const names = (list: { name: string }[]) => list.map((row) => row.name);
+    const found = fromUpwards(rows) as { from: string; packed: never[]; left: never[] }[];
+    expect(found.map(({ from, packed, left }) => [from, names(packed), names(left)])).toEqual([
+      ['dense', ['dense'], ['rural']],
+      ['rural', ['rural', 'dense'], []],
+    ]);
+  });
+
+  it('never comes to less than nothing in the world', () => {
+    const drawn = [0, 0, 0, 0, 1].map((slow) => ({ stratum: 'a', measures: { slow } }));
+    const rows = [{ name: 'a', tiles: 1000, roadBytes: 0 }];
+    const found = worldOf(rows, drawn, (m: { slow: number }) => m.slow);
+    expect(found.total).toBeCloseTo(200);
+    expect(found).toMatchObject({ low: 0, byTile: { low: 0 } });
   });
 
   it('is weighed up to the world, one stratum with a tile that failed', () => {
