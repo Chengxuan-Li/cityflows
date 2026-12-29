@@ -423,7 +423,8 @@ export function plantTrees(
       y = (uy - frame.cy) * frame.mPerUnit;
     out.push(x, groundAt(x, y), y, heightM, needle ? 1 : 0);
   };
-  const first = (v: number) => Math.ceil(v / cellU);
+  // From the cell that the edge cuts: which of its two tiles has the tree is told by where it stands.
+  const first = (v: number) => Math.floor(v / cellU);
   let planted = 0;
   for (let iy = first(y0); iy * cellU < y0 + EXTENT && planted < cap; iy++)
     for (let ix = first(x0); ix * cellU < x0 + EXTENT && planted < cap; ix++) {

@@ -14,7 +14,7 @@ import {
   type TileId,
   type Unit,
 } from '../../dev/globe/overture';
-import type { HeightAt } from '../../dev/globe/ground';
+import { plantTrees, type HeightAt } from '../../dev/globe/ground';
 import { joinLines, joinStreets } from '../../dev/globe/join';
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
 import {
@@ -1037,5 +1037,28 @@ describe('the places the importer makes up for demand', () => {
     expect(share(215, -100)).toBe(0);
     expect(share(1350, 1350)).toBe(0);
     expect(share(450, 200)).toBe(1);
+  });
+});
+
+describe('the simple trees of a tile’s own view', () => {
+  it('stand as one wood where two tiles meet, whatever cell their edge cuts', () => {
+    const cellU = 44;
+    const forest = new Uint8ClampedArray(64 * 64 * 4).fill(255);
+    const places = [here, { ...here, x: here.x + 1 }, { ...here, y: here.y + 1 }].map((tile) => {
+      const frame = tileFrame(tile);
+      const { trees } = plantTrees(frame, forest, 64, [], () => 0, cellU, 9000);
+      return Array.from({ length: trees.length / 5 }, (_, i) => ({
+        x: frame.cx + trees[i * 5]! / frame.mPerUnit,
+        y: frame.cy + trees[i * 5 + 2]! / frame.mPerUnit,
+      }));
+    });
+    // Of the cells that the edge cuts, as many have their tree as of those farther in.
+    const [east, south] = [(here.x + 1) * EXTENT, (here.y + 1) * EXTENT];
+    const across = (at: (p: Vec2) => number, two: Vec2[][]) =>
+      two.flat().filter((p) => Math.floor(at(p) / cellU) === 0).length;
+    const share = (cells: number) => cells / (EXTENT / cellU);
+    const cut = (edge: number) => Math.floor(edge / cellU) * cellU;
+    expect(share(across(({ x }) => x - cut(east), [places[0]!, places[1]!]))).toBeGreaterThan(0.7);
+    expect(share(across(({ y }) => y - cut(south), [places[0]!, places[2]!]))).toBeGreaterThan(0.7);
   });
 });
