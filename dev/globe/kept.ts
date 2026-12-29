@@ -1,0 +1,118 @@
+// Prototype (not for main): what a worker keeps of the near detail that it built last, for the next edit of
+// that tile: the imported and compiled city of each of its blocks (detail.ts `Core`). An edit of a roof or a
+// height then begins where the drawing does. Of one tile at a time, since a city is a hundred megabytes and
+// more, and the page and its workers share one heap.
+import type { Vec2 } from '../../src/geo/vec2';
+import type { Core } from './detail';
+import { tileKey, type TileId } from './overture';
+import type { Region } from './seams';
+
+/** To a worker: the tile whose near detail it built last is not the near one any more. */
+export interface ForgetMessage {
+  type: 'forget';
+  id: 0;
+  tile: TileId;
+}
+export const forgetMessage = (tile: TileId): ForgetMessage => ({ type: 'forget', id: 0, tile });
+
+/** What a city hangs on beside the lanes and the buildings, which `coreFits` compares: the facts, which
+ * are the same for a tile of a release, and which of them are read. */
+export interface Basis {
+  tile: TileId;
+  release: string;
+  landCover: boolean;
+  quartered: boolean;
+}
+const keyOf = ({ tile, release, landCover, quartered }: Basis) =>
+  [tileKey(tile), release, landCover, quartered].join('|');
+
+/** Bytes in Chromium of a corner of a line, and of a thing that has a line with what else is said of it. */
+const CORNER_BYTES = 48;
+const THING_BYTES = 1000;
+/** About how much heap a city takes: reckoned from its lines, since looking at every object of it takes as
+ * long as many a stage (0.2 to 0.6 s). */
+function bytesOf({ city, compiled }: Core) {
+  let corners = 0,
+    things = 0;
+  const add = (...lines: (readonly Vec2[])[]) => {
+    things++;
+    for (const line of lines) corners += line.length;
+  };
+  for (const { surface, corridorSurface, reference } of compiled.roads)
+    add(surface, reference, ...corridorSurface);
+  for (const { polyline, normals } of compiled.lanes) add(polyline, normals);
+  for (const { polyline } of compiled.movements) add(polyline);
+  for (const { line } of compiled.walk.links) add(line);
+  for (const { outline } of compiled.nodes) add(outline);
+  for (const feature of city.context?.features ?? [])
+    if (feature.kind === 'area') add(...feature.rings);
+    else if (feature.kind === 'line') add(feature.line);
+  return corners * CORNER_BYTES + things * THING_BYTES;
+}
+
+/** No more is kept than this, by `bytesOf`. */
+const MOST_BYTES = 300e6;
+
+export class KeptCity {
+  /** The tile whose near detail this worker built last, or is building. */
+  private near?: { tile: string; key: string };
+  /** The ground its facts were read of, for the buildings beside it. */
+  private region?: Region;
+  private readonly cores = new Map<number, Core>();
+  /** It was more than may be kept. */
+  private over = false;
+  /** About how much is kept. */
+  bytes = 0;
+
+  constructor(private readonly most: number) {}
+
+  /** The near detail of a tile begins, or is taken from the store: what is of another goes. Whether
+   * something went. */
+  claim(basis: Basis) {
+    const key = keyOf(basis);
+    if (this.near?.key === key) return false;
+    const had = this.letGo();
+    this.near = { tile: tileKey(basis.tile), key };
+    return had;
+  }
+
+  /** Keeps a block of the tile that was claimed: nothing of one that was let go meanwhile, and all that
+   * its tile has or nothing, since an edit mostly reaches all. */
+  keep(basis: Basis, region: Region, block: number, core: Core) {
+    if (this.near?.key !== keyOf(basis) || this.over) return;
+    this.region = region;
+    this.cores.set(block, core);
+    this.bytes += bytesOf(core);
+    if (this.bytes <= this.most) return;
+    this.empty();
+    this.over = true;
+  }
+
+  /** What is kept of these blocks of a tile, if all are. */
+  of(basis: Basis, blocks: readonly number[]) {
+    const { region, cores } = this;
+    const all = this.near?.key === keyOf(basis) && blocks.every((block) => cores.has(block));
+    return all && region ? { region, cores: cores as ReadonlyMap<number, Core> } : undefined;
+  }
+
+  /** Lets go of what is kept, though the tile stays the one that is near. */
+  empty() {
+    const had = this.cores.size > 0;
+    this.cores.clear();
+    this.region = undefined;
+    this.bytes = 0;
+    return had;
+  }
+
+  /** The tile, or whichever it is, is not the near one any more: what a job under way still makes of it is
+   * not kept either. Whether something went. */
+  letGo(tile?: TileId) {
+    if (tile && this.near?.tile !== tileKey(tile)) return false;
+    this.near = undefined;
+    this.over = false;
+    return this.empty();
+  }
+}
+
+/** What this worker keeps. */
+export const kept = new KeptCity(MOST_BYTES);

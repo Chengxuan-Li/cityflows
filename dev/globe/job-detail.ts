@@ -3,12 +3,21 @@
 import { assembleBuildings } from './assemble';
 import { transferOf } from './cache';
 import { checkpoint } from './cancel';
-import { detailParts, type DetailLayer, type DetailPart, type DetailStats } from './detail';
+import {
+  coreFits,
+  detailParts,
+  lanesFit,
+  type Core,
+  type DetailLayer,
+  type DetailPart,
+  type DetailStats,
+} from './detail';
+import { kept, type Basis } from './kept';
 import { EXTENT, parentsOf, tileFrame, tileKey, tilesRound, type TileId } from './overture';
 import { nowhereIn } from './pack';
 import type { TilePatches } from './patches';
 import { nearUses, type NearEdit, type NearUses } from './near-rebuild';
-import { buildingsBeside, factsRound, regionOf, type Box } from './seams';
+import { buildingsBeside, factsRound, regionOf, type Box, type Region } from './seams';
 import { sheetsAt, type Sheets } from './sheets';
 import { sweep } from './sweep';
 import { mustHave, nearKeys, skipped, storeTile, storedTile, used } from './stored';
@@ -63,6 +72,9 @@ export interface DetailMessage {
   id: number;
   tile: TileId;
   stats: DetailTimes;
+  /** What the worker keeps of it for the next edit (kept.ts), and whether this one used that. Nothing of
+   * one from the store. */
+  kept?: { bytes: number; used: boolean };
 }
 
 export type DetailTimes = DetailStats & {
@@ -145,8 +157,9 @@ const under = ([west, north, east, south]: Box, z: number): TileId[] => {
 };
 
 /** Reads what a near detail is made of. A function of its own, so that the decoded tiles are let go of
- * once what is needed of them is joined: the generators then have the room to themselves. */
-async function factsOf(job: DetailJob, start: number, alive: () => void) {
+ * once what is needed of them is joined: the generators then have the room to themselves. With the
+ * `known` ground of a city that is kept, only what is not in that: the buildings and the heights. */
+async function factsOf(job: DetailJob, start: number, alive: () => void, known?: Region) {
   const { tile } = job;
   const frame = tileFrame(tile);
   const decodedBefore = decodedMs();
@@ -168,14 +181,14 @@ async function factsOf(job: DetailJob, start: number, alive: () => void) {
     );
   const [buildings, bases, streets] = await Promise.all([
     all(tiles, loadBuildings),
-    all(parentsOf(tiles), loadBase),
-    all(tiles, loadStreets),
+    known ? [] : all(parentsOf(tiles), loadBase),
+    known ? [] : all(tiles, loadStreets),
     loadHeights(tile),
   ]);
   await checkpoint(job.id);
   const joining = performance.now();
-  const facts = factsRound(frame, streets, bases);
-  const region = regionOf(frame, facts);
+  const facts = known ? undefined : factsRound(frame, streets, bases);
+  const region = known ?? regionOf(frame, facts!);
   const joinMs = performance.now() - joining;
   // The ground under all that is imported: where no height is loaded it would lie at the sea's level.
   await Promise.all(under(region.read, tile.z).map(loadHeights));
@@ -192,21 +205,25 @@ async function factsOf(job: DetailJob, start: number, alive: () => void) {
   const assembleMs = joinMs + performance.now() - assembling;
   await checkpoint(job.id);
   forgetTiles();
-  return { facts, features: assembled.features, beside, uses, fetchMs, decodeMs, assembleMs };
+  const { features } = assembled;
+  return { facts, region, features, beside, uses, fetchMs, decodeMs, assembleMs };
 }
 
 /** Makes a tile's near detail and posts it. */
 export async function detail(job: DetailJob) {
   const start = performance.now();
-  const { tile, only } = job;
+  const { tile, only, release, landCover } = job;
   const frame = tileFrame(tile);
+  // It is the near tile now, also if it is stored: what is kept of another is of no more use.
+  const basis: Basis = { tile, release, landCover, quartered: !!job.quarters };
+  if (kept.claim(basis)) sweep();
 
   // The browser's store, first.
   const found = job.useCache ? await nearKeys(tile, job, job) : undefined;
   if (found && (await postStored(job, found, start))) return;
   // It keeps whole near details: not some layers of one.
   const keys = only ? undefined : found;
-  const kept: KeptPart[] = [];
+  const toStore: KeptPart[] = [];
 
   let heard = start;
   /** Asks once more for a tile the page has at hand: any word of a worker says that it lives. */
@@ -214,8 +231,23 @@ export async function detail(job: DetailJob) {
     heard = performance.now();
     request(job.id, 'transportation', tile).catch(() => undefined);
   };
+  const sheets = sheetsAt(job.sheets, 'N');
+  const quarters = job.quarters?.filter((quarter) => !only || only.blocks.includes(quarter));
+  // The city that is kept, if an import would give the same.
+  let known = kept.of(basis, quarters ?? [0]);
+  const fits = (test: (core: Core) => boolean) => {
+    if (!known || [...known.cores.values()].every(test)) return true;
+    known = undefined;
+    // Before another is made in its place.
+    kept.empty();
+    return false;
+  };
+  fits((core) => lanesFit(core, sheets));
+  let read = await factsOf(job, start, alive, known?.region);
+  if (!fits((core) => coreFits(frame, core, sheets, read.features, read.beside.features)))
+    read = await factsOf(job, start, alive);
   // `took` has the record too (`uses`), beside the times.
-  const { facts, features, beside, ...took } = await factsOf(job, start, alive);
+  const { facts, region, features, beside, ...took } = read;
   // Not within it: until it has returned, its own variables hold the decoded tiles.
   sweep();
   const steps = detailParts(
@@ -228,10 +260,11 @@ export async function detail(job: DetailJob) {
       cells: job.cells,
       landCover: job.landCover,
       crowns: job.crowns,
-      sheets: sheetsAt(job.sheets, 'N'),
-      quarters: job.quarters?.filter((quarter) => !only || only.blocks.includes(quarter)),
+      sheets,
+      quarters,
     },
     beside.features,
+    { kept: known?.cores, keep: (block, core) => kept.keep(basis, region, block, core) },
   );
   let looked = performance.now();
   let step = steps.next();
@@ -243,7 +276,7 @@ export async function detail(job: DetailJob) {
       if (import.meta.env.DEV)
         for (const what of nowhereIn(part.layer))
           console.error(`near detail ${tileKey(tile)} is nowhere in ${what}`);
-      if (keys) kept.push(keptOf(part));
+      if (keys) toStore.push(keptOf(part));
       const message = {
         type: 'part' as const,
         id: job.id,
@@ -271,8 +304,9 @@ export async function detail(job: DetailJob) {
   if (keys && whole)
     for (const [unit, key] of keys.entries())
       await storeTile(key, tile, (): Stored => {
-        return { parts: kept.filter(({ about }) => about.block === unit), stats };
+        return { parts: toStore.filter(({ about }) => about.block === unit), stats };
       });
 
-  post({ type: 'detail', id: job.id, tile, stats } satisfies DetailMessage);
+  const holds = { bytes: kept.bytes, used: known !== undefined };
+  post({ type: 'detail', id: job.id, tile, stats, kept: holds } satisfies DetailMessage);
 }

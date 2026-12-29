@@ -1,0 +1,382 @@
+// Prototype (not for main): what a worker keeps of the near detail it built last (dev/globe/kept.ts), so
+// that an edit of the tile imports and compiles no more than it must: each edit gives the bytes that a
+// worker makes which keeps nothing, and what is kept goes when it is of no more use.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import './globe-town';
+import type { Core } from '../../dev/globe/detail';
+import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
+import { EXTENT, unitToLonLat, type TileId, type Unit } from '../../dev/globe/overture';
+import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
+import { worldSheet, type Property, type Sheet, type Sheets } from '../../dev/globe/sheets';
+
+const made = vi.hoisted(() => ({
+  /** Imports and compiles since the last look. */
+  imports: 0,
+  compiles: 0,
+  /** Tiles of streets that were read. */
+  streets: 0,
+  /** Set: called at each compile. */
+  atCompile: undefined as (() => void) | undefined,
+  /** Set: the next import finds the memory full. */
+  full: false,
+  posted: [] as { type: string }[],
+  /** Set: a house stands elsewhere on the map. */
+  moved: false,
+  cancelled: false,
+}));
+vi.mock('../../src/importers/osm/index', async (original) => {
+  const real = await original<typeof import('../../src/importers/osm/index')>();
+  return {
+    ...real,
+    importOsmData: (...args: Parameters<typeof real.importOsmData>) => {
+      made.imports++;
+      if (made.full) throw new RangeError('Array buffer allocation failed');
+      return real.importOsmData(...args);
+    },
+  };
+});
+vi.mock('../../src/network/compile', async (original) => {
+  const real = await original<typeof import('../../src/network/compile')>();
+  return {
+    ...real,
+    compile: (...args: Parameters<typeof real.compile>) => {
+      made.compiles++;
+      made.atCompile?.();
+      return real.compile(...args);
+    },
+  };
+});
+vi.mock('../../dev/globe/cancel', async (original) => {
+  const real = await original<typeof import('../../dev/globe/cancel')>();
+  return {
+    ...real,
+    checkpoint: (id: number) =>
+      made.cancelled ? Promise.reject(new real.JobCancelled(id)) : Promise.resolve(),
+  };
+});
+vi.mock('../../dev/globe/worker-data', async (original) => {
+  const { town } = await import('./globe-town');
+  const { EXTENT } = await import('../../dev/globe/overture');
+  const homes = [
+    { x: 8549, y: 5695 },
+    { x: 8203, y: 5450 },
+  ];
+  const isHome = ({ x, y }: TileId) => homes.some((home) => home.x === x && home.y === y);
+  /** The town with what is drawn by its buildings: a mast on a roof, a covered footbridge through one, two
+   * garages side by side, and an airport's terminal whose stand has a jet bridge if it is 8 m high. Its flats say nothing of
+   * their height. */
+  const place = (tile: TileId) => {
+    const { own, facts, heightAt } = town(tile);
+    const at = (x: number, y: number): Unit => [tile.x * EXTENT + x, tile.y * EXTENT + y];
+    const osm = (record: string) =>
+      JSON.stringify([{ property: '', dataset: 'OpenStreetMap', record_id: `${record}@1` }]);
+    const feature = (record: string, geometry: Unit[], props: object, type = 0) => ({
+      ...{ id: `gers-${record}`, crosses: false, geometry: [geometry] },
+      type: type || (geometry.length > 2 ? 3 : geometry.length),
+      props: { sources: osm(record), ...props },
+    });
+    const box = (x: number, y: number, w: number, h: number) => [
+      at(x, y),
+      at(x + w, y),
+      at(x + w, y + h),
+      at(x, y + h),
+    ];
+    for (const { id, props } of own.buildings)
+      if (/^gers-w2/.test(id)) {
+        delete props.height;
+        delete props.num_floors;
+      }
+    if (made.moved) own.buildings[0]!.geometry = [box(300, 1650, 32, 24)];
+    const terminal = box(2600, 2600, 300, 100);
+    own.buildings.push(
+      feature('w950', box(2300, 2010, 16, 37), { height: 3, roof_shape: 'flat' }),
+      feature('w951', box(2300, 2047, 16, 52), { height: 3, roof_shape: 'flat' }),
+      feature('w970', terminal, { height: 9 }),
+    );
+    const tagged = (record: string, geometry: Unit[], tags: object) =>
+      feature(record, geometry, { source_tags: JSON.stringify(tags) });
+    facts.infrastructure.push(
+      tagged('n900', [at(2250, 1716)], { man_made: 'mast', height: '6' }),
+      tagged('w971', [at(200, 3600), at(3900, 3600)], { aeroway: 'runway', ref: '09/27' }),
+      tagged('w972', [at(200, 3300), at(3900, 3300)], { aeroway: 'taxiway', ref: 'A' }),
+      tagged('w973', box(2500, 2750, 600, 450), { aeroway: 'apron' }),
+      tagged('w974', terminal, { aeroway: 'terminal' }),
+      tagged('n976', [at(2750, 2700)], { aeroway: 'gate', ref: '1' }),
+      tagged('w975', [at(2750, 3300), at(2750, 2730)], { aeroway: 'parking_position', ref: '1' }),
+    );
+    const ends = [at(2100, 1716), at(2340, 1716)];
+    facts.segments.push(
+      feature('w910', ends, {
+        ...{ subtype: 'road', class: 'footway' },
+        road_flags: JSON.stringify([{ values: ['is_bridge', 'is_covered'] }]),
+        level_rules: JSON.stringify([{ value: 1 }]),
+        connectors: JSON.stringify(ends.map((_, i) => ({ connector_id: `gers-n91${i}`, at: i }))),
+      }),
+    );
+    facts.connectors.push(...ends.map((end, i) => feature(`n91${i}`, [end], {})));
+    return { own, facts, heightAt };
+  };
+  const none = { landCover: [], water: [], land: [], landUse: [], infrastructure: [] };
+  return {
+    ...(await original<object>()),
+    loadBuildings: (_: number, tile: TileId) =>
+      Promise.resolve(isHome(tile) ? place(tile).own : { buildings: [], parts: [] }),
+    loadBase: (_: number, { x, y }: TileId) => {
+      const home = homes.find((home) => home.x >> 1 === x && home.y >> 1 === y);
+      return Promise.resolve(home ? place({ z: 14, ...home }).facts : none);
+    },
+    loadStreets: (_: number, tile: TileId) => {
+      made.streets++;
+      return Promise.resolve(isHome(tile) ? place(tile).facts : { segments: [], connectors: [] });
+    },
+    request: () => Promise.resolve(undefined),
+    loadHeights: () => Promise.resolve(undefined),
+    heightAt: town({ z: 14, ...homes[0]! }).heightAt,
+    post: (message: { type: string }, transfer: Transferable[] = []) =>
+      made.posted.push(
+        structuredClone(message, { transfer: transfer.filter((t) => t instanceof ArrayBuffer) }),
+      ),
+  };
+});
+const { detail } = await import('../../dev/globe/job-detail');
+const { KeptCity, kept: held } = await import('../../dev/globe/kept');
+
+const home: TileId = { z: 14, x: 8549, y: 5695 };
+const elsewhere: TileId = { z: 14, x: 8203, y: 5450 };
+const world: Sheets = { world: worldSheet };
+const withRule = <K extends Property>(rule: K, value: Sheet[K]): Sheets => ({
+  world: { ...worldSheet, [rule]: value },
+});
+const at = (x: number, y: number): Unit => [home.x * EXTENT + x, home.y * EXTENT + y];
+const patch = (record: number, x: number, y: number, set: PatchValues) => {
+  const { lon, lat } = unitToLonLat(...at(x, y));
+  const header = { id: 'a', licence: 'CC0-1.0', credit: 'a', source: 'a', date: '2026-12-01' };
+  const patches = [{ ref: `osm:way/${record}`, anchor: [lon, lat], set }];
+  return { patches: patchSet([readPatchFile(JSON.stringify({ header, patches }))]).round(home) };
+};
+/** A region over the whole tile. */
+const region = (sheet: Partial<Sheet>): Sheets => {
+  const [from, to] = [unitToLonLat(...at(-300, -300)), unitToLonLat(...at(4400, 4400))];
+  const polygon: [number, number][] = [
+    [from.lon, from.lat],
+    [to.lon, from.lat],
+    [to.lon, to.lat],
+    [from.lon, to.lat],
+  ];
+  return { ...world, region: { name: 'r', polygon, sheet } };
+};
+
+let next = 0;
+const jobOf = (more: Partial<DetailJob> = {}): DetailJob => ({
+  ...{ type: 'detail', id: ++next, tile: home, sheets: world, release: 'test', useCache: false },
+  layers: [
+    ...['streets', 'ground', 'buildings', 'water', 'trees'],
+    ...['bridges', 'rail', 'greenery', 'airport', 'decor'],
+  ] as DetailJob['layers'],
+  ...{ cells: 80, landCover: false, crowns: 'kit' },
+  ...more,
+});
+/** Does a job: what it draws by layer and block, as text, and what it took. */
+async function run(more: Partial<DetailJob> = {}) {
+  Object.assign(made, { imports: 0, compiles: 0, streets: 0, posted: [] });
+  await detail(jobOf(more));
+  const drawn = new Map<string, string>();
+  for (const message of made.posted) {
+    if (message.type !== 'part') continue;
+    const { layer, name, block, rest, place, density } = message as PartMessage;
+    const buffers = layer.buffers.map((buffer) => Buffer.from(buffer).toString('base64'));
+    const bytes = JSON.stringify([
+      { ...layer, textures: layer.textures.length, buffers },
+      ...[place, density && { ...density, data: Buffer.from(density.data).toString('base64') }],
+    ]);
+    drawn.set(`${name} ${block}${rest ? ' rest' : ''}`, bytes);
+  }
+  const { stats } = made.posted.at(-1) as unknown as DetailMessage;
+  const { imports, streets } = made;
+  const { counts, osm, lanes, errors, lasting, ok, uses } = stats;
+  return { drawn, imports, streets, said: { counts, osm, lanes, errors, lasting, ok, uses } };
+}
+/** As a worker does it that keeps nothing. */
+async function afresh(more: Partial<DetailJob> = {}) {
+  held.letGo();
+  const run_ = await run(more);
+  held.letGo();
+  expect(run_.imports).toBeGreaterThan(0);
+  return run_;
+}
+type Done = Awaited<ReturnType<typeof run>>;
+const changed = (a: Done, b: Done) =>
+  [...b.drawn].flatMap(([name, bytes]) => (a.drawn.get(name) === bytes ? [] : [name]));
+function expectSame(a: Done, b: Done) {
+  expect([...a.drawn.keys()]).toEqual([...b.drawn.keys()]);
+  expect(changed(a, b)).toEqual([]);
+  expect(a.said).toEqual(b.said);
+}
+
+beforeEach(() => {
+  held.letGo();
+  Object.assign(made, { full: false, moved: false, cancelled: false, atCompile: undefined });
+});
+
+const usesIt: [string, Partial<DetailJob>, string[]][] = [
+  ['a roof shape', { sheets: withRule('roof.shape', { hipped: 1 }) }, ['buildings 0']],
+  ['a wall colour', { sheets: withRule('wall.colour', { '#2255cc': 1 }) }, ['buildings 0']],
+  ['a roof colour', { sheets: withRule('roof.colour', { '#2255cc': 1 }) }, ['buildings 0']],
+  [
+    'a default height',
+    { sheets: withRule('height.default', 2) },
+    ['buildings 0', 'bridges 0', 'decor 0'],
+  ],
+  [
+    'the height of a terminal, by a patch',
+    patch(970, 2750, 2650, { height: 5 }),
+    ['buildings 0', 'airport 0'],
+  ],
+  ['a roof, by a patch', patch(100, 316, 1712, { roofShape: 'pyramidal' }), ['buildings 0']],
+  ['a garage that is none any more', patch(951, 2308, 2073, { height: 9 }), ['buildings 0']],
+  ['a colour, by a patch', patch(200, 2250, 1716, { wallColour: '#2255cc' }), ['buildings 0']],
+  ['a region of its own heights', { sheets: region({ 'height.default': 22 }) }, ['buildings 0']],
+  ['lanes that no street here asks', { sheets: withRule('lanes.primary.one-way', 3) }, []],
+];
+
+describe('an edit of a tile whose city is kept', () => {
+  it.each(usesIt)('uses it, and is the same to the byte: %s', async (_, edit, parts) => {
+    const before = await run();
+    expect(before.imports).toBe(1);
+    expect(before.said).toMatchObject({ ok: true, errors: [] });
+    const kept = await run(edit);
+    expect([kept.imports, made.compiles, kept.streets]).toEqual([0, 0, 0]);
+    expect(changed(before, kept)).toEqual(expect.arrayContaining(parts));
+    if (!parts.length) expect(changed(before, kept)).toEqual([]);
+    // Nor is it another one after the edit: the first rules give the first build.
+    const back = await run();
+    expect(back.imports).toBe(0);
+    expectSame(back, before);
+    expectSame(kept, await afresh(edit));
+  });
+
+  it('is the same where it asks for some layers and quarters', async () => {
+    const quarters = [2, 0, 1, 3];
+    const first = await run({ quarters });
+    expect(first.imports).toBe(4);
+    const edit = {
+      ...patch(200, 2250, 1716, { height: 30 }),
+      only: { layers: ['buildings', 'bridges', 'decor'], blocks: [1] },
+      quarters: [1, 0, 2, 3],
+    } satisfies Partial<DetailJob>;
+    const kept = await run(edit);
+    expect(kept.imports).toBe(0);
+    expect([...kept.drawn.keys()]).toEqual(['buildings 1', 'bridges 1', 'decor 1']);
+    expectSame(kept, await afresh(edit));
+  });
+
+  it('takes other cells, crowns and layers too, which the city knows nothing of', async () => {
+    await run({ layers: ['streets'] });
+    const other = { cells: 60, crowns: 'model' } as const;
+    const kept = await run(other);
+    expect(kept.imports).toBe(0);
+    expectSame(kept, await afresh(other));
+  });
+
+  it.each<[string, () => Partial<DetailJob>]>([
+    ['the lanes of a street', () => ({ sheets: withRule('lanes.minor.two-way', 2) })],
+    ['the lanes of a region', () => ({ sheets: region({ 'lanes.minor.two-way': 2 }) })],
+    ['the land cover', () => ({ landCover: true })],
+    ['the release', () => ({ release: 'later' })],
+    ['quarters', () => ({ quarters: [0, 1, 2, 3] })],
+    ['a building that stands elsewhere', () => ((made.moved = true), {})],
+  ])('imports again: %s', async (_, edit) => {
+    await run();
+    const more = edit();
+    const now = await run(more);
+    expect(now.imports).toBe(more.quarters ? 4 : 1);
+    // What it made is what is kept now.
+    expect((await run(more)).imports).toBe(0);
+    expectSame(now, await afresh(more));
+  });
+});
+
+describe('what is kept', () => {
+  it('is there for an edit that comes while the first build still runs', async () => {
+    // The first job stops at its next look after the compile.
+    made.atCompile = () => (made.cancelled = true);
+    await expect(run()).rejects.toThrow('cancelled');
+    Object.assign(made, { cancelled: false, atCompile: undefined });
+    const edit = { sheets: withRule('height.default', 22) };
+    const kept = await run(edit);
+    expect(kept.imports).toBe(0);
+    expectSame(kept, await afresh(edit));
+  });
+
+  it('goes with the first job of another tile', async () => {
+    await run();
+    expect((await run({ tile: elsewhere })).imports).toBe(1);
+    expect((await run({ tile: elsewhere })).imports).toBe(0);
+    expect((await run()).imports).toBe(1);
+  });
+
+  it('goes when the page says so, of its own tile and no other', async () => {
+    await run();
+    expect(held.letGo(elsewhere)).toBe(false);
+    expect((await run()).imports).toBe(0);
+    expect(held.letGo(home)).toBe(true);
+    expect(held.letGo(home)).toBe(false);
+    expect((await run()).imports).toBe(1);
+  });
+
+  it('is nothing if the page lets the tile go while it is made', async () => {
+    made.atCompile = () => held.letGo(home);
+    await run();
+    made.atCompile = undefined;
+    expect((await run()).imports).toBe(1);
+  });
+
+  it('is not what an import made that found no room', async () => {
+    made.full = true;
+    const { said } = await run({ layers: ['streets'] });
+    expect(said.errors[0]).toContain('streets and rails left out');
+    expect(said.lasting).toBeUndefined();
+    made.full = false;
+    expect((await run()).imports).toBe(1);
+  });
+});
+
+describe('the place where it is kept', () => {
+  const core = (corners: number) =>
+    ({
+      city: {},
+      compiled: {
+        lanes: [{ polyline: Array.from({ length: corners }, () => ({ x: 0, y: 0 })), normals: [] }],
+        ...{ roads: [], movements: [], nodes: [], walk: { links: [] } },
+      },
+      waters: [],
+      outlines: new Float64Array(0),
+      streets: [],
+    }) as unknown as Core;
+  const basis = { tile: home, release: 'test', landCover: false, quartered: true };
+  const ground = {} as never;
+
+  it('holds no more than it may, and then nothing of the tile', () => {
+    const kept = new KeptCity(10_000);
+    kept.claim(basis);
+    kept.keep(basis, ground, 0, core(10));
+    expect(kept.of(basis, [0])!.cores.size).toBe(1);
+    expect(kept.bytes).toBeGreaterThan(0);
+    kept.keep(basis, ground, 1, core(10_000));
+    expect(kept.of(basis, [0])).toBeUndefined();
+    expect(kept.bytes).toBe(0);
+    // Nor a small one after it: each edit would import most of the tile again.
+    kept.keep(basis, ground, 2, core(10));
+    expect(kept.of(basis, [2])).toBeUndefined();
+  });
+
+  it('gives all the blocks that are asked, or none', () => {
+    const kept = new KeptCity(1e9);
+    kept.claim(basis);
+    kept.keep(basis, ground, 0, core(1));
+    expect(kept.of(basis, [0, 1])).toBeUndefined();
+    kept.keep(basis, ground, 1, core(1));
+    expect(kept.of(basis, [0, 1])).toBeDefined();
+    expect(kept.of({ ...basis, landCover: true }, [0, 1])).toBeUndefined();
+  });
+});
