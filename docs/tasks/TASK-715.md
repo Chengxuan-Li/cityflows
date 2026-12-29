@@ -45,6 +45,19 @@ Round 6b of the A2 tiled pilot (lead, 2026-12-28). Decision note:
 - **The day** rebuilt with `--pass-held` into `a2/r2/715/tiles/a2-715` (the airport join only;
   the rest of round 6's `a2-r6` by junctions).
 
+## Results
+
+Decision note, "Measured". The day before (round 6's live day) and after (`--pass-held`), seed 2,
+850 movements: vehicles taken out after standing 10 minutes 140 and 48; most standing a minute or
+more at once 26 and 16 (08:01); the longest line 15 and 9; visits served 486 and 562 of some
+1,120; 367 turns round. All 850 movements done (mean delay 821 s and 833 s). Late flights: four
+landings at 23:12:55, 23:14:59, 23:30:43 and 23:34:01 (planned 22:28, 22:59, 22:23, 22:47) and the
+permitted late departure off-block at 23:23:11 (planned 22:41); five more departures go after
+23:00 from the day's own delays, as before. The seam on the page (`a2/r2/591/probes/seam-probe.mjs`):
+51 aircraft each side at 03:00 and at 00:00, 51 the same, 0 m, nothing appears or vanishes, no
+vehicle. Cars unchanged (84,116, 38,882, 1,541 at 07:50, 17:30, 00:10). Pictures in
+`a2/r2/715/shots`.
+
 ## Tests
 
 - `tests/tiled/T715-curfew-late.test.ts`: Frankfurt's schedule on seeds 1 to 3 has four late

@@ -61,7 +61,54 @@ Status: test version on `task/715-fra-ground`, A2 round 6b. Nothing pushed or me
 
 ## Measured
 
-(Filled in from the runs.)
+The day, `--seed 2 --daily 850 --rederive-codes --wrap 3 --cyclic`, before (round 6's live day,
+`airport/26f2ccac70939e41`; the base code run again gives the same figures) and after
+(`--pass-held`, out `a2/r2/715/day/d5/airport`, in the test root `a2/r2/715/tiles/a2-715` as
+`airport/7666b92a050f8e4e/`). Queues sampled every 10 s (`run.vehicleQueue`; before, from the
+same sampling in `a2/r2/715/scripts/diag2.ts`).
+
+| | before | after |
+| --- | --- | --- |
+| vehicles taken out after standing 10 min (`stuckLeft`) | 140 | 48 |
+| most vehicles standing 60 s or more at once | 26 (08:01) | 16 (08:01) |
+| longest line of vehicles each held by the next | 15 (15:32) | 9 (07:05) |
+| vehicles turned round | 0 | 367 |
+| visits served of planned | 486 of 1,121 | 562 of 1,119 |
+| visits dropped | 580 | 506 |
+| withdrawn in all (15 s or 90 s held by a vehicle, a cycle, cleared, stuck) | 554 | 571 |
+| movements done of 850; mean, worst delay | 850; 821 s, 6,805 s | 850; 833 s, 6,805 s |
+| the seam at 03:00 (run): aircraft each side, the same, max move; vehicles | 51, 51, 0 m; 0, 0 | 51, 51, 0 m; 0, 0 |
+
+Steps on the way, removals by 09:00 (full day where run): base 52; G2's first two rules alone 16
+at 08:00 and 40 by 11:15 (base 59); with turning round twice 16 (37 by 20:00, base 118). A
+variant that refused a turn into another hold left more standing (20 by 09:00) and was reverted.
+
+The late flights (`run.curfewMovements`, `scheduledLateS` the schedule's lateness): landings
+OE-LKV A21N planned 22:23, landed 23:30:43; D-ACNG CRJ9 22:28, 23:12:55; D-AIXG A359 22:47,
+23:34:01; D-AIFI A20N 22:59, 23:14:59; the permitted late departure JA572A B77W planned 22:41,
+off-block 23:23:11. Five more departures went off-block after 23:00 from the day's own delays
+(23:00 to 23:28; the evening's queue, as before), the last runway movement at 23:35:36
+(`lastMovementS` 84,936; before 85,009).
+
+The aircraft run as before until the first late arrival is held back from its planned time: the
+fleet's hourly figures (aircraft out, movements done, mean delay, landed, departed, towed,
+go-arounds) are those of round 6's day at every hour to 22:00. The hour files' keys differ from
+round 6's in some tracks from 05:00 on, and a run of the base code (`ed542895`, without this
+task) differs the same way: that is the base's recording and registrations (TASK-711's flight
+identity, which round 6's day predates), not this change. The 07:50 apron has the same aircraft
+and its vehicles, fewer of them in queues.
+
+The build: 3,415 s wall on the shared server, peak working set 3.6 GB; the bridges 93 s.
+
+## Why 48 and not 0
+
+The vehicles still taken out stood behind an aircraft held where no turn helped: on one-way
+lanes or where every other way runs through the lanes ahead (`turnFail` "one-way", "no-way"),
+off the lanes on their own way into or out of a stand, or, having turned, on the turning loop
+itself, which an aircraft's sweep also reached. They wait less than before (a quarter of the
+standing at the peak) but still the full 10 minutes. A three-point turn instead of the loop, or
+a vehicle that gives up its visit when no way is left (tried: it dropped more visits at London
+City and Boston than it saved, and was not kept), are left open.
 
 ## Left open
 
