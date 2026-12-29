@@ -439,12 +439,15 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     float run = g ? floor(al / 2.0) : floor(al);
     float cell = fract(sin(dot(vec3(storey, run, sh * 37.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
     float busy = 0.45 + 1.1 * fract(sin(storey * 91.7 + sh * 13.1) * 43758.5453);
-    float tone = fract(cell * 97.13);
-    float share = busy * mix(g ? 0.06 : 0.05, g ? 0.16 : 0.15, smoothstep(0.0, 0.5, styleNight));
     float far = smoothstep(0.18, 0.42, max(rowPx, colPx));
+    // TASK-717: what is picked a window or a storey fades to its mean with the lit share, else
+    // windows under a pixel draw each pixel a different window's colour, a crawling speckle.
+    busy = mix(busy, 1.0, smoothstep(0.35, 0.8, rowPx));
+    float farC = smoothstep(0.5, 1.0, far), tone0 = fract(cell * 97.13), tone = mix(tone0, 0.5, farC);
+    float share = busy * mix(g ? 0.06 : 0.05, g ? 0.16 : 0.15, smoothstep(0.0, 0.5, styleNight));
     litw = mix(step(cell, share), share, far);
-    litCol = mix(${vec(0xeab66e)}, ${vec(0xdfe3e4)}, step(0.95, tone)) * (0.7 + 0.3 * tone) * mix(0.85, 1.0, glassy);
-    winCol = g ? mix(${vec(0x111418)}, ${vec(0x2b333c)}, tone * tone) : piers ? ${vec(0x1d2025)} : mix(${vec(0x2a2e35)}, base * 0.42, 0.25);
+    litCol = mix(${vec(0xeab66e)}, ${vec(0xdfe3e4)}, mix(step(0.95, tone), 0.05, farC)) * (0.7 + 0.3 * tone) * mix(0.85, 1.0, glassy);
+    winCol = g ? mix(${vec(0x111418)}, ${vec(0x2b333c)}, tone0 * tone0) : piers ? ${vec(0x1d2025)} : mix(${vec(0x2a2e35)}, base * 0.42, 0.25);
     if (g) {
       // Curtain wall: the sky caught higher up and in broad diagonal sheens on the dark glass...
       float sheen = smoothstep(0.55, 1.0, sin(vWindowInfo.x * 0.07 + vWindowInfo.y * 0.045 + sh * 3.0));
@@ -642,7 +645,8 @@ const modelIndustrialWall = `
       float cell = fract(sin(dot(vec2(run, sh * 37.0), vec2(12.9898, 78.233))) * 43758.5453);
       float share = mix(0.0, 0.45, smoothstep(0.0, 0.6, styleNight));
       litw = mix(step(cell, share), share, far);
-      litCol = mix(${vec(0xe4ecf2)}, ${vec(0xffd9a0)}, step(0.7, cell)) * (0.8 + 0.3 * cell);
+      // TASK-717: cool or warm a window, faded to their share with the windows (no speckle).
+      litCol = mix(${vec(0xe4ecf2)}, ${vec(0xffd9a0)}, mix(step(0.7, cell), 0.3, smoothstep(0.5, 1.0, far))) * (0.8 + 0.3 * mix(cell, 0.5, smoothstep(0.5, 1.0, far)));
       winCol = mix(${vec(0x2b333b)}, ${vec(0x6f8496)}, 0.3);`;
 
 /** TASK-546: a retail box's wall (facade-style.ts bigBox), in the window block of `modelBuilding`,
@@ -1027,7 +1031,9 @@ const modelFacadeKinds = `
     float farB = smoothstep(0.18, 0.42, max(rowPx, bpx));
     float cell = cfHash2(vec2(storey + 0.37, floor(bu) + vFacade.z * 1.618) + fv * 57.0);
     float ptone = mix(fract(cell * 97.13), 0.5, farB);
-    float busy = 0.5 + fract(sin(storey * 91.7 + fv * 13.1) * 43758.5453);
+    // TASK-717: the busy and quiet floors fade to their mean under two pixels a storey.
+    float floorU = fract(sin(storey * 91.7 + fv * 13.1) * 43758.5453), floorsFar = smoothstep(0.35, 0.8, rowPx);
+    float busy = mix(0.5 + floorU, 1.0, floorsFar);
     if (fk < 1.5) {
       // Ribbon windows: a band of glass in every storey, between solid spandrels; the street
       // storey glazed nearly full height.
@@ -1063,9 +1069,14 @@ const modelFacadeKinds = `
       float sheen = smoothstep(0.5, 1.0, sin(vWindowInfo.x * 0.05 + y * 0.035 + fv * 6.0));
       winCol += ${vec(0x18222c)} * (0.4 * smoothstep(0.0, 80.0, y) + 0.5 * sheen);
       winCol *= mix(0.7, 1.0, vision);
-      float share = (term ? 0.92 : (0.75 + 0.5 * fh) * 0.42) * lights;
+      // TASK-717: on a high-rise (walls over 30 to 45 m), most floors quiet, one in seven lit nearly
+      // all through (mean 1), so a tower reads as rows near and as a soft glow with a few brighter
+      // floors from a district pose; lower curtain walls light as before.
+      float floors = mix(1.0, mix(floorU < 0.86 ? 0.6 + 0.5 * floorU : 2.14, 1.0, floorsFar), smoothstep(30.0, 45.0, wallH));
+      float share = (term ? 0.92 : (0.75 + 0.5 * fh) * 0.42 * floors) * lights;
       litw = vision * mix(step(cell, share), share, farB);
-      litCol = mix(${vec(0xffcf8c)}, ${vec(0xe6edf2)}, step(term ? 0.4 : 0.62, fract(cell * 31.7))) * (0.7 + 0.35 * ptone);
+      // TASK-717: warm or cool a pane, faded to their share as the panes shrink (no speckle).
+      litCol = mix(${vec(0xffcf8c)}, ${vec(0xe6edf2)}, mix(step(term ? 0.4 : 0.62, fract(cell * 31.7)), term ? 0.6 : 0.38, smoothstep(0.5, 1.0, farB))) * (0.7 + 0.35 * ptone);
     } else {
       // Stone office: large punched windows in a stone face, set back in a reveal (the head
       // and a jamb in shadow), a light sill under each; stone courses 0.6 m; a darker ground
@@ -1703,12 +1714,15 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     if (!styled || vWindowInfo.y >= streetH) {
     float cell = fract(sin(dot(vec3(storey, run, sh * 37.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
     float busy = 0.55 + 1.1 * fract(sin(storey * 91.7 + sh * 13.1) * 43758.5453);
-    float tone = fract(cell * 97.13);
+    // TASK-717: a window's tone and colour fade to their mean with its lit share, a storey's busy
+    // share under two pixels a storey: no speckle from windows under a pixel.
+    busy = mix(busy, 1.1, smoothstep(0.35, 0.8, rowPx));
+    float farC = smoothstep(0.5, 1.0, far), tone0 = fract(cell * 97.13), tone = mix(tone0, 0.5, farC);
     float share = busy * mix(0.06, 0.42, smoothstep(0.0, 0.6, styleNight));
     litw = mix(step(cell, share), share, far);
-    litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, step(0.86, tone)) * (0.75 + 0.35 * tone);
+    litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, mix(step(0.86, tone), 0.14, farC)) * (0.75 + 0.35 * tone);
     // The glass: dark, catching more of the sky higher up and on curtain walls.
-    winCol = mix(${vec(0x232b35)}, ${vec(0x6f8496)}, (g || age0 > 2.5 ? 0.35 : 0.18) + 0.25 * smoothstep(3.0, 30.0, vWindowInfo.y) * tone);
+    winCol = mix(${vec(0x232b35)}, ${vec(0x6f8496)}, (g || age0 > 2.5 ? 0.35 : 0.18) + 0.25 * smoothstep(3.0, 30.0, vWindowInfo.y) * tone0);
     // TASK-543: a blind drawn down part of the window, pale by day, glowing softer at night.
     winCol = mix(winCol, ${vec(0xb3aa98)} * (0.92 + 0.08 * step(0.5, fract(vWindowInfo.y / 0.05))), 0.85 * blind);
     litCol *= 1.0 - 0.35 * blind;
