@@ -838,6 +838,24 @@ describe('a rule for lanes', () => {
   });
 });
 
+describe('a region that is called like the world sheet', () => {
+  it('is told from it, and is edited by the name that is read', () => {
+    const region = { ...oldTown({ 'height.default': 7 }), name: 'world' };
+    const { tools, force } = pageOf({ world: worldSheet, region });
+    const { name } = tools.read().sheets.region!;
+    expect(name).not.toBe('world');
+    const where = tools.where('height.default');
+    expect(where.settings).toEqual({ world: 10, region: { name, value: 7 } });
+    const scopes = where.tiles.map(({ scopes }) => scopes);
+    expect(scopes.some((of) => of.world && of[name])).toBe(true);
+    tools.preview(accepted(tools, { ...rule('height.default', 9), scope: name }));
+    expect(force.sheets).toMatchObject({
+      world: { 'height.default': 10 },
+      region: { sheet: { 'height.default': 9 } },
+    });
+  });
+});
+
 describe('what near details lack', () => {
   type Near = NonNullable<HeldTile['near']>;
   const built = (...errors: string[]): Near => ({ state: 'built', errors });

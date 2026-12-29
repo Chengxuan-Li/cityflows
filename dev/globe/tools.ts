@@ -31,6 +31,7 @@ import type { Level } from './select';
 import {
   lanesAt,
   roofChoices,
+  regionScope,
   rulingVersion,
   sheetsAt,
   worldSheet,
@@ -493,11 +494,12 @@ function readSheetEdit(given: unknown, { sheets, patches }: Rules): Read {
   const edit = read.data,
     { scope, rules } = edit;
   const { world, region } = sheets;
-  const isWorld = scope === 'world';
-  if (!isWorld && scope !== region?.name)
+  const isWorld = scope === 'world',
+    own = region && regionScope(region);
+  if (!isWorld && scope !== own)
     return {
       problems: schemaProblem(
-        `there is no region "${scope}", only ${region ? `"${region.name}"` : 'the world'}`,
+        `there is no region "${scope}", only ${own === undefined ? 'the world' : `"${own}"`}`,
         'scope',
       ),
     };
@@ -791,7 +793,7 @@ export function agentTools(host: ToolsHost) {
       const { world, region } = sheets;
       return {
         readVersion: versionOf(now),
-        sheets: { world, ...(region && { region }) },
+        sheets: { world, ...(region && { region: { ...region, name: regionScope(region) } }) },
         patches,
         preview: preview()?.id ?? null,
       };
@@ -856,7 +858,9 @@ export function agentTools(host: ToolsHost) {
         // A copy: whoever changes the answer does not change the page's rules.
         settings: structuredClone({
           world: world[name] ?? null,
-          ...(region && { region: { name: region.name, value: region.sheet[name] ?? null } }),
+          ...(region && {
+            region: { name: regionScope(region), value: region.sheet[name] ?? null },
+          }),
         }),
         readVersion: below,
         preview: over?.id ?? null,

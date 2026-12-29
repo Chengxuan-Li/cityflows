@@ -140,6 +140,11 @@ const insideRing = (lon: number, lat: number, ring: readonly [number, number][])
   return hit;
 };
 
+/** The scope that a region is, by which rules are told apart: its name, or another where that is the name
+ * of the world sheet. */
+export const regionScope = ({ name }: Pick<Region, 'name'>) =>
+  name === 'world' ? 'region called world' : name;
+
 /** The sheet that holds at a place, and for each property the scope it came from. */
 export interface Scope {
   sheet: Sheet;
@@ -158,12 +163,13 @@ export function scopeAt(sheets: Sheets, lon: number, lat: number): Scope {
   const region = sheets.region;
   if (!region || region.polygon.length < 3 || !insideRing(lon, lat, region.polygon))
     return { sheet, from, sheets };
+  const own = regionScope(region);
   for (const key of Object.keys(region.sheet) as Property[]) {
     if (region.sheet[key] === undefined) continue;
     (sheet as Record<Property, unknown>)[key] = region.sheet[key];
-    from[key] = region.name;
+    from[key] = own;
   }
-  return { sheet, from, region: region.name, sheets };
+  return { sheet, from, region: own, sheets };
 }
 
 /** The lanes that sheets give a street, both directions together, the count as a sheet has it, and the scope
@@ -176,7 +182,7 @@ export function lanesAt(
   const isIn =
     own !== undefined && region!.polygon.length > 2 && insideRing(lon, lat, region!.polygon);
   const { count, holds, lanes } = countOf(rule, isIn ? own : world[rule], oneWay);
-  return { lanes, count, scope: isIn && holds ? region!.name : 'world' };
+  return { lanes, count, scope: isIn && holds ? regionScope(region!) : 'world' };
 }
 
 /** Whether the region's polygon and a tile share ground. */
@@ -341,16 +347,6 @@ export function paintKey(
 export interface Ruling {
   sheets: Sheets;
   patches?: readonly PlacedPatch[];
-}
-
-/** Whether an edit changes colours and wall materials and nothing else, so that the tiles' own views
- * and boxes keep their geometry and are painted anew (palette.ts `repaint`). False where nothing
- * changed. The near detail has its colours in its geometry and is built again all the same. */
-export function colourOnly(before: Ruling, after: Ruling): boolean {
-  const shapeOf = ({ sheets, patches = [] }: Ruling) =>
-    [stable(withoutPaint(sheets)), ...partsOf(patches, false)].join('|');
-  const all = ({ sheets, patches = [] }: Ruling) => [sheets, ...patches].map(stable).join('|');
-  return shapeOf(before) === shapeOf(after) && all(before) !== all(after);
 }
 
 /** One option by its share. Each option races with its own number for the building (the smallest
@@ -581,16 +577,6 @@ export function resolve(
       ...paintWhy,
     },
   };
-}
-
-/** How many of `after` differ from `before` in what is drawn, by ref. */
-export function countChanges(
-  before: ReadonlyMap<string, string>,
-  after: ReadonlyMap<string, string>,
-) {
-  let changed = 0;
-  for (const [ref, value] of after) if (before.get(ref) !== value) changed++;
-  return changed;
 }
 
 const named = <K extends string>(why: Partial<Record<K, Why>>, keys: readonly K[]) =>
