@@ -913,7 +913,8 @@ async function fly(name) {
       SETTLE_LIMIT_MS,
     );
     // What failed and is tried again within seconds is no fault of the page; the time of rest is the first.
-    if (rest?.at) await attempt(problems, 'tries', () => untilTried(page), 60_000);
+    if (rest?.at)
+      problems.push(...((await attempt(problems, 'tries', () => untilTried(page), 60_000)) ?? []));
     const start = i
       ? null
       : await attempt(problems, 'start', () => page.evaluate(() => window.__journey));

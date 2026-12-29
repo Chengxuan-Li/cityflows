@@ -892,7 +892,8 @@ async function visit(folder, name) {
         )
       : undefined;
     // Not one that never settled: that is told as it is.
-    if (answers && settledMs !== undefined) await within(60000, untilTried(page));
+    if (answers && settledMs !== undefined)
+      problems.push(...((await within(60000, untilTried(page))) ?? ['no answer at the end']));
     const end = answers ? await within(30000, page.evaluate(reportOf)) : undefined;
     if (options.picture && answers) {
       await pause(1500);

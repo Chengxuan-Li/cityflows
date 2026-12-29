@@ -198,6 +198,51 @@ describe('a page that will try a tile again', () => {
     expect(over).toEqual({ problems: said, seconds: 0 });
   });
 
+  /** A page with one tile, each try of which takes so many seconds and fails, or not. */
+  const tries = async (seconds: number[], comes = false, atRest = true) => {
+    vi.useFakeTimers();
+    const began = Date.now();
+    /** The tile: how often it failed, and whether it is on its way. The first try has failed as it is asked. */
+    const now = () => {
+      let s = (Date.now() - began) / 1000 + seconds[0]!;
+      for (let n = 0; n < seconds.length; n++) {
+        if (s < seconds[n]!) return { n, state: 'queued' };
+        s -= seconds[n]!;
+        if (comes && n === seconds.length - 1) return { n, state: 'complete' };
+        const pause = [4, 8, 16, 120][n]!;
+        if (s < pause || n === 3) return { n: n + 1, state: 'failed' };
+        s -= pause;
+      }
+      throw new Error('no such try');
+    };
+    const isStill = () => now().state !== 'queued';
+    vi.stubGlobal('window', {
+      globe: {
+        settled: isStill,
+        idle: isStill,
+        report: () => {
+          const { n, state } = now();
+          const tile = { tile: '14/1/2', state, wanted: true, level: 'L1' };
+          return { near: [], tiles: [tile], trying: Number(state === 'failed' && n < 4) };
+        },
+      },
+    });
+    const page = { evaluate: <T>(work: () => T) => Promise.resolve(work()) };
+    const asked = pageProblems(page, atRest);
+    await vi.runAllTimersAsync();
+    return asked;
+  };
+
+  it('is not passed while a tile is tried as the time runs out', async () => {
+    expect(await tries([5, 16, 20, 25])).toEqual([
+      'not at rest after 40 s: tile 14/1/2 is still queued',
+    ]);
+    // It is not taken for one that came, either, by a bench that does not wait for the near detail.
+    expect(await tries([5, 16, 20, 25], false, false)).toHaveLength(1);
+    expect(await tries([1, 3, 4, 4])).toEqual(['tile 14/1/2 failed']);
+    expect(await tries([5, 6, 3], true)).toEqual([]);
+  });
+
   it('need not come to rest where the bench does not wait for that', async () => {
     const { seconds } = await visit([{ tiles: [], trying: 0 }], () => false, false);
     expect(seconds).toBe(0);
