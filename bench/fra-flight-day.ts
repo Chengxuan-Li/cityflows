@@ -442,6 +442,37 @@ function seamFigures() {
   };
 }
 
+/** TASK-715 (docs/decisions/2026-12-28-fra-ground.md): the movements in the curfew, as the
+ * flight board has them at the run's end: an arrival at its landing, a departure at its
+ * off-block; the planned time and how late. */
+function curfewMovements() {
+  const curfew = profile?.curfew;
+  if (!curfew) return undefined;
+  const board = operations.board(endS);
+  const inCurfew = (s: number) => {
+    const t = ((s % 86400) + 86400) % 86400;
+    return curfew.startS < curfew.endS
+      ? t >= curfew.startS && t < curfew.endS
+      : t >= curfew.startS || t < curfew.endS;
+  };
+  return (['arrival', 'departure'] as const).flatMap((kind) =>
+    (kind === 'arrival' ? board.arrivals : board.departures).flatMap((m) => {
+      const done = m.state === (kind === 'arrival' ? 'arrived' : 'departed');
+      if (!done || m.delayS === null || !inCurfew(m.timeS + m.delayS)) return [];
+      return [
+        {
+          kind,
+          flight: m.id,
+          type: m.typeId,
+          reg: m.registration ?? null,
+          plannedS: Math.round(m.timeS),
+          atS: Math.round(m.timeS + m.delayS),
+        },
+      ];
+    }),
+  );
+}
+
 const flights = operations.metrics();
 const run: AircraftManifestRun = {
   seed,
@@ -471,6 +502,7 @@ const run: AircraftManifestRun = {
   winds: winds.map(({ timeS, wind }) => ({ timeS, ...wind })),
   ...(wrapH ? { wrapS: wrapH * 3600 } : {}),
   ...(cyclic ? { cyclic: true, seam: seamFigures() } : {}),
+  curfewMovements: curfewMovements(),
 };
 const dir = `${out}/airport`;
 mkdirSync(dir, { recursive: true });
