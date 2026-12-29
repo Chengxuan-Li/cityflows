@@ -12,8 +12,9 @@ import { Packer, type LayerSize, type PackedLayer } from './pack';
 import { cutObject } from './quarters';
 import { boxOf, boxOfUnit, holds, settled } from './units';
 
-/** The layers of a tile's detail, in the order they are made, sent, listed and switched; but the second part of
- * the decor is made and sent right after the buildings. */
+/** The layers of a tile's detail, in the order they are listed and switched. They are made and sent so too,
+ * but that the first part of the bridges and the rail go before the buildings, as all that is made without
+ * one, and the second part of the decor right after them. */
 export const detailLayers = [
   'streets',
   'ground',
@@ -126,6 +127,7 @@ export function timer({
     void errors.push(`${name}: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
   return {
     stage,
+    failed,
     /** What a stage took that the caller timed itself. */
     spent: (name: string, ms: number) => void (stages[name] = (stages[name] ?? 0) + ms),
     count: (name: string, n: number) => void (counts[name] = (counts[name] ?? 0) + n),

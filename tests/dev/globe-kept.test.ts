@@ -51,6 +51,8 @@ const made = vi.hoisted(() => ({
   posted: [] as { type: string }[],
   /** Set: a house stands elsewhere on the map. */
   moved: false,
+  /** So many more aprons lie one over the other. */
+  aprons: 0,
   cancelled: false,
   /** Set: called at each part that is posted. */
   atPart: undefined as (() => void) | undefined,
@@ -149,6 +151,10 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
       tagged('n976', [at(2750, 2700)], { aeroway: 'gate', ref: '1' }),
       tagged('w975', [at(2750, 3300), at(2750, 2730)], { aeroway: 'parking_position', ref: '1' }),
     );
+    for (let i = 0; i < made.aprons; i++)
+      facts.infrastructure.push(
+        tagged(`w98${i}`, box(100 + i, 2750, 3900, 1300), { aeroway: 'apron' }),
+      );
     const ends = [at(2100, 1716), at(2340, 1716)];
     facts.segments.push(
       feature('w910', ends, {
@@ -262,8 +268,14 @@ async function run(more: Partial<DetailJob> = {}) {
       for (const { kind, bitmap, width } of (message as PartMessage).layer.textures)
         if (kind === 'bitmap') pictures.push(bitmap as unknown as { picture: string });
         else expect(width).toBeGreaterThan(0);
-  const { counts, osm, lanes, errors, lasting, ok, uses } = stats;
-  return { drawn, imports, streets, said: { counts, osm, lanes, errors, lasting, ok, uses } };
+  const { counts, osm, lanes, errors, lasting, ok, uses, stages } = stats;
+  return {
+    drawn,
+    imports,
+    streets,
+    stages,
+    said: { counts, osm, lanes, errors, lasting, ok, uses },
+  };
 }
 /** As a worker does it that keeps nothing. */
 async function afresh(more: Partial<DetailJob> = {}) {
@@ -284,7 +296,7 @@ function expectSame(a: Done, b: Done) {
 
 beforeEach(() => {
   held.letGo();
-  Object.assign(made, { full: false, moved: false, cancelled: false, stored: false });
+  Object.assign(made, { full: false, moved: false, cancelled: false, stored: false, aprons: 0 });
   Object.assign(made, { atCompile: undefined, atPart: undefined });
 });
 
@@ -374,7 +386,6 @@ describe('an edit of a tile whose city is kept', () => {
     ['the land cover', () => ({ landCover: true })],
     ['the release', () => ({ release: 'later' })],
     ['quarters', () => ({ quarters: [0, 1, 2, 3] })],
-    ['a building that stands elsewhere', () => ((made.moved = true), {})],
   ])('imports again: %s', async (_, edit) => {
     await run();
     const more = edit();
@@ -383,6 +394,111 @@ describe('an edit of a tile whose city is kept', () => {
     // What it made is what is kept now.
     expect((await run(more)).imports).toBe(0);
     expectSame(now, await afresh(more));
+  });
+});
+
+/** The kerbs, lamps and signs are placed in one stage: with the streets it has the kerbs' name, without this. */
+const placement = 'decor: lamps and signs, placement';
+/** The stages that are to be hosted later (detail.ts): no edit of a building may run one. */
+const hosted = [
+  ...['core: facts with a margin', 'core: facts as OSM data', 'core: import'],
+  ...['core: network compile', 'core: water round the block', 'core: terrain grid'],
+  ...['core: heights and graded ground', 'rail: tracks and structures', 'rail: overhead wires'],
+  ...['streets: road and junction surfaces', 'streets: places and signals', 'streets: markings'],
+  ...['streets: surfaces draped on terrain', 'streets: footpaths', 'streets: parking'],
+  ...['streets: kerbs', 'ground: mesh, cut to the tile', 'ground: land cover cut into the mesh'],
+  ...['bridges: tunnels', placement],
+];
+
+describe('what is to be hosted', () => {
+  it('knows no building: the city is as good for one that stands elsewhere', async () => {
+    const before = await run();
+    made.moved = true;
+    const now = await run();
+    expect(now.imports).toBe(0);
+    expect(changed(before, now)).toContain('buildings 0');
+    for (const name of ['streets 0', 'streets 0 rest', 'ground 0', 'rail 0', 'bridges 0'])
+      expect(changed(before, now)).not.toContain(name);
+    expectSame(now, await afresh());
+  });
+
+  it('places the lamps in a stage of its own, and which give way is another', async () => {
+    const { stages } = await run({ layers: ['decor'] });
+    expect(hosted).not.toContain('decor: lamps, given way');
+    expect(Object.keys(stages)).toEqual(
+      expect.arrayContaining([placement, 'decor: lamps, given way']),
+    );
+  });
+
+  const edits: [string, Partial<DetailJob>, DetailJob['layers']][] = [
+    ['a colour', patch(200, 2250, 1716, { wallColour: '#2255cc' }), ['buildings']],
+    ['a roof', patch(100, 316, 1712, { roofShape: 'pyramidal' }), ['buildings']],
+    [
+      'a height',
+      { sheets: withRule('height.default', 2) },
+      ['buildings', 'bridges', 'decor', 'airport'],
+    ],
+    ['the height of a terminal', patch(970, 2750, 2650, { height: 5 }), ['airport']],
+  ];
+  it.each(edits)('is not made again by an edit of %s', async (_, edit, layers) => {
+    const whole = await run();
+    // They are the names of the stages that a whole build has.
+    const inWhole = hosted.filter((stage) => stage !== placement);
+    expect(Object.keys(whole.stages)).toEqual(expect.arrayContaining(inWhole));
+    const only = { ...edit, only: { layers, blocks: [0] } };
+    const kept = await run(only);
+    expect(hosted.filter((stage) => stage in kept.stages)).toEqual([]);
+    expect([kept.imports, made.compiles]).toEqual([0, 0]);
+    // It is what a build makes that has nothing, and so again from what the edit leaves.
+    const again = await run(only);
+    expect(hosted.filter((stage) => stage in again.stages)).toEqual([]);
+    expectSame(again, kept);
+    expectSame(kept, await afresh(only));
+  });
+
+  it('stays whole after an edit whose buffers go to the page as they are', async () => {
+    made.aprons = 6;
+    const cells = 160;
+    await run({ cells });
+    const airport = made.posted.find(
+      (m) => m.type === 'part' && (m as PartMessage).name === 'airport',
+    );
+    const sizes = (airport as PartMessage).layer.buffers.map(({ byteLength }) => byteLength);
+    // Smaller ones are copied (pack.ts `KEEP_BELOW`).
+    expect(Math.max(...sizes)).toBeGreaterThan(512 * 1024);
+    const done: [Partial<DetailJob>, Done][] = [];
+    for (const height of [5, 6, 5]) {
+      const edit = {
+        ...patch(970, 2750, 2650, { height }),
+        ...{ cells, only: { layers: ['buildings', 'airport'], blocks: [0] } },
+      } satisfies Partial<DetailJob>;
+      const now = await run(edit);
+      expect(now.said).toMatchObject({ ok: true, errors: [] });
+      expect(hosted.filter((stage) => stage in now.stages)).toEqual([]);
+      done.push([edit, now]);
+    }
+    for (const [edit, now] of done) expectSame(now, await afresh(edit));
+  });
+
+  it('is made again for another grid of the ground', async () => {
+    await run({ cells: 60 });
+    const only = { layers: ['buildings', 'bridges'], blocks: [0] } satisfies DetailJob['only'];
+    const now = await run({ only });
+    expect(now.imports).toBe(0);
+    expectSame(now, await afresh({ only }));
+  });
+
+  it('is made once by an edit that finds none of it, as after a visit from the store', async () => {
+    const edit = {
+      ...patch(200, 2250, 1716, { height: 30 }),
+      only: { layers: ['buildings', 'bridges', 'decor'], blocks: [0] },
+    } satisfies Partial<DetailJob>;
+    const first = await run(edit);
+    expect(first.imports).toBe(1);
+    expect('core: heights and graded ground' in first.stages).toBe(true);
+    const second = await run(edit);
+    expect(hosted.filter((stage) => stage in second.stages)).toEqual([]);
+    expectSame(second, first);
   });
 });
 
@@ -537,7 +653,6 @@ describe('the place where it is kept', () => {
         ...{ roads: [], movements: [], nodes: [], walk: { links: [] } },
       },
       waters: [],
-      outlines: new Float64Array(0),
       streets: [],
     }) as unknown as Core;
   const basis = { tile: home, release: 'test', landCover: false, quartered: true };
@@ -557,6 +672,25 @@ describe('the place where it is kept', () => {
     expect(kept.of(basis, [2])).toBeUndefined();
   });
 
+  const left = (cols: number) => ({ left: { terrain: { cols, rows: 10 } } });
+
+  it('goes without what the streets left, where there is room for the city alone', () => {
+    const kept = new KeptCity(20_000);
+    kept.claim(basis);
+    kept.keep(basis, ground, 0, core(10));
+    const { bytes } = kept;
+    kept.keep(basis, ground, 0, { ...core(10), ...left(100) } as Core);
+    expect(kept.of(basis, [0])!.cores.get(0)).toEqual(core(10));
+    expect(kept.bytes).toBe(bytes);
+    // What fits stays, until the city of another block needs the room.
+    kept.keep(basis, ground, 0, { ...core(10), ...left(10) } as Core);
+    expect(kept.of(basis, [0])!.cores.get(0)).toHaveProperty('left');
+    kept.keep(basis, ground, 1, core(150));
+    const { cores } = kept.of(basis, [0, 1])!;
+    expect([cores.get(0), cores.get(1)]).toEqual([core(10), core(150)]);
+    expect(kept.bytes).toBeLessThanOrEqual(20_000);
+  });
+
   it('counts the rails, an airport, the car parks and the water round a block too', () => {
     const line = Array.from({ length: 100 }, () => ({ x: 0, y: 0 }));
     const bytesOf = (compiled: object, rest: object = {}) => {
@@ -574,9 +708,20 @@ describe('the place where it is kept', () => {
       bytesOf({ walk: { links: [], nodes: line } }),
       bytesOf({ parking: line }),
       bytesOf({}, { waters: [{ kind: 'area', rings: [line] }] }),
-      bytesOf({}, { outlines: new Float64Array(200) }),
+      bytesOf({}, { left: { terrain: { cols: 10, rows: 10 } } }),
     ])
       expect(more).toBeGreaterThan(none + 1500);
+  });
+
+  it('counts a block once, whose streets leave something after its city was kept', () => {
+    const kept = new KeptCity(1e9);
+    kept.claim(basis);
+    kept.keep(basis, ground, 0, core(10));
+    const { bytes } = kept;
+    kept.keep(basis, ground, 0, core(10));
+    expect(kept.bytes).toBe(bytes);
+    kept.drop([0]);
+    expect(kept.bytes).toBe(0);
   });
 
   it('gives all the blocks that are asked, or none', () => {

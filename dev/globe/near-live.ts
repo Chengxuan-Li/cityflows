@@ -52,14 +52,14 @@ function walksAt(
     .map(({ line, layer }) => ({ line, layer }));
 }
 
-/** What is cut from the ground near a cliff: its rock leaves that out. The buildings are not here. */
+/** What is cut from the ground near a cliff: its rock leaves that out. The ground knows no building. */
 function cutsAt(terrain: Terrain, land: readonly ContextFeature[]): Summary['cuts'] {
   const cliffs = land.flatMap((f) => (isCliff(f) ? [cliffBox(f)] : []));
   if (!cliffs.length) return [];
   return terrain.patches
-    .filter(({ building, bounds: { minX, minY, maxX, maxY } }) => {
-      return !building && cliffs.some((cliff) => meets(cliff, [minX, minY, maxX, maxY]));
-    })
+    .filter(({ bounds: { minX, minY, maxX, maxY } }) =>
+      cliffs.some((cliff) => meets(cliff, [minX, minY, maxX, maxY])),
+    )
     .map(({ rings }) => rings);
 }
 

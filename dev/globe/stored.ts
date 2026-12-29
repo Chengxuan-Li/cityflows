@@ -35,7 +35,7 @@ export const versions = {
   /** Coarse tiles but for their boxes, which are never stored (job-coarse.ts). */
   coarse: '1',
   /** The near detail (detail.ts, near-buildings.ts, skirt.ts, and job-detail.ts with what it reads). */
-  detail: '11',
+  detail: '12',
 };
 
 /** The versions of what makes a tile of a level: part of its key, and of its record (rebuild.ts). */

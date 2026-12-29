@@ -4,10 +4,8 @@ import { assembleBuildings } from './assemble';
 import { transferOf } from './cache';
 import { checkpoint } from './cancel';
 import {
-  coreFits,
   detailParts,
   lanesFit,
-  type Core,
   type DetailLayer,
   type DetailPart,
   type DetailStats,
@@ -246,18 +244,11 @@ export async function detail(job: DetailJob) {
   // The city that is kept, if an import would give the same.
   const blocks = quarters ?? [0];
   let known = cities.of(basis, blocks);
+  if (known && ![...known.cores.values()].every((core) => lanesFit(core, sheets)))
+    known = undefined;
   // Before others are made in their place: some of these quarters may be there, of a build that was stopped.
   if (!known) cities.drop(blocks);
-  const fits = (test: (core: Core) => boolean) => {
-    if (!known || [...known.cores.values()].every(test)) return true;
-    known = undefined;
-    cities.drop(blocks);
-    return false;
-  };
-  fits((core) => lanesFit(core, sheets));
-  let read = await factsOf(job, start, alive, known?.region);
-  if (!fits((core) => coreFits(frame, core, sheets, read.features, read.beside.features)))
-    read = await factsOf(job, start, alive);
+  const read = await factsOf(job, start, alive, known?.region);
   // `took` has the record too (`uses`), beside the times.
   const { facts, region, features, beside, ...took } = read;
   // Not within it: until it has returned, its own variables hold the decoded tiles.
