@@ -14,6 +14,7 @@ import { pointInPolygon } from '../../src/geo/polyline';
 import { importContext } from '../../src/importers/osm/context';
 import { parseOsm, type OsmData } from '../../src/importers/osm/parse';
 import type { Diagnostic } from '../../src/network';
+import { vertexColours } from '../../src/render3d/building-palette';
 import { buildContext } from '../../src/render3d/context';
 import { buildingPrisms } from '../../src/render3d/labels';
 import { buildingPieces } from '../../src/render3d/roofs';
@@ -176,7 +177,14 @@ test('a building without parts draws exactly as before', () => {
   const digest = createHash('sha256');
   for (const geometry of [context.buildings, context.detailedBuildings])
     for (const name of ['position', 'color', 'windowInfo'])
-      digest.update(new Uint8Array(geometry.getAttribute(name).array.buffer));
+      digest.update(
+        new Uint8Array(
+          // TASK-713: the colour each vertex looks up, the same floats as its vertex colour was.
+          name === 'color'
+            ? vertexColours(context.palette, geometry).buffer
+            : geometry.getAttribute(name).array.buffer,
+        ),
+      );
   // The digest of main 6f04d8a's geometry for these buildings, before parts existed.
   expect(digest.digest('hex').slice(0, 16)).toBe('134e1029b2513a57');
   expect(context.buildingCount).toBe(3);

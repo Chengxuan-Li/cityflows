@@ -101,6 +101,13 @@ import type { WalkGraph } from '../network';
 import { groundTier, setGroundTier } from './ground-depth';
 import { slopeCover } from './slopes';
 import { worksBuildings } from './water-barriers';
+import {
+  buildingPalette,
+  OwnerRuns,
+  paletteVertex,
+  paletteVertexHead,
+  type BuildingPalette,
+} from './building-palette';
 
 type Building = Extract<ContextFeature, { kind: 'area' }>;
 
@@ -497,9 +504,15 @@ export function fadeToFocus(
 
 /** One facade shader for the whole batch; roof and canopy vertices carry a zero pitch. After
  * dark (`setBuildingLights`) the same window grid lights up cell by cell from each building's
- * seed, by the pattern of `windowLit` in `render/lighting.ts`. */
-export function buildingMaterial(windowColour = style.buildings.window as number) {
+ * seed, by the pattern of `windowLit` in `render/lighting.ts`. TASK-713: each vertex's colour is
+ * its entry in `palette` (building-palette.ts), or its own where its index is 0. */
+export function buildingMaterial(
+  windowColour = style.buildings.window as number,
+  palette?: BuildingPalette,
+) {
   const material = new MeshLambertMaterial({ vertexColors: true });
+  // Not in userData, which a copy (style-pass.ts) clones through JSON.
+  const entries = { value: palette?.texture };
   material.userData.lights = {
     windowShare: { value: 0 },
     windowGlow: { value: 0 },
@@ -509,6 +522,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
   };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.windowColour = { value: new Color(windowColour) };
+    shader.uniforms.buildingPalette = entries;
     Object.assign(shader.uniforms, material.userData.lights);
     if (material.userData.focusFade) Object.assign(shader.uniforms, material.userData.focusFade);
     if (material.userData.far) Object.assign(shader.uniforms, material.userData.far);
@@ -546,12 +560,15 @@ export function buildingMaterial(windowColour = style.buildings.window as number
       '#if defined(LIT_WINDOWS) && !defined(CF_FAR)\n' +
       'attribute float windowSeed; flat varying float vWindowSeed;\n#endif\n' +
       floodVertexHead +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\nvWindowInfo = windowInfo;\n' +
-          '#if defined(LIT_WINDOWS) && !defined(CF_FAR)\nvWindowSeed = windowSeed;\n#endif\n' +
-          floodVertex,
-      );
+      paletteVertexHead +
+      shader.vertexShader
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvWindowInfo = windowInfo;\n' +
+            '#if defined(LIT_WINDOWS) && !defined(CF_FAR)\nvWindowSeed = windowSeed;\n#endif\n' +
+            floodVertex,
+        )
+        .replace('#include <color_vertex>', paletteVertex);
     // TASK-523: a far building (far.ts) has no window attributes: its walls' window grid is laid
     // from where the fragment is, along the wall its flat normal gives, a storey every 3 m.
     shader.fragmentShader =
@@ -905,8 +922,21 @@ export function* buildContextSteps(
   const roofs: RoofSource[] = [];
   // TASK-712: which building drew which triangles of the two building meshes.
   const ids = buildingIds(buildings, detailed);
+  // TASK-713: whose each building vertex is, for its colour's entry in the palette.
+  const owners: (ContextFeature | undefined)[] = [];
+  const own = (feature?: ContextFeature) => owners.push(feature) - 1;
+  const plainRuns = new OwnerRuns(),
+    detailRuns = new OwnerRuns();
+  const plain = (geometry: BufferGeometry, owner: number) => {
+    buildings.push(geometry);
+    plainRuns.add(geometry.getAttribute('position').count, owner);
+  };
+  const detail = (geometry: BufferGeometry, owner: number) => {
+    detailed.push(geometry);
+    detailRuns.add(geometry.getAttribute('position').count, owner);
+  };
   const drawnAsStructure = structureOutlines(features);
-  const plinths = { positions: [] as number[], seeds: [] as number[] };
+  const plinths = { positions: [] as number[], seeds: [] as number[], runs: new OwnerRuns() };
   const roofStats = {
     shapes: {} as Record<string, number>,
     fallbacks: {} as Record<string, number>,
@@ -934,9 +964,11 @@ export function* buildContextSteps(
     })
       .rotateX(-Math.PI / 2)
       .translate(0, base, 0);
-    buildings.push(paint(block, palette.context.building, palette.context.buildingEdge));
-    detailed.push(
+    const owner = own();
+    plain(paint(block, palette.context.building, palette.context.buildingEdge), owner);
+    detail(
       elevatorShaft(shaft.rings, 0, shaft.topM, shaft.landings, palette).translate(0, base, 0),
+      owner,
     );
   }
   const ordered = contextDrawOrder(features);
@@ -952,10 +984,11 @@ export function* buildContextSteps(
       if (!owns(feature.line)) continue;
       const ring = strip(feature.line, -1, 1);
       const base = terrain?.grid ? lowestGround([ring], terrain, true) : 0;
+      const owner = own(feature);
       for (const piece of wallPieces(feature, palette)) {
         piece.translate(0, base, 0);
-        buildings.push(piece.clone());
-        detailed.push(windowInfo(piece));
+        plain(piece.clone(), owner);
+        detail(windowInfo(piece), owner);
       }
       continue;
     }
@@ -968,6 +1001,7 @@ export function* buildContextSteps(
       const base = terrain?.grid ? buildingBase(feature.rings, terrain) : 0;
       const pieces = buildingPieces(feature);
       const { kind, outline } = outlineFacts(feature, pieces, commercial, built);
+      const owner = own(feature);
       // TASK-521: its floodlight level (church-lights.ts).
       const flood = floodLevel(feature.sub, outline.heightM, outline.areaM2);
       // TASK-570: its design theme, where the city opts in (`context.themes`).
@@ -1017,7 +1051,7 @@ export function* buildContextSteps(
           curveSegments: 1,
         }).rotateX(-Math.PI / 2);
         if (terrain?.grid || low) geometry.translate(0, base + low, 0);
-        buildings.push(paint(geometry, palette.context.building, palette.context.buildingEdge));
+        plain(paint(geometry, palette.context.building, palette.context.buildingEdge), owner);
         // Where the base stands over the ground, the walls of a piece standing on it go on down to
         // the ground as a plain plinth, all of them one geometry (`plinths`).
         if (terrain?.grid && !canopy && minimum <= 0) {
@@ -1026,10 +1060,12 @@ export function* buildContextSteps(
           ids.plinth(pieceRef(feature, piece), from, plinths.positions.length);
           plinths.seeds.length = plinths.positions.length / 3;
           plinths.seeds.fill(buildingSeed(feature), from / 3);
+          plinths.runs.add((plinths.positions.length - from) / 3, owner);
         }
         if (!roof) {
-          detailed.push(
+          detail(
             elevatorShaft(piece.rings, low, total, landings!, palette).translate(0, base, 0),
+            owner,
           );
           roofStats.shapes.flat = (roofStats.shapes.flat ?? 0) + 1;
           continue;
@@ -1101,8 +1137,8 @@ export function* buildContextSteps(
           parts.push(windowInfo(paint(slab, roofColour), undefined, 0, [kind]));
         } else if (roof.wallHeightM > minimum)
           walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind, style), wallColour));
-        for (const part of parts) detailed.push(floodlit(part, base, flood).translate(0, base, 0));
-        for (const wall of walls) detailed.push(floodlit(wall, base, flood).translate(0, base, 0));
+        for (const part of parts) detail(floodlit(part, base, flood).translate(0, base, 0), owner);
+        for (const wall of walls) detail(floodlit(wall, base, flood).translate(0, base, 0), owner);
         const flats = verdict.flats;
         roofs.push({
           outline: feature,
@@ -1185,9 +1221,11 @@ export function* buildContextSteps(
     const count = plinths.seeds.length;
     plinth.setAttribute('uv', new Float32BufferAttribute(new Float32Array(count * 2), 2));
     buildings.push(plinth.clone());
+    plainRuns.append(plinths.runs);
     windowInfo(plinth, undefined, 0, [0, 0, 0, 1], plinthStyle);
     plinth.setAttribute('windowSeed', new Float32BufferAttribute(plinths.seeds, 1));
     detailed.push(plinth);
+    detailRuns.append(plinths.runs);
   }
   yield 'context';
   const buildingRuns = ids.runs(plinth);
@@ -1199,6 +1237,14 @@ export function* buildContextSteps(
   return {
     buildings: legacy,
     detailedBuildings: details,
+    /** TASK-713: the colours both building geometries index (`colourIndex`). */
+    palette: buildingPalette(
+      [
+        [legacy, plainRuns],
+        [details, detailRuns],
+      ],
+      owners,
+    ),
     roofs,
     roofStats,
     buildMs: performance.now() - start,

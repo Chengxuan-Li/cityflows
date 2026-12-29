@@ -3923,7 +3923,10 @@ export class Scene3D {
       0xffffff,
     );
     this.buildings.material.dispose();
-    this.buildings.material = buildingMaterial(this.palette.buildings.window);
+    this.buildings.material = buildingMaterial(
+      this.palette.buildings.window,
+      geometry.context.palette,
+    );
     this.buildings.material.side = DoubleSide;
     this.fadeBuildings();
     this.canvas.dataset.contextBuildMs = geometry.context.buildMs.toFixed(1);
@@ -5010,6 +5013,7 @@ export class Scene3D {
       const focused = focusSource(rendered, this.focus);
       previous.buildings.dispose();
       previous.detailedBuildings.dispose();
+      previous.palette.texture.dispose();
       context = geometry.context = buildMapContext(
         city,
         focused,
@@ -5022,7 +5026,7 @@ export class Scene3D {
     if (!this.tileOrigin)
       buildings.geometry = this.buildingDetails ? context.detailedBuildings : context.buildings;
     buildings.material.dispose();
-    buildings.material = buildingMaterial(palette.buildings.window);
+    buildings.material = buildingMaterial(palette.buildings.window, context.palette);
     buildings.material.side = DoubleSide;
     this.fadeBuildings();
     this.canvas.dataset.contextBuildMs = context.buildMs.toFixed(1);
@@ -7177,6 +7181,7 @@ export class Scene3D {
         ? context.detailedBuildings
         : context.buildings
       ).dispose();
+      context.palette.texture.dispose();
     }
     this.walk = undefined;
     this.drain?.reset();
