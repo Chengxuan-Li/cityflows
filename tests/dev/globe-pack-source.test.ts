@@ -245,6 +245,32 @@ describe('a pack that is refused', () => {
     expect((await until(source.open(beside, page).then(take))).state).toBe('whole');
   });
 
+  it('for the first thing that is wrong alone: after a host that is away it is asked again', async () => {
+    const server = serverOf();
+    await server.put(here);
+    const other = new TextEncoder().encode('the grounD of a tile');
+    server.does[file('streets')] = 'stall';
+    server.does[file('ground')] = other;
+    const source = sourceOf(server);
+    // The changed file is hashed until after the host has fallen silent in the middle of another.
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const spy = vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (name, bytes) => {
+      if ((bytes as Uint8Array).length === other.length)
+        await new Promise((resolve) => setTimeout(resolve, QUIET_MS + 1000));
+      return digest(name, bytes);
+    });
+    try {
+      const got = await until(source.open(here, page).then(take));
+      expect(got).toMatchObject({ state: 'away', againMs: 4000 });
+    } finally {
+      spy.mockRestore();
+    }
+    await vi.advanceTimersByTimeAsync(4000);
+    await server.put(here);
+    // The tile was not put down as damaged for the visit.
+    expect((await until(source.open(here, page).then(take))).state).toBe('whole');
+  });
+
   it('for a file that is as it was written and still cannot be read', async () => {
     const server = serverOf();
     await server.put(here);

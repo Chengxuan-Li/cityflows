@@ -179,24 +179,25 @@ export class PackSource {
   ): Promise<Whole | Refused | Away> {
     const stop = new AbortController();
     const both = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
-    const files: Whole['files'] = {},
-      wrong: (Refused | Away)[] = [];
+    const files: Whole['files'] = {};
+    let wrong: Refused | Away | undefined;
     const fetched = packFiles.map(async (name) => {
       const record = manifest.layers[name];
       if (!record) return;
       const got = await this.inTurn(both, () => this.file(tile, name, record, both));
       if (got instanceof Uint8Array) files[name] = got;
-      else {
-        wrong.push(got.state === 'refused' ? this.settle(tile, got) : got);
+      else if (!wrong) {
+        // What a later one says is not told, and so not kept either.
+        wrong = got.state === 'refused' ? this.settle(tile, got) : got;
         stop.abort();
       }
     });
     try {
       await Promise.all(fetched);
     } catch (error) {
-      if (!wrong.length) throw error;
+      if (!wrong) throw error;
     }
-    if (wrong[0]) return wrong[0];
+    if (wrong) return wrong;
     this.answered(tile);
     return { state: 'whole', manifest, files };
   }
