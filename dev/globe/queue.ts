@@ -502,8 +502,10 @@ export class RequestQueue<T extends TileRequest, W> {
       if (item.level === 'N') {
         near = true;
         const last = this.lastNear;
-        // The same tile again, as after an edit: its worker has the city already, and the job that it is
-        // on now is a short one, which ends or is ended. Any other would import it once more.
+        // The same tile again, as after an edit: its worker has the city already, and any other would
+        // import it once more. The job that it is on now is a short one. It ends, or the worker is ended
+        // once it is silent (tile-plan.ts `STUCK_MS`); waiting for a fetch is no silence, but that ends
+        // too (`FETCH_MS`).
         if (last?.tile === tileKey(item.tile) && this.busy.has(last.worker)) continue;
         // What a near detail leaves in its worker for good (compiled code, what the app's modules keep)
         // is then in one of them, not in each. Its garbage is no reason: that is swept after every job.
