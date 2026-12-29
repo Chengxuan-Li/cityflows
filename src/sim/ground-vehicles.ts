@@ -2577,6 +2577,40 @@ export function createGroundVehicles(
     }
   }
 
+  /** TASK-715 (diagnostics, `inspect`): the aircraft whose space (`swept`) or coming through a
+   * zone ahead (`zone-closed`) holds the vehicle. */
+  function holdingAircraft(vehicle: Vehicle): number[] {
+    const found = new Set<number>();
+    if (vehicle.reason === 'swept') {
+      for (let d = 1; d <= 30; d++) {
+        const mine = boxAt(vehicle, d, 0.5);
+        if (!mine) break;
+        for (const b of space)
+          if (b.soon && b.aircraft !== (vehicle.turn?.aircraft ?? -1) && boxesOverlap(mine, b.box))
+            found.add(b.aircraft);
+        if (found.size) break;
+      }
+    } else if (vehicle.reason === 'zone-closed') {
+      const front = vehicle.s + vehicle.lengthM / 2;
+      const zone = vehicle.path.zones.find((z) => z.toM > front - 0.01);
+      if (zone?.samples)
+        for (const a of aircraft) {
+          if (a.heightM > 60 || a.state === 'parked') continue;
+          const type = typeById.get(a.typeId)!;
+          const radius = Math.max(type.lengthM, type.spanM) / 2;
+          let d = Infinity;
+          for (const p of zone.samples) d = Math.min(d, Math.hypot(p.x - a.x, p.y - a.y));
+          if (
+            d < radius + 30 ||
+            (d < Math.max(250, 40 * a.speedMps) + radius &&
+              a.route.some((e) => zone.edges.includes(e)))
+          )
+            found.add(a.id);
+        }
+    }
+    return [...found];
+  }
+
   function leaveTug(vehicle: Vehicle) {
     const turn = vehicle.turn!;
     const way = turn.ways!.get('tug')!;
@@ -2793,6 +2827,50 @@ export function createGroundVehicles(
         active: vehicles.length,
         stuck,
       };
+    },
+    /** TASK-715: behaviour-neutral diagnostics for the benches: each vehicle on its way, what
+     * it stands for (`reason`, `blockedBy`), the element it is on (a lane, `-(link + 1)` a link,
+     * below -1e5 its own way), the junctions it holds and the next hold ahead. */
+    inspect() {
+      return vehicles
+        .filter((v) => v.phase !== 'serving' && v.phase !== 'attached')
+        .map((v) => {
+          const front = v.s + v.lengthM / 2;
+          const next = v.path.holds.find(
+            (h) =>
+              h.atS >= front - 0.01 &&
+              !(h.kind === 'node' && v.nodes.has(h.occurrence)) &&
+              !(h.kind === 'stand' && standHolder.get(h.stand) === v.id),
+          );
+          return {
+            id: v.id,
+            kind: v.kind,
+            phase: v.phase,
+            x: Math.round(v.pos.x * 10) / 10,
+            y: Math.round(v.pos.y * 10) / 10,
+            s: Math.round(v.s * 10) / 10,
+            lengthM: Math.round(v.path.lengthM),
+            v: Math.round(v.v * 100) / 100,
+            reason: v.reason,
+            blockedBy: v.blockedBy,
+            stoppedS: v.stoppedS,
+            key: elementOf(v)?.key ?? null,
+            holds: [...v.nodes.values()].map((h) => h.node),
+            next: next
+              ? {
+                  kind: next.kind,
+                  at: Math.round((next.atS - front) * 10) / 10,
+                  ...(next.kind === 'node'
+                    ? { node: next.node, holder: nodeHolder.get(next.node) ?? -1 }
+                    : next.kind === 'stand'
+                      ? { stand: next.stand, holder: standHolder.get(next.stand) ?? -1 }
+                      : { lane: next.lane }),
+                }
+              : null,
+            stand: v.stand,
+            aircraft: holdingAircraft(v),
+          };
+        });
     },
     hash(word: (hash: number, value: number) => number, hash: number) {
       hash = word(hash, vehicles.length);
