@@ -567,6 +567,20 @@ describe('a tile with patches', () => {
       ]);
     });
 
+    it('says so where the tile that draws it is just out of reach', () => {
+      // From the last units of the anchor's tile through three more: that tile takes the next for the
+      // one that draws it, and the next one knows better.
+      const anchor = at(EXTENT - 5, 130);
+      const row = cut(EXTENT - 10, 4 * EXTENT, 4);
+      const { heights, reports, whole } = build(row, anchor);
+      expect(heights).toEqual([[], [], [worldSheet['height.default']], []]);
+      expect(reports.map(({ unmatched }) => unmatched.length)).toEqual([0, 1, 0, 0]);
+      expect(whole.applied).toEqual([]);
+      expect(whole.unmatched).toMatchObject([
+        { ref: 'osm:way/5', reason: 'too-large', nearest: { ref: 'osm:way/5', distanceM: 0 } },
+      ]);
+    });
+
     it('goes by the ref where the anchor misses the tile of its building', () => {
       const row = [own, tileOf(building(6, [300, 100, 120, 60], {}, east))];
       const { heights, reports, whole } = build(row, at(EXTENT - 20, 130), 'osm:way/6');
