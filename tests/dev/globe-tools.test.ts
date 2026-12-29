@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { assembleBuildings } from '../../dev/globe/assemble';
 import type { LaneRule, LaneStreet } from '../../dev/globe/lanes';
 import { tileFrame, tileKey, type TileId } from '../../dev/globe/overture';
-import { changeSection, previewSection, type PanelApp } from '../../dev/globe/panel';
+import { changeSection, previewSection, rulesSection, type PanelApp } from '../../dev/globe/panel';
 import { patchSet, type PatchSet } from '../../dev/globe/patches';
 import { usesOf } from '../../dev/globe/rebuild';
 import {
@@ -957,6 +957,20 @@ describe('what is proposed', () => {
 });
 
 describe('the panel', () => {
+  it('shows the values of a rule sheet as text, whoever wrote it', () => {
+    const text = '"/><img src=x onerror=alert(1)>' as never;
+    const sheet = { 'roof.shape': { flat: text }, 'height.default': text, 'storey.height': text };
+    for (const sheets of [
+      { world: { ...worldSheet, ...sheet } },
+      { world: worldSheet, region: { ...oldTown(sheet), name: text } },
+    ]) {
+      const state = { editing: 'region', mode: 'view', sheets };
+      const html = rulesSection({ state } as unknown as PanelApp).html(undefined as never);
+      expect(html).not.toContain('<img');
+      expect(html.split('&lt;img').length - 1).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it('says of an edit of lanes what is built for it, and gives no time that leaves that out', () => {
     const line = (tiles: number, streets: number) => {
       const lastChange = {
