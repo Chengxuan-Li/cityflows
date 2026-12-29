@@ -148,8 +148,8 @@ export interface Maker {
   node: string;
   heapLimitMb: number;
 }
-/** `made` is as whole as it can be: its `errors` name at most what the importer stops on each time, the car
- * parks of some tiles, and the page stores such a tile too (job-detail.ts). `incomplete` lacks a layer, or
+/** `made` is as whole as it can be: its `errors` name at most what the importer stops on each time, by
+ * which a tile is without its car parks, or without streets and rails (empty layers), and the page stores such a tile too (job-detail.ts). `incomplete` lacks a layer, or
  * a stage of one failed, or the importer ran out of memory, or there is no near detail at all: the page
  * draws it and does not store it, since it may come out whole the next time. Of a `failed` one there is
  * nothing. */
