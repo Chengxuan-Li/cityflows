@@ -291,7 +291,8 @@ export interface Cores {
   /** Gets it cut to what lies round the block, so that it can be stored. None comes of a block that had to
    * do without its streets, or without anything for want of room (`DetailStats.errors` says so): a job from
    * it would tell nobody what is missing. If it cannot be cut, that is an error of the job, which goes on
-   * without. What throws in here is one too, and an error costs the near detail its place in the browser's
+   * without. Nor does one come of an edit that is made of what a block has `left` (`editWork`): a build that
+   * must give one takes no core with that, or asks for the streets. What throws in here is one too, and an error costs the near detail its place in the browser's
    * store, and after an edit has the whole tile built again: that is for the baker, whose pack is not whole
    * without its summary. A caller on the page only collects the summary in here, stores it after the job,
    * and catches its own errors. */
@@ -631,10 +632,7 @@ function* blockParts(
   const streets = yield* streetsWork(bench, core, heightAt, options);
   yield* localWork(bench, houses, core, streets, options, (summary) => {
     if (!lasts) return;
-    // A copy: what is packed leaves this thread.
-    const airside = streets.drawn.airside?.map(({ kind, geometry }) => {
-      return { kind, geometry: geometry.clone() };
-    });
+    const airside = copyOf(streets.drawn.airside);
     const { cells } = options;
     cores.keep({ ...core, left: { cells, terrain: streets.land.terrain!, summary, airside } });
     if (!cores.handOver || core.counts.streetless) return;
@@ -645,6 +643,12 @@ function* blockParts(
   });
   return true;
 }
+
+/** An airport's paving for a packer, or to keep while a packer has the other: what is packed leaves this
+ * thread, and its numbers with it (pack.ts `done`). Of all that is kept (`Left`) this alone is packed as it
+ * is: the ground is text, and of the summary only numbers are read. */
+const copyOf = (paved: Geometry['airside']): Geometry['airside'] =>
+  paved?.map(({ kind, geometry }) => ({ kind, geometry: geometry.clone() }));
 
 /** Whether it asks for no more than an edit of a building does (near-rebuild.ts `nearEdit`). */
 const isEdit = (asked: Asked) =>
@@ -675,7 +679,7 @@ function* editWork(
   }
   if (firstOf(options, 'airport')) {
     const { airside: field } = viewOf(core.compiled);
-    yield airportPart(bench, field, source, rendered, summary.terrain, airside);
+    yield airportPart(bench, field, source, rendered, summary.terrain, copyOf(airside));
   }
   countAll(bench, source, rendered, houses);
 }
@@ -1245,7 +1249,7 @@ function* localWork(
     const packer = packing();
     const furniture = planted && streets.placed;
     if (furniture) {
-      const lamps = stage('decor: lamps and signs, placement', () =>
+      const lamps = stage('decor: lamps, given way', () =>
         lampsLeft(furniture.lamps, houses.all, planted.trees),
       );
       const street = attempt('decor: lamps and signs, meshes', () => {

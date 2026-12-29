@@ -51,6 +51,8 @@ const made = vi.hoisted(() => ({
   posted: [] as { type: string }[],
   /** Set: a house stands elsewhere on the map. */
   moved: false,
+  /** So many more aprons lie one over the other. */
+  aprons: 0,
   cancelled: false,
   /** Set: called at each part that is posted. */
   atPart: undefined as (() => void) | undefined,
@@ -149,6 +151,10 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
       tagged('n976', [at(2750, 2700)], { aeroway: 'gate', ref: '1' }),
       tagged('w975', [at(2750, 3300), at(2750, 2730)], { aeroway: 'parking_position', ref: '1' }),
     );
+    for (let i = 0; i < made.aprons; i++)
+      facts.infrastructure.push(
+        tagged(`w98${i}`, box(100 + i, 2750, 3900, 1300), { aeroway: 'apron' }),
+      );
     const ends = [at(2100, 1716), at(2340, 1716)];
     facts.segments.push(
       feature('w910', ends, {
@@ -290,7 +296,7 @@ function expectSame(a: Done, b: Done) {
 
 beforeEach(() => {
   held.letGo();
-  Object.assign(made, { full: false, moved: false, cancelled: false, stored: false });
+  Object.assign(made, { full: false, moved: false, cancelled: false, stored: false, aprons: 0 });
   Object.assign(made, { atCompile: undefined, atPart: undefined });
 });
 
@@ -391,6 +397,8 @@ describe('an edit of a tile whose city is kept', () => {
   });
 });
 
+/** The kerbs, lamps and signs are placed in one stage: with the streets it has the kerbs' name, without this. */
+const placement = 'decor: lamps and signs, placement';
 /** The stages that are to be hosted later (detail.ts): no edit of a building may run one. */
 const hosted = [
   ...['core: facts with a margin', 'core: facts as OSM data', 'core: import'],
@@ -399,7 +407,7 @@ const hosted = [
   ...['streets: road and junction surfaces', 'streets: places and signals', 'streets: markings'],
   ...['streets: surfaces draped on terrain', 'streets: footpaths', 'streets: parking'],
   ...['streets: kerbs', 'ground: mesh, cut to the tile', 'ground: land cover cut into the mesh'],
-  ...['bridges: tunnels', 'decor: lamps and signs, placement'],
+  ...['bridges: tunnels', placement],
 ];
 
 describe('what is to be hosted', () => {
@@ -412,6 +420,14 @@ describe('what is to be hosted', () => {
     for (const name of ['streets 0', 'streets 0 rest', 'ground 0', 'rail 0', 'bridges 0'])
       expect(changed(before, now)).not.toContain(name);
     expectSame(now, await afresh());
+  });
+
+  it('places the lamps in a stage of its own, and which give way is another', async () => {
+    const { stages } = await run({ layers: ['decor'] });
+    expect(hosted).not.toContain('decor: lamps, given way');
+    expect(Object.keys(stages)).toEqual(
+      expect.arrayContaining([placement, 'decor: lamps, given way']),
+    );
   });
 
   const edits: [string, Partial<DetailJob>, DetailJob['layers']][] = [
@@ -427,7 +443,8 @@ describe('what is to be hosted', () => {
   it.each(edits)('is not made again by an edit of %s', async (_, edit, layers) => {
     const whole = await run();
     // They are the names of the stages that a whole build has.
-    expect(Object.keys(whole.stages)).toEqual(expect.arrayContaining(hosted));
+    const inWhole = hosted.filter((stage) => stage !== placement);
+    expect(Object.keys(whole.stages)).toEqual(expect.arrayContaining(inWhole));
     const only = { ...edit, only: { layers, blocks: [0] } };
     const kept = await run(only);
     expect(hosted.filter((stage) => stage in kept.stages)).toEqual([]);
@@ -437,6 +454,30 @@ describe('what is to be hosted', () => {
     expect(hosted.filter((stage) => stage in again.stages)).toEqual([]);
     expectSame(again, kept);
     expectSame(kept, await afresh(only));
+  });
+
+  it('stays whole after an edit whose buffers go to the page as they are', async () => {
+    made.aprons = 6;
+    const cells = 160;
+    await run({ cells });
+    const airport = made.posted.find(
+      (m) => m.type === 'part' && (m as PartMessage).name === 'airport',
+    );
+    const sizes = (airport as PartMessage).layer.buffers.map(({ byteLength }) => byteLength);
+    // Smaller ones are copied (pack.ts `KEEP_BELOW`).
+    expect(Math.max(...sizes)).toBeGreaterThan(512 * 1024);
+    const done: [Partial<DetailJob>, Done][] = [];
+    for (const height of [5, 6, 5]) {
+      const edit = {
+        ...patch(970, 2750, 2650, { height }),
+        ...{ cells, only: { layers: ['buildings', 'airport'], blocks: [0] } },
+      } satisfies Partial<DetailJob>;
+      const now = await run(edit);
+      expect(now.said).toMatchObject({ ok: true, errors: [] });
+      expect(hosted.filter((stage) => stage in now.stages)).toEqual([]);
+      done.push([edit, now]);
+    }
+    for (const [edit, now] of done) expectSame(now, await afresh(edit));
   });
 
   it('is made again for another grid of the ground', async () => {
@@ -629,6 +670,25 @@ describe('the place where it is kept', () => {
     // Nor a small one after it: each edit would import most of the tile again.
     kept.keep(basis, ground, 2, core(10));
     expect(kept.of(basis, [2])).toBeUndefined();
+  });
+
+  const left = (cols: number) => ({ left: { terrain: { cols, rows: 10 } } });
+
+  it('goes without what the streets left, where there is room for the city alone', () => {
+    const kept = new KeptCity(20_000);
+    kept.claim(basis);
+    kept.keep(basis, ground, 0, core(10));
+    const { bytes } = kept;
+    kept.keep(basis, ground, 0, { ...core(10), ...left(100) } as Core);
+    expect(kept.of(basis, [0])!.cores.get(0)).toEqual(core(10));
+    expect(kept.bytes).toBe(bytes);
+    // What fits stays, until the city of another block needs the room.
+    kept.keep(basis, ground, 0, { ...core(10), ...left(10) } as Core);
+    expect(kept.of(basis, [0])!.cores.get(0)).toHaveProperty('left');
+    kept.keep(basis, ground, 1, core(150));
+    const { cores } = kept.of(basis, [0, 1])!;
+    expect([cores.get(0), cores.get(1)]).toEqual([core(10), core(150)]);
+    expect(kept.bytes).toBeLessThanOrEqual(20_000);
   });
 
   it('counts the rails, an airport, the car parks and the water round a block too', () => {

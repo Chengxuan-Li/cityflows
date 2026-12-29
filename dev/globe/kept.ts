@@ -1,8 +1,8 @@
 // Prototype (not for main): what a worker keeps of the near detail that it built last, for the next edit of
-// that tile: the imported and compiled city of each of its blocks (detail.ts `Core`). An edit of a roof or a
-// height then begins where the drawing does; and once the
-// streets were done, with what they left for it (`Left`), so that none of them is made again. Of one tile at a time, since a city is a hundred megabytes and
-// more, and the page and its workers share one heap.
+// that tile: the imported and compiled city of each of its blocks (detail.ts `Core`), so that an edit of a
+// roof or a height begins where the drawing does; and once the streets were done, what they left for it
+// (`Left`), so that none of them is made again. Of one tile at a time, since a city is a hundred megabytes
+// and more, and the page and its workers share one heap.
 import type { BufferGeometry } from 'three';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { Core } from './detail';
@@ -17,8 +17,8 @@ export interface ForgetMessage {
 }
 export const forgetMessage = (tile: TileId): ForgetMessage => ({ type: 'forget', id: 0, tile });
 
-/** What a city hangs on beside the lanes, which `lanesFit` compares: the facts, which
- * are the same for a tile of a release, and which of them are read. */
+/** What a city hangs on beside the lanes, which `lanesFit` compares: the facts, which are the same for a
+ * tile of a release, and which of them are read. */
 export interface Basis {
   tile: TileId;
   release: string;
@@ -104,17 +104,31 @@ export class KeptCity {
     return had;
   }
 
-  /** Keeps a block of the tile that was claimed, in place of what is kept of it: nothing of one that was let go meanwhile, and all that
-   * its tile has or nothing, since an edit mostly reaches all. */
+  /** Keeps a block of the tile that was claimed, in place of what is kept of it: nothing of one that was let
+   * go meanwhile, and all that its tile has or nothing, since an edit mostly reaches all. What the streets
+   * left (`Core.left`) is the first to go where there is no room for all: without it an edit makes the
+   * streets again, without the city it imports and compiles them too. */
   keep(basis: Basis, region: Region, block: number, core: Core) {
     if (this.near?.key !== keyOf(basis) || this.over) return;
     this.drop([block]);
     this.region = region;
-    this.cores.set(block, core);
-    this.bytes += bytesOf(core);
+    this.put(block, core);
+    // The block's own first: it is there anew with each build of the streets.
+    for (const at of [block, ...this.cores.keys()]) {
+      if (this.bytes <= this.most) return;
+      const { left, ...city } = this.cores.get(at)!;
+      if (!left) continue;
+      this.drop([at]);
+      this.put(at, city);
+    }
     if (this.bytes <= this.most) return;
     this.empty();
     this.over = true;
+  }
+
+  private put(block: number, core: Core) {
+    this.cores.set(block, core);
+    this.bytes += bytesOf(core);
   }
 
   /** What is kept of these blocks of a tile, if all are: those alone, whatever is kept beside them. */
