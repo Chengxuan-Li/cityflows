@@ -54,4 +54,5 @@ Round 6b of the A2 tiled pilot (lead, 2026-12-28). Decision note:
   after it; a late departure goes in it; without a delay the runway closes at 22:00.
 - `tests/city/T715-pass-held.city.test.ts`: London City's morning with `passHeld`: no vehicle on
   an aircraft or another vehicle, the same run twice, the aircraft as without vehicles. Boston's
-  07:00 to 08:00: vehicles turn round (18), none on an aircraft or another vehicle, and fewer stand stuck (1 against 9).
+  07:00 to 08:00: vehicles turn round (18), none on an aircraft or another vehicle; 60 visits
+  served against 55, 1 vehicle standing 10 minutes against 9.

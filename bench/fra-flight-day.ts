@@ -175,6 +175,27 @@ let lastLanded = 0,
   peakAircraft = 0,
   peakVehicles = 0;
 const gridlocks: number[] = [];
+/** TASK-715: the ground vehicles' queues, every 10 s: the most standing still 60 s or more on
+ * their way, and the longest line of them each held by the next (`blockedBy`). */
+const vehicleQueue = { peakStill60: 0, peakAtS: 0, longestLine: 0, lineAtS: 0 };
+function sampleQueues(timeS: number) {
+  const rows = ground.inspect();
+  const still = rows.filter((r) => r.stoppedS > 0 && timeS - r.stoppedS >= 60);
+  if (still.length > vehicleQueue.peakStill60)
+    Object.assign(vehicleQueue, { peakStill60: still.length, peakAtS: timeS });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  for (const r of still) {
+    let n = 0;
+    const seen = new Set<number>();
+    for (let c = r as (typeof rows)[number] | undefined; c && c.stoppedS > 0 && !seen.has(c.id);) {
+      seen.add(c.id);
+      n++;
+      c = byId.get(c.blockedBy);
+    }
+    if (n > vehicleQueue.longestLine)
+      Object.assign(vehicleQueue, { longestLine: n, lineAtS: timeS });
+  }
+}
 const stillSince = new Map<number, number>();
 
 function sample(timeS: number) {
@@ -311,6 +332,7 @@ for (let step = 0; step <= endS * 10; step++) {
   operations.step(timeS);
   fleet.step(timeS);
   ground.step(timeS);
+  if (step % 100 === 0) sampleQueues(timeS);
   if (step % 10 === 0) {
     const m = fleet.metrics();
     if (m.landed !== lastLanded || m.departed !== lastDeparted) lastMovementS = timeS;
@@ -499,6 +521,7 @@ const run: AircraftManifestRun = {
   peakAircraft,
   peakVehicles,
   peakStuck5: peakStuck,
+  vehicleQueue,
   gridlocks,
   transitions: fleet.runwayTransitions(),
   approachesDrawnIn: drawnIn,
