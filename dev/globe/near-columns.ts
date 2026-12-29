@@ -105,7 +105,7 @@ export class ColumnReader {
     this.things += count;
     must(this.things <= MOST_THINGS, `more than ${MOST_THINGS} things`);
   }
-  /** To be asked of each line, and says how long it is. A maker that goes along it step by step is to come to its
+  /** Holds each line against how long it may be: a maker that goes along it step by step is to come to its
    * end. */
   along(points: readonly Vec2[], name: string) {
     let m = 0;
@@ -349,8 +349,8 @@ export function record<S extends Record<string, Field<unknown>>>(shape: S): Fiel
 
 /** So many things within one another has no value that is sent. */
 const DEEPEST = 16;
-/** How many values what was JSON has in it. Without end if one is a number that a generator would never come to
- * the end of. */
+/** How many values what was JSON has in it. Without end if one is a number that a generator would never
+ * come to the end of. */
 export function valuesIn(value: unknown, name = '', depth = 0): number {
   if (typeof value === 'number')
     return Math.abs(value) <= (/^[xy]$|M$/.test(name) ? MOST_PLACE : MOST) ? 1 : Infinity;

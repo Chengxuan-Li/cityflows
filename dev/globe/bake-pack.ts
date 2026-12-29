@@ -95,7 +95,8 @@ export interface PackMade {
 }
 
 /** Makes the pack of a tile, and hands over its files, but for the manifest: all of them, or none where the
- * hosted half is not as whole as its facts let it be. Nothing of the other half is made (near-local.ts). One tile at a time, as `bakeTile`. */
+ * hosted half is not as whole as its facts let it be. Nothing of the other half is made (near-local.ts).
+ * One tile at a time, as `bakeTile`. */
 export async function bakePack(
   tile: TileId,
   options: PackBasisOptions,

@@ -135,8 +135,8 @@ const head = record({ pos: place, middleM: num, turn: num });
 /** The most that may be said of a kind of land, in fields: 16 times what was met, and more than
  * schema/city.ts has for a feature. Each feature of the kind has a copy, which counts as so many things. */
 const MOST_SAID = 64;
-/** The least that things in a row may stand apart, metres: they are set one after the other. The map says it of
- * none, and the trees of a generated town stand 4 m apart at least. */
+/** The least that things in a row may stand apart, metres: they are set one after the other. The map says it
+ * of none, and the trees of a generated town stand 4 m apart at least. */
 const LEAST_APART_M = 1;
 /** The most ground that the land may cover, the box of each area for itself, square metres: 19 times what was
  * met. Woods and fields are planted by their size. */
@@ -330,7 +330,7 @@ function terrainOf(ground: Ground): Terrain {
 
 // FORM (near-form.ts) is raised by hand with any change of what follows, or of `said`.
 const MAGIC = 0x5241454e;
-/** The bytes that a header may have: some ten times those of the largest that was met. */
+/** The bytes that a header may have: 6.5 times those of the largest that was met. */
 const MOST_HEADER = 2 ** 20;
 
 interface Header extends Pick<Told, 'geo' | 'country' | 'region' | 'rail' | 'mappedTracks'> {
@@ -430,8 +430,8 @@ function airborne({ airside }: Told) {
   );
 }
 
-/** What names another thing by its number names one that is there. And what is said to be so long is no longer
- * than its line. */
+/** What names another thing by its number names one that is there. And what is said to be so long is no
+ * longer than its line. */
 function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told) {
   const isIn = (n: number | undefined, list: readonly unknown[]) =>
     n === undefined || n < list.length;
