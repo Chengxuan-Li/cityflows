@@ -39,6 +39,8 @@ const page = vi.hoisted(() => ({
   spoils: '',
   /** The type of the job at work. */
   at: '',
+  /** Set: the tile in the east has a town too, with one street, from north to south through its middle. */
+  twin: false,
   /** Set: a building stands across the west edge. With `west` the tile there has a second outline of
    * it; with `theirs` most of it, so that it is drawn there. */
   across: undefined as 'west' | 'theirs' | undefined,
@@ -48,6 +50,21 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
   const { EXTENT } = await import('../../dev/globe/overture');
   const home = { z: 14, x: 8549, y: 5695 };
   const isHome = ({ x, y }: TileId) => x === home.x && y === home.y;
+  const isTwin = ({ x, y }: TileId) => page.twin && x === home.x + 1 && y === home.y;
+  /** The town in the east: its objects are others, and its street is of another class. */
+  const twin = () => {
+    const { own, facts } = town({ ...home, x: home.x + 1 });
+    const renamed = <T>(of: T): T =>
+      JSON.parse(
+        JSON.stringify(of)
+          .replace(/gers-([nwr])(\d)/g, 'gers-$19$2')
+          .replace(/([nwr])(\d+)@1/g, '$19$2@1'),
+      ) as T;
+    const { segments, ...rest } = renamed(facts);
+    const street = segments.filter(({ id }) => id === 'gers-w92');
+    for (const { props } of street) props.class = 'tertiary';
+    return { own: renamed(own), facts: { ...rest, segments: street } };
+  };
   const made = () => {
     const { own, facts, heightAt } = town(home);
     // The flats in the east say nothing of their height.
@@ -79,22 +96,33 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
     };
   };
   const none = { landCover: [], water: [], land: [], landUse: [], infrastructure: [] };
-  const over = ({ x, y }: TileId) => x === home.x >> 1 && y === home.y >> 1;
+  const over = ({ x, y }: TileId, dx = 0) => x === (home.x + dx) >> 1 && y === home.y >> 1;
   return {
     ...(await original<object>()),
     loadBuildings: (_: number, tile: TileId) => {
       const isWest = tile.x === home.x - 1 && tile.y === home.y;
       if (isWest && page.at === page.lacks) return Promise.reject(new Error('refused'));
-      const own = isHome(tile) ? made().own : { buildings: [], parts: [] };
+      const own = isHome(tile)
+        ? made().own
+        : isTwin(tile)
+          ? twin().own
+          : { buildings: [], parts: [] };
       if (page.grown && isHome(tile))
         own.buildings.find(({ id }) => id === 'gers-w200')!.props.num_floors = 9;
       if (page.across && isHome(tile)) own.buildings.unshift(across(false));
       if (page.across && isWest) own.buildings.push(across(true));
       return Promise.resolve(own);
     },
-    loadBase: (_: number, tile: TileId) => Promise.resolve(over(tile) ? made().facts : none),
+    loadBase: (_: number, tile: TileId) =>
+      Promise.resolve(over(tile) ? made().facts : page.twin && over(tile, 1) ? twin().facts : none),
     loadStreets: (_: number, tile: TileId) =>
-      Promise.resolve(isHome(tile) ? made().facts : { segments: [], connectors: [] }),
+      Promise.resolve(
+        isHome(tile)
+          ? made().facts
+          : isTwin(tile)
+            ? twin().facts
+            : { segments: [], connectors: [] },
+      ),
     request: () => Promise.resolve(undefined),
     baseFor: (base: object) => base,
     loadHeights: () => Promise.resolve(undefined),
@@ -140,6 +168,7 @@ class Worker {
         await new Promise(() => undefined);
       }
       try {
+        if ((type as string) === 'coarse') throw new Error('no coarse tiles in this test');
         if (page.fails === type) {
           if (!page.always) page.fails = '';
           throw new Error('made to fail');
@@ -164,7 +193,7 @@ beforeEach(() => {
   sent = [];
   Object.assign(page, {
     ...{ fails: '', hangs: '', lacks: '', across: undefined },
-    ...{ grown: false, spoils: '', always: false },
+    ...{ grown: false, spoils: '', always: false, twin: false },
   });
   vi.stubGlobal(
     'OffscreenCanvas',
@@ -221,38 +250,43 @@ async function wait(tiles: Page) {
     await new Promise((resolve) => setTimeout(resolve, 1));
   }
 }
+/** The camera stands over the middle of the tile so many to the east. */
+function look(tiles: Page, tilesEast: number) {
+  const [ux, uy] = at(2048 + tilesEast * EXTENT, 2048);
+  tiles.see({
+    ...{ camera: { ux, uy, heightM: 500 }, target: { ux, uy, heightM: 0 } },
+    ...{ fovDeg: 42, aspect: 1.4, heightPx: 900, farM: 90_000, clearM: 24_000 },
+  });
+}
 const allLayers: DetailLayer[] = ['streets', 'ground', 'buildings', 'trees', 'bridges', 'decor'];
 async function open(
   sheets = world,
   block: 'tile' | 'quarter' = 'quarter',
   patches = patchSet([]),
   layers = allLayers,
+  more: Partial<Page['settings']> = {},
 ) {
   const tiles = new Tiles(
     structuredClone(sheets),
     {
       ...{ select: 'rings' as const, near: 0, far: 1, detail: 1, release: 'test' },
       ...{ useCache: false, workers: 1, cells: 80, landCover: false, crowns: 'kit' as const },
-      ...{ layers, block },
+      ...{ layers, block, ...more },
     },
     () => new Worker() as never,
   );
   tiles.fetcher.fetch = () => Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
   if (patches.files.length) tiles.setSheets(tiles.sheets, patches);
-  const [ux, uy] = at(2048, 2048);
-  const { lon, lat } = unitToLonLat(ux, uy);
+  const { lon, lat } = unitToLonLat(...at(2048, 2048));
   tiles.enter(lon, lat);
-  tiles.see({
-    ...{ camera: { ux, uy, heightM: 500 }, target: { ux, uy, heightM: 0 } },
-    ...{ fovDeg: 42, aspect: 1.4, heightPx: 900, farM: 90_000, clearM: 24_000 },
-  });
+  look(tiles, 0);
   await settle(tiles);
   sent = [];
   return tiles;
 }
-const slotOf = (tiles: Page, level: string) =>
+const slotOf = (tiles: Page, level: string, tile: TileId = home) =>
   (tiles as unknown as { plan: { slots: Map<string, Slot<Layer>> } }).plan.slots.get(
-    `${level} ${tileKey(home)}`,
+    `${level} ${tileKey(tile)}`,
   )!;
 /** The jobs since, by type, those of the near detail with what they were to make. */
 const done = () =>
@@ -1263,5 +1297,172 @@ describe('a preview of a proposal', () => {
       ...{ rebuilding: 0, failed: 1, tiles: [{ rebuilding: false, failed: true }] },
     });
     error.mockRestore();
+  });
+
+  it('says so too of a tile whose near detail failed for good, which is drawn without it', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tiles = await open();
+    const tools = toolsOf(tiles);
+    Object.assign(page, { fails: 'detail', always: true });
+    tools.preview(proposed(tools, rules('lanes.minor.two-way', 2)));
+    expect(tools.where('lanes.minor.two-way')).toMatchObject({ rebuilding: 1, failed: 0 });
+    await settle(tiles);
+    expect(slotOf(tiles, 'N')).toMatchObject({ state: 'failed', made: undefined });
+    expect(tools.where('lanes.minor.two-way')).toMatchObject({ won: 0, rebuilding: 0, failed: 1 });
+    expect(tools.where('height.default')).toMatchObject({ rebuilding: 0, failed: 1 });
+    // The rules before are another chance.
+    page.fails = '';
+    tools.drop();
+    await settle(tiles);
+    expect(tools.where('lanes.minor.two-way')).toMatchObject({ won: 2, rebuilding: 0, failed: 0 });
+    error.mockRestore();
+  });
+});
+
+describe('a near detail that is no longer asked for', () => {
+  const east = { ...home, x: home.x + 1 };
+  const lanes = withRule('lanes.minor.two-way', 2),
+    blue = withRule('wall.colour', { '#2255cc': 1 });
+  const nearOf = (tiles: Page) => [
+    slotOf(tiles, 'N')?.madeWith,
+    slotOf(tiles, 'N', east)?.madeWith,
+  ];
+  /** The near details that are drawn, and whether they are by the rules in force. */
+  const shown = (tiles: Page) =>
+    [...(tiles as unknown as { plan: { drawn: Map<string, unknown> } }).plan.drawn.keys()]
+      .filter((name) => name.startsWith('N '))
+      .sort();
+  const held = (tiles: Page) =>
+    (tiles as unknown as { plan: { budget: { held(name: string): number } } }).plan.budget.held(
+      `N ${key}`,
+    );
+  const marks = (tiles: Page) => {
+    const { rebuilding, failed } = toolsOf(tiles).where('lanes.minor.two-way');
+    return { rebuilding, failed };
+  };
+  const current = { rebuilding: 0, failed: 0 };
+  // Coarse tiles are not made here, and say so.
+  beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => undefined));
+  afterEach(() => void vi.restoreAllMocks());
+  const openBy = (select: 'rings' | 'levels') =>
+    open(world, 'tile', patchSet([]), allLayers, { select });
+
+  for (const select of ['rings', 'levels'] as const) {
+    it(`stays drawn while the rules are the same (${select})`, async () => {
+      const tiles = await openBy(select);
+      look(tiles, 1);
+      await settle(tiles);
+      expect(shown(tiles)).toEqual([`N ${key}`, `N ${tileKey(east)}`]);
+      // Also by rules that change nothing of it.
+      tiles.setSheets(withRule('lanes.primary.one-way', 3));
+      await settle(tiles);
+      expect(shown(tiles)).toEqual([`N ${key}`, `N ${tileKey(east)}`]);
+      expect(marks(tiles)).toEqual(current);
+    });
+
+    it(`goes with an edit that reaches it, and comes back by the new rules (${select})`, async () => {
+      const tiles = await openBy(select);
+      look(tiles, 1);
+      await settle(tiles);
+      expect(held(tiles)).toBeGreaterThan(0);
+      tiles.setSheets(lanes);
+      // At once: no picture has old lanes beside new ones. Its tile is drawn in its own view, which these
+      // rules leave as it is.
+      expect(slotOf(tiles, 'N')).toBeUndefined();
+      expect(slotOf(tiles, 'L1').made).toMatchObject({ detail: undefined });
+      expect(slotOf(tiles, 'L1').made!.buildings!.visible).toBe(true);
+      expect(held(tiles)).toBe(0);
+      await settle(tiles);
+      expect(shown(tiles)).toEqual([`N ${tileKey(east)}`]);
+      expect(marks(tiles)).toEqual(current);
+      expect(done().filter((job) => job.endsWith(key) && !job.startsWith('coarse'))).toEqual([]);
+      sent = [];
+      look(tiles, 0);
+      await settle(tiles);
+      expect(done()).toContain(`detail ${key}`);
+      expect(marks(tiles)).toEqual(current);
+      expect(drawn(tiles)).toEqual(drawn(await open(lanes, 'tile')));
+    });
+
+    it.each([
+      ['lanes', lanes],
+      ['a colour', blue],
+    ])(`goes if the camera leaves before an edit of %s is done (${select})`, async (_, sheets) => {
+      const tiles = await openBy(select);
+      tiles.setSheets(sheets);
+      expect(marks(tiles)).toMatchObject({ rebuilding: 1 });
+      const before = nearOf(tiles)[0];
+      look(tiles, 1);
+      await settle(tiles);
+      expect(shown(tiles)).toEqual([`N ${tileKey(east)}`]);
+      expect(marks(tiles)).toEqual(current);
+      expect(held(tiles)).toBe(0);
+      look(tiles, 0);
+      await settle(tiles);
+      expect(nearOf(tiles)[0]).not.toBe(before);
+      expect(marks(tiles)).toEqual(current);
+      expect(seenOf(tiles)).toEqual(seenOf(await open(sheets, 'tile')));
+    });
+  }
+
+  it('is not counted as one that is built for the edit', async () => {
+    const tiles = await openBy('rings');
+    look(tiles, 1);
+    await settle(tiles);
+    tiles.setSheets(lanes);
+    await settle(tiles);
+    // The one in the east reads the street that comes over the edge.
+    expect(tiles.lastChange!.nearWhole).toMatchObject({ streets: 1, unmade: 0 });
+    // Nor where the camera has left it, and no selection has said so yet.
+    look(tiles, 0);
+    await settle(tiles);
+    look(tiles, 5);
+    tiles.setSheets(world);
+    const { nearWhole } = tiles.lastChange!;
+    expect(Object.values(nearWhole).reduce((sum, n) => sum + n, 0)).toBe(0);
+  });
+});
+
+describe('two near details side by side', () => {
+  const east = { ...home, x: home.x + 1 };
+  const openTwo = (sheets = world) =>
+    open(sheets, 'tile', patchSet([]), allLayers, { near: 1, detail: 2 });
+
+  it('are built each for the lanes of its own streets, and of those over the edge between them', async () => {
+    page.twin = true;
+    const tiles = await openTwo();
+    look(tiles, 0.2);
+    await settle(tiles);
+    sent = [];
+    const partsOf = (tile: TileId) =>
+      [...slotOf(tiles, 'L1', tile).made!.detail!.parts.values()].map((part) => part);
+    expect(tiles.report().near.map(({ state }) => state)).toEqual(['done', 'done']);
+    const lanesOf = (tile: TileId) => slotOf(tiles, 'L1', tile).made!.detail!.stats!.lanes;
+    const rulesOf = (tile: TileId) => [...new Set(lanesOf(tile).map(({ rule }) => rule))].sort();
+    expect(rulesOf(home)).toEqual(['lanes.minor.two-way']);
+    expect(rulesOf(east)).toEqual(['lanes.minor.two-way', 'lanes.tertiary.two-way']);
+
+    // Of a street in the east alone.
+    const [here, there] = [partsOf(home), partsOf(east)];
+    const sheets = withRule('lanes.tertiary.two-way', 2);
+    tiles.setSheets(sheets);
+    await settle(tiles);
+    expect(done()).toEqual([`detail ${tileKey(east)}`]);
+    expect(did(tiles)).toEqual({ nearWhole: { streets: 1 } });
+    for (const [i, part] of partsOf(home).entries()) expect(part).toBe(here[i]);
+    for (const [i, part] of partsOf(east).entries()) expect(part).not.toBe(there[i]);
+    const tools = toolsOf(tiles);
+    expect(tools.where('lanes.tertiary.two-way')).toMatchObject({
+      ...{ won: 1, rebuilding: 0, tiles: [{ tile: tileKey(east) }] },
+    });
+    // The street over the edge is drawn by both, and told once.
+    expect(tools.where('lanes.minor.two-way')).toMatchObject({
+      ...{ won: 2, tiles: [{ tile: key }] },
+    });
+    sent = [];
+    tiles.setSheets({ world: { ...sheets.world, 'lanes.minor.two-way': 2 } });
+    await settle(tiles);
+    expect(done().sort()).toEqual([`detail ${key}`, `detail ${tileKey(east)}`]);
+    expect(did(tiles)).toEqual({ nearWhole: { streets: 2 } });
   });
 });

@@ -459,7 +459,8 @@ export function tileOsm(
         if (!streetNodes.has(key)) streetNodes.set(key, id);
         return id;
       });
-      const middle = unitToLonLat(...points[points.length >> 1]!);
+      // Of the whole street, so that the quarters of a tile find the same.
+      const middle = unitToLonLat(...(segment.middles?.[part] ?? points[points.length >> 1]!));
       // Rounded as it is kept, so that the same is found from what is kept.
       const at: LaneStreet['at'] = [rounded(middle.lon), rounded(middle.lat)];
       const scope = scopeAt(sheets, ...at);

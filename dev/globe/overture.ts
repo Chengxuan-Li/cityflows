@@ -94,6 +94,9 @@ export interface RawFeature {
   /** Points and lines: one list of units a part. Polygons: the rings as the tile gives them,
    * exterior rings wound clockwise on screen. */
   geometry: Unit[][];
+  /** Of a street of which only parts are read (seams.ts `factsOfUnit`): the middle of the line that each
+   * part of `geometry` is of. */
+  middles?: Unit[];
   /** A polygon that reaches the tile's edge, so another tile may hold more of it. */
   crosses: boolean;
 }

@@ -41,7 +41,8 @@ export interface HeldTile {
   drawn: boolean;
   /** It does not show the rules and patches in force yet, it or the near detail over it. */
   rebuilding: boolean;
-  /** It does not show them, and what was to is given up, or is tried again later: not to be waited for. */
+  /** What was to show them failed, and is given up or tried again later: not to be waited for. Where that
+   * is its near detail, it is drawn without one. */
   failed?: boolean;
   /** Its buildings; none of a coarse tile, which does not tell them. Of these the tools read what the map
    * says. Why each is drawn as it is they work out themselves, since that is of older rules at times. */
@@ -658,7 +659,7 @@ const cannotFail =
   'ok says nothing here: a rule changes only what asks it, and without a select that is what was meant. Give a select (refs, classes) for a real check.';
 /** Lanes are drawn in near details alone, and those alone tell their streets. */
 const ofLanes = (tiles: readonly HeldTile[]) =>
-  `lanes are drawn, and so told, in near details alone: ${tiles.filter(({ streets }) => streets).length} of the ${tiles.length} zoom-14 tiles held have one`;
+  `lanes are drawn, and so told, in near details alone: ${tiles.filter(({ streets }) => streets).length} of the ${tiles.length} zoom-14 tiles held have one. A street whose middle is in a tile without one is not counted, though an edit can redraw it where it crosses into a tile that has one`;
 const setsLanes = (edit: Edit) =>
   'rules' in edit && edit.rules.some(({ rule }) => isLaneRule(rule));
 

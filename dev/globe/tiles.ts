@@ -1324,12 +1324,13 @@ export class Tiles {
       }
       return counts;
     };
-    const near = [...this.plan.wanted()].filter((name) => {
-      const slot = this.plan.slots.get(name);
-      return slot?.level === 'N' && slot.rules !== this.rulesOf(slot.tile, 'N');
-    });
-    const nearWhole = countWhole(near);
+    const near = [...this.plan.slots.values()].flatMap(({ name, tile, level, rules }) =>
+      level === 'N' && rules !== this.rulesOf(tile, 'N') ? [name] : [],
+    );
     const { changed, kept } = this.plan.setRules();
+    // Those that are not asked for are let go of and not built.
+    const wanted = this.plan.wanted();
+    const nearWhole = countWhole(near.filter((name) => wanted.has(name)));
     // Those that went meanwhile will not show it.
     this.changing = new Set(changed.filter((name) => this.plan.slots.has(name)));
     const waited = new Map(this.unpainted.map(({ slot, since }) => [slot, since]));
@@ -1571,17 +1572,20 @@ export class Tiles {
   }
 
   /** Whether anything that is drawn of a tile is of older rules or patches, its near detail too: `rebuilding`
-   * while others are to come, `failed` where they did not. */
+   * while others are to come, `failed` where they did not. A near detail that is not asked for is never of
+   * older ones (`TilePlan`), and one that failed is told also where the tile is drawn without it. */
   private behind(slot: TileSlot, made: Layer) {
-    const near = this.plan.drawn.get(nameOf({ tile: slot.tile, level: 'N' }))?.slot;
+    const near = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'N' }));
     const isOld = (part: NearPart) => {
       const shows = this.partShows.get(part);
       return shows !== undefined && shows.rules !== near?.rules;
     };
     const old = [
       ...(this.isUpToDate(slot, made) ? [] : [slot]),
-      ...(near?.made === made &&
-      (near.madeWith !== near.rules || [...(made.detail?.parts.values() ?? [])].some(isOld))
+      ...(near &&
+      (near.state === 'failed' ||
+        (near.made === made &&
+          (near.madeWith !== near.rules || [...(made.detail?.parts.values() ?? [])].some(isOld))))
         ? [near]
         : []),
     ];

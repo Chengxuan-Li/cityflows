@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { town } from './globe-town';
 import { buildDetail, type DetailOptions } from '../../dev/globe/detail';
 import type { LaneCount } from '../../dev/globe/lanes';
-import { tileOsm } from '../../dev/globe/osm';
+import { eachOnce, tileOsm } from '../../dev/globe/osm';
 import {
   EXTENT,
   tileFrame,
@@ -14,6 +14,7 @@ import {
   type RawFeature,
   type Unit,
 } from '../../dev/globe/overture';
+import { factsOfUnit } from '../../dev/globe/seams';
 import { lanesAt, worldSheet, type Region, type Sheet, type Sheets } from '../../dev/globe/sheets';
 
 /** What the importer was given, and whether it stops on whatever that is. */
@@ -118,6 +119,36 @@ describe('a tile’s streets as OSM data', () => {
     const byBridge = (yes: boolean) => data.way.find(({ tag }) => !!tag.bridge === yes)!.tag;
     expect(byBridge(true)).toMatchObject({ oneway: 'yes', lanes: '2' });
     expect(byBridge(false).oneway ?? byBridge(false).lanes).toBeUndefined();
+  });
+});
+
+describe('a street that crosses a tile, and the edge of a region in it', () => {
+  // Joints along it, where the pieces that a quarter reads may end.
+  const xs = [100, 700, 1300, 1900, 2500, 3100, 3700];
+  const long: RawFeature = {
+    ...{ id: 'long', type: 2, crosses: false, geometry: [xs.map((x) => at(x, 1000))] },
+    props: { subtype: 'road', class: 'primary', access_restrictions: oneWay },
+  };
+  const connectors = xs.map((x, i): RawFeature => ({
+    ...{ id: `c${i}`, type: 1, crosses: false, geometry: [[at(x, 1000)]], props: {} },
+  }));
+  const sheets = { world: worldSheet, region: west({ 'lanes.primary.one-way': 4 }) };
+  const of = (quarter?: number) => {
+    const { facts, read } = factsOfUnit(frame, { ...none, segments: [long], connectors }, quarter);
+    const { data, streets } = tileOsm(frame, facts, { sheets, box: read });
+    return { streets, tags: data.way.map(({ tag }) => tag.lanes) };
+  };
+
+  it('has the same lanes in the quarters of the tile as in the whole of it, and is told once', () => {
+    const whole = of();
+    expect(whole.streets).toHaveLength(1);
+    const quarters = [0, 1, 2, 3].map(of).filter(({ streets }) => streets.length);
+    expect(quarters).toHaveLength(2);
+    for (const { streets, tags } of quarters) {
+      expect(streets).toEqual(whole.streets);
+      expect(new Set(tags)).toEqual(new Set(whole.tags));
+    }
+    expect(eachOnce(quarters.flatMap(({ streets }) => streets))).toEqual(whole.streets);
   });
 });
 

@@ -740,7 +740,9 @@ describe('a rule for lanes', () => {
   ];
   const page = (region?: Region) =>
     pageOf({ world: worldSheet, ...(region && { region }) }, undefined, streets);
-  const note = expect.stringMatching(/near details alone: 1 of the 2 zoom-14 tiles/) as string;
+  const note = expect.stringMatching(
+    /near details alone: 1 of the 2 zoom-14 tiles held have one\. A street whose middle is in a tile without one is not counted/,
+  ) as string;
 
   it('is asked where it wins, of the streets of the near details', () => {
     const { tools } = page(oldTown({ 'lanes.primary.one-way': 3 }));
