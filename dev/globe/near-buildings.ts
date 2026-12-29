@@ -50,7 +50,8 @@ export const localLayers: readonly DetailLayer[] = ['buildings', 'decor'];
 export const isLocal = (asked: Asked) =>
   asked.layers.every((name) => name === 'buildings' || (name === 'decor' && !firstOf(asked, name)));
 
-/** The ground at which a cliff's rock may end, metres round its line (landforms.ts: 8, or a twelfth of its height). */
+/** The ground at which a cliff's rock may end, metres round its line (landforms.ts: 8, or a twelfth of its
+ * height). */
 const CLIFF_M = 60;
 export const cliffBox = ({ line }: { line: readonly Vec2[] }) => {
   const { minX, minY, maxX, maxY } = boxOf(line);

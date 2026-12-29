@@ -8,6 +8,9 @@
 //
 // A tile is imported with a margin round it (seams.ts) and draws what lies on its own ground, cut at its
 // edge. It can also be built in quarters, the nearest first (quarters.ts).
+//
+// The work on a block is in two halves: that of the streets, which is here and needs the imported city,
+// and that of the buildings (near-buildings.ts), which goes by a summary of the first (near-summary.ts).
 import {
   BoxGeometry,
   DoubleSide,
