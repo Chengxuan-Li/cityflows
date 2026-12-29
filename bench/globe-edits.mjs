@@ -12,6 +12,7 @@
 //     split=0.4                         a picture with the cut between before and after there too
 //     parts=1                           which parts of the near detail were sent, and which of them are
 //                                       others than the page had (it hashes them, which takes time)
+//     pause=100                         milliseconds between the edits of `ten`
 // Everything is written to <out-dir>/<name>.json, the pictures beside it. For an older commit run it by its
 // path with that commit's globe-with-server.mjs: it asks nothing that has not been there since Task 3C.
 import { chromium } from '@playwright/test';
@@ -56,6 +57,7 @@ const options = {
   pictures: 0,
   split: 0,
   parts: 0,
+  pause: 100,
 };
 const [out, name, ...args] = process.argv.slice(2);
 for (const arg of args) {
@@ -217,7 +219,7 @@ for (let run = 1; run <= options.runs; run++)
           return setSheets(...rules);
         };
       });
-      const { made, syncMs } = await page.evaluate(makeEdits, [edits, 100]);
+      const { made, syncMs } = await page.evaluate(makeEdits, [edits, options.pause]);
       const { ms, longestFrameMs } = await page.evaluate(settling);
       Object.assign(result, { ms, longestFrameMs, syncMs });
       const said = await page.evaluate(() => ({
