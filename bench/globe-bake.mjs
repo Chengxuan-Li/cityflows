@@ -8,6 +8,7 @@
 //   --jobs <n>         tiles at a time (1)
 //   --heap <MB>        the heap limit of the process that makes a tile (4096, as a page has)
 //   --minutes <n>      ends the process of a tile that takes longer, and records it as failed (15)
+//   --leave-incomplete leaves the tiles as they are that lack a layer since an earlier run
 //   --layers <a,b>     only these layers
 //   --heights <from>   `mapterhorn`, or `synthetic` for low waves (mapterhorn)
 //   --release <name>   Overture's release (the page's)
@@ -15,9 +16,9 @@
 //   --requests <n>     requests to the public servers at a time, all jobs together (4)
 // A tile's files are in <out-dir>/14-x-y; `manifest.json` is written last. The same command again goes on
 // where a run stopped: a tile made of the same facts, heights, versions and options is skipped, one that
-// threw is tried again. Each tile is made in a process of its own, so that its memory is told apart, and
-// one that runs out of it ends nothing else. Only the first process reads the network. The exit code is 1
-// if a tile threw.
+// failed or lacks a layer is tried once more. Each tile is made in a process of its own, so that its
+// memory is told apart, and one that runs out of it ends nothing else. Only the first process reads the
+// network. The exit code is 1 if a tile failed or lacks a layer, also one that was left as it was.
 import { execFileSync, fork } from 'node:child_process';
 import {
   existsSync,
@@ -119,6 +120,8 @@ async function bundled(dir) {
     root,
     configFile: false,
     logLevel: 'warn',
+    // The job looks for objects that are nowhere only then.
+    define: { 'import.meta.env.DEV': 'true' },
     build: {
       ssr: 'dev/globe/bake.ts',
       outDir: dir,
@@ -130,6 +133,9 @@ async function bundled(dir) {
   });
   return join(dir, 'bake.mjs');
 }
+
+/** A tile of facts is waited for no longer than this, milliseconds. */
+const FACTS_MS = 120_000;
 
 /** Lets `limit` pieces of work run at a time. */
 function gate(limit) {
@@ -149,7 +155,12 @@ function gate(limit) {
 
 /** What tiles are made of: from the folder `store`, else from the public servers, which it then keeps. A
  * file without a byte says that there is no such tile. */
-function reader({ Fetcher, HEIGHTS, withRetries }, release, store, requests) {
+function reader(
+  { Fetcher, HEIGHTS, OutOfTime, heightFile, heightPixels, withRetries },
+  release,
+  store,
+  requests,
+) {
   const facts = join(store, `overture-${release}`),
     heights = join(store, `mapterhorn-${HEIGHTS}`);
   for (const dir of [facts, heights]) mkdirSync(dir, { recursive: true });
@@ -169,30 +180,54 @@ function reader({ Fetcher, HEIGHTS, withRetries }, release, store, requests) {
     const response = await fetch(`https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`, {
       signal: AbortSignal.timeout(60_000),
     });
-    if (!response.ok && response.status !== 404)
-      throw new Error(`height tile ${z}/${x}/${y}: status ${response.status}`);
-    const bytes = response.ok ? await response.arrayBuffer() : new ArrayBuffer(0);
-    writeWhole(join(heights, `${nameOf(tile)}.webp`), new Uint8Array(bytes));
+    const body = new Uint8Array(await response.arrayBuffer());
+    let bytes;
+    try {
+      bytes = heightFile(response.status, body);
+    } catch (error) {
+      throw new Error(`height tile ${z}/${x}/${y}: ${error.message}`);
+    }
+    writeWhole(join(heights, `${nameOf(tile)}.webp`), bytes);
   };
+  const fetchFacts = async (theme, tile) => {
+    // This reason has the fetcher open the archive anew, should its header be what hangs.
+    const late = new AbortController();
+    const limit = setTimeout(() => late.abort(new OutOfTime(FACTS_MS)), FACTS_MS);
+    try {
+      await fetcher.get(theme, tile, late.signal);
+    } finally {
+      clearTimeout(limit);
+    }
+  };
+  /** Whether a height tile that was kept before can be used. */
+  const sound = (bytes) => {
+    try {
+      if (bytes.length) heightPixels(bytes);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** The files this process has written or looked through. */
+  const known = new Set();
   /** Several tiles ask for the same one at a time: it is fetched once. */
   const coming = new Map();
   return async (theme, tile) => {
     const high = theme === 'heights';
     const path = high ? join(heights, `${nameOf(tile)}.webp`) : pathOf(theme, tile);
+    if (high && !known.has(path) && existsSync(path) && !sound(readFileSync(path))) rmSync(path);
     if (!existsSync(path)) {
       const load =
         coming.get(path) ??
         inTurn(() =>
-          withRetries(() =>
-            high
-              ? fetchHeights(tile)
-              : fetcher.get(theme, tile, AbortSignal.timeout(120_000)).then(() => undefined),
-          ),
+          withRetries(() => (high ? fetchHeights(tile) : fetchFacts(theme, tile))),
         ).finally(() => coming.delete(path));
       coming.set(path, load);
       await load;
     }
+    known.add(path);
     const bytes = kept(path);
+    if (!bytes) throw new Error(`${theme} ${nameOf(tile)} came and was not kept`);
     return bytes.length ? (high ? bytes : open(bytes)) : undefined;
   };
 }
@@ -243,17 +278,23 @@ function bakeApart({ bundle, tile, options, dir, heapMb, minutes, read }) {
 }
 
 const mb = (bytes = 0) => (bytes / 1e6).toFixed(1);
-function lineOf({ tile, made, error, memory, commit }, skipped, head) {
-  if (error !== undefined) return `${tile}  failed: ${error}`;
+function lineOf({ tile, state, made, error, memory, commit, clean }, skipped, head) {
+  if (state === 'failed') return `${tile}  failed: ${error}`;
+  const lacks = [...(made.ok ? [] : ['not whole']), ...made.errors];
   if (skipped)
-    return `${tile}  is there${commit === head ? '' : `, made at ${commit.slice(0, 8)}`}`;
+    return [
+      `${tile}  is there`,
+      ...(commit === head ? [] : [`made at ${commit.slice(0, 8)}`]),
+      ...(clean ? [] : ['made from a changed tree']),
+      ...lacks,
+    ].join(', ');
   const packed = Object.values(made.layers).reduce((sum, layer) => sum + layer.packedBytes, 0);
   return [
     `${tile}  ${(made.ms.whole / 1000).toFixed(1)} s`,
     `${mb(packed)} MB packed`,
     `heap ${mb(memory?.peakHeap)} MB`,
-    ...(made.ok ? [] : ['no near detail']),
-    ...made.errors,
+    ...lacks,
+    ...made.warnings,
   ].join(', ');
 }
 
@@ -264,6 +305,7 @@ async function main() {
       from: { type: 'string' },
       jobs: { type: 'string', default: '1' },
       heap: { type: 'string', default: '4096' },
+      'leave-incomplete': { type: 'boolean', default: false },
       minutes: { type: 'string', default: '15' },
       layers: { type: 'string' },
       heights: { type: 'string', default: 'mapterhorn' },
@@ -331,23 +373,26 @@ async function main() {
         existsSync(manifestOf(tile))
           ? JSON.parse(readFileSync(manifestOf(tile), 'utf8'))
           : undefined,
-      bake: (tile) => {
+      bake: async (tile) => {
         const dir = dirOf(tile);
         mkdirSync(dir, { recursive: true });
         empty(tile);
         return bakeApart({ bundle, tile, options, dir, heapMb, minutes, read });
       },
       keep: (tile, manifest) => {
-        if (manifest.error !== undefined) empty(tile);
+        if (manifest.state === 'failed') empty(tile);
         writeWhole(manifestOf(tile), `${JSON.stringify(manifest, null, 2)}\n`);
       },
       tell: (manifest, skipped) =>
         console.log(`${++n}/${tiles.length}  ${lineOf(manifest, skipped, maker.commit)}`),
     },
-    jobs,
+    { jobs, leaveIncomplete: values['leave-incomplete'] },
   );
-  console.log(`${counts.made} made, ${counts.failed} failed, ${counts.skipped} were there`);
-  process.exitCode = counts.failed ? 1 : 0;
+  const { made, incomplete, failed, skipped } = counts;
+  console.log(
+    `${made} made, ${incomplete} incomplete, ${failed} failed; ${skipped} of them were there`,
+  );
+  process.exitCode = incomplete || failed ? 1 : 0;
 }
 
 if (process.argv[2] === '--child') await child();

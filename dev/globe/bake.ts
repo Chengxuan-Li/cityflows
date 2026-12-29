@@ -4,20 +4,27 @@
 // layer, in the form the browser stores (cache.ts). Nothing here reads a file or the network: the
 // caller gives what is read, and keeps what is made.
 import { packTile, unpackTile } from './cache';
+import { RASTER } from './coarse';
 import { detailLayers, type DetailLayer, type DetailStats } from './detail';
 import { detail, keptOf, type DetailMessage, type KeptPart, type PartMessage } from './job-detail';
 import { WORLD, tileKey, type TileId } from './overture';
 import { retryAfter } from './queue';
 import { worldSheet } from './sheets';
 import { generatorsOf } from './stored';
+import { readWebp } from './webp';
 import { answered, forgetTiles, type NeedMessage } from './worker-data';
 
 export { Fetcher } from './fetcher';
 export { HEIGHTS } from './cache';
+export { OutOfTime } from './queue';
+
+/** The version of the baker: of this file, webp.ts and bench/globe-bake.mjs. Raised by hand when what they
+ * write changes, as those of stored.ts are; a tile of another one is made again. */
+export const BAKER = '1';
 
 /** What the page builds where its address says nothing else (main.ts). */
 export const pageRelease = '2026-12-16.0';
-const pageOptions = { cells: 160, landCover: false, crowns: 'model' } as const;
+export const pageOptions = { cells: 160, landCover: false, crowns: 'model' } as const;
 
 // --- What is asked for ---
 
@@ -71,6 +78,8 @@ interface Basis {
   release: string;
   /** `GENERATOR` is `layout`; the others are the versions of stored.ts and three.js. */
   versions: Record<string, string>;
+  /** `BAKER`. */
+  baker: string;
   heights: HeightSource;
   options: { layers: readonly string[]; cells: number; landCover: boolean; crowns: string };
 }
@@ -80,6 +89,8 @@ interface Made {
   /** Whether there is a near detail at all, and what its stages failed with. */
   ok: boolean;
   errors: string[];
+  /** What the build wrote to the console as an error: geometry that is nowhere, above all. */
+  warnings: string[];
   leftOut: string;
   counts: DetailStats['counts'];
   osm?: DetailStats['osm'];
@@ -119,66 +130,109 @@ export interface Maker {
   node: string;
   heapLimitMb: number;
 }
-export interface Manifest extends Basis, Maker, Outcome {}
+/** `made` is whole. `incomplete` lacks a layer, or a stage of one failed, or there is no near detail at
+ * all: the page draws such a tile and does not store it. Of a `failed` one there is nothing. */
+export type State = 'made' | 'incomplete' | 'failed';
+export interface Manifest extends Basis, Maker, Outcome {
+  state: State;
+}
+
+/** What came of a tile of which these layers were asked for. */
+export function stateOf({ made, error }: Outcome, layers: readonly string[]): State {
+  if (error !== undefined || !made) return 'failed';
+  const whole = made.ok && !made.errors.length && layers.every((name) => made.layers[name]);
+  return whole ? 'made' : 'incomplete';
+}
 
 const basisOf = (tile: TileId, { release, heights, layers }: BakeOptions): Basis => ({
   tile: tileKey(tile),
   release,
   versions: generatorsOf('N'),
+  baker: BAKER,
   heights,
   options: { layers, ...pageOptions },
 });
 
-/** A text without the places of files on this machine, which tell whose it is. */
+/** A text without the places of files on this machine, which tell whose it is. What follows one on its line
+ * goes with it, since a name may hold any character; what went wrong stands before it. */
 export const withoutPaths = (text: string) =>
   text.replace(
-    /(?:file:\/\/\/?)?(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\/(?:home|Users|root|tmp|var|mnt|opt)\/)[^\s'")]*/g,
+    /(?:file:\/\/\/?)?(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\\\\|(?<![\w.])\/(?:home|Users|root|tmp|var|mnt|opt)\/).*/g,
     '<path>',
   );
 const messageOf = (error: unknown) =>
   withoutPaths(String((error as Error | undefined)?.message ?? error));
+/** What `work` gives, or `otherwise` of what it throws, at once or later. */
+const caught = async <T>(work: () => T | Promise<T>, otherwise: (error: unknown) => T) => {
+  try {
+    return await work();
+  } catch (error) {
+    return otherwise(error);
+  }
+};
 
 // --- A run ---
 
 export interface Bakery {
-  /** The manifest of a tile that is there already. */
+  /** The manifest of a tile that is there already. One that cannot be read is as good as none. */
   found(tile: TileId): Manifest | undefined;
   bake(tile: TileId): Promise<Outcome>;
   /** Keeps a manifest: the last thing that is written of a tile. */
   keep(tile: TileId, manifest: Manifest): void;
   tell?(manifest: Manifest, skipped: boolean): void;
 }
+export interface RunOptions {
+  /** Tiles at a time. */
+  jobs?: number;
+  /** Leaves the incomplete tiles of an earlier run as they are. */
+  leaveIncomplete?: boolean;
+}
 
-/** Bakes tiles, `jobs` at a time. A tile that was made from the same before is skipped; one that threw
- * is tried again. One that throws is recorded, and the run goes on. */
+/** Bakes tiles, each once at most. One that was made of the same before is skipped; one that was
+ * incomplete or failed then is tried again. Whatever goes wrong with a tile, the run goes on. Gives how
+ * many are now in each state, those that were skipped included, and how many were skipped. */
 export async function bakeAll(
   tiles: readonly TileId[],
   options: BakeOptions,
   maker: Maker,
   { found, bake, keep, tell }: Bakery,
-  jobs = 1,
+  { jobs = 1, leaveIncomplete = false }: RunOptions = {},
 ) {
-  const counts = { made: 0, failed: 0, skipped: 0 };
+  const counts = { made: 0, incomplete: 0, failed: 0, skipped: 0 };
   const waiting = [...tiles];
   const work = async () => {
     for (let tile = waiting.shift(); tile; tile = waiting.shift()) {
-      const basis = basisOf(tile, options);
-      const before = found(tile);
+      const at = tile,
+        basis = basisOf(at, options);
+      const before = await caught(
+        () => found(at),
+        () => undefined,
+      );
       const same = (name: string) =>
         JSON.stringify(before?.[name as keyof Basis]) ===
         JSON.stringify(basis[name as keyof Basis]);
-      if (before?.made && Object.keys(basis).every(same)) {
-        counts.skipped++;
-        tell?.(before, true);
-        continue;
+      if (before && Object.keys(basis).every(same)) {
+        const state = stateOf(before, options.layers);
+        if (state === 'made' || (state === 'incomplete' && leaveIncomplete)) {
+          counts[state]++;
+          counts.skipped++;
+          tell?.(before, true);
+          continue;
+        }
       }
-      const outcome = await bake(tile).catch((error: unknown): Outcome => ({
-        error: String((error as Error | undefined)?.message ?? error),
-      }));
+      const failed = (error: unknown): Outcome => ({ error: messageOf(error) });
+      const outcome = await caught(() => bake(at), failed);
       if (outcome.error !== undefined) outcome.error = withoutPaths(outcome.error);
-      counts[outcome.error === undefined ? 'made' : 'failed']++;
-      const manifest = { ...basis, ...maker, ...outcome };
-      keep(tile, manifest);
+      const manifestOf = (of: Outcome): Manifest => ({
+        ...{ ...basis, ...maker, state: stateOf(of, options.layers), ...of },
+      });
+      // Without its manifest a tile is not there, and is made again the next time.
+      const kept = await caught(() => {
+        keep(at, manifestOf(outcome));
+        return outcome;
+      }, failed);
+      const manifest = manifestOf(kept);
+      counts[manifest.state]++;
       tell?.(manifest, false);
     }
   };
@@ -209,15 +263,28 @@ export interface BakeReads {
   heights(tile: TileId): Promise<Uint8Array | undefined>;
 }
 
-/** A picture's pixels, four bytes each, as a canvas gives them. */
-type Pixels = Uint8ClampedArray;
+/** The pixels of a height tile (WebP). Throws unless it is a whole picture of the size all of them have. */
+export function heightPixels(bytes: Uint8Array) {
+  const { width, height, pixels } = readWebp(bytes);
+  if (width !== RASTER || height !== RASTER)
+    throw new Error(`a height tile of ${width} by ${height} pixels, not ${RASTER}`);
+  return pixels;
+}
+/** What to keep of an answer of the height tiles' server: the tile, or no byte where it says that there is
+ * none (404: the open sea). Any other answer says nothing of the ground, and throws. */
+export function heightFile(status: number, body: Uint8Array) {
+  if (status === 404) return new Uint8Array(0);
+  if (status !== 200) throw new Error(`status ${status}`);
+  heightPixels(body);
+  return body;
+}
 
 /** The ground of `heights: "synthetic"`, metres at a unit: low waves, the same everywhere. */
 export const waves = (ux: number, uy: number) =>
   40 + 8 * Math.sin(ux / 900) + 6 * Math.cos(uy / 1300);
 /** Those heights as a height tile has them. */
-function wavesTile({ z, x, y }: TileId): Pixels {
-  const side = 512,
+function wavesTile({ z, x, y }: TileId): Uint8ClampedArray {
+  const side = RASTER,
     pixelU = WORLD / 2 ** z / side;
   const pixels = new Uint8ClampedArray(4 * side * side);
   for (let i = 0; i < side * side; i++) {
@@ -235,13 +302,13 @@ class Canvas {
     public height = 1,
   ) {}
   getContext() {
-    let drawn: Pixels | undefined;
+    let drawn: Uint8ClampedArray | undefined;
     const blank = (width: number, height: number) => {
       return { width, height, data: new Uint8ClampedArray(4 * width * height) };
     };
     const known: Record<string | symbol, unknown> = {
       canvas: this,
-      drawImage: (image: { pixels?: Pixels }) => void (drawn = image.pixels),
+      drawImage: (image: { pixels?: Uint8ClampedArray }) => void (drawn = image.pixels),
       getImageData: (_x: number, _y: number, width: number, height: number) =>
         drawn ? { width, height, data: drawn } : blank(width, height),
       createImageData: blank,
@@ -306,7 +373,8 @@ async function packLayer(tile: TileId, parts: KeptPart[]) {
 }
 
 /** Makes a tile, and hands over the file of each layer. One tile at a time: the job finds what it reads
- * and posts to in the global scope. */
+ * and posts to in the global scope. The tiles of one process must have the same source of heights, since
+ * the job keeps the height tiles it has read (worker-data.ts). */
 export async function bakeTile(
   tile: TileId,
   { release, heights, layers }: BakeOptions,
@@ -340,13 +408,21 @@ export async function bakeTile(
     const [z, x, y] = name.slice(1).map(Number) as [number, number, number];
     const read = async () => {
       const bytes = await reads.heights({ z, x, y });
-      return bytes && pixelsOf(bytes);
+      return bytes && heightPixels(bytes);
     };
     const pixels = heights === 'synthetic' ? wavesTile({ z, x, y }) : await read();
     return { status: pixels ? 200 : 404, ok: !!pixels, blob: () => Promise.resolve({ pixels }) };
   };
 
+  const warnings: string[] = [];
+  /** The job says there which objects are nowhere (pack.ts `nowhereIn`). */
+  const error = (...said: unknown[]) => {
+    warnings.push(withoutPaths(said.map(String).join(' ')));
+    outside.error(...said);
+  };
+  const outside = console;
   const stand = {
+    console: Object.assign(Object.create(outside) as Console, { error }),
     self: { postMessage },
     fetch,
     createImageBitmap: (image: object) => Promise.resolve({ ...image, close: () => undefined }),
@@ -370,14 +446,16 @@ export async function bakeTile(
   for (const name of layers) {
     const own = parts.filter(({ about }) => about.name === name);
     if (!own.length) continue;
-    try {
-      const file = `${name}.pack`;
-      const { bytes, ...record } = await packLayer(tile, own);
-      keep(file, bytes);
-      records[name] = { file, ...record };
-    } catch (error) {
-      packErrors.push(`${name}: packing: ${messageOf(error)}`);
-    }
+    const packed = await caught(
+      () => packLayer(tile, own),
+      (error) => void packErrors.push(`${name}: packing: ${messageOf(error)}`),
+    );
+    if (!packed) continue;
+    const { bytes, ...record } = packed,
+      file = `${name}.pack`;
+    // Not caught: a tile whose file cannot be written has failed.
+    keep(file, bytes);
+    records[name] = { file, ...record };
   }
   const { ok, errors, stages, counts, osm, fetchMs, decodeMs, assembleMs } = done!.stats;
   const ended = performance.now();
@@ -385,6 +463,7 @@ export async function bakeTile(
     layers: records,
     ok: ok && !packErrors.length,
     errors: [...errors.map(withoutPaths), ...packErrors],
+    warnings,
     leftOut:
       'pictures that are drawn on a canvas, which node has not: each is an entry of `textures` without its `bitmap`',
     counts,
@@ -394,290 +473,4 @@ export async function bakeTile(
       ...{ pack: ended - packing, whole: ended - started },
     },
   };
-}
-
-// --- Height tiles: lossless WebP, which node cannot read ---
-// As RFC 9649, section 3, tells it. Mapterhorn's tiles have no other form, since heights in colours
-// bear no loss.
-
-/** A canonical prefix code: how many codes there are of each length, and the symbols in order. */
-interface Code {
-  counts: Uint16Array;
-  symbols: Uint16Array;
-  /** The one symbol of a code that has no other, and takes no bits. */
-  only?: number;
-}
-function codeOf(lengths: Uint8Array): Code {
-  const counts = new Uint16Array(16);
-  for (const length of lengths) counts[length]!++;
-  counts[0] = 0;
-  const at = new Uint16Array(17);
-  for (let n = 1; n < 16; n++) at[n + 1] = at[n]! + counts[n]!;
-  const symbols = new Uint16Array(at[16]!);
-  lengths.forEach((length, symbol) => {
-    if (length) symbols[at[length]!++] = symbol;
-  });
-  return { counts, symbols, ...(symbols.length < 2 && { only: symbols[0] ?? 0 }) };
-}
-
-/** The places that the 120 short distances mean, `[left, up]` of the pixel, the nearest first. */
-const nearPlaces = Array.from({ length: 128 }, (_, i) => [8 - (i % 16), i >> 4] as const)
-  .filter(([x, y]) => y > 0 || x > 0)
-  .sort(([ax, ay], [bx, by]) => ax * ax + ay * ay - bx * bx - by * by || by - ay || bx - ax);
-const lengthOrder = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-
-const average = (a: number, b: number) => (((a ^ b) & 0xfefefefe) >>> 1) + (a & b);
-const plus = (a: number, b: number) =>
-  ((((a & 0xff00ff00) + (b & 0xff00ff00)) & 0xff00ff00) |
-    (((a & 0xff00ff) + (b & 0xff00ff)) & 0xff00ff)) >>>
-  0;
-/** A colour of which each byte is made of those of three others. */
-const byBytes = (
-  a: number,
-  b: number,
-  c: number,
-  f: (a: number, b: number, c: number) => number,
-) => {
-  let out = 0;
-  for (let s = 0; s < 32; s += 8)
-    out |= Math.max(0, Math.min(255, f((a >>> s) & 255, (b >>> s) & 255, (c >>> s) & 255))) << s;
-  return out;
-};
-const apart = (a: number, b: number) => {
-  let sum = 0;
-  for (let s = 0; s < 32; s += 8) sum += Math.abs(((a >>> s) & 255) - ((b >>> s) & 255));
-  return sum;
-};
-/** The predictors, by number, from the pixels to the left, above, above right and above left. */
-const predictors: ((l: number, t: number, tr: number, tl: number) => number)[] = [
-  () => 0xff000000,
-  (l) => l,
-  (_l, t) => t,
-  (_l, _t, tr) => tr,
-  (_l, _t, _tr, tl) => tl,
-  (l, t, tr) => average(average(l, tr), t),
-  (l, _t, _tr, tl) => average(l, tl),
-  (l, t) => average(l, t),
-  (_l, t, _tr, tl) => average(tl, t),
-  (_l, t, tr) => average(t, tr),
-  (l, t, tr, tl) => average(average(l, tl), average(t, tr)),
-  (l, t, _tr, tl) => (apart(t, tl) < apart(l, tl) ? l : t),
-  (l, t, _tr, tl) => byBytes(l, t, tl, (a, b, c) => a + b - c),
-  (l, t, _tr, tl) => byBytes(average(l, t), tl, 0, (a, b) => a + Math.trunc((a - b) / 2)),
-];
-
-/** The longest side of a picture that is read; a height tile has 512. */
-const MOST_PX = 1024;
-
-/** The pixels of a lossless WebP picture. */
-export function pixelsOf(file: Uint8Array): Pixels {
-  const name = (at: number) => String.fromCharCode(...file.subarray(at, at + 4));
-  if (name(0) !== 'RIFF' || name(8) !== 'WEBP') throw new Error('not a WebP picture');
-  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
-  const cutOff = 'a WebP picture that is cut off';
-  /** The end of the chunk at a place. An odd size is followed by a byte of nothing. */
-  const endOf = (at: number) => {
-    const size = at + 8 <= file.length ? view.getUint32(at + 4, true) : Infinity;
-    if (at + 8 + size > file.length) throw new Error(cutOff);
-    return at + 8 + size + (size % 2);
-  };
-  let start = 12;
-  while (endOf(start) < file.length && name(start) !== 'VP8L') start = endOf(start);
-  if (file[start + 8] !== 0x2f) throw new Error('not a lossless WebP picture');
-
-  let at = (start + 9) * 8;
-  const end = Math.min(file.length, endOf(start)) * 8;
-  const bit = () => {
-    if (at >= end) throw new Error(cutOff);
-    const value = (file[at >> 3]! >> (at & 7)) & 1;
-    at++;
-    return value;
-  };
-  const bits = (count: number) => {
-    let value = 0;
-    for (let i = 0; i < count; i++) value |= bit() << i;
-    return value;
-  };
-  const symbolOf = ({ counts, symbols, only }: Code) => {
-    if (only !== undefined) return only;
-    let code = 0,
-      first = 0,
-      index = 0;
-    for (let length = 1; length < 16; length++) {
-      code |= bit();
-      const count = counts[length]!;
-      if (code - first < count) return symbols[index + code - first]!;
-      index += count;
-      first = (first + count) << 1;
-      code <<= 1;
-    }
-    throw new Error('a WebP picture with a code that is not there');
-  };
-  const readCode = (size: number): Code => {
-    const lengths = new Uint8Array(size);
-    if (bit()) {
-      const two = bit();
-      lengths[bits(bit() ? 8 : 1)] = 1;
-      if (two) lengths[bits(8)] = 1;
-      return codeOf(lengths);
-    }
-    const ofLengths = new Uint8Array(19);
-    const count = 4 + bits(4);
-    for (let i = 0; i < count; i++) ofLengths[lengthOrder[i]!] = bits(3);
-    const code = codeOf(ofLengths);
-    let left = bit() ? 2 + bits(2 + 2 * bits(3)) : size;
-    for (let i = 0, before = 8; i < size && left > 0; left--) {
-      const length = symbolOf(code);
-      if (length < 16) {
-        lengths[i++] = length;
-        if (length) before = length;
-      } else {
-        const times = length === 16 ? 3 + bits(2) : length === 17 ? 3 + bits(3) : 11 + bits(7);
-        lengths.fill(length === 16 ? before : 0, i, i + times);
-        i += times;
-      }
-    }
-    return codeOf(lengths);
-  };
-  /** The number a prefix stands for, of a length or of a distance. */
-  const numberOf = (prefix: number) => {
-    if (prefix < 4) return prefix + 1;
-    const extra = (prefix - 2) >> 1;
-    return ((2 + (prefix & 1)) << extra) + bits(extra) + 1;
-  };
-
-  /** A picture as its codes say it, a colour (ARGB) a pixel. Only the outermost has several sets of
-   * codes, told by a picture of its own. */
-  const image = (width: number, height: number, outermost = false): Uint32Array => {
-    const cacheBits = bit() ? bits(4) : 0;
-    const cache = new Uint32Array(cacheBits ? 1 << cacheBits : 0);
-    let setBits = 0,
-      setOf: Uint32Array | undefined,
-      sets = 1;
-    if (outermost && bit()) {
-      setBits = bits(3) + 2;
-      setOf = tiles(width, height, setBits).map((colour) => (colour >>> 8) & 0xffff);
-      sets = setOf.reduce((most, set) => Math.max(most, set), 0) + 1;
-    }
-    const codes = Array.from({ length: sets }, () =>
-      [280 + cache.length, 256, 256, 256, 40].map(readCode),
-    );
-    const across = (width + (1 << setBits) - 1) >> setBits;
-    const out = new Uint32Array(width * height);
-    let i = 0;
-    const put = (colour: number) => {
-      out[i++] = colour;
-      if (cacheBits) cache[Math.imul(0x1e35a7bd, colour) >>> (32 - cacheBits)] = colour;
-    };
-    while (i < out.length) {
-      const set = setOf
-        ? setOf[(Math.floor(i / width) >> setBits) * across + ((i % width) >> setBits)]!
-        : 0;
-      const [green, red, blue, alpha, distance] = codes[set]! as [Code, Code, Code, Code, Code];
-      const symbol = symbolOf(green);
-      if (symbol < 256) {
-        const r = symbolOf(red),
-          b = symbolOf(blue);
-        put(((symbolOf(alpha) << 24) | (r << 16) | (symbol << 8) | b) >>> 0);
-      } else if (symbol < 280) {
-        const length = numberOf(symbol - 256),
-          far = numberOf(symbolOf(distance));
-        const place = nearPlaces[far - 1];
-        const back = place ? Math.max(1, place[0] + place[1] * width) : far - nearPlaces.length;
-        if (back > i) throw new Error('a WebP picture that copies from before its start');
-        for (const last = Math.min(out.length, i + length); i < last;) put(out[i - back]!);
-      } else put(cache[symbol - 280]!);
-    }
-    return out;
-  };
-  /** A small picture of which each pixel says something of a square of a larger one. */
-  const tiles = (width: number, height: number, size: number) =>
-    image((width + (1 << size) - 1) >> size, (height + (1 << size) - 1) >> size);
-
-  const width = bits(14) + 1,
-    height = bits(14) + 1;
-  if (Math.max(width, height) > MOST_PX)
-    throw new Error(`a WebP picture of ${width} by ${height} pixels is no height tile`);
-  // Whether it has an alpha, which a canvas would tell in the pixels, and the version.
-  bits(4);
-  /** What undoes each change that was made to the colours, in the order they were made. */
-  const undo: ((colours: Uint32Array) => Uint32Array)[] = [];
-  let packedWidth = width;
-  const changed = new Set<number>();
-  while (bit()) {
-    const kind = bits(2);
-    if (changed.has(kind)) throw new Error('a WebP picture whose colours are changed twice alike');
-    changed.add(kind);
-    if (kind === 2)
-      undo.push((colours) =>
-        colours.map((c) => plus(c, (((c >>> 8) & 255) << 16) | ((c >>> 8) & 255))),
-      );
-    else if (kind === 3) {
-      const palette = image(bits(8) + 1, 1);
-      for (let i = 1; i < palette.length; i++) palette[i] = plus(palette[i]!, palette[i - 1]!);
-      const { length } = palette;
-      const shift = length > 16 ? 0 : length > 4 ? 1 : length > 2 ? 2 : 3;
-      const across = (packedWidth + (1 << shift) - 1) >> shift,
-        each = 8 >> shift;
-      packedWidth = across;
-      undo.push((colours) =>
-        new Uint32Array(width * height).map((_, i) => {
-          const x = i % width;
-          const packed = colours[Math.floor(i / width) * across + (x >> shift)]! >>> 8;
-          const entry = (packed >> ((x & ((1 << shift) - 1)) * each)) & ((1 << each) - 1);
-          return palette[entry] ?? 0;
-        }),
-      );
-    } else {
-      const size = bits(3) + 2;
-      const across = (packedWidth + (1 << size) - 1) >> size,
-        line = packedWidth;
-      const says = tiles(line, height, size);
-      const saysOf = (i: number) =>
-        says[(Math.floor(i / line) >> size) * across + ((i % line) >> size)]!;
-      if (kind === 0)
-        undo.push((colours) => {
-          for (let i = 0; i < colours.length; i++) {
-            const left = colours[i - 1]!,
-              up = colours[i - line]!;
-            const guess = !i
-              ? 0xff000000
-              : i < line
-                ? left
-                : i % line === 0
-                  ? up
-                  : (predictors[(saysOf(i) >>> 8) & 15] ?? predictors[0]!)(
-                      left,
-                      up,
-                      colours[i - line + 1]!,
-                      colours[i - line - 1]!,
-                    );
-            colours[i] = plus(colours[i]!, guess);
-          }
-          return colours;
-        });
-      else
-        undo.push((colours) => {
-          const signed = (byte: number) => (byte << 24) >> 24;
-          const change = (by: number, of: number) => (signed(by) * signed(of)) >> 5;
-          return colours.map((c, i) => {
-            const by = saysOf(i),
-              green = (c >>> 8) & 255;
-            const red = (((c >>> 16) & 255) + change(by & 255, green)) & 255;
-            const blue =
-              ((c & 255) + change((by >>> 8) & 255, green) + change((by >>> 16) & 255, red)) & 255;
-            return ((c & 0xff00ff00) | (red << 16) | blue) >>> 0;
-          });
-        });
-    }
-  }
-  const colours = undo.reduceRight((made, step) => step(made), image(packedWidth, height, true));
-  const pixels = new Uint8ClampedArray(4 * colours.length);
-  colours.forEach((c, i) => {
-    pixels[4 * i] = (c >>> 16) & 255;
-    pixels[4 * i + 1] = (c >>> 8) & 255;
-    pixels[4 * i + 2] = c & 255;
-    pixels[4 * i + 3] = c >>> 24;
-  });
-  return pixels;
 }

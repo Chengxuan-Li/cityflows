@@ -4,11 +4,13 @@
 import { PbfWriter } from 'pbf';
 import { describe, expect, it } from 'vitest';
 import {
+  BAKER,
   bakeAll,
   bakeTile,
+  heightFile,
   layersNamed,
+  pageOptions,
   pageRelease,
-  pixelsOf,
   readBaked,
   tilesIn,
   withRetries,
@@ -23,6 +25,7 @@ import {
 import { detailLayers } from '../../dev/globe/detail';
 import mainText from '../../dev/globe/main.ts?raw';
 import { EXTENT, tileKey, type RawFeature, type TileId } from '../../dev/globe/overture';
+import { readWebp } from '../../dev/globe/webp';
 import { town } from './globe-town';
 
 const here = { z: 14, x: 8549, y: 5695 },
@@ -167,10 +170,12 @@ describe('a baked tile', () => {
       cpuMs: 5,
     }));
     const counts = await bakeAll([here], options, maker, bakery);
-    expect(counts).toEqual({ made: 1, failed: 0, skipped: 0 });
+    expect(counts).toEqual({ made: 1, incomplete: 0, failed: 0, skipped: 0 });
     const { made, ...about } = manifest(here);
     expect(about).toEqual({
       ...maker,
+      state: 'made',
+      baker: BAKER,
       tile: '14/8549/5695',
       release: 'a-release',
       heights: 'synthetic',
@@ -201,13 +206,26 @@ describe('a baked tile', () => {
       expect(parts.flatMap((part) => part.layer.objects)).toHaveLength(layer.objects);
       expect(parts.every(({ about }) => about.name === name)).toBe(true);
     }
-    const { streets, ground } = made!.layers;
-    for (const layer of [streets, ground]) expect(layer!.triangles).toBeGreaterThan(100);
+    // The town has all of these but a bridge.
+    const { bridges, ...drawn } = made!.layers;
+    for (const { objects, triangles, rawBytes } of Object.values(drawn)) {
+      expect(objects).toBeGreaterThan(0);
+      expect(triangles).toBeGreaterThan(20);
+      expect(rawBytes).toBeGreaterThan(1000);
+    }
+    expect(bridges).toMatchObject({ objects: 0, triangles: 0, rawBytes: 0 });
+    expect(made!.warnings).toEqual([]);
   });
 });
 
 describe('a run', () => {
-  const made = { made: { ok: true } } as unknown as Outcome;
+  /** A tile with every layer that is asked for, or without `lacks`. */
+  const outcome = (more: object = {}, lacks?: string) => {
+    const layers = options.layers.filter((name) => name !== lacks).map((name) => [name, {}]);
+    const made = { ok: true, errors: [], layers: Object.fromEntries(layers), ...more };
+    return { made } as unknown as Outcome;
+  };
+  const made = outcome();
 
   it('records a tile that throws, and goes on', async () => {
     const { bakery, manifest } = run((tile) =>
@@ -216,8 +234,9 @@ describe('a run', () => {
         : Promise.resolve(made),
     );
     const counts = await bakeAll([here, elsewhere], options, maker, bakery);
-    expect(counts).toEqual({ made: 1, failed: 1, skipped: 0 });
+    expect(counts).toEqual({ made: 1, incomplete: 0, failed: 1, skipped: 0 });
     expect(manifest(here)).toMatchObject({
+      state: 'failed',
       tile: tileKey(here),
       commit: 'abc',
       error: 'no such ring in <path>',
@@ -245,13 +264,73 @@ describe('a run', () => {
     broken = false;
     asked.length = 0;
     expect(await bakeAll(tiles, options, maker, bakery)).toEqual({
-      ...{ made: 1, failed: 0, skipped: 1 },
+      ...{ made: 2, incomplete: 0, failed: 0, skipped: 1 },
     });
     expect(asked).toEqual([tileKey(here)]);
     // Of another release it is another tile.
     asked.length = 0;
     await bakeAll(tiles, { ...options, release: 'the-next' }, maker, bakery);
     expect(asked).toEqual(tiles.map(tileKey));
+  });
+
+  it.each([
+    ['a generator', { versions: { detail: 'an older one' } }],
+    ['the baker', { baker: 'an older one' }],
+  ])('makes a tile again that is of another version of %s', async (_, older) => {
+    const { asked, bakery } = run(() => Promise.resolve(made));
+    await bakeAll([here], options, maker, bakery);
+    const before = bakery.found(here)!;
+    bakery.keep(here, { ...before, ...older } as Manifest);
+    await bakeAll([here], options, maker, bakery);
+    await bakeAll([here], options, maker, bakery);
+    expect(asked).toHaveLength(2);
+  });
+
+  it.each([
+    ['has an error of a stage', { errors: ['rail: no room'] }, undefined],
+    ['has no near detail', { ok: false }, undefined],
+    ['lacks a layer', {}, 'rail'],
+  ])(
+    'counts a tile apart that %s, and tries it once more the next time',
+    async (_, more, lacks) => {
+      const { asked, bakery, manifest } = run(() => Promise.resolve(outcome(more, lacks)));
+      const apart = { made: 0, incomplete: 1, failed: 0, skipped: 0 };
+      expect(await bakeAll([here], options, maker, bakery)).toEqual(apart);
+      expect(manifest(here).state).toBe('incomplete');
+      expect(await bakeAll([here], options, maker, bakery)).toEqual(apart);
+      expect(asked).toHaveLength(2);
+      const left = await bakeAll([here], options, maker, bakery, { leaveIncomplete: true });
+      expect(left).toEqual({ ...apart, skipped: 1 });
+      expect(asked).toHaveLength(2);
+    },
+  );
+
+  it('goes on past a file that cannot be read or written', async () => {
+    const { asked, bakery } = run(() => Promise.resolve(made));
+    const locked = (): never => {
+      throw new Error('EPERM: it is locked');
+    };
+    const told: Manifest[] = [];
+    const counts = await bakeAll([here, elsewhere], options, maker, {
+      ...{ ...bakery, found: locked, tell: (manifest) => void told.push(manifest) },
+      keep: (tile) => (tile === here ? locked() : undefined),
+    });
+    expect(counts).toEqual({ made: 1, incomplete: 0, failed: 1, skipped: 0 });
+    expect(asked).toHaveLength(2);
+    expect(told[0]).toMatchObject({ state: 'failed', error: 'EPERM: it is locked' });
+    // Thrown at once, not by the promise.
+    const thrown = await bakeAll([here], options, maker, { ...bakery, bake: locked });
+    expect(thrown.failed).toBe(1);
+  });
+
+  it('records a tile as failed whose file cannot be written', async () => {
+    const { bakery, manifest } = run(async (tile) => ({
+      made: await bakeTile(tile, options, townReads(tile), () => {
+        throw new Error('ENOSPC: no space left');
+      }),
+    }));
+    expect((await bakeAll([here], options, maker, bakery)).failed).toBe(1);
+    expect(manifest(here).error).toBe('ENOSPC: no space left');
   });
 
   it('makes no more tiles at a time than it may', async () => {
@@ -264,7 +343,7 @@ describe('a run', () => {
       return made;
     });
     const tiles = tilesIn('14/1/1\n14/2/1\n14/3/1\n14/4/1\n14/5/1');
-    await bakeAll(tiles, options, maker, bakery, 2);
+    await bakeAll(tiles, options, maker, bakery, { jobs: 2 });
     expect(asked).toHaveLength(5);
     expect(most).toBe(2);
   });
@@ -284,15 +363,26 @@ describe('what is asked for', () => {
     expect(() => layersNamed('roads')).toThrow('no such layer');
   });
 
-  it("is the page's release", () => {
+  it('is what the page builds by itself', () => {
     expect(mainText).toContain(`params.get('release') ?? '${pageRelease}'`);
+    expect(pageOptions).toEqual({
+      cells: Number(/number\('cells', (\d+)\)/.exec(mainText)?.[1]),
+      // On, or a kit's, only where the address says so.
+      landCover: !mainText.includes("landCover: params.get('cover') === '1',"),
+      crowns: /params\.get\('crowns'\) === 'kit' \? .* : \('(\w+)' as const\)/.exec(mainText)?.[1],
+    });
+    expect(mainText).toContain("params.get('block') === 'quarter' ?");
+    expect(mainText).toContain('sheets: { world: structuredClone(worldSheet) }');
   });
 });
 
-it('keeps the places of files out of a message, and leaves addresses in it', () => {
-  expect(withoutPaths('at file:///D:/a/b.ts:3 (/home/me/c.ts) of https://tiles.org/x')).toBe(
-    'at <path> (<path>) of https://tiles.org/x',
-  );
+it.each([
+  ["EPERM: no, open 'C:\\Users\\Jo O'Neil Smith\\a b.ts'", "EPERM: no, open '<path>"],
+  ['at file:///D:/a/b.ts:3\nand (/home/me too/c.ts)', 'at <path>\nand (<path>'],
+  ['in \\\\server\\of me\\x', 'in <path>'],
+  ['status 503 of https://tiles.org/home/x', 'status 503 of https://tiles.org/home/x'],
+])('keeps the places of files out of a message: %s', (text, clean) => {
+  expect(withoutPaths(text)).toBe(clean);
 });
 
 it('asks again after a pause, but not for what is not there', async () => {
@@ -338,13 +428,15 @@ describe('a height tile', () => {
       ...colour(i % width, Math.floor(i / width)),
       255,
     ]);
-    expect([...pixelsOf(bytesOf(file))]).toEqual(expected.flat());
+    expect(readWebp(bytesOf(file))).toEqual({
+      ...{ width, height, pixels: new Uint8ClampedArray(expected.flat()) },
+    });
   });
 
   it('is refused if it is cut off, or of another form', () => {
     const bytes = bytesOf(pictures.hill.file);
-    expect(() => pixelsOf(bytes.subarray(0, 120))).toThrow('cut off');
-    expect(() => pixelsOf(new Uint8Array(40))).toThrow('not a WebP picture');
+    expect(() => readWebp(bytes.subarray(0, 120))).toThrow('cut off');
+    expect(() => readWebp(new Uint8Array(40))).toThrow('not a WebP picture');
   });
 
   /** A file of one picture, whose bits are given as `[value, count]`, after a chunk of another name. */
@@ -366,7 +458,7 @@ describe('a height tile', () => {
   it('is found after another chunk, whose size may be odd', () => {
     const wide = [[1999, 14] as [number, number], [0, 40] as [number, number]];
     const other = [88, 88, 88, 88, 3, 0, 0, 0, 1, 2, 3, 0];
-    expect(() => pixelsOf(written(wide, other))).toThrow('2000 by 1');
+    expect(() => readWebp(written(wide, other))).toThrow('2000 by 1');
   });
 
   it('is refused if a chunk runs past its end, however large it says it is', () => {
@@ -376,18 +468,95 @@ describe('a height tile', () => {
       [200, 0, 0, 0],
     ]) {
       const other = [88, 88, 88, 88, ...size];
-      expect(() => pixelsOf(written([[0, 40]], other))).toThrow('cut off');
+      expect(() => readWebp(written([[0, 40]], other))).toThrow('cut off');
     }
   });
 
   it('is refused if it is larger than any height tile, or changes its colours twice in one way', () => {
     const side = (n: number): [number, number] => [n - 1, 14];
-    expect(() => pixelsOf(written([side(1025), side(4), [0, 40]]))).toThrow('1025 by 4');
-    expect(() => pixelsOf(written([side(4), side(16384), [0, 40]]))).toThrow('4 by 16384');
+    expect(() => readWebp(written([side(1025), side(4), [0, 40]]))).toThrow('1025 by 4');
+    expect(() => readWebp(written([side(4), side(16384), [0, 40]]))).toThrow('4 by 16384');
     // Green taken from the others: a one, and the number 2.
     const green: [number, number] = [0b101, 3];
-    expect(() => pixelsOf(written([side(4), side(4), [0, 4], green, green, [0, 40]]))).toThrow(
+    expect(() => readWebp(written([side(4), side(4), [0, 4], green, green, [0, 40]]))).toThrow(
       'twice',
     );
+  });
+
+  /** A picture of one colour. */
+  const plain = (width: number, height: number, [red, green, blue]: [number, number, number]) => {
+    const code = (symbol: number): [number, number][] => [
+      ...([[0b101, 3]] as [number, number][]),
+      [symbol, 8],
+    ];
+    return written([
+      ...([
+        [width - 1, 14],
+        [height - 1, 14],
+        // No alpha, version 0; no change of the colours, no cache, one set of codes.
+        [0, 4 + 3],
+      ] as [number, number][]),
+      ...[green, red, blue, 255, 0].flatMap(code),
+    ]);
+  };
+  /** 200 m: 128 * 256 + 200 - 32768. */
+  const at200 = plain(512, 512, [128, 200, 0]);
+
+  it('is kept as it came; a 404 alone says that there is none', () => {
+    expect(heightFile(200, at200)).toBe(at200);
+    expect(heightFile(404, new Uint8Array([1, 2]))).toHaveLength(0);
+    for (const status of [204, 206, 403, 429, 500, 503])
+      expect(() => heightFile(status, at200)).toThrow(`status ${status}`);
+  });
+
+  it('is not kept if it is empty, damaged or of another size', () => {
+    expect(() => heightFile(200, new Uint8Array(0))).toThrow('not a WebP picture');
+    expect(() => heightFile(200, at200.subarray(0, -3))).toThrow('cut off');
+    const page = new TextEncoder().encode('<html>Too many requests</html>');
+    expect(() => heightFile(200, page)).toThrow('not a WebP picture');
+    for (const [width, height] of [
+      [256, 256],
+      [1024, 1024],
+      [512, 256],
+    ] as const)
+      expect(() => heightFile(200, plain(width, height, [128, 200, 0]))).toThrow(
+        `${width} by ${height} pixels, not 512`,
+      );
+  });
+
+  // Tiles that no other test bakes: a worker keeps the heights it has read.
+  const high = { z: 14, x: 8702, y: 5502 },
+    higher = { z: 14, x: 9002, y: 5602 };
+
+  it('is the ground of the tile that reads it', async () => {
+    const read: string[] = [];
+    const files = new Map<string, Uint8Array<ArrayBuffer>>();
+    const made = await bakeTile(
+      high,
+      { ...options, heights: 'mapterhorn', layers: ['ground'] },
+      {
+        ...townReads(high),
+        heights: (tile) => {
+          read.push(tileKey(tile));
+          return Promise.resolve(at200);
+        },
+      },
+      (name, bytes) => void files.set(name, bytes),
+    );
+    expect(made.errors).toEqual([]);
+    expect(read).toContain('12/2175/1375');
+    const { parts } = await readBaked(files.get('ground.pack')!);
+    const { layer } = parts[0]!;
+    const { array } = layer.geometries[0]!.attributes.position!;
+    const places = new Float32Array(layer.buffers[array.buffer]!, array.offset, array.length);
+    const heights = places.filter((_, i) => i % 3 === 1).sort();
+    expect(heights[heights.length >> 1]).toBeCloseTo(200, 0);
+  });
+
+  it('fails the tile if it cannot be read', async () => {
+    const heights = () => Promise.resolve(at200.subarray(0, -3));
+    const reads = { ...townReads(higher), heights };
+    const bake = bakeTile(higher, { ...options, heights: 'mapterhorn' }, reads, () => {});
+    await expect(bake).rejects.toThrow('height tile 12/');
   });
 });
