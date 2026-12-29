@@ -298,6 +298,14 @@ describe('a pack that is refused', () => {
     },
   );
 
+  it('for a page in quarters, without a request: no tile has a pack for it', async () => {
+    const server = serverOf({ [packPath(here)]: 404 });
+    const quarters = { ...page, options: { ...page.options, unit: 'quarter' as const } };
+    const answer = await until(sourceOf(server).open(here, quarters));
+    expect(answer).toMatchObject({ state: 'refused', reason: 'option' });
+    expect(server.asked).toEqual([]);
+  });
+
   it('where the page may not hash, without a request', async () => {
     const server = serverOf();
     await server.put(here);
@@ -332,7 +340,6 @@ describe('a host that is away', () => {
     ['refuses the connection', 'refuse'],
     ['answers 503', 503],
     ['answers 429', 429],
-    ['answers 403', 403],
     ['does not answer', 'hang'],
     ['falls silent', 'stall'],
   ])('is not a tile without a pack: it %s', async (_, does) => {
@@ -374,6 +381,64 @@ describe('a host that is away', () => {
     const source = sourceOf(server);
     const both = await Promise.all([source.open(here, page), source.open(beside, page)]);
     expect(both).toMatchObject([{ againMs: 4000 }, { againMs: 4000 }]);
+  });
+
+  it('is asked again only after a pause also by a request that was sent before the others failed', async () => {
+    const server = serverOf({ [packPath(here)]: 'hang', [packPath(beside)]: 'refuse' });
+    const source = sourceOf(server);
+    const slow = source.open(here, page);
+    expect(await source.open(beside, page)).toMatchObject({ state: 'away', againMs: 4000 });
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    // The pause of the first failure is over. It is one outage, so the next is no longer.
+    expect(await slow).toMatchObject({ state: 'away', againMs: 4000 });
+    expect(await source.open(beside, page)).toMatchObject({ state: 'away' });
+    expect(server.asked).toHaveLength(2);
+  });
+
+  it.each([400, 403, 451])(
+    'is not one that refuses one address: %s is of that tile alone',
+    async (status) => {
+      const server = serverOf({ [packPath(here)]: status });
+      await server.put(beside);
+      const source = sourceOf(server);
+      const answer = await until(source.open(here, page));
+      expect(answer).toMatchObject({ state: 'away', why: `status ${status}`, againMs: 4000 });
+      // The others are asked for as usual, and this one after a pause of its own, later each time.
+      expect((await until(source.open(beside, page).then(take))).state).toBe('whole');
+      const asked = server.asked.length;
+      expect(await source.open(here, page)).toMatchObject({ state: 'away' });
+      expect(server.asked).toHaveLength(asked);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(await until(source.open(here, page))).toMatchObject({ againMs: 8000 });
+      await vi.advanceTimersByTimeAsync(8000);
+      await server.put(here);
+      expect((await until(source.open(here, page).then(take))).state).toBe('whole');
+    },
+  );
+
+  it('nor for a file of a good pack', async () => {
+    const server = serverOf();
+    await server.put(here);
+    await server.put(beside);
+    server.does[file('rail')] = 403;
+    const source = sourceOf(server);
+    const got = await until(source.open(here, page).then(take));
+    expect(got).toMatchObject({ state: 'away', againMs: 4000 });
+    expect((await until(source.open(beside, page).then(take))).state).toBe('whole');
+    // Its manifest is good each time, and that does not make the pause short again.
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await until(source.open(here, page).then(take))).toMatchObject({ againMs: 8000 });
+  });
+
+  it('is told with the longer pause, where a tile has one of its own', async () => {
+    const server = serverOf({ [packPath(here)]: 403, [packPath(beside)]: 'refuse' });
+    const source = sourceOf(server);
+    await until(source.open(here, page));
+    await vi.advanceTimersByTimeAsync(4000);
+    await until(source.open(here, page));
+    await source.open(beside, page);
+    expect(await source.open(here, page)).toMatchObject({ why: 'status 403' });
+    expect(await source.open(beside, page)).toMatchObject({ why: 'Failed to fetch' });
   });
 
   it.each<Does>([503, 'refuse', 'stall'])(
@@ -448,6 +513,72 @@ describe('an abort', () => {
     expect(server.under).toBe(0);
     expect(server.asked).toHaveLength(1 + MAX_FILES);
     expect((await until(source.open(beside, page).then(take))).state).toBe('whole');
+  });
+
+  /** A pack whose files are all here, while the page still looks for its outlines. */
+  const filesHere = async (signal: AbortSignal) => {
+    const server = serverOf();
+    await server.put(here);
+    const pack = opened(await until(sourceOf(server).open(here, page, signal)));
+    await until(vi.waitFor(() => expect(server.asked).toHaveLength(packFiles.length)));
+    await until(vi.waitFor(() => expect(server.under).toBe(0)));
+    for (let i = 0; i < 20; i++) await new Promise((turn) => setImmediate(turn));
+    return pack;
+  };
+
+  it('ends the wait for the outlines, though the files are here', async () => {
+    const giveUp = new AbortController();
+    const pack = await filesHere(giveUp.signal);
+    const whole = pack.whole(new Promise(() => undefined));
+    giveUp.abort(reason);
+    await expect(whole).rejects.toBe(reason);
+  });
+
+  it('is told, and no pack, whenever the outlines come, fit or fail', async () => {
+    const giveUp = new AbortController();
+    const pack = await filesHere(giveUp.signal);
+    let tell!: (hash: string) => void;
+    const late = pack.whole(new Promise((resolve) => (tell = resolve)));
+    giveUp.abort(reason);
+    tell(outlines);
+    await expect(late).rejects.toBe(reason);
+    await expect(pack.whole(outlines)).rejects.toBe(reason);
+    await expect(pack.whole('c'.repeat(64))).rejects.toBe(reason);
+    await expect(pack.whole(Promise.reject(new Error('cancelled')))).rejects.toBe(reason);
+  });
+
+  it('while a file is looked at does not make the pack a damaged one', async () => {
+    const server = serverOf();
+    await server.put(here);
+    const giveUp = new AbortController();
+    let looked = false;
+    const source = sourceOf(server, () => {
+      if (looked) return;
+      looked = true;
+      giveUp.abort(reason);
+      throw new Error('its reader was stopped');
+    });
+    const whole = source.open(here, page, giveUp.signal).then(take);
+    await expect(until(whole)).rejects.toBe(reason);
+    expect((await until(source.open(here, page).then(take))).state).toBe('whole');
+  });
+
+  it('is what a failure of the outlines comes to for the files: it is told, and they end', async () => {
+    const server = serverOf();
+    await server.put(here);
+    for (const name of packFiles) server.does[file(name)] = 'hang';
+    const source = sourceOf(server);
+    const pack = opened(await until(source.open(here, page)));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(server.under).toBe(MAX_FILES);
+    const failure = new Error('no buildings');
+    await expect(pack.whole(Promise.reject(failure))).rejects.toBe(failure);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(server.under).toBe(0);
+    expect(server.asked).toHaveLength(1 + MAX_FILES);
+    // It says nothing of the pack or its host.
+    await server.put(here);
+    expect((await until(source.open(here, page).then(take))).state).toBe('whole');
   });
 
   it('of a pack that nobody waits for is no error of the page', async () => {
