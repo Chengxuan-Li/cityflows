@@ -11,7 +11,13 @@ import * as packOpen from '../../src/tiled/pack-open';
 import * as placeNames from '../../src/tiled/place-names';
 import * as pmtiles from '../../src/tiled/pmtiles';
 import { openSource } from '../../src/tiled/release';
-import { goldenCases, goldenRelease, readGoldenRelease, type GoldenLib } from './golden';
+import {
+  goldenCases,
+  goldenIdsCases,
+  goldenRelease,
+  readGoldenRelease,
+  type GoldenLib,
+} from './golden';
 
 // TASK-703 (docs/decisions/2026-12-28-shared-basis.md, "Formats and versions"): each format's
 // bytes for a fixed input, pinned. claude/a2-round2 at 2fcfa04f, whose encoders built the live A2
@@ -36,6 +42,11 @@ const GOLDEN: Record<string, string> = {
   pmtiles: 'ed68188d24cbbc50a5d18766ec18c765341e4de800e5434a8b2740a38e9ba0f6',
   openBundle: '68585ed896f9c8eb5c467f1025e08a2fb8d29802f883a99bb01385ff406f37de',
   release: 'd2704fe049ee232c09c103e5fcb2a4d18750e62efcc266f7758b74ce32e6a1e2',
+};
+
+// TASK-712: the near tile with its ref table (additive: `near3d` above is unchanged).
+const GOLDEN_IDS: Record<string, string> = {
+  near3dIds: '1c9bdcbfd34580ef9f77cda19ee6a69c114bb2c87325a86671a9f9490a437ab9',
 };
 
 const lib: GoldenLib = {
@@ -109,5 +120,26 @@ describe('T703: golden vectors', () => {
     });
     source.register({ name: 'trains', mount: 'trains/', priorityClass: 4, keepBytes: 4e6 });
     expect(sha(await readGoldenRelease(source, at))).toBe(GOLDEN.release);
+  });
+
+  it('TASK-712: pins the near tile with its table, the meshes as near3d', () => {
+    const ids = goldenIdsCases(lib);
+    expect(Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, sha(v)]))).toEqual(
+      GOLDEN_IDS,
+    );
+    const withIds = geometry3d.decodeTile3d(ids.near3dIds!);
+    const plain = geometry3d.decodeTile3d(cases.near3d!);
+    expect(withIds.meshes).toEqual(plain.meshes);
+    expect([...withIds.piers]).toEqual([...plain.piers]);
+    const { ids: table, ...meta } = withIds.meta;
+    expect(meta).toEqual(plain.meta);
+    expect(table!.refs).toHaveLength(22);
+    expect(geometry3d.refAt(withIds.ids, 'buildings', 0)).toBe('osm:way/1000');
+    expect(geometry3d.refAt(withIds.ids, 'detailedBuildings', 0)).toBe('osm:way/1111');
+    // The seventh run's triangles are no object's.
+    const runs = withIds.ids!.ranges.buildings!;
+    const n = runs.length / 3;
+    expect(runs[n + 6]! - (runs[n + 5]! + runs[2 * n + 5]!)).toBeGreaterThan(0);
+    expect(geometry3d.refAt(withIds.ids, 'buildings', runs[n + 5]! + runs[2 * n + 5]!)).toBeNull();
   });
 });
