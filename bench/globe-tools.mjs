@@ -4,7 +4,8 @@
 //     view=lon|lat|dist|pitch|bearing   Freiburg's old town without it
 //     query=detail=0&region=old-town    added to the page's address
 //     read=<version>                    the version that the edits were made for; without it the page's own
-//     pictures=<folder>                 a picture after each preview and each drop, once it is all drawn
+//     pictures=<folder>                 a picture before the first call, and after each preview and each
+//                                       drop, once it is all drawn
 // Calls:
 //     read                              the rules and patches, and their version
 //     where=height.default              the buildings a rule wins on, by tile
@@ -68,6 +69,20 @@ const isThere = (page) =>
     { polling: 250 },
   );
 
+/** Only what is drawn now, and not what was before beside it. */
+async function picture(page, name) {
+  await page.evaluate(() => {
+    window.globe.view.split = 0;
+    document.querySelector('#divider').hidden = true;
+    window.globe.view.redraw();
+  });
+  await page.waitForTimeout(1200);
+  mkdirSync(options.pictures, { recursive: true });
+  const path = join(options.pictures, `${name}.png`);
+  await page.locator('#view').screenshot({ path });
+  return path;
+}
+
 const problems = [],
   results = [];
 let error;
@@ -86,6 +101,7 @@ try {
   });
   await page.goto(url);
   await isThere(page);
+  if (options.pictures) await picture(page, '0-before');
   for (const [i, { call, ...what }] of calls.entries()) {
     const answer = await page.evaluate(makeCall, { call, ...what, version: options.read });
     const result = { call, ...(what.rule && { rule: what.rule }), answer };
@@ -94,17 +110,7 @@ try {
     // The tiles are built after the call has answered.
     await isThere(page);
     result.drawn = await page.evaluate(() => window.globe.tiles.lastChange);
-    if (!options.pictures) continue;
-    // Only what is drawn now, and not what was before beside it.
-    await page.evaluate(() => {
-      window.globe.view.split = 0;
-      document.querySelector('#divider').hidden = true;
-      window.globe.view.redraw();
-    });
-    await page.waitForTimeout(1200);
-    mkdirSync(options.pictures, { recursive: true });
-    result.picture = join(options.pictures, `${i + 1}-${call}.png`);
-    await page.locator('#view').screenshot({ path: result.picture });
+    if (options.pictures) result.picture = await picture(page, `${i + 1}-${call}`);
   }
 } catch (e) {
   error = String(e).slice(0, 600);
