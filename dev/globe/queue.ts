@@ -328,6 +328,12 @@ export class RequestQueue<T extends TileRequest, W> {
       .map(([theme, silence]) => ({ theme, ...silence }));
   }
 
+  /** An archive that was gone is there after all: what is of it is asked for again. */
+  returned(theme: string) {
+    for (const [key, { at }] of this.failed)
+      if (at === Infinity && key.startsWith(`${theme}/`)) this.failed.delete(key);
+  }
+
   /** Whether a tile waits for what may never come: for nothing but what is fetched `ahead` for it, or for
    * a source that failed, until that is there. */
   waitsLong(key: string) {

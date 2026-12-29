@@ -99,8 +99,9 @@ type Message =
       id: number;
       trees?: Float32Array;
       patches?: TileReport;
-      /** Of `complete`: something did not come that may yet (`Slot.short`). */
-      short?: boolean;
+      /** Of `complete`: something did not come that may yet (`Slot.short`), or is of an archive that is
+       * gone. */
+      short?: boolean | 'gone';
     })
   | PartMessage
   | DetailMessage
@@ -378,6 +379,10 @@ export class Tiles {
         if (news) this.heardOfStore('facts', news);
       });
     this.fetcher = new Fetcher(settings.release, undefined, this.facts);
+    this.fetcher.whenBack((theme) => {
+      this.plan.returned(theme);
+      this.onChange();
+    });
     this.workers = Array.from({ length: settings.workers }, () => this.openWorker());
     this.plan = new TilePlan<Layer, Worker>(settings, {
       workers: this.workers,
@@ -1027,7 +1032,12 @@ export class Tiles {
   /** The rest of it: the roads painted on the ground, and the plain trees. */
   private takeRest(
     slot: TileSlot,
-    { bitmap, trees, stats, short = false }: TileResult & { trees?: Float32Array; short?: boolean },
+    {
+      bitmap,
+      trees,
+      stats,
+      short = false,
+    }: TileResult & { trees?: Float32Array; short?: boolean | 'gone' },
   ) {
     const { rules } = slot;
     const layer = this.arriving.get(slot);
@@ -1047,7 +1057,8 @@ export class Tiles {
           if (trees) this.layers.plant(layer, grown);
           this.details.apply(layer);
           layer.stats = stats;
-          this.plan.complete(slot, rules, undefined, short);
+          // The archive may be back since the job asked.
+          this.plan.complete(slot, rules, undefined, this.fetcher.gone ? short : !!short);
         },
         discard: () => {
           bitmap?.close();

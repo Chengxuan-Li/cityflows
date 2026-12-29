@@ -955,6 +955,39 @@ describe('a server that does not answer', () => {
   });
 });
 
+describe('an archive that was called gone', () => {
+  it('has the view made whole once it is back, and the panel hears of it', async () => {
+    const heard = vi.spyOn(Fetcher.prototype, 'whenBack');
+    const tiles = new Tiles(
+      { world: structuredClone(worldSheet) },
+      {
+        ...{ select: 'rings', near: 1, far: 1, detail: 0, release: 'test', useCache: false },
+        ...{ workers: 2, layers: [...detailLayers], cells: 160, landCover: false, crowns: 'kit' },
+      },
+      () => new FakeWorker() as unknown as Worker,
+    );
+    const errorsOf = (of: Tiles) => of.report().tiles.flatMap(({ error }) => error ?? []);
+    let isGone = true;
+    tiles.fetcher.fetch = () =>
+      isGone
+        ? Promise.reject(Object.assign(new Error('it is gone'), { permanent: true }))
+        : Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+    tiles.enter(...FREIBURG);
+    tiles.see(seen(...FREIBURG, 500));
+    await settle(tiles);
+    expect(errorsOf(tiles)).toHaveLength(9);
+    isGone = false;
+    const change = vi.fn();
+    tiles.onChange = change;
+    for (const theme of ['buildings', 'base']) heard.mock.calls[0]![0](theme);
+    expect(change).toHaveBeenCalled();
+    await settle(tiles);
+    expect(errorsOf(tiles)).toEqual([]);
+    expect(tiles.report().tiles.filter(({ drawn }) => drawn)).toHaveLength(9);
+    heard.mockRestore();
+  });
+});
+
 describe('a tile whose roads did not come', () => {
   it('is drawn, and asked for again until it is whole', async () => {
     FakeWorker.short = true;

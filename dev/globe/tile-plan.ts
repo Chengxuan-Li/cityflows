@@ -671,8 +671,8 @@ export class TilePlan<M, W> {
 
   /** A tile is all there: called as its last piece joins, with the rules it was asked with. `lacks`: but
    * for these layers, which could not be made. `short`: whether something of it did not come that may
-   * yet; not said where only a part of the tile was made. */
-  complete(slot: Slot<M>, rules = slot.rules, lacks?: string, short?: boolean) {
+   * yet, or is of an archive that is `gone`; not said where only a part of the tile was made. */
+  complete(slot: Slot<M>, rules = slot.rules, lacks?: string, short?: boolean | 'gone') {
     // True of what is there now, also if other rules have come: they may leave it as it is (`keep`).
     Object.assign(slot, { partly: false, lacks });
     if (rules !== slot.rules) return;
@@ -681,7 +681,8 @@ export class TilePlan<M, W> {
     if (short !== undefined) {
       const n = (slot.short?.n ?? 0) + 1;
       const faults = slot.short?.faults ?? 0;
-      slot.short = short ? { n, faults, at: performance.now() + pauseAfter(n) } : undefined;
+      const at = short === 'gone' ? Infinity : performance.now() + pauseAfter(n);
+      slot.short = short ? { n, faults, at } : undefined;
     }
     this.failures.delete(keyOf(slot));
     this.hung.delete(keyOf(slot));
@@ -777,6 +778,16 @@ export class TilePlan<M, W> {
   forgive() {
     for (const [key, { stuck }] of this.failures)
       if (key.startsWith('N ') && !stuck) this.failures.delete(key);
+  }
+
+  /** An archive that was gone is there after all. Every tile that failed, for whatever cause but a hung
+   * worker, is asked for again, and so is what is drawn without something and had been given up. */
+  returned(theme: string) {
+    this.queue.returned(theme);
+    for (const [key, { stuck }] of this.failures) if (!stuck) this.failures.delete(key);
+    for (const slot of this.slots.values())
+      if (slot.short?.at === Infinity) slot.short = { n: 0, faults: 0, at: performance.now() };
+    this.reconsider();
   }
 
   /** Whether more of a tile is to come. Not of one that failed, nor of the near detail of one: it

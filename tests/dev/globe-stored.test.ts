@@ -24,6 +24,8 @@ const worker = vi.hoisted(() => ({
   read: [] as string[],
   posted: [] as { type: string }[],
   failing: '' as string,
+  /** Whether it is refused for good. */
+  gone: false,
   /** What the importer stops with, a call each. */
   stops: [] as Error[],
   /** Set: a building reaches into the tile beside it, which cannot be read. */
@@ -40,7 +42,7 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
     <T>(name: string, give: (tile: TileId) => T) =>
     (_: number, tile: TileId) => {
       worker.read.push(name);
-      if (worker.failing === name) return Promise.reject(new Refused('cut off'));
+      if (worker.failing === name) return Promise.reject(new Refused('cut off', worker.gone));
       return Promise.resolve(give(tile));
     };
   const none = { buildings: [], parts: [] };
@@ -406,6 +408,10 @@ describe('a tile’s own view', () => {
     await cache.cacheClear();
     worker.failing = 'transportation';
     expect(await short()).toBe(true);
+    // Of an archive that is gone, but for the word that may be taken back.
+    worker.gone = true;
+    expect(await short()).toBe('gone');
+    worker.gone = false;
     worker.failing = '';
     worker.lacks = true;
     expect(await short()).toBe(true);

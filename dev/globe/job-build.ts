@@ -34,6 +34,7 @@ import {
   baseFor,
   decodedMs,
   heightAt,
+  Refused,
   isLate,
   loadBase,
   loadBuildings,
@@ -303,14 +304,16 @@ export async function build(job: BuildJob) {
   const decodedBefore = decodedMs();
   /** False once something the tile is made of could not be read: it is drawn, and not stored. */
   let whole = true;
-  /** It may come later: the page asks for the tile again. */
-  let short = false;
+  /** It may come later: the page asks for the tile again. Not where all of it is of an archive that is
+   * `gone`, unless that is back. */
+  let short: boolean | 'gone' = false;
   const without =
     <T>(nothing: T) =>
     (error: unknown) => {
       if (job.whole) throw error;
       whole = false;
-      short ||= isLate(error);
+      if (isLate(error)) short = true;
+      else if (error instanceof Refused) short ||= 'gone';
       return nothing;
     };
   const roads = request(job.id, 'transportation', tile).catch(without(undefined));

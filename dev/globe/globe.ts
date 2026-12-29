@@ -235,7 +235,8 @@ export class Globe implements Side {
   drawing = false;
   private points: [number, number][] = [];
   private shown?: [number, number][];
-  private readonly reread: MapReread;
+  /** When the map reads its archives anew. */
+  readonly reread: MapReread;
   /** Nothing is loading or fading since the last `goTo`. */
   ready = false;
 

@@ -109,6 +109,7 @@ const globe = new Globe(document.querySelector<HTMLElement>('#map')!, settings.r
     return gone;
   },
 });
+tiles.fetcher.whenBack(() => globe.reread.back());
 
 function show(next: 'globe' | 'view') {
   state.mode = next;

@@ -651,6 +651,20 @@ describe('a tile that is drawn without something that did not come', () => {
     expect(madeOf(plan)).toBe('whole 7');
   });
 
+  it('is made again for what is of an archive that is gone once that is back', async () => {
+    const { plan, tries, run } = await short({ detail: 0 }, () => 'whole');
+    await run(1000);
+    const slot = plan.slots.get(L1)!;
+    plan.complete(slot, slot.rules, undefined, 'gone');
+    expect(plan.trying()).toBe(0);
+    await run(10 * 60_000);
+    expect(tries).toHaveLength(1);
+    plan.returned('transportation');
+    await run(1000);
+    expect(madeOf(plan)).toBe('whole 2');
+    expect(slot.short).toBeUndefined();
+  });
+
   it('stays as it is after four tries where not the network is at fault', async () => {
     const { plan, log, tries, run } = await short({ detail: 0 }, () => 'hangs');
     await run(15 * 60_000);
@@ -685,6 +699,30 @@ describe('a tile that is drawn without something that did not come', () => {
     await run(120_000);
     expect(tries).toHaveLength(8);
     expect(madeOf(plan)).toBe('short 5');
+  });
+});
+
+describe('an archive that is back', () => {
+  it('has the tiles that failed for it made, near detail and all', async () => {
+    let isGone = true;
+    const { plan, step, settle } = world(
+      { select: 'levels', detail: 1 },
+      {},
+      {
+        fetch: () =>
+          isGone
+            ? Promise.reject(Object.assign(new Error('it is gone'), { permanent: true }))
+            : Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 }),
+      },
+    );
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < 40; i++) await step();
+    const states = () => new Set([...plan.slots.values()].map(({ state }) => state));
+    expect([...states()]).toEqual(['failed']);
+    isGone = false;
+    plan.returned('base');
+    await settle();
+    expect([...states()]).toEqual(['complete']);
   });
 });
 

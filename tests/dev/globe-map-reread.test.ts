@@ -45,5 +45,15 @@ describe('an archive that the globe’s map was refused', () => {
     void map.refused();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(at).toEqual([]);
+    // The word is taken back.
+    map.back();
+    map.back();
+    expect(at).toHaveLength(1);
+  });
+
+  it('is not read for one that is back where the map was never refused', () => {
+    const { map, at } = rig(() => true);
+    map.back();
+    expect(at).toEqual([]);
   });
 });

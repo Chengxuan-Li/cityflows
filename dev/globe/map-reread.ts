@@ -8,6 +8,8 @@ export const REREAD_PAUSES_MS = [0, 4000, 8000, 16_000, 32_000];
 export class MapReread {
   private times = 0;
   private busy = false;
+  /** It was refused what is of an archive that is gone. */
+  private lacks = false;
 
   constructor(
     /** Whether an archive is gone, once that is found out (fetcher.ts `lookForAll`). */
@@ -20,6 +22,7 @@ export class MapReread {
     if (this.busy || this.times >= REREAD_PAUSES_MS.length) return;
     this.busy = true;
     const isGone = await this.isGone();
+    this.lacks ||= isGone;
     if (!isGone) {
       const pause = REREAD_PAUSES_MS[this.times++]!;
       if (pause) await new Promise((done) => setTimeout(done, pause));
@@ -27,5 +30,12 @@ export class MapReread {
     // What is refused from here on is of the archives read anew.
     this.busy = false;
     if (!isGone) this.read();
+  }
+
+  /** An archive that was gone is there after all. */
+  back() {
+    if (!this.lacks) return;
+    this.lacks = false;
+    this.read();
   }
 }

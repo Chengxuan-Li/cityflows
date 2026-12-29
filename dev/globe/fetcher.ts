@@ -55,6 +55,10 @@ export const goneStatus = (error: unknown) =>
 /** One such answer can be a stray. An archive is gone if it is said again each time its header is asked
  * for after these pauses, milliseconds: 3.5 s in all, and the time that the answers take. */
 export const GONE_PAUSES_MS = [500, 1000, 2000];
+/** Overture's server repeats such an answer for some 10 s, so that all of those may be one stray. The header
+ * is asked for once more after each of these pauses, 15 s and a minute after the first answer, and if it is
+ * there the word is taken back (`whenBack`). */
+const BACK_PAUSES_MS = [11_500, 45_000];
 /** No answer to that in this time, milliseconds, says nothing of the archive. */
 const LOOK_MS = 5000;
 /** The archives the page and its map read. */
@@ -68,10 +72,9 @@ export class Fetcher {
   /** Requests that are not answered yet. */
   inFlight = 0;
   bytes = 0;
-  /** What to say of the first archive that turned out to be gone: a release is taken off the server some
-   * time after the next one is out. */
-  gone?: string;
   private readonly goneThemes = new Map<string, Error>();
+  /** Who is told of an archive that is back. */
+  private readonly told: ((theme: string) => void)[] = [];
   /** Archives that are being looked for (`lookFor`). */
   private readonly looks = new Map<string, Promise<Error | undefined>>();
 
@@ -108,6 +111,18 @@ export class Fetcher {
     const asked = this.get(theme, tile, signal);
     const held = this.tiles.get(`${theme}/${tileKey(tile)}`);
     return { data: await asked, bytes: held?.packed ?? 0 };
+  }
+
+  /** What to say of the first archive that turned out to be gone: a release is taken off the server some
+   * time after the next one is out. */
+  get gone(): string | undefined {
+    return this.goneThemes.values().next().value?.message;
+  }
+
+  /** `heard` is told of each archive that was called gone and is there after all: what was refused for it
+   * may be asked for again. Without anybody to tell, nothing is asked. */
+  whenBack(heard: (theme: string) => void) {
+    this.told.push(heard);
   }
 
   /** Whether a tile is here, so that `get` needs no request. */
@@ -192,33 +207,45 @@ export class Fetcher {
   }
 
   private async look(theme: string) {
-    let status = '';
+    let status: number | undefined;
     for (const pause of GONE_PAUSES_MS) {
-      await new Promise((done) => setTimeout(done, pause));
-      try {
-        const { status: said, body } = await fetch(this.address(theme), {
-          headers: { range: 'bytes=0-126' },
-          // What the browser kept of it would say that it is there.
-          cache: 'no-store',
-          signal: AbortSignal.timeout(LOOK_MS),
-        });
-        void body?.cancel();
-        if (said !== 404 && said !== 410) return undefined;
-        status = String(said);
-      } catch {
-        // The network: an ordinary failure, after which the tile is asked for again.
-        return undefined;
-      }
+      status = await this.headerAfter(pause, theme);
+      // Without an answer it is an ordinary failure, after which the tile is asked for again.
+      if (status !== 404 && status !== 410) return undefined;
     }
-    return this.lose(theme, status);
-  }
-
-  private lose(theme: string, status: string) {
     const said = `the archive "${theme}" of Overture's release ${this.release} is gone (${status})`;
     const error = Object.assign(new Error(said), { permanent: true });
     this.goneThemes.set(theme, error);
-    this.gone ??= said;
+    if (this.told.length) void this.lookBack(theme);
     return error;
+  }
+
+  /** Whether an archive that was called gone is there after all. */
+  private async lookBack(theme: string) {
+    for (const pause of BACK_PAUSES_MS) {
+      const status = await this.headerAfter(pause, theme);
+      if (status !== 200 && status !== 206) continue;
+      this.goneThemes.delete(theme);
+      for (const heard of this.told) heard(theme);
+      return;
+    }
+  }
+
+  /** The status that the server gives for an archive's header, after a pause; none without an answer. */
+  private async headerAfter(pause: number, theme: string) {
+    await new Promise((done) => setTimeout(done, pause));
+    try {
+      const { status, body } = await fetch(this.address(theme), {
+        headers: { range: 'bytes=0-126' },
+        // What the browser kept of it would say that it is there.
+        cache: 'no-store',
+        signal: AbortSignal.timeout(LOOK_MS),
+      });
+      void body?.cancel();
+      return status;
+    } catch {
+      return undefined;
+    }
   }
 
   private withSignal(key: string, held: Held, signal: AbortSignal) {

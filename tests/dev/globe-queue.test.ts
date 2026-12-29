@@ -307,6 +307,21 @@ describe('RequestQueue', () => {
     expect(sent).toHaveLength(2);
   });
 
+  it('asks again for what is of an archive that is back, and of no other', async () => {
+    const { queue, sent, lost } = rig({ workers: ['a'] });
+    const of = (theme: string, tile = centre) =>
+      ask('L1', tile, { key: `${theme}/${tileKey(tile)}`, sources: [{ theme, tile }] });
+    const both = [of('buildings'), of('base', at(1))];
+    queue.want(both, view);
+    await sent[0]!.fail(gone());
+    await sent[1]!.fail(gone());
+    expect(lost).toHaveLength(2);
+    queue.returned('buildings');
+    queue.want(both, view);
+    expect(sent.slice(2).map(({ name }) => name)).toEqual([`buildings/${tileKey(centre)}`]);
+    expect(lost).toHaveLength(3);
+  });
+
   it('hands a tile to a worker once all its sources are in, the best first', async () => {
     const { queue, sent, started } = rig({ workers: ['a'] });
     const two = ask('L1', centre, {
@@ -691,7 +706,7 @@ describe('Fetcher', () => {
   const tile: TileId = { z: 0, x: 0, y: 0 };
   let calls: { range: string; signal?: AbortSignal }[];
   /** What the host does with the next requests; served when it runs out. */
-  let faults: ('fail' | 404 | 410 | 'hang')[];
+  let faults: ('serve' | 'fail' | 404 | 410 | 'hang')[];
 
   beforeEach(() => {
     vi.useRealTimers();
@@ -875,6 +890,71 @@ describe('Fetcher', () => {
       expect(error).not.toHaveProperty('permanent');
       expect(fetcher.gone).toBeUndefined();
       expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
+    });
+
+    /** An archive that was called gone, asked for `ms` ago; who is told when it is back. */
+    const lost = async (answers: (404 | 'fail')[], ms: number) => {
+      const fetcher = new Fetcher(release);
+      const back = vi.fn();
+      fetcher.whenBack(back);
+      faults = [404, 404, 404, 404, ...answers];
+      const failed = expect(fetcher.get('base', tile)).rejects.toMatchObject({ permanent: true });
+      await vi.advanceTimersByTimeAsync(4000);
+      await failed;
+      expect(fetcher.gone).toBeDefined();
+      await vi.advanceTimersByTimeAsync(ms - 4000);
+      return { fetcher, back };
+    };
+
+    it('is taken back once the header is there: the server repeats a stray one for 10 s', async () => {
+      const { fetcher, back } = await lost([], 14_900);
+      expect(back).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(back.mock.calls).toEqual([['base']]);
+      expect(fetcher.gone).toBeUndefined();
+      expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
+      // Nothing more is asked.
+      const asked = calls.length;
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(calls).toHaveLength(asked);
+    });
+
+    it.each([[404], ['fail']] as const)(
+      'is asked for a last time a minute after the first (%s at 15 s)',
+      async (answer) => {
+        const { fetcher, back } = await lost([answer], 59_900);
+        expect(back).not.toHaveBeenCalled();
+        expect(fetcher.gone).toBeDefined();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(back).toHaveBeenCalledTimes(1);
+        expect(fetcher.gone).toBeUndefined();
+      },
+    );
+
+    it('stands after that, and is not asked about where nobody waits for it', async () => {
+      const { fetcher, back } = await lost([404, 404], 600_000);
+      expect(back).not.toHaveBeenCalled();
+      expect(fetcher.gone).toContain('is gone (404)');
+      expect(calls).toHaveLength(6);
+      const alone = new Fetcher(release);
+      faults = [404, 404, 404, 404];
+      await endOf(alone.get('base', tile));
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(calls).toHaveLength(6 + 4);
+      expect(alone.gone).toBeDefined();
+    });
+
+    it('is still said of the one archive that is not back', async () => {
+      const fetcher = new Fetcher(release);
+      fetcher.whenBack(() => undefined);
+      faults = Array<404>(8).fill(404);
+      for (const of of ['base', 'buildings']) fetcher.get(of, tile).catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fetcher.gone).toContain('"base"');
+      // The first question at 15 s is that for the base.
+      faults = ['serve', 404];
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(fetcher.gone).toContain('"buildings"');
     });
 
     it('has the archive looked for once, however many tiles were refused', async () => {
