@@ -485,6 +485,7 @@ describe('from a summary', () => {
     const bytes = summaryBytes(summaries.get(0)!);
     const back = readSummary(bytes);
     expect(Buffer.from(summaryBytes(back)).equals(Buffer.from(bytes))).toBe(true);
+    expect(back.ground).toEqual(summaries.get(0)!.ground);
     const limits = frame.sideM / 2;
     const over = houses.find(({ ref }) => ref?.endsWith('w900') || ref?.endsWith('way/900'))!;
     const xs = over.rings[0]!.map(({ x }) => x);
@@ -699,6 +700,8 @@ describe('from a summary', () => {
       ['a grid that lies nowhere', (header) => (header.grid.originM = null)],
       ['ground without a height', other('raw', (column) => column.slice(1))],
       ['a height past the grid', at('gradedAt', 0, 0xffffffff)],
+      ['two heights at one place', at('gradedAt', 1, 0)],
+      ['heights that run off the grid', other('gradedAt', (column) => column.fill(1e6))],
       ['a height without end', at('graded', 0, Infinity)],
       ['a column of less than nothing', (header) => (header.columns[0][2] = -8)],
       ['a column of parts', (header) => (header.columns[0][2] -= 0.5)],

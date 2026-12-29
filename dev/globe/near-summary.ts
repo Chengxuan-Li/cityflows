@@ -257,7 +257,8 @@ export interface Ground extends Pick<
 > {
   /** Tenths of a metre above `baseM` as the heights came, a row after the other. */
   raw: Int16Array;
-  /** The nodes that were graded, by their places in the grid, and their heights above `baseM`, metres. */
+  /** The nodes that were graded, by their places in the grid from the first on, and their heights above
+   * `baseM`, metres. */
   graded: { at: Uint32Array; heights: Float64Array };
 }
 
@@ -307,16 +308,12 @@ const MOST_NODES = 2 ** 20;
 /** How large a cell of it may be, metres: they have 10 to 15. What lies on the ground is cut by them. */
 const CELL_M = [1, 100] as const;
 function terrainOf(ground: Ground): Terrain {
-  const { cols, rows, cellM, baseM, originM, raw, graded } = ground;
+  const { cols, rows, cellM, baseM, originM, raw } = ground;
   must(raw.length <= MOST_NODES, `a ground of ${raw.length} nodes, of ${MOST_NODES} at most`);
   must(isWhole(cols, 2, raw.length) && isWhole(rows, 2, raw.length), 'its grid');
   must(cols * rows === raw.length, 'its ground');
   must(cellM >= CELL_M[0] && cellM <= CELL_M[1] && Math.abs(baseM) <= MOST_PLACE, 'its grid');
   must(isPlace(originM) && Math.hypot(originM.x, originM.y) <= MOST_PLACE, 'its grid');
-  must(
-    graded.at.every((at) => at < raw.length),
-    'its ground',
-  );
   return createTerrain(gridOf(ground), [], metresOf(ground));
 }
 
@@ -324,6 +321,7 @@ function terrainOf(ground: Ground): Terrain {
 //
 // A header in JSON, and then the numbers in columns (near-columns.ts), each from a multiple of eight bytes on:
 //   'NEAR' (4 bytes), FORM (4), the bytes of the header (4), 0 (4), the header, the columns.
+// The places of the graded nodes are steps from one to the next.
 // All in the order of bytes that every browser's machine has (little-endian). A double is written as it is:
 // what is built by it comes out the same to the byte. Doubles in the header go through JSON, which gives
 // back the same number.
@@ -348,7 +346,11 @@ export function summaryBytes(summary: Told): Uint8Array {
   const to = new ColumnWriter();
   to.add('raw', raw);
   to.add('graded', graded.heights);
-  to.add('gradedAt', graded.at);
+  // As steps, most of which are 1: that is a twentieth of the bytes.
+  to.add(
+    'gradedAt',
+    graded.at.map((at, i, all) => at - (i ? all[i - 1]! : 0)),
+  );
   said.write([summary], to, '');
   const header: Header = {
     geo: { origin: geo.origin, scale: geo.scale },
@@ -500,6 +502,12 @@ export function readSummary(bytes: Uint8Array): Summary {
     'its ground',
   );
   const at = from.take('gradedAt', 'u32', heights.length);
+  for (let i = 1; i < at.length; i++) {
+    const next = at[i - 1]! + at[i]!;
+    must(at[i]! > 0 && next < raw.length, 'its ground');
+    at[i] = next;
+  }
+  must(!at.length || at[0]! < raw.length, 'its ground');
   const { geo, country, region, rail, mappedTracks, grid } = header;
   const { cols, rows, cellM, baseM, originM } = grid;
   const ground: Ground = {
