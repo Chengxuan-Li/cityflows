@@ -2,6 +2,7 @@
 // tiles, with one rule sheet for the world and one for a region. See the note
 // next-F-globe-prototype.md (kept outside the repository).
 import { Mesh, MeshBasicMaterial, SphereGeometry } from 'three';
+import { numberOf } from './address';
 import { unitToLonLat } from './overture';
 import { worldSheet, type Region, type Sheets } from './sheets';
 import { detailLayers, type DetailLayer } from './detail';
@@ -12,7 +13,7 @@ import { View } from './view';
 import { Globe } from './globe';
 import { goneText } from './fetcher';
 import { Flight } from './flight';
-import { Handover } from './handover';
+import { GLOBE_ABOVE_M, Handover } from './handover';
 import { NearMark, keepMark } from './near-mark';
 import { shiftPoint } from './scene-frame';
 import { explainSection } from './explain';
@@ -37,27 +38,32 @@ import {
 } from './panel';
 
 const params = new URLSearchParams(location.search);
-const number = (name: string, fallback: number) =>
-  params.has(name) && Number.isFinite(Number(params.get(name)))
-    ? Number(params.get(name))
-    : fallback;
+type Range = readonly [least: number, most: number];
+const number = (name: string, fallback: number, range: Range) =>
+  numberOf(params, name, fallback, range);
+const count = (name: string, fallback: number, range: Range) =>
+  numberOf(params, name, fallback, range, true);
 
 const settings = {
   release: params.get('release') ?? '2026-12-16.0',
   // `rings`: the first rule, a fixed square of tiles round the target.
   select: params.get('select') === 'rings' ? ('rings' as const) : ('levels' as const),
-  near: number('near', 1),
-  far: number('far', 2),
+  near: count('near', 1, [0, 16]),
+  far: count('far', 2, [0, 16]),
   useCache: params.get('cache') !== '0',
   // Three at most: with four, a camera that moves over Shinjuku while tiles load brought the page and its
   // workers to 2.7 GB of the 4 GB of JavaScript heap they share, where a near detail needs room.
-  workers: number('workers', Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2))),
+  workers: count(
+    'workers',
+    Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2)),
+    [1, 8],
+  ),
   // The near detail: on how many tiles, which layers, how fine a terrain grid.
-  detail: number('detail', 1),
+  detail: count('detail', 1, [0, 9]),
   layers: (params.get('layers')?.split(',') ?? [...detailLayers]).filter((name) =>
     (detailLayers as readonly string[]).includes(name),
   ) as DetailLayer[],
-  cells: number('cells', 160),
+  cells: count('cells', 160, [40, 320]),
   landCover: params.get('cover') === '1',
   crowns: params.get('crowns') === 'kit' ? ('kit' as const) : ('model' as const),
   // `quarter`: a tile's near detail is built in four blocks, the nearest first.
@@ -113,9 +119,9 @@ function show(next: 'globe' | 'view') {
 
 /** The camera of a place that is entered. */
 const opening = () => ({
-  distance: number('dist', 900),
-  pitch: number('pitch', 38),
-  bearing: number('bearing', 20),
+  distance: number('dist', 900, [30, 2 * GLOBE_ABOVE_M]),
+  pitch: number('pitch', 38, [1, 90]),
+  bearing: number('bearing', 20, [-360, 360]),
 });
 
 function enter(lon: number, lat: number, name?: string) {
@@ -439,5 +445,9 @@ if (regionParam) {
 // The tiles are asked for once the patches are here, or every patched one would be built twice.
 if (params.has('patches')) await readPatches(params.getAll('patches').map(patchesAt));
 if (params.has('lat') && params.has('lon'))
-  enter(number('lon', 0), number('lat', 0), params.get('name') ?? undefined);
+  enter(
+    number('lon', 0, [-180, 180]),
+    number('lat', 0, [-85, 85]),
+    params.get('name') ?? undefined,
+  );
 else show('globe');
