@@ -11,6 +11,7 @@ import { packTile } from '../../dev/globe/cache';
 import {
   buildDetail,
   detailLayers,
+  type Core,
   type Cores,
   type DetailLayer,
   type DetailPart,
@@ -460,6 +461,24 @@ describe('from a summary', () => {
     // Anything else needs the city.
     for (const name of ['streets', 'ground', 'rail'] as const)
       expect(() => build([name], houses, undefined, { given: summaries })).toThrow(/nothing to/);
+  });
+
+  it('and nothing that is to be hosted is made of one', () => {
+    const cores = new Map<number, Core>();
+    const hosted = (layers: readonly DetailLayer[], from: Cores) =>
+      buildDetail(
+        ...([frame, facts, houses, heightAt] as const),
+        { layers, cells: 80, landCover: false, crowns: 'kit', hostedOnly: true },
+        beside,
+        from,
+      );
+    const { parts } = hosted(['ground', 'water'], {
+      keep: (block, core) => cores.set(block, core),
+    });
+    expect(parts.map(({ name }) => name)).toEqual(['ground']);
+    expect(cores.get(0)!.left).toBeDefined();
+    for (const from of [{ given: summaries }, { kept: cores }])
+      expect(() => hosted(['water'], from)).toThrow('and not of a summary');
   });
 
   it('they come out the same of its bytes, a house over the edge of the tile too', async () => {

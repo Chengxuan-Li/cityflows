@@ -101,7 +101,8 @@ export interface DetailOptions extends LocalOptions {
    * are drawn by them already. Without them the world's. */
   sheets?: Sheets;
   /** Nothing of the local half (near-local.ts) is made, whatever the layers: only what is hosted, and the
-   * summary for the rest (`Cores.handOver`). */
+   * summary for the rest (`Cores.handOver`). Not with a summary that is there already: of it only the local
+   * half is made. */
   hostedOnly?: boolean;
 }
 
@@ -499,6 +500,9 @@ export function* detailParts(
   beside: readonly ContextAreaFeature[] = [],
   cores: Cores = {},
 ): Generator<DetailPart | undefined, DetailStats> {
+  const hasSummary = cores.given ?? [...(cores.kept?.values() ?? [])].some(({ left }) => left);
+  if (options.hostedOnly && hasSummary)
+    throw new Error('what is hosted is made of the facts, and not of a summary');
   const stats = newStats();
   const started = performance.now();
   for (const quarter of options.quarters ?? [undefined]) {
