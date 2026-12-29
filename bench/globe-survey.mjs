@@ -1,0 +1,918 @@
+// Prototype (not for main): a survey of the world's zoom-14 tiles: how many there are of each kind,
+// a sample of them, and from the sample what it takes to build the near detail of them all.
+//   node bench/globe-survey.mjs count  <dir>        the bytes of every tile, by stratum and continent
+//   node bench/globe-survey.mjs check  <dir>        how bytes relate to segments and buildings
+//   node bench/globe-survey.mjs sample <dir>        draws the sample, and looks up the named places
+// `dir` lies outside the repository. Every step keeps what it has read there and goes on from it.
+//
+// The counts come from Overture's own archives alone. A PMTiles directory gives the length of every
+// tile, so the tiles themselves are not fetched: the directories are 44 MB (transportation) and
+// 34 MB (buildings).
+//
+// The rule of the sample:
+// 1. A tile's stratum follows from the bytes it has in the two archives (`strata` below).
+// 2. The number drawn from a stratum follows from how many tiles it has and how far they are
+//    expected to differ (`allocate`), but is never less than LEAST.
+// 3. A stratum's tiles are put in order by continent, and within one along the archive's Hilbert
+//    curve. The order is cut into as many equal runs as tiles are wanted, and one tile is drawn from
+//    each run with a fixed seed. Every tile of a stratum has the same chance, and each continent
+//    gets its share.
+// 4. The named places are baked as well, but never enter an estimate for the world.
+// A tile covers less ground towards the poles (by the squared cosine of the latitude). Packs are made
+// by the tile, so the counts are right as they stand; "dense" means much in a tile, not in a km2.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { VectorTile } from '@mapbox/vector-tile';
+import { PbfReader } from 'pbf';
+import { PMTiles, bytesToHeader, tileIdToZxy, zxyToTileId } from 'pmtiles';
+
+const RELEASE = process.env.GLOBE_RELEASE ?? '2026-12-16.0';
+const SEED = 20261229;
+const ZOOM = 14;
+/** The first id of zoom 14, and the number of tiles it has. */
+const FIRST = (4 ** ZOOM - 1) / 3;
+const TILES = 4 ** ZOOM;
+const AT_ONCE = 4;
+const PIECE = 4 * 2 ** 20;
+const themes = ['transportation', 'buildings'];
+
+// ---- Strata -----------------------------------------------------------------------------------
+
+/** `from`: bytes of transportation in the archive, for tiles that have buildings too. The streets decide
+ * what a near detail costs, and their bytes go with the number of segments (`check`): about 3 in the
+ * middle of the sparse tiles, then 16, 60, 260 and 900. The bounds rise by four, so that a stratum's
+ * tiles are alike, and the upper three hold about the same bytes altogether. */
+export const strata = [
+  { name: 'none' },
+  { name: 'buildings only' },
+  { name: 'roads only' },
+  { name: 'sparse', from: 1 },
+  { name: 'rural', from: 2_000 },
+  { name: 'suburban', from: 8_000 },
+  { name: 'dense', from: 32_000 },
+  { name: 'very dense', from: 128_000 },
+];
+const firstBand = strata.findIndex((s) => s.from !== undefined);
+
+/** The stratum (its place in `strata`) of a tile with so many bytes in the two archives. */
+export function stratumOf(roads, buildings) {
+  if (!roads) return buildings ? 1 : 0;
+  if (!buildings) return 2;
+  let at = firstBand;
+  while (at + 1 < strata.length && roads >= strata[at + 1].from) at++;
+  return at;
+}
+
+export const continents = [
+  'Africa',
+  'Antarctica',
+  'Asia',
+  'Europe',
+  'North America',
+  'Oceania',
+  'South America',
+];
+/** The Red Sea and Suez, as latitude and longitude, from the south. */
+const redSea = [
+  [11, 51.5],
+  [12, 44],
+  [13, 43],
+  [20, 38.5],
+  [27, 34.5],
+  [29.9, 32.55],
+  [32, 32.4],
+];
+/** The continent by coarse boxes. It only spreads the sample, so a tile on the wrong side of a border
+ * does no harm to an estimate. */
+export function continentOf(lon, lat) {
+  if (lat < -60) return 'Antarctica';
+  if (lon < -25 || (lon < -11 && lat > 67)) {
+    if (lon < -168.9 && lat > 50) return 'Asia';
+    if (lon < -120 && lat < 30 && (lon < -150 || lat < 15)) return 'Oceania';
+    const isthmus = lon < -77.3 ? 7.3 : 12.6;
+    return lat < isthmus && lon > -95 ? 'South America' : 'North America';
+  }
+  if (lon > 160 && lat < 50) return 'Oceania';
+  if (lon > 141 && lat < 0) return 'Oceania';
+  if (lon > 112 && lat < -10.7) return 'Oceania';
+  if (lon > 131 && lat < 21 && lat > 0) return 'Oceania';
+  if (lat < 0 && lon < 65) return 'Africa';
+  if (lat < 37.6 && lon < 52) {
+    const north = lon < -1 ? 35.95 : lon < 11.4 ? 37.6 : 34;
+    const after = redSea.findIndex(([at]) => at >= lat);
+    let east = lat < 11 ? 52 : 32.4;
+    if (after > 0) {
+      const [[lat0, lon0], [lat1, lon1]] = [redSea[after - 1], redSea[after]];
+      east = lon0 + ((lat - lat0) / (lat1 - lat0)) * (lon1 - lon0);
+    }
+    if (lat < north && lon < east) return 'Africa';
+  }
+  const asia =
+    lon > 60 ||
+    (lon > 50 && lat < 50) ||
+    (lon > 38 && lat < 43.2) ||
+    (lon > 29.05 && lat < 41.3) ||
+    (lon > 26.3 && lat < 40.4);
+  return asia ? 'Asia' : 'Europe';
+}
+
+export function centreOf(z, x, y) {
+  const lon = ((x + 0.5) / 2 ** z) * 360 - 180;
+  const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / 2 ** z))) * 180) / Math.PI;
+  return { lon, lat };
+}
+export function tileAt(lon, lat, z = ZOOM) {
+  const y = (1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2;
+  return { z, x: Math.floor(((lon + 180) / 360) * 2 ** z), y: Math.floor(y * 2 ** z) };
+}
+
+// ---- Drawing ----------------------------------------------------------------------------------
+
+/** Numbers from 0 to 1 that follow from the seed alone (mulberry32). */
+export function seeded(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+/** `n` different ranks below `size`, one from each of `n` equal runs, in order. */
+export function drawRanks(size, n, random) {
+  const wanted = Math.min(size, n);
+  return Array.from({ length: wanted }, (_, i) => {
+    const from = Math.floor((i * size) / wanted);
+    const to = Math.floor(((i + 1) * size) / wanted);
+    return from + Math.floor(random() * (to - from));
+  });
+}
+
+/** Shares `total` draws among strata by size times expected spread (Neyman), each at least `least`
+ * and none more than it has. */
+export function allocate(total, groups, least) {
+  const given = groups.map(() => 0);
+  let open = groups.map((_, i) => i);
+  let left = total;
+  // Those whose share falls below the least get the least; the rest is shared again.
+  for (;;) {
+    const weight = open.reduce((sum, i) => sum + groups[i].size * groups[i].spread, 0);
+    const share = (i) => (weight ? (left * groups[i].size * groups[i].spread) / weight : 0);
+    const fixed = open.filter((i) => share(i) <= least || share(i) >= groups[i].size);
+    if (!fixed.length) {
+      const exact = open.map((i) => ({ i, share: share(i) }));
+      for (const { i, share: s } of exact) given[i] = Math.floor(s);
+      let rest = left - open.reduce((sum, i) => sum + given[i], 0);
+      exact.sort((a, b) => (b.share % 1) - (a.share % 1) || a.i - b.i);
+      for (const { i } of exact) if (rest-- > 0) given[i]++;
+      return given;
+    }
+    for (const i of fixed) {
+      given[i] = Math.min(groups[i].size, Math.max(least, Math.floor(share(i))));
+      left -= given[i];
+    }
+    open = open.filter((i) => !fixed.includes(i));
+    if (!open.length) return given;
+  }
+}
+
+// ---- Estimating -------------------------------------------------------------------------------
+
+/** Student's t for a two-sided 95 %, by the degrees of freedom (Cornish-Fisher; within 1 % from 3). */
+export function t95(df) {
+  if (!Number.isFinite(df)) return 1.96;
+  if (df < 1) return Infinity;
+  if (df < 3) return [12.706, 4.303][Math.floor(df) - 1];
+  const z = 1.959964;
+  const g1 = (z ** 3 + z) / 4;
+  const g2 = (5 * z ** 5 + 16 * z ** 3 + 3 * z) / 96;
+  const g3 = (3 * z ** 7 + 19 * z ** 5 + 17 * z ** 3 - 15 * z) / 384;
+  return z + g1 / df + g2 / df ** 2 + g3 / df ** 3;
+}
+
+/** The sum over all tiles of what was measured on a stratified sample, with its 95 % interval.
+ * A group is `{ size, sum?, values, known? }`: the tiles in the stratum, and what was measured. Where
+ * `known` gives the archive bytes of the same tiles and `sum` those of the whole stratum, the mean
+ * per byte is used (a ratio estimate) in place of the mean per tile. The spread is that of a plain
+ * random draw, which is a little too wide for one tile from each run. */
+export function estimate(groups) {
+  const parts = groups.map(({ size, sum, values, known }) => {
+    const n = values.length;
+    if (!n) return { total: 0, variance: size ? Infinity : 0, df: 0, missing: size > 0 };
+    const mean = values.reduce((a, b) => a + b, 0) / n;
+    const base = known ? known.reduce((a, b) => a + b, 0) / n : 0;
+    const ratio = base > 0 && sum !== undefined;
+    const total = ratio ? (sum * mean) / base : size * mean;
+    if (n === size) return { total, variance: 0, df: 0 };
+    if (n === 1) return { total, variance: Infinity, df: 0 };
+    const off = values.map((v, i) => (ratio ? v - (mean / base) * known[i] : v - mean));
+    const s2 = off.reduce((a, e) => a + e * e, 0) / (n - 1);
+    return { total, variance: (size ** 2 * (1 - n / size) * s2) / n, df: n - 1 };
+  });
+  const total = parts.reduce((a, p) => a + p.total, 0);
+  const variance = parts.reduce((a, p) => a + p.variance, 0);
+  // Satterthwaite's degrees of freedom.
+  const under = parts.reduce((a, p) => a + (p.df ? p.variance ** 2 / p.df : 0), 0);
+  const df = under ? variance ** 2 / under : Infinity;
+  const half =
+    variance === 0 ? 0 : Number.isFinite(variance) ? t95(df) * Math.sqrt(variance) : Infinity;
+  return { total, half, low: total - half, high: total + half, df, parts };
+}
+
+// ---- Directories ------------------------------------------------------------------------------
+
+/** A PMTiles directory (version 3) as columns. A run of 0 stands for a directory further down. */
+export function readDirectory(bytes) {
+  let at = 0;
+  const next = () => {
+    let value = 0;
+    let scale = 1;
+    for (;;) {
+      const byte = bytes[at++];
+      if (byte === undefined) throw new Error('a directory ends too early');
+      value += (byte & 0x7f) * scale;
+      if (byte < 0x80) return value;
+      scale *= 128;
+    }
+  };
+  const n = next();
+  const [ids, runs, lengths, offsets] = [0, 1, 2, 3].map(() => new Float64Array(n));
+  for (let i = 0, id = 0; i < n; i++) ids[i] = id += next();
+  for (let i = 0; i < n; i++) runs[i] = next();
+  for (let i = 0; i < n; i++) lengths[i] = next();
+  for (let i = 0; i < n; i++) {
+    const value = next();
+    offsets[i] = value === 0 && i > 0 ? offsets[i - 1] + lengths[i - 1] : value - 1;
+  }
+  if (at !== bytes.length) throw new Error('a directory has bytes left over');
+  return { ids, runs, lengths, offsets };
+}
+
+const urlOf = (theme) => `https://tiles.overturemaps.org/${RELEASE}/${theme}.pmtiles`;
+
+async function range(url, from, length) {
+  for (let turn = 1; ; turn++) {
+    try {
+      const got = await fetch(url, { headers: { range: `bytes=${from}-${from + length - 1}` } });
+      if (got.status !== 206) throw new Error(`answer ${got.status}`);
+      const bytes = new Uint8Array(await got.arrayBuffer());
+      if (bytes.length !== length) throw new Error(`${bytes.length} bytes for ${length}`);
+      return bytes;
+    } catch (error) {
+      if (turn === 5) throw error;
+      await new Promise((done) => setTimeout(done, 1000 * 2 ** turn));
+    }
+  }
+}
+
+/** A file is written beside its place and then moved, so that one that is there is whole. */
+function keep(path, data) {
+  writeFileSync(`${path}.part`, data);
+  renameSync(`${path}.part`, path);
+}
+const keepJson = (path, value) => keep(path, `${JSON.stringify(value, null, 1)}\n`);
+const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
+
+async function each(items, atOnce, work) {
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const i = next++;
+      await work(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: atOnce }, lane));
+}
+
+async function kept(path, length, get) {
+  if (existsSync(path)) {
+    const bytes = readFileSync(path);
+    if (bytes.length === length) return bytes;
+  }
+  const bytes = await get();
+  keep(path, bytes);
+  return bytes;
+}
+
+/** Every zoom-14 tile an archive has: its place on the Hilbert curve of the zoom, and its bytes. */
+async function readTheme(dir, theme) {
+  const url = urlOf(theme);
+  const head = await kept(join(dir, `${theme}.head`), 16384, () => range(url, 0, 16384));
+  const header = bytesToHeader(new Uint8Array(head).buffer);
+  const { leafDirectoryOffset: leaves, leafDirectoryLength: length } = header;
+  const pieces = Array.from({ length: Math.ceil(length / PIECE) }, (_, i) => i * PIECE);
+  const leaf = new Uint8Array(length);
+  await each(pieces, AT_ONCE, async (from, i) => {
+    const size = Math.min(PIECE, length - from);
+    const path = join(dir, `${theme}.leaves.${i}`);
+    leaf.set(await kept(path, size, () => range(url, leaves + from, size)), from);
+  });
+
+  const root = readDirectory(
+    gunzipSync(
+      head.subarray(
+        header.rootDirectoryOffset,
+        header.rootDirectoryOffset + header.rootDirectoryLength,
+      ),
+    ),
+  );
+  const ids = new Uint32Array(header.numAddressedTiles);
+  const bytes = new Uint32Array(header.numAddressedTiles);
+  const seen = { entries: 0, addressed: 0, contents: 0, contentBytes: 0, leaves: 0, shared: 0 };
+  let n = 0;
+  let end = 0;
+  const take = (directory, depth) => {
+    for (let i = 0; i < directory.ids.length; i++) {
+      const id = directory.ids[i];
+      const run = directory.runs[i];
+      const size = directory.lengths[i];
+      const offset = directory.offsets[i];
+      if (run === 0) {
+        if (depth) throw new Error('directories three deep');
+        seen.leaves++;
+        take(readDirectory(gunzipSync(leaf.subarray(offset, offset + size))), depth + 1);
+        continue;
+      }
+      seen.entries++;
+      seen.addressed += run;
+      // The archives are clustered: what is new starts where the last new one ended.
+      if (offset >= end) {
+        seen.contents++;
+        seen.contentBytes += size;
+        end = offset + size;
+      } else seen.shared++;
+      for (let k = Math.max(0, FIRST - id); k < run; k++) {
+        ids[n] = id + k - FIRST;
+        bytes[n++] = size;
+      }
+    }
+  };
+  take(root, 0);
+  const wrong = [
+    ['entries', header.numTileEntries],
+    ['addressed', header.numAddressedTiles],
+    ['contents', header.numTileContents],
+    ['contentBytes', header.tileDataLength],
+  ].filter(([name, stated]) => stated && seen[name] !== stated);
+  if (wrong.length)
+    throw new Error(
+      `${theme}: ${wrong.map(([k, v]) => `${k} ${seen[k]}, stated ${v}`).join('; ')}`,
+    );
+  return { ids: ids.slice(0, n), bytes: bytes.slice(0, n), seen, directoryBytes: length };
+}
+
+/** The two archives' tiles, read once and then from the folder. */
+async function readCounts(dir) {
+  const out = {};
+  for (const theme of themes) {
+    const paths = ['ids', 'bytes'].map((column) => join(dir, `${theme}.z14.${column}`));
+    const facts = join(dir, `${theme}.json`);
+    if (!existsSync(facts)) {
+      const { ids, bytes, ...rest } = await readTheme(dir, theme);
+      keep(paths[0], ids);
+      keep(paths[1], bytes);
+      keepJson(facts, { release: RELEASE, tiles: ids.length, ...rest });
+    }
+    const stated = readJson(facts);
+    if (stated.release !== RELEASE) throw new Error(`${dir} holds release ${stated.release}`);
+    const [ids, bytes] = paths.map(
+      (path) => new Uint32Array(new Uint8Array(readFileSync(path)).buffer),
+    );
+    out[theme] = { ...stated, ids, bytes };
+  }
+  return out;
+}
+
+/** Calls `visit(id, roads, buildings)` for every tile that either archive has, in order. */
+export function eachTile(roads, buildings, visit) {
+  let r = 0;
+  let b = 0;
+  while (r < roads.ids.length || b < buildings.ids.length) {
+    const idR = r < roads.ids.length ? roads.ids[r] : Infinity;
+    const idB = b < buildings.ids.length ? buildings.ids[b] : Infinity;
+    const id = Math.min(idR, idB);
+    visit(id, idR === id ? roads.bytes[r++] : 0, idB === id ? buildings.bytes[b++] : 0);
+  }
+}
+
+const tileOf = (id) => {
+  const [z, x, y] = tileIdToZxy(id + FIRST);
+  return { z, x, y };
+};
+const keyOf = ({ z, x, y }) => `${z}/${x}/${y}`;
+const continentIndex = (id) => {
+  const { z, x, y } = tileOf(id);
+  const { lon, lat } = centreOf(z, x, y);
+  return continents.indexOf(continentOf(lon, lat));
+};
+
+// ---- count ------------------------------------------------------------------------------------
+
+async function count(dir) {
+  const { transportation, buildings } = await readCounts(dir);
+  const rows = strata.map(({ name }) => ({
+    name,
+    tiles: 0,
+    roadBytes: 0,
+    roadSquares: 0,
+    buildingBytes: 0,
+    continents: continents.map(() => 0),
+  }));
+  // Tiles by the powers of two of their bytes in each archive; 0 for none.
+  const grid = Array.from({ length: 26 }, () => new Array(26).fill(0));
+  const gridBytes = new Array(26).fill(0);
+  const power = (bytes) => (bytes ? 1 + Math.floor(Math.log2(bytes)) : 0);
+  let either = 0;
+  eachTile(transportation, buildings, (id, r, b) => {
+    either++;
+    const row = rows[stratumOf(r, b)];
+    row.tiles++;
+    row.roadBytes += r;
+    row.roadSquares += r * r;
+    row.buildingBytes += b;
+    row.continents[continentIndex(id)]++;
+    grid[power(r)][power(b)]++;
+    gridBytes[power(r)] += r;
+  });
+  rows[0].tiles = TILES - either;
+  const facts = ({ release, tiles, seen, directoryBytes }) => ({
+    release,
+    tiles,
+    seen,
+    directoryBytes,
+  });
+  keepJson(join(dir, 'counts.json'), {
+    release: RELEASE,
+    zoom: ZOOM,
+    tiles: TILES,
+    archives: { transportation: facts(transportation), buildings: facts(buildings) },
+    bounds: strata,
+    continents,
+    strata: rows,
+    grid,
+    gridBytes,
+  });
+  console.table(
+    rows.map((row) => ({
+      stratum: row.name,
+      tiles: row.tiles,
+      'road GB': +(row.roadBytes / 1e9).toFixed(2),
+      'mean road kB': +(row.roadBytes / row.tiles / 1e3).toFixed(1),
+      'building GB': +(row.buildingBytes / 1e9).toFixed(2),
+      ...Object.fromEntries(continents.map((c, i) => [c, row.continents[i]])),
+    })),
+  );
+  console.table(
+    grid.map((row, i) => ({
+      from: i && 2 ** (i - 1),
+      tiles: row.reduce((a, b) => a + b, 0),
+      GB: gridBytes[i] / 1e9,
+      'no buildings': row[0],
+    })),
+  );
+}
+
+// ---- Tiles by their rank ----------------------------------------------------------------------
+
+/** The tiles at given ranks of the strata, `ranks[stratum]` rising, in the order of rule 3. */
+function tilesAt(dir, { transportation, buildings }, ranks) {
+  const { strata: rows } = readJson(join(dir, 'counts.json'));
+  // A rank in the order by continent is a rank within one continent.
+  const wanted = rows.map((row, s) => {
+    let before = 0;
+    return row.continents.map((size) => {
+      const own = new Set(
+        ranks[s].filter((k) => k >= before && k < before + size).map((k) => k - before),
+      );
+      before += size;
+      return own;
+    });
+  });
+  const at = rows.map((row) => row.continents.map(() => 0));
+  const out = [];
+  eachTile(transportation, buildings, (id, roadBytes, buildingBytes) => {
+    const s = stratumOf(roadBytes, buildingBytes);
+    const c = continentIndex(id);
+    if (!wanted[s][c].has(at[s][c]++)) return;
+    const stratum = strata[s].name;
+    out.push({
+      tile: keyOf(tileOf(id)),
+      stratum,
+      continent: continents[c],
+      roadBytes,
+      buildingBytes,
+    });
+  });
+  return out;
+}
+
+const find = (ids, id) => {
+  let [low, high] = [0, ids.length];
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (ids[middle] < id) low = middle + 1;
+    else high = middle;
+  }
+  return ids[low] === id ? low : -1;
+};
+const bytesOf = (theme, id) => {
+  const at = find(theme.ids, id);
+  return at < 0 ? 0 : theme.bytes[at];
+};
+
+// ---- Reading single tiles ---------------------------------------------------------------------
+
+/** An archive whose directories come from the folder where `count` has kept them. */
+function archiveOf(dir, theme) {
+  const url = urlOf(theme);
+  const headPath = join(dir, `${theme}.head`);
+  const file = {
+    getKey: () => url,
+    getBytes: async (offset, length) => {
+      if (existsSync(headPath)) {
+        const head = readFileSync(headPath);
+        if (offset + length <= head.length)
+          return { data: new Uint8Array(head.subarray(offset, offset + length)).buffer };
+        const { leafDirectoryOffset: from, leafDirectoryLength: size } = bytesToHeader(
+          new Uint8Array(head).buffer,
+        );
+        const at = offset - from;
+        const [first, last] = [Math.floor(at / PIECE), Math.floor((at + length - 1) / PIECE)];
+        const paths = [];
+        for (let i = first; i <= last; i++) paths.push(join(dir, `${theme}.leaves.${i}`));
+        if (at >= 0 && at + length <= size && paths.every((path) => existsSync(path))) {
+          const bytes = Buffer.concat(paths.map((path) => readFileSync(path)));
+          const start = at - first * PIECE;
+          return { data: new Uint8Array(bytes.subarray(start, start + length)).buffer };
+        }
+      }
+      return { data: (await range(url, offset, length)).buffer };
+    },
+  };
+  return new PMTiles(file);
+}
+
+async function layersOf(archive, { z, x, y }) {
+  const got = await archive.getZxy(z, x, y);
+  if (!got?.data) return { bytes: 0, layers: {} };
+  const { layers } = new VectorTile(new PbfReader(new Uint8Array(got.data)));
+  return { bytes: got.data.byteLength, layers };
+}
+const featuresOf = (layer) =>
+  Array.from({ length: layer?.length ?? 0 }, (_, i) => layer.feature(i));
+const tally = (keys) => {
+  const out = {};
+  for (const key of keys) out[key] = (out[key] ?? 0) + 1;
+  return Object.fromEntries(Object.entries(out).sort((a, b) => b[1] - a[1]));
+};
+
+/** Whether a point lies within rings, by the even-odd rule. */
+export function within(rings, px, py) {
+  let inside = false;
+  for (const ring of rings)
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [a, b] = [ring[i], ring[j]];
+      if (a.y > py !== b.y > py && px < ((b.x - a.x) * (py - a.y)) / (b.y - a.y) + a.x)
+        inside = !inside;
+    }
+  return inside;
+}
+
+/** The share of a zoom-14 tile that is land, from its base tile (zoom 13), at 64 points. */
+async function landOf(base, { x, y }) {
+  const { layers } = await layersOf(base, { z: ZOOM - 1, x: x >> 1, y: y >> 1 });
+  const land = featuresOf(layers.land)
+    .filter((f) => f.type === 3 && f.properties.subtype === 'land' && f.properties.class === 'land')
+    .map((f) => f.loadGeometry());
+  const half = (layers.land?.extent ?? 4096) / 2;
+  let on = 0;
+  for (let i = 0; i < 64; i++) {
+    const px = ((x & 1) + ((i % 8) + 0.5) / 8) * half;
+    const py = ((y & 1) + (Math.floor(i / 8) + 0.5) / 8) * half;
+    if (land.some((rings) => within(rings, px, py))) on++;
+  }
+  return on / 64;
+}
+
+// ---- check ------------------------------------------------------------------------------------
+
+const CHECKED = 40;
+const NONE_CHECKED = 400;
+
+const quantile = (values, q) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted.length
+    ? sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]
+    : undefined;
+};
+function correlation(a, b) {
+  const mean = (v) => v.reduce((x, y) => x + y, 0) / v.length;
+  const [ma, mb] = [mean(a), mean(b)];
+  const sum = (f) => a.reduce((s, _, i) => s + f(a[i] - ma, b[i] - mb), 0);
+  return sum((x, y) => x * y) / Math.sqrt(sum((x) => x * x) * sum((_, y) => y * y));
+}
+
+/** Random tiles that neither archive has, and how much land each has. */
+async function emptyTiles(dir, counts) {
+  const path = join(dir, 'none.json');
+  if (existsSync(path)) return readJson(path);
+  const random = seeded(SEED);
+  const ids = [];
+  while (ids.length < NONE_CHECKED) {
+    const id = Math.floor(random() * TILES);
+    if (themes.every((theme) => find(counts[theme].ids, id) < 0) && !ids.includes(id)) ids.push(id);
+  }
+  const base = archiveOf(dir, 'base');
+  const out = [];
+  await each(ids, AT_ONCE, async (id, i) => {
+    const tile = tileOf(id);
+    out[i] = {
+      tile: keyOf(tile),
+      continent: continents[continentIndex(id)],
+      land: await landOf(base, tile),
+    };
+  });
+  keepJson(path, out);
+  return out;
+}
+
+async function check(dir) {
+  const counts = await readCounts(dir);
+  const { strata: rows } = readJson(join(dir, 'counts.json'));
+  const ranks = rows.map((row, s) =>
+    s ? drawRanks(row.tiles, CHECKED, seeded(SEED + 100 + s)) : [],
+  );
+  const picked = tilesAt(dir, counts, ranks);
+  const archives = themes.map((theme) => archiveOf(dir, theme));
+  await each(picked, AT_ONCE, async (item) => {
+    const [z, x, y] = item.tile.split('/').map(Number);
+    const [streets, houses] = await Promise.all(archives.map((a) => layersOf(a, { z, x, y })));
+    const segments = featuresOf(streets.layers.segment).map((f) => f.properties);
+    item.segments = tally(segments.map((p) => p.subtype));
+    item.classes = tally(segments.map((p) => p.class));
+    item.buildings = houses.layers.building?.length ?? 0;
+    item.parts = houses.layers.building_part?.length ?? 0;
+    item.unpacked = [streets.bytes, houses.bytes];
+  });
+  keepJson(join(dir, 'check.json'), picked);
+  const all = (item) => Object.values(item.segments).reduce((a, b) => a + b, 0);
+  console.table(
+    strata.slice(1).map(({ name }) => {
+      const own = picked.filter((item) => item.stratum === name);
+      const spread = (f) => [0.1, 0.5, 0.9].map((q) => quantile(own.map(f), q)).join(' / ');
+      return {
+        stratum: name,
+        'segments 10/50/90 %': spread(all),
+        'buildings 10/50/90 %': spread((item) => item.buildings),
+        'road B a segment': spread((item) =>
+          all(item) ? Math.round(item.roadBytes / all(item)) : 0,
+        ),
+        'building B each': spread((item) =>
+          item.buildings ? Math.round(item.buildingBytes / item.buildings) : 0,
+        ),
+        'only water routes': own.filter((item) => item.segments.water === all(item) && all(item))
+          .length,
+      };
+    }),
+  );
+  const log = (items, f) => items.map((item) => Math.log(f(item)));
+  const streets = picked.filter((item) => item.roadBytes && all(item));
+  const houses = picked.filter((item) => item.buildingBytes && item.buildings);
+  console.log(
+    'correlation of the logarithms: road bytes and segments',
+    correlation(
+      log(streets, (i) => i.roadBytes),
+      log(streets, all),
+    ).toFixed(3),
+    '; building bytes and buildings',
+    correlation(
+      log(houses, (i) => i.buildingBytes),
+      log(houses, (i) => i.buildings),
+    ).toFixed(3),
+  );
+  const empty = await emptyTiles(dir, counts);
+  const land = empty.filter((item) => item.land > 0).length / empty.length;
+  const half = 1.96 * Math.sqrt((land * (1 - land)) / empty.length);
+  console.log(
+    `of ${empty.length} tiles with neither: ${(100 * land).toFixed(1)} % have land, +- ${(100 * half).toFixed(1)}; by continent`,
+    tally(empty.filter((item) => item.land > 0).map((item) => item.continent)),
+  );
+}
+
+// ---- sample -----------------------------------------------------------------------------------
+
+/** Tiles drawn at random from the strata that hold something, and the least from each. */
+const DRAWN = 192;
+const LEAST = 20;
+/** Drawn from the tiles that hold land and nothing else, without Antarctica. */
+const DRAWN_EMPTY = 8;
+/** What is expected of a stratum's spread, in bytes of transportation: that of its own bytes, a third
+ * of its mean for streets that cost more or less than their bytes say, and for the ground, which
+ * every tile has, what 5 kB of streets would come to. */
+export const spreadOf = ({ tiles, roadBytes, roadSquares }) => {
+  const mean = roadBytes / tiles;
+  return Math.sqrt(Math.max(0, roadSquares / tiles - mean ** 2) + (mean / 3) ** 2 + 5_000 ** 2);
+};
+
+/** Places by kind, one on each continent. They show faults and never enter an estimate. */
+const named = {
+  'city centre': [
+    ['Paris, Chatelet', 2.347, 48.859],
+    ['Lagos Island', 3.3958, 6.4541],
+    ['Tokyo, Shinjuku', 139.7005, 35.6905],
+    ['Mumbai, Fort', 72.8347, 18.934],
+    ['New York, Midtown', -73.9855, 40.758],
+    ['Sao Paulo, Se', -46.634, -23.55],
+    ['Sydney, centre', 151.207, -33.869],
+  ],
+  suburb: [
+    ['Reading, Earley', -0.93, 51.435],
+    ['Soweto', 27.87, -26.25],
+    ['Tama', 139.446, 35.624],
+    ['Levittown', -73.514, 40.725],
+    ['Quilmes', -58.27, -34.73],
+    ['Glen Waverley', 145.164, -37.878],
+  ],
+  village: [
+    ['Burkheim', 7.5967, 48.1009],
+    ['Ganvie', 2.417, 6.467],
+    ['Shirakawa', 136.906, 36.257],
+    ['Woodstock, Vermont', -72.519, 43.624],
+    ['Chinchero', -72.048, -13.392],
+    ['Akaroa', 172.968, -43.804],
+  ],
+  farmland: [
+    ['Beauce', 1.75, 48.2],
+    ['Gezira', 33.1, 14.45],
+    ['Punjab, near Ludhiana', 75.6, 30.75],
+    ['Iowa', -93.6, 42.4],
+    ['Mato Grosso, near Sorriso', -55.8, -12.65],
+    ['Wheatbelt', 117.8, -31.6],
+  ],
+  forest: [
+    ['Black Forest, Hornisgrinde', 8.2, 48.6],
+    ['Congo, near Kisangani', 25.3, 0.6],
+    ['Borneo, near Putussibau', 112.95, 0.85],
+    ['Olympic Peninsula', -123.6, 47.5],
+    ['Amazon, north of Manaus', -60.05, -2.65],
+    ['Tasmania, Styx valley', 146.65, -42.8],
+  ],
+  desert: [
+    ['Tabernas', -2.4, 37.03],
+    ['Ghardaia', 3.6736, 32.4909],
+    ['Liwa', 53.77, 23.13],
+    ['Mojave, Baker', -116.07, 35.27],
+    ['San Pedro de Atacama', -68.2, -22.91],
+    ['Coober Pedy', 134.755, -29.013],
+  ],
+  coast: [
+    ['Saint-Malo', -2.0257, 48.6493],
+    ['Stone Town', 39.1921, -6.1622],
+    ['Goa, Calangute', 73.755, 15.544],
+    ['Provincetown', -70.186, 42.052],
+    ['Punta del Este', -54.95, -34.96],
+    ['Surfers Paradise', 153.43, -28.002],
+  ],
+  airport: [
+    ['Zurich airport', 8.5555, 47.4582],
+    ['Johannesburg airport', 28.242, -26.136],
+    ['Hong Kong airport', 113.9185, 22.308],
+    ['Atlanta airport', -84.428, 33.637],
+    ['Bogota airport', -74.145, 4.701],
+    ['Auckland airport', 174.79, -37.008],
+  ],
+  port: [
+    ['Rotterdam, Maasvlakte', 4.04, 51.95],
+    ['Durban harbour', 31.02, -29.88],
+    ['Singapore, Jurong', 103.722, 1.307],
+    ['Long Beach', -118.22, 33.75],
+    ['Santos', -46.3, -23.95],
+    ['Port Botany', 151.215, -33.97],
+  ],
+  'rail yard': [
+    ['Maschen', 10.055, 53.405],
+    ['Cape Town, Bellville', 18.622, -33.916],
+    ['Howrah', 88.342, 22.583],
+    ['North Platte, Bailey Yard', -100.844, 41.154],
+    ['Buenos Aires, Retiro', -58.376, -34.588],
+    ['Sydney, Enfield', 151.07, -33.89],
+  ],
+  'motorway junction': [
+    ['Frankfurter Kreuz', 8.594, 50.052],
+    ['Johannesburg, Gillooly', 28.133, -26.17],
+    ['Osaka, Suita', 135.538, 34.805],
+    ['Los Angeles, Pregerson', -118.28, 33.929],
+    ['Sao Paulo, Cebolao', -46.75, -23.53],
+    ['Sydney, Light Horse', 150.854, -33.798],
+  ],
+  'hill town': [
+    ['San Gimignano', 11.043, 43.468],
+    ['Chefchaouen', -5.268, 35.169],
+    ['Shimla', 77.173, 31.104],
+    ['Guanajuato', -101.255, 21.016],
+    ['Cusco', -71.9785, -13.5167],
+    ['Katoomba', 150.312, -33.715],
+  ],
+  'ice and sea': [
+    ['McMurdo Station', 166.67, -77.846],
+    ['Atlantic, open sea', -30, 40],
+  ],
+};
+
+async function sample(dir) {
+  const path = join(dir, 'sample.json');
+  if (existsSync(path)) throw new Error(`${path} is there; a new draw needs a new folder`);
+  const counts = await readCounts(dir);
+  const { strata: rows } = readJson(join(dir, 'counts.json'));
+  const drawnFrom = rows.slice(1);
+  const wanted = allocate(
+    DRAWN,
+    drawnFrom.map((row) => ({ size: row.tiles, spread: spreadOf(row) })),
+    LEAST,
+  );
+  const ranks = [
+    [],
+    ...wanted.map((n, i) => drawRanks(drawnFrom[i].tiles, n, seeded(SEED + 1 + i))),
+  ];
+  const drawn = tilesAt(dir, counts, ranks);
+  const empty = await emptyTiles(dir, counts);
+  const land = empty.filter((item) => item.land > 0 && item.continent !== 'Antarctica');
+  for (const { tile, continent } of land.slice(0, DRAWN_EMPTY))
+    drawn.push({ tile, stratum: 'none', continent, roadBytes: 0, buildingBytes: 0 });
+
+  const archives = ['transportation', 'base'].map((theme) => archiveOf(dir, theme));
+  const places = Object.entries(named).flatMap(([kind, list]) =>
+    list.map(([name, lon, lat]) => ({ kind, name, lon, lat })),
+  );
+  await each(places, AT_ONCE, async (place) => {
+    const { z, x, y } = tileAt(place.lon, place.lat);
+    const id = zxyToTileId(z, x, y) - FIRST;
+    const [roadBytes, buildingBytes] = themes.map((theme) => bytesOf(counts[theme], id));
+    const [streets, ground] = await Promise.all([
+      layersOf(archives[0], { z, x, y }),
+      layersOf(archives[1], { z: z - 1, x: x >> 1, y: y >> 1 }),
+    ]);
+    Object.assign(place, {
+      tile: keyOf({ z, x, y }),
+      stratum: strata[stratumOf(roadBytes, buildingBytes)].name,
+      continent: continentOf(place.lon, place.lat),
+      roadBytes,
+      buildingBytes,
+      classes: tally(featuresOf(streets.layers.segment).map((f) => f.properties.class)),
+      ground: Object.fromEntries(
+        Object.entries(ground.layers).map(([name, layer]) => [
+          name,
+          tally(featuresOf(layer).map((f) => `${f.properties.subtype}/${f.properties.class}`)),
+        ]),
+      ),
+    });
+  });
+
+  keepJson(path, {
+    release: RELEASE,
+    seed: SEED,
+    strata: rows.map((row, s) => ({
+      name: row.name,
+      tiles: row.tiles,
+      roadBytes: row.roadBytes,
+      buildingBytes: row.buildingBytes,
+      drawn: s ? wanted[s - 1] : Math.min(DRAWN_EMPTY, land.length),
+    })),
+    empty: { looked: empty.length, withLand: land.length },
+    drawn,
+    named: places,
+  });
+  const all = [...new Set([...drawn, ...places].map((item) => item.tile))];
+  keep(join(dir, 'tiles.txt'), `${all.join('\n')}\n`);
+  console.table(
+    rows.map(({ name }) => {
+      const own = drawn.filter((item) => item.stratum === name);
+      return {
+        stratum: name,
+        drawn: own.length,
+        named: places.filter((item) => item.stratum === name).length,
+        ...Object.fromEntries(
+          continents.map((c) => [c, own.filter((i) => i.continent === c).length]),
+        ),
+      };
+    }),
+  );
+  console.log(`${drawn.length} drawn, ${places.length} named, ${all.length} different tiles`);
+}
+
+// -----------------------------------------------------------------------------------------------
+
+const commands = { count, check, sample };
+if (process.argv[1] && resolve(process.argv[1]).endsWith('globe-survey.mjs')) {
+  const [command, folder] = process.argv.slice(2);
+  if (!commands[command] || !folder) {
+    console.error(`usage: node bench/globe-survey.mjs <${Object.keys(commands).join('|')}> <dir>`);
+    process.exit(2);
+  }
+  const dir = resolve(folder);
+  mkdirSync(dir, { recursive: true });
+  await commands[command](dir);
+}
