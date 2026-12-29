@@ -87,6 +87,7 @@ import { worksBuildings } from '../../src/render3d/water-barriers';
 import { buildWaterPlants, waterPlantSpots } from '../../src/render3d/water-plants';
 import { cityMarkingTheme } from '../../src/schema/marking-theme';
 import type { City, ContextAreaFeature, ContextFeature } from '../../src/schema/city';
+import { drivingSideAt } from './driving-side';
 import type { HeightAt } from './ground';
 import type { LaneStreet } from './lanes';
 import { eachOnce, tileOsm, type OsmCounts, type TileFacts } from './osm';
@@ -432,12 +433,15 @@ function* blockParts(
   if (sum) for (const [name, n] of Object.entries(osm.counts)) sum[name]! += n as number;
   else stats.osm = osm.counts;
   yield;
+  // One side for the whole tile, by its middle.
+  const drivingSide = drivingSideAt(frame.origin.lon, frame.origin.lat);
   // The block as a box, not a ring: a ring's import removes the minor streets it cuts back to
   // their junctions (TASK-198), which would leave a gap along every tile's edge.
   const importOptions = {
     importerVersion: 'globe-prototype',
     bbox: boundsRound(frame, read),
     terrain: false,
+    drivingSide,
     // Only the simulation needs these: bus lines are not drawn, and the city is compiled below.
     busStops: false,
     finalCompile: false,
@@ -585,7 +589,7 @@ function* blockParts(
       schemaVersion: 3,
       version: 0,
       name: 'Overture tile',
-      drivingSide: 'right',
+      drivingSide,
       geo,
       markingTheme: 'de',
       nodes: {},

@@ -31,7 +31,22 @@ vi.mock('../../src/importers/osm/index', async (original) => {
     },
   };
 });
-beforeEach(() => Object.assign(importer, { stops: false, given: [] }));
+/** On which side each city is driven that is compiled. */
+const compiled = vi.hoisted(() => ({ sides: [] as string[] }));
+vi.mock('../../src/network/compile', async (original) => {
+  const real = await original<typeof import('../../src/network/compile')>();
+  return {
+    ...real,
+    compile: (...args: Parameters<typeof real.compile>) => {
+      compiled.sides.push(args[0].drivingSide);
+      return real.compile(...args);
+    },
+  };
+});
+beforeEach(() => {
+  Object.assign(importer, { stops: false, given: [] });
+  compiled.sides = [];
+});
 
 const here = { z: 14, x: 8549, y: 5695 };
 const frame = tileFrame(here);
@@ -319,6 +334,26 @@ describe('the near detail', () => {
     const whole = names(build(town(here).facts));
     expect(new Set(whole).size).toBe(whole.length);
     expect(names(build(town(here).facts, { quarters: [0, 1, 2, 3] }))).toEqual(whole);
+  });
+});
+
+describe('a city where one drives on the left', () => {
+  // The importer by itself takes Sydney for one on the right, and Calais for one on the left.
+  it.each([
+    ['Sydney', { z: 14, x: 15073, y: 9832 }, 'left'],
+    ['Calais', { z: 14, x: 8276, y: 5488 }, 'right'],
+  ])('is built so, and one on the right is not: %s', (_, tile, side) => {
+    const { facts, heightAt } = town(tile);
+    const made = (more: Partial<typeof facts>, detail: Partial<DetailOptions> = {}) =>
+      buildDetail(tileFrame(tile), { ...facts, ...more }, [], heightAt, { ...options, ...detail });
+    expect(made({}).stats.counts.roads).toBeGreaterThan(0);
+    expect(new Set(compiled.sides)).toEqual(new Set([side]));
+    // Without a street, and in quarters.
+    for (const more of [{}, { quarters: [0, 3] }]) {
+      compiled.sides = [];
+      expect(made({ segments: [], connectors: [] }, more).stats.counts.roadless).toBeGreaterThan(0);
+      expect(new Set(compiled.sides)).toEqual(new Set([side]));
+    }
   });
 });
 
