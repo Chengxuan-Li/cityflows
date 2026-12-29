@@ -36,8 +36,11 @@ self.onmessage = async (event: MessageEvent) => {
     }
   } finally {
     jobEnded(message.id);
-    forgetTiles();
-    sweep();
+    // The page may ask for what is stored while another job is under way here, which has its tiles still.
+    if (message.type !== 'cache') {
+      forgetTiles();
+      sweep();
+    }
     const news = takeNews();
     if (news) post({ type: 'store', id: message.id, news } satisfies StoreMessage);
   }

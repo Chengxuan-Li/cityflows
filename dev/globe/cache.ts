@@ -480,8 +480,10 @@ class Encoder {
     )
       return this.picture(value);
     // A map, a bare buffer and the like would come back as an empty object.
-    if (Object.getPrototypeOf(value) !== Object.prototype)
-      throw new Error(`cannot store a ${value.constructor.name}`);
+    if (Object.getPrototypeOf(value) !== Object.prototype) {
+      const { name } = (value.constructor ?? {}) as { name?: string };
+      throw new Error(`cannot store ${name ? `a ${name}` : 'an object without a prototype'}`);
+    }
     const { attributes, layer, offset } = value as {
       attributes?: Record<string, { array: ArrayBufferView; itemSize: number }>;
       layer?: PackedLayer;

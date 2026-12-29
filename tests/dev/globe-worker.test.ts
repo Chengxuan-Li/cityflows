@@ -1,7 +1,8 @@
 // Prototype (not for main): how the worker answers a job that failed (dev/globe/worker.ts). Heights
 // that did not come are told from facts that cannot be drawn, since only the first are asked again.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TileId } from '../../dev/globe/overture';
+import { EXTENT, WORLD, type TileId } from '../../dev/globe/overture';
+import { isCoarseBase } from '../../dev/globe/worker-data';
 
 vi.mock('../../dev/globe/jobs', async () => {
   const { loadBuildings, loadCoarseHeights } = await import('../../dev/globe/worker-data');
@@ -13,6 +14,7 @@ vi.mock('../../dev/globe/jobs', async () => {
       },
       broken: () => Promise.reject(new TypeError('no such ring')),
       detail: () => Promise.resolve(),
+      cache: () => Promise.resolve(),
     },
   };
 });
@@ -75,7 +77,7 @@ it.each([
 describe('the tiles a worker has decoded', () => {
   const tile = (x: number) => ({ z: 14, x, y: 0 });
   /** Runs a job that reads the buildings of some tiles, and counts how often the page is asked for one. */
-  const asks = async (...reads: number[]) => {
+  const asks = async (reads: number[], meanwhile = () => Promise.resolve()) => {
     const id = ++next;
     const done = scope.onmessage({ data: { type: 'buildings', id, tiles: reads.map(tile) } });
     let over = false;
@@ -83,6 +85,7 @@ describe('the tiles a worker has decoded', () => {
     let needs = 0;
     while (!over) {
       await new Promise((resolve) => setTimeout(resolve));
+      await meanwhile();
       for (const need of posted.splice(0)) {
         expect(need.type).toBe('need');
         needs++;
@@ -94,12 +97,17 @@ describe('the tiles a worker has decoded', () => {
 
   it('are read once for a job, a tile and all that are beside it', async () => {
     const round = [0, 1, 2, 3, 4, 5, 6, 7, 8];
-    expect(await asks(...round, ...round)).toBe(9);
+    expect(await asks([...round, ...round])).toBe(9);
+  });
+
+  it('stay while the page asks what is stored in the middle of a job', async () => {
+    const stats = () => scope.onmessage({ data: { type: 'cache', id: ++next } });
+    expect(await asks([0, 1, 0, 1, 0], stats)).toBe(2);
   });
 
   it('are not kept once it is over', async () => {
-    expect(await asks(0)).toBe(1);
-    expect(await asks(0)).toBe(1);
+    expect(await asks([0])).toBe(1);
+    expect(await asks([0])).toBe(1);
   });
 });
 
@@ -110,5 +118,59 @@ describe('the garbage of a worker', () => {
       await run(type);
       expect(swept.times).toBe(1);
     }
+  });
+
+  it('is none after a look at the store, which may come in the middle of another job', async () => {
+    swept.times = 0;
+    await run('cache');
+    expect(swept.times).toBe(0);
+  });
+});
+
+describe('the heights beside the date line', () => {
+  it('are those of the other side', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', (url: string) => {
+      urls.push(new URL(url).pathname);
+      return Promise.resolve(new Response('picture'));
+    });
+    vi.stubGlobal('createImageBitmap', () => Promise.resolve({ close: () => {} }));
+    // Every pixel 100 m high (`readRaster`).
+    const data = new Uint8ClampedArray(512 * 512 * 4).map((_, i) => [128, 100, 0, 255][i % 4]!);
+    const context = { drawImage: () => {}, getImageData: () => ({ data }) };
+    vi.stubGlobal(
+      'OffscreenCanvas',
+      class {
+        getContext = () => context;
+      },
+    );
+    const { heightAt, loadHeights } = await import('../../dev/globe/worker-data');
+    const y = 5693;
+    await loadHeights({ z: 14, x: 2 ** 14 - 1, y });
+    expect(urls.sort()).toEqual(['/12/0/1423.webp', '/12/4095/1423.webp']);
+    const row = (y + 0.5) * EXTENT;
+    expect([WORLD - 300, WORLD - 1, WORLD, WORLD + 300].map((ux) => heightAt(ux, row))).toEqual([
+      100, 100, 100, 100,
+    ]);
+    await loadHeights({ z: 14, x: 0, y });
+    expect([-300, -1, 0, 300].map((ux) => heightAt(ux, row))).toEqual([100, 100, 100, 100]);
+    // Past the pole there is nothing, and nothing is asked.
+    urls.length = 0;
+    await loadHeights({ z: 14, x: 5001, y: 0 });
+    expect(urls).toEqual(['/12/1250/0.webp']);
+  });
+});
+
+describe('what a coarse tile takes of the base layers', () => {
+  const POLYGON = 3,
+    LINE = 2;
+  it('is areas that say what they are, and rivers', () => {
+    expect(isCoarseBase('land_cover', POLYGON, { subtype: 'forest' })).toBe(true);
+    expect(isCoarseBase('land_use', POLYGON, { class: 'park' })).toBe(true);
+    expect(isCoarseBase('land', POLYGON, {})).toBe(false);
+    expect(isCoarseBase('water', LINE, { class: 'river' })).toBe(true);
+    expect(isCoarseBase('water', LINE, {})).toBe(false);
+    expect(isCoarseBase('land_use', LINE, { class: 'track' })).toBe(false);
+    expect(isCoarseBase('water', 1, { class: 'spring' })).toBe(false);
   });
 });

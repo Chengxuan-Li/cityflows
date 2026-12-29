@@ -243,6 +243,13 @@ export const copyOf = (packed: Packed): Packed => {
   };
 };
 
+/** The tiles beside one whose buildings its own reach into. None is past the date line, as for the near
+ * detail (overture.ts `tilesRound`): a building that is cut there stays cut. */
+export const neighboursOf = (tile: TileId, own: TileBuildings): TileId[] =>
+  neighboursNeeded(tile, own)
+    .map(([dx, dy]) => ({ z: tile.z, x: tile.x + dx, y: tile.y + dy }))
+    .filter(({ z, x, y }) => Math.min(x, y) >= 0 && Math.max(x, y) < 2 ** z);
+
 /** Makes a tile's own view and posts it in two steps, `first` and `complete`. */
 export async function build(job: BuildJob) {
   const start = performance.now();
@@ -314,10 +321,8 @@ export async function build(job: BuildJob) {
     ...(job.whole ? [roads] : []),
   ]);
   const neighbours = await Promise.all(
-    neighboursNeeded(tile, own).map(([dx, dy]) =>
-      loadBuildings(job.id, { z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch(
-        without<TileBuildings>({ buildings: [], parts: [] }),
-      ),
+    neighboursOf(tile, own).map((beside) =>
+      loadBuildings(job.id, beside).catch(without<TileBuildings>({ buildings: [], parts: [] })),
     ),
   );
   await checkpoint(job.id);

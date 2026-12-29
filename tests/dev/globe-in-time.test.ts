@@ -40,7 +40,7 @@ describe('a store that another worker holds', () => {
       begun.push(tx);
       return {
         abort: () => (tx.aborted = true),
-        objectStore: () => ({ get: request, put: request, count: request }),
+        objectStore: () => ({ get: request, put: request, count: request, delete: request }),
       };
     };
     vi.stubGlobal('indexedDB', {
@@ -55,12 +55,14 @@ describe('a store that another worker holds', () => {
 
   it('has none of our transactions left open once we stop waiting', async () => {
     const begun = locked();
-    const { cacheGet, cacheHas, cachePut, touch } = await import('../../dev/globe/cache');
+    const { cacheDrop, cacheGet, cacheHas, cachePut, touch } =
+      await import('../../dev/globe/cache');
     const asks = [
       inTime<unknown>((signal) => cacheGet('a', signal), 100, 'none'),
       inTime<unknown>((signal) => cacheHas('a', signal), 100, 'none'),
       inTime<unknown>((signal) => cachePut('a', {}, 1, undefined, signal), 100, 'none'),
       inTime<unknown>((signal) => touch('a', signal), 100, 'none'),
+      inTime<unknown>((signal) => cacheDrop('a', signal), 100, 'none'),
     ];
     await vi.advanceTimersByTimeAsync(50);
     expect(begun.map(({ aborted }) => aborted)).toEqual(asks.map(() => false));
@@ -71,11 +73,12 @@ describe('a store that another worker holds', () => {
 
   it('is not written to after that', async () => {
     const begun = locked();
-    const { cachePut, tilePut, touch } = await import('../../dev/globe/cache');
+    const { cacheDrop, cachePut, tilePut, touch } = await import('../../dev/globe/cache');
     const over = AbortSignal.abort();
     await cachePut('a', {}, 1, undefined, over);
     await tilePut('a', { z: 14, x: 8549, y: 5695 }, {}, undefined, over);
     await expect(touch('a', over)).rejects.toThrow();
+    await expect(cacheDrop('a', over)).rejects.toThrow();
     expect(begun).toEqual([]);
   });
 });

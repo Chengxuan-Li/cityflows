@@ -12,6 +12,7 @@ import { unitToLonLat } from '../../dev/globe/overture';
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
 import type { Uses } from '../../dev/globe/rebuild';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
+import type { TileBuildings } from '../../dev/globe/assemble';
 import { MemoryDb } from './globe-memory-db';
 import './globe-town';
 
@@ -85,7 +86,7 @@ vi.mock('../../src/render3d/water', async (original) => {
     },
   };
 });
-const { build } = await import('../../dev/globe/job-build');
+const { build, neighboursOf } = await import('../../dev/globe/job-build');
 const { rebuild } = await import('../../dev/globe/job-rebuild');
 const { putInPlace, tableFor } = await import('../../dev/globe/replace');
 const { coarse } = await import('../../dev/globe/job-coarse');
@@ -359,6 +360,30 @@ describe('a tile’s own view', () => {
     worker.lacks = true;
     await visit(own());
     expect((await visit(own())).cache).toBe('miss');
+  });
+  it('has no neighbour past the date line, which would never come', () => {
+    const last = { z: 14, x: 2 ** 14 - 1, y: 5695 };
+    const reaching = (tile: TileId) => {
+      const [x, y] = [tile.x * 4096, tile.y * 4096];
+      const ring = [
+        [x - 5, y + 100],
+        [x + 4100, y + 100],
+        [x + 4100, y + 4100],
+      ];
+      const own = { buildings: [{ crosses: true, geometry: [ring] }], parts: [] };
+      return neighboursOf(tile, own as unknown as TileBuildings).map((at) => [at.x, at.y - tile.y]);
+    };
+    expect(reaching(here)).toHaveLength(5);
+    expect(reaching(last)).toEqual([
+      [2 ** 14 - 1, 1],
+      [2 ** 14 - 2, 0],
+      [2 ** 14 - 2, 1],
+    ]);
+    expect(reaching({ ...last, x: 0 })).toEqual([
+      [0, 1],
+      [1, 0],
+      [1, 1],
+    ]);
   });
   it('says that it lacks something, where that may come yet', async () => {
     const short = async () => (await visit(own())).messages.at(-1)!.short;
