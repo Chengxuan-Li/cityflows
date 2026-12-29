@@ -466,20 +466,29 @@ const predictors: ((l: number, t: number, tr: number, tl: number) => number)[] =
   (l, t, _tr, tl) => byBytes(average(l, t), tl, 0, (a, b) => a + Math.trunc((a - b) / 2)),
 ];
 
+/** The longest side of a picture that is read; a height tile has 512. */
+const MOST_PX = 1024;
+
 /** The pixels of a lossless WebP picture. */
 export function pixelsOf(file: Uint8Array): Pixels {
   const name = (at: number) => String.fromCharCode(...file.subarray(at, at + 4));
   if (name(0) !== 'RIFF' || name(8) !== 'WEBP') throw new Error('not a WebP picture');
   const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  const cutOff = 'a WebP picture that is cut off';
+  /** The end of the chunk at a place. An odd size is followed by a byte of nothing. */
+  const endOf = (at: number) => {
+    const size = at + 8 <= file.length ? view.getUint32(at + 4, true) : Infinity;
+    if (at + 8 + size > file.length) throw new Error(cutOff);
+    return at + 8 + size + (size % 2);
+  };
   let start = 12;
-  while (start + 8 < file.length && name(start) !== 'VP8L')
-    start += 8 + ((view.getUint32(start + 4, true) + 1) & ~1);
+  while (endOf(start) < file.length && name(start) !== 'VP8L') start = endOf(start);
   if (file[start + 8] !== 0x2f) throw new Error('not a lossless WebP picture');
 
   let at = (start + 9) * 8;
-  const end = file.length * 8;
+  const end = Math.min(file.length, endOf(start)) * 8;
   const bit = () => {
-    if (at >= end) throw new Error('a WebP picture that is cut off');
+    if (at >= end) throw new Error(cutOff);
     const value = (file[at >> 3]! >> (at & 7)) & 1;
     at++;
     return value;
@@ -587,13 +596,18 @@ export function pixelsOf(file: Uint8Array): Pixels {
 
   const width = bits(14) + 1,
     height = bits(14) + 1;
+  if (Math.max(width, height) > MOST_PX)
+    throw new Error(`a WebP picture of ${width} by ${height} pixels is no height tile`);
   // Whether it has an alpha, which a canvas would tell in the pixels, and the version.
   bits(4);
   /** What undoes each change that was made to the colours, in the order they were made. */
   const undo: ((colours: Uint32Array) => Uint32Array)[] = [];
   let packedWidth = width;
+  const changed = new Set<number>();
   while (bit()) {
     const kind = bits(2);
+    if (changed.has(kind)) throw new Error('a WebP picture whose colours are changed twice alike');
+    changed.add(kind);
     if (kind === 2)
       undo.push((colours) =>
         colours.map((c) => plus(c, (((c >>> 8) & 255) << 16) | ((c >>> 8) & 255))),

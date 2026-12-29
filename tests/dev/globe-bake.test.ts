@@ -346,4 +346,48 @@ describe('a height tile', () => {
     expect(() => pixelsOf(bytes.subarray(0, 120))).toThrow('cut off');
     expect(() => pixelsOf(new Uint8Array(40))).toThrow('not a WebP picture');
   });
+
+  /** A file of one picture, whose bits are given as `[value, count]`, after a chunk of another name. */
+  const written = (fields: [value: number, count: number][], before: number[] = []) => {
+    const all = fields.flatMap(([value, count]) =>
+      Array.from({ length: count }, (_, i) => (value >> i) & 1),
+    );
+    const body = new Uint8Array(1 + Math.ceil(all.length / 8));
+    body[0] = 0x2f;
+    all.forEach((bit, i) => (body[1 + (i >> 3)]! |= bit << (i & 7)));
+    const text = (of: string) => [...of].map((c) => c.charCodeAt(0));
+    const size = [body.length, 0, 0, 0];
+    return new Uint8Array([
+      ...[...text('RIFF'), 0, 0, 0, 0, ...text('WEBP'), ...before],
+      ...[...text('VP8L'), ...size, ...body],
+    ]);
+  };
+
+  it('is found after another chunk, whose size may be odd', () => {
+    const wide = [[1999, 14] as [number, number], [0, 40] as [number, number]];
+    const other = [88, 88, 88, 88, 3, 0, 0, 0, 1, 2, 3, 0];
+    expect(() => pixelsOf(written(wide, other))).toThrow('2000 by 1');
+  });
+
+  it('is refused if a chunk runs past its end, however large it says it is', () => {
+    for (const size of [
+      [0xf8, 0xff, 0xff, 0xff],
+      [0, 0, 0, 0x80],
+      [200, 0, 0, 0],
+    ]) {
+      const other = [88, 88, 88, 88, ...size];
+      expect(() => pixelsOf(written([[0, 40]], other))).toThrow('cut off');
+    }
+  });
+
+  it('is refused if it is larger than any height tile, or changes its colours twice in one way', () => {
+    const side = (n: number): [number, number] => [n - 1, 14];
+    expect(() => pixelsOf(written([side(1025), side(4), [0, 40]]))).toThrow('1025 by 4');
+    expect(() => pixelsOf(written([side(4), side(16384), [0, 40]]))).toThrow('4 by 16384');
+    // Green taken from the others: a one, and the number 2.
+    const green: [number, number] = [0b101, 3];
+    expect(() => pixelsOf(written([side(4), side(4), [0, 4], green, green, [0, 40]]))).toThrow(
+      'twice',
+    );
+  });
 });

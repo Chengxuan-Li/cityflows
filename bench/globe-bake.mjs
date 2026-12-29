@@ -7,6 +7,7 @@
 //   --from <file>      reads tiles from a file too: one at the start of each line, `#` for a remark
 //   --jobs <n>         tiles at a time (1)
 //   --heap <MB>        the heap limit of the process that makes a tile (4096, as a page has)
+//   --minutes <n>      ends the process of a tile that takes longer, and records it as failed (15)
 //   --layers <a,b>     only these layers
 //   --heights <from>   `mapterhorn`, or `synthetic` for low waves (mapterhorn)
 //   --release <name>   Overture's release (the page's)
@@ -37,10 +38,12 @@ import { gunzipSync } from 'node:zlib';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const script = fileURLToPath(import.meta.url);
 
-/** Writes a file so that it is there whole or not at all. */
+/** Writes a file so that it is there whole or not at all. Several runs may share a store: what is not whole
+ * yet has a name of its own in each process. */
 function writeWhole(path, bytes) {
-  writeFileSync(`${path}.part`, bytes);
-  renameSync(`${path}.part`, path);
+  const part = `${path}.${process.pid}.part`;
+  writeFileSync(part, bytes);
+  renameSync(part, path);
 }
 
 // --- The process that makes one tile ---
@@ -195,7 +198,7 @@ function reader({ Fetcher, HEIGHTS, withRetries }, release, store, requests) {
 }
 
 /** Makes one tile in a process of its own. */
-function bakeApart({ bundle, tile, options, dir, heapMb, read }) {
+function bakeApart({ bundle, tile, options, dir, heapMb, minutes, read }) {
   return new Promise((done) => {
     const made = fork(script, ['--child'], {
       execArgv: [`--max-old-space-size=${heapMb}`],
@@ -203,7 +206,12 @@ function bakeApart({ bundle, tile, options, dir, heapMb, read }) {
       stdio: ['ignore', 'inherit', 'pipe', 'ipc'],
     });
     let outcome,
-      full = false;
+      full = false,
+      late = false;
+    const limit = setTimeout(() => {
+      late = true;
+      made.kill('SIGKILL');
+    }, minutes * 60_000);
     made.stderr.on('data', (chunk) => {
       full ||= /heap out of memory|heap limit/i.test(String(chunk));
       process.stderr.write(chunk);
@@ -217,16 +225,19 @@ function bakeApart({ bundle, tile, options, dir, heapMb, read }) {
         (error) => send({ id, error: String(error?.message ?? error) }),
       );
     });
-    made.on('error', (error) => done({ error: `the process did not start: ${error.message}` }));
-    made.on('close', (code, signal) =>
-      done(
-        outcome ?? {
-          error: full
-            ? `out of memory at a heap of ${heapMb} MB`
-            : `the process ended with ${signal ?? `code ${code}`}`,
-        },
-      ),
-    );
+    made.on('error', (error) => {
+      clearTimeout(limit);
+      done({ error: `the process did not start: ${error.message}` });
+    });
+    made.on('close', (code, signal) => {
+      clearTimeout(limit);
+      const error = late
+        ? `not made within ${minutes} min`
+        : full
+          ? `out of memory at a heap of ${heapMb} MB`
+          : `the process ended with ${signal ?? `code ${code}`}`;
+      done(outcome ?? { error });
+    });
     send({ bundle, tile, options, dir });
   });
 }
@@ -253,6 +264,7 @@ async function main() {
       from: { type: 'string' },
       jobs: { type: 'string', default: '1' },
       heap: { type: 'string', default: '4096' },
+      minutes: { type: 'string', default: '15' },
       layers: { type: 'string' },
       heights: { type: 'string', default: 'mapterhorn' },
       release: { type: 'string' },
@@ -263,7 +275,7 @@ async function main() {
   const [out, ...names] = positionals;
   if (!out || (!names.length && !values.from))
     throw new Error('usage: node bench/globe-bake.mjs <out-dir> <14/x/y> [...] [--from <file>]');
-  const [jobs, heapMb, requests] = ['jobs', 'heap', 'requests'].map((name) => {
+  const [jobs, heapMb, requests, minutes] = ['jobs', 'heap', 'requests', 'minutes'].map((name) => {
     const value = Number(values[name]);
     if (!Number.isInteger(value) || value < 1)
       throw new Error(`--${name} is a whole number from 1`);
@@ -305,7 +317,8 @@ async function main() {
   const empty = (tile) => {
     const dir = dirOf(tile);
     rmSync(manifestOf(tile), { force: true });
-    for (const name of readdirSync(dir)) if (/\.pack(\.part)?$/.test(name)) rmSync(join(dir, name));
+    for (const name of readdirSync(dir))
+      if (/\.pack(\.\d+\.part)?$/.test(name)) rmSync(join(dir, name));
   };
 
   let n = 0;
@@ -322,7 +335,7 @@ async function main() {
         const dir = dirOf(tile);
         mkdirSync(dir, { recursive: true });
         empty(tile);
-        return bakeApart({ bundle, tile, options, dir, heapMb, read });
+        return bakeApart({ bundle, tile, options, dir, heapMb, minutes, read });
       },
       keep: (tile, manifest) => {
         if (manifest.error !== undefined) empty(tile);
