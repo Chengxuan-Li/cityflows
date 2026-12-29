@@ -755,6 +755,13 @@ export class TilePlan<M, W> {
     return slot.state === 'failed' ? this.failures.get(keyOf(slot))?.reason : undefined;
   }
 
+  /** Why a tile was given up, if it was: it had its tries. What was only late is asked for after them too,
+   * now and then, and stays given up until it comes: nobody is to wait for that. */
+  givenUp(slot: Slot<M>) {
+    const failure = this.failures.get(keyOf(slot));
+    return slot.state !== 'complete' && isOver(failure) ? failure!.reason : undefined;
+  }
+
   /** The near detail that failed gets another chance, but for what hung its worker. */
   forgive() {
     for (const [key, { stuck }] of this.failures)

@@ -31,12 +31,16 @@ const page = vi.hoisted(() => ({
   hangs: '',
   /** Set: not once, but each time. */
   always: false,
+  /** Set: a job that fails lacked what the network did not bring. */
+  late: false,
   /** Set: the type of the job that does not get the tile in the west. */
   lacks: '',
   /** Set: the flats have a floor more on the map than they had. */
   grown: false,
   /** Set: the next near detail says that this layer of it failed. */
   spoils: '',
+  /** Set: each near detail says that the importer always leaves out its car parks. */
+  parks: false,
   /** Set: the app's importer throws where a street has this tag for its lanes. */
   stopsAt: '',
   /** The type of the job at work. */
@@ -172,6 +176,10 @@ class Worker {
           stats!.errors.push(`${page.spoils}: made to fail`);
           page.spoils = '';
         }
+        if (page.parks && (data as DetailMessage).type === 'detail') {
+          stats!.errors.push('import: car parks left out after no ring');
+          stats!.lasting = 1;
+        }
         this.onmessage?.({ data });
       };
       const { id, type } = copy;
@@ -188,7 +196,7 @@ class Worker {
         }
         await jobs[type]!(copy as never);
       } catch (error) {
-        page.post({ type: 'error', id, message: String((error as Error).stack), late: false });
+        page.post({ type: 'error', id, message: String((error as Error).stack), late: page.late });
       }
     });
   }
@@ -206,7 +214,15 @@ beforeEach(() => {
   sent = [];
   Object.assign(page, {
     ...{ fails: '', hangs: '', lacks: '', across: undefined },
-    ...{ grown: false, spoils: '', stopsAt: '', always: false, twin: false },
+    ...{
+      grown: false,
+      spoils: '',
+      parks: false,
+      stopsAt: '',
+      always: false,
+      late: false,
+      twin: false,
+    },
   });
   vi.stubGlobal(
     'OffscreenCanvas',
@@ -958,6 +974,22 @@ describe('a near detail that lacks a layer', () => {
     expect(saysOf(tiles)).toEqual([{ tile: key, state: 'done', reason }]);
   });
 
+  it('is told apart where that is no more than car parks, each time', async () => {
+    page.parks = true;
+    const tiles = await open(world, 'tile');
+    const reason = 'import: car parks left out after no ring';
+    const told = [{ tile: key, state: 'done', reason, lasting: true }];
+    expect(saysOf(tiles)).toEqual(told);
+    tiles.setSheets(tiles.sheets, house({ wallColour: '#2255cc' }));
+    await settle(tiles);
+    expect(saysOf(tiles)).toEqual(told);
+    // Something else is missing as well.
+    page.spoils = 'trees';
+    const other = saysOf(await open(world, 'tile'));
+    expect(other[0]!.reason).toMatch(/car parks/);
+    expect(other[0]).not.toHaveProperty('lasting');
+  });
+
   it('is whole once the edit has made that layer', async () => {
     page.spoils = 'buildings: rooftop props';
     const tiles = await open(world, 'tile');
@@ -1361,6 +1393,10 @@ describe('a preview that costs a near detail its streets', () => {
       ...{ ok: true, canFail: false, nearDetail: { ...unknown, lost: [], note } },
     });
     await settle(tiles);
+    // The importer leaves them out each time, and still it is no near detail to be content with.
+    const [near] = tiles.report().near;
+    expect(near!.reason).toMatch(/^import: streets and rails left out/);
+    expect(near).not.toHaveProperty('lasting');
 
     const known = { built: 1, awaited: 0, lacking: [lack] };
     expect(tools.where('lanes.minor.two-way')).toMatchObject({ rebuilding: 0, failed: 0 });
@@ -1406,6 +1442,105 @@ describe('a preview that costs a near detail its streets', () => {
     ];
     expect(tools.compare(proposal)).toMatchObject({
       ...{ ok: false, nearDetail: { built: 0, awaited: 0, lacking: lost, lost } },
+    });
+    error.mockRestore();
+  });
+});
+
+describe('a near detail that is not there yet, or not any more', () => {
+  const blue = { rules: [{ rule: 'wall.colour', value: { '#2255cc': 1 } }] };
+  /** Goes on past the pause before the next try of what failed, so many times. */
+  const tries = async (tiles: Page, n: number) => {
+    const now = performance.now.bind(performance);
+    let past = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + past);
+    for (let i = 0; i < n; i++) {
+      // Longer than any pause.
+      past += 200_000;
+      await settle(tiles);
+    }
+    clock.mockRestore();
+  };
+
+  it('is awaited while another try is to come, and not told as lost', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tiles = await open(world, 'tile');
+    const tools = toolsOf(tiles);
+    Object.assign(page, { fails: 'detail', always: true, late: true });
+    const proposal = tools.propose(blue, tools.read().readVersion);
+    tools.preview(proposal);
+    await settle(tiles);
+    expect(slotOf(tiles, 'N').state).toBe('failed');
+    expect(tools.where('wall.colour').nearDetail).toMatchObject({ built: 0, awaited: 1 });
+    expect(tools.compare(proposal)).toMatchObject({
+      ok: true,
+      nearDetail: { awaited: 1, lacking: [], lost: [] },
+    });
+    // The last try ends the waiting: it is given up.
+    await tries(tiles, 3);
+    expect(tools.compare(proposal)).toMatchObject({
+      ok: false,
+      nearDetail: { awaited: 0, lost: [{ tile: key, layers: ['all'] }] },
+    });
+    // It is asked for on and on, since only the network failed. Nobody is told to wait for that, also not
+    // while such a try is under way.
+    const before = sent.length;
+    const told = new Set<string>(),
+      states = new Set<string>();
+    let past = 1_000_000;
+    const now = performance.now.bind(performance);
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + past);
+    for (
+      let i = 0;
+      i < 100 && !(sent.length > before && slotOf(tiles, 'N').state === 'failed');
+      i++
+    ) {
+      tiles.tick(performance.now());
+      const { rebuilding, failed, nearDetail } = tools.where('wall.colour');
+      told.add(JSON.stringify({ rebuilding, failed, awaited: nearDetail.awaited }));
+      states.add(slotOf(tiles, 'N').state);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(sent.length).toBeGreaterThan(before);
+    expect(states).toContain('queued');
+    expect([...told]).toEqual([JSON.stringify({ rebuilding: 0, failed: 1, awaited: 0 })]);
+    // The network is there again, and so is the near detail.
+    page.fails = '';
+    past += 200_000;
+    await settle(tiles);
+    clock.mockRestore();
+    expect(tools.compare(proposal)).toMatchObject({
+      ...{ ok: true, nearDetail: { built: 1, awaited: 0, lost: [] } },
+    });
+    error.mockRestore();
+  });
+
+  it('is told as failed once its tile is given up, so that nobody waits for it', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tiles = await open(world, 'tile');
+    const tools = toolsOf(tiles);
+    Object.assign(page, { fails: 'build', always: true });
+    const lon = unitToLonLat(...at(1000, 1000)).lon,
+      { lat } = unitToLonLat(...at(1000, 1000)),
+      to = unitToLonLat(...at(3000, 3000));
+    // All of the tile is built for it: the outline is on its ground.
+    const polygon: Region['polygon'] = [
+      [lon, lat],
+      [to.lon, lat],
+      [to.lon, to.lat],
+    ];
+    tiles.setSheets({ ...world, region: { name: 'r', polygon, sheet: { 'height.default': 5 } } });
+    await settle(tiles);
+    expect(tools.where('height.default')).toMatchObject({ failed: 1, nearDetail: { awaited: 1 } });
+    await tries(tiles, 3);
+    expect(tools.where('height.default')).toMatchObject({
+      ...{ rebuilding: 0, failed: 1 },
+      nearDetail: {
+        ...{ built: 0, awaited: 0 },
+        lacking: [
+          { tile: key, layers: ['all'], error: expect.stringMatching(/^its tile failed: /) },
+        ],
+      },
     });
     error.mockRestore();
   });

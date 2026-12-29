@@ -5,8 +5,11 @@
 // Pictures of this worktree: run it through bench/globe-with-server.mjs. By itself it uses the server
 // at GLOBE_URL, else the dev server on port 5173. GLOBE_SHOT_PREFIX, for example `before-`, is put
 // before every file name.
+// The exit code is 1 if the page or its console had an error, or a tile or a near detail is not there when
+// the picture is taken. A near detail that the memory budget has no room for is only noted.
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { exitCode, listenTo, pageProblems, saidAtOnce } from './globe-problems.ts';
 
 const [out, query = '', ...shots] = process.argv.slice(2);
 const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
@@ -22,11 +25,9 @@ const browser = await chromium.launch({
   ],
 });
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
-page.on('pageerror', (error) => console.log('page error:', String(error).slice(0, 300)));
-page.on('console', (message) => {
-  if (message.type() === 'error') console.log('console error:', message.text().slice(0, 300));
-});
-/** Waits until the near detail is in as well (or has failed, which the page logs as an error). */
+const problems = [];
+listenTo(page, saidAtOnce(problems));
+/** Waits until the near detail is in as well, or has failed. */
 const settled = () =>
   page.waitForFunction(() => window.globe.settled(), null, { timeout: 240000, polling: 250 });
 const results = [];
@@ -106,6 +107,7 @@ for (const shot of shots) {
       triangles: window.globe.view.renderer.info.render.triangles,
     };
   });
+  problems.push(...(await pageProblems(page)).map((problem) => `${name}: ${problem}`));
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -119,3 +121,4 @@ for (const shot of shots) {
 }
 writeFileSync(`${out}/${prefix}report.json`, JSON.stringify(results, null, 1));
 await browser.close();
+process.exitCode = exitCode(problems);

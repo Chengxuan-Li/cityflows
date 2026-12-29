@@ -29,7 +29,8 @@
 //     edit=0.5|0.6                      once it has settled the building at that place on the picture is
 //                                       patched (globe-edit-page.mjs), and it settles again: `edited`
 // GLOBE_NOTE in the environment is saved with the results, for example the commit that was measured.
-// The exit code is 1 if a visit or its edit failed, or none settled.
+// The exit code is 1 if a visit or its edit failed, one did not settle, crashed or never answered again, a page
+// or its console had an error (a warning is only kept), or a tile or near detail was not there at the end.
 //
 // The heartbeat is an expression the browser is asked to evaluate, the next one 100 ms after the
 // answer to the last: the time to its answer is how long the main thread was away. `gaps` are those of
@@ -52,8 +53,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem, tmpdir, totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { PageProcess, crashIn, pause, within } from './globe-crash.ts';
+import { PageProcess, crashIn, inTime, pause, within } from './globe-crash.ts';
 import { makeEdits } from './globe-edit-page.mjs';
+import { exitCode, listenTo, problemsIn } from './globe-problems.ts';
 
 const GAP_MS = 500;
 const STALL_MS = 5000;
@@ -789,6 +791,13 @@ function reportOf() {
         ...{ tile, detailState, detailError, detailDoneMs, cache: detailStats?.cache },
         bytes: detailParts?.reduce((sum, { bytes }) => sum + bytes, 0),
       })),
+    /** What of the view is to be there, for `problemsIn`. */
+    asked: {
+      tiles: report.tiles.map(({ tile, state, error, short, level }) => {
+        return { tile, state, error, short, level };
+      }),
+      near: report.near,
+    },
   };
 }
 
@@ -805,7 +814,8 @@ async function visit(folder, name) {
     ],
   });
   const memory = memoryOf();
-  const errors = [];
+  const errors = [],
+    problems = [];
   let result, failed;
   try {
     const page = context.pages()[0] ?? (await context.newPage());
@@ -826,6 +836,7 @@ async function visit(folder, name) {
           `${message.type()}: ${message.text().slice(0, 300)} (${message.location().url.replace(base, '').slice(0, 200)})`,
         );
     });
+    listenTo(page, problems);
     await page.addInitScript(probe, [
       ...[Boolean(options.probe), Boolean(options.draw)],
       ...[legs, options.leg],
@@ -833,7 +844,8 @@ async function visit(folder, name) {
     const cdp = await context.newCDPSession(page);
     // A session of its own: its answers do not wait behind the heartbeat's.
     const side = await context.newCDPSession(page);
-    const whole = await context.browser()?.newBrowserCDPSession();
+    const session = context.browser()?.newBrowserCDPSession();
+    const whole = session && (await inTime(30000, session, "the browser's session"));
     await side.send('Performance.enable');
     if (options.cpu > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: options.cpu });
     const workers = await workersOf(side);
@@ -942,7 +954,10 @@ async function visit(folder, name) {
       nearMs: kept.joined.findLast(({ step }) => step === 'join')?.at,
       end,
       errors,
+      /** Of these and of the view at the end, what must not be. */
+      problems: [...new Set([...problems, ...(end ? problemsIn(end.asked) : [])])],
     };
+    delete end?.asked;
   } catch (error) {
     failed = String(error).slice(0, 500);
   } finally {
@@ -1002,8 +1017,17 @@ for (let run = 1; run <= options.runs; run++) {
     console.error(`the profile of run ${run} is left behind: ${error.code}`);
   }
 }
-// Timers of visits that are over are still set.
-const good =
-  !visits.some(({ failed, edited }) => failed || edited?.failed) &&
-  visits.some(({ settledMs }) => settledMs);
-process.exit(good ? 0 : 1);
+/** What of a visit is not as it must be. */
+const wrongIn = ({ name, failed, edited, settledMs, frozen, crashed, problems = [] }) =>
+  [
+    ...(failed ? [`failed: ${failed}`] : []),
+    ...(edited?.failed ? [`its edit failed: ${edited.failed}`] : []),
+    ...(crashed ? ['crashed'] : frozen ? ['frozen to the end'] : []),
+    ...(settledMs === undefined && !failed ? ['did not settle'] : []),
+    ...(edited && !edited.failed && edited.ms === undefined && !crashed && !frozen
+      ? ['did not settle after its edit']
+      : []),
+    ...problems,
+  ].map((problem) => `${name}: ${problem}`);
+// At once: timers of visits that are over are still set.
+process.exit(exitCode(visits.flatMap(wrongIn)));

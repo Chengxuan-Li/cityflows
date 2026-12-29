@@ -49,7 +49,7 @@ interface ColumnHead {
   indices: number;
   uvM?: number;
   lists: { name: string; stride: number; distinct: number }[];
-  table?: { names: string[]; strides: number[] };
+  table?: { names: string[]; strides: number[]; rows: number };
 }
 
 const plainSteps = 4096;
@@ -156,7 +156,11 @@ export function columns(mesh: PlainMesh, options: ColumnOptions): Stored<ColumnH
       ...(uvM !== undefined && { uvM }),
       lists: told,
       ...(table && {
-        table: { names: rest.map(({ name }) => name), strides: rest.map(({ stride }) => stride) },
+        table: {
+          names: rest.map(({ name }) => name),
+          strides: rest.map(({ stride }) => stride),
+          rows: table.rows.length / table.stride,
+        },
       }),
     },
     streams,
@@ -219,9 +223,7 @@ export function fromColumns({ head, streams }: Stored<ColumnHead>): DrawnMesh {
   }
   if (table) {
     const stride = table.strides.reduce((sum, n) => sum + n, 0);
-    let count = 0;
-    for (const id of ids!) count = Math.max(count, id + 1);
-    Object.assign(drawn.rest, fromTable(read.rows(count, stride), table, ids!, vertices));
+    Object.assign(drawn.rest, fromTable(read.rows(table.rows, stride), table, ids!, vertices));
     if (drawn.rest.uv) {
       drawn.uv = drawn.rest.uv;
       delete drawn.rest.uv;

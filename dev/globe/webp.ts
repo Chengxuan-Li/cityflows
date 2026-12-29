@@ -1,6 +1,9 @@
 // Prototype (not for main): reads a lossless WebP picture, for the baker (bake.ts): Mapterhorn's height
 // tiles are such pictures, and node cannot read them. A browser can, and the page does not use this. As
 // RFC 9649, section 3, tells the form. The other, lossy one is refused: heights in colours bear no loss.
+//
+// A file has no checksum. What no encoder may write is refused, and so is a file of another length than it
+// says. But a damaged one can be a picture of other pixels all the same, and nothing here can tell that.
 
 /** A picture's pixels, four bytes each (red, green, blue, alpha), as a canvas gives them. */
 export interface Picture {
@@ -16,6 +19,10 @@ interface Code {
   /** The one symbol of a code that has no other, and takes no bits. */
   only?: number;
 }
+const wrongCode = (what: string) => new Error(`a WebP picture with a code that is ${what}`);
+const beyondAlphabet = 'beyond its alphabet';
+/** Throws unless the lengths are those of a whole code: every row of bits means one symbol. One with a
+ * single symbol takes no bits, whatever length it is given, and one with none is read as the symbol 0. */
 function codeOf(lengths: Uint8Array): Code {
   const counts = new Uint16Array(16);
   for (const length of lengths) counts[length]!++;
@@ -23,6 +30,8 @@ function codeOf(lengths: Uint8Array): Code {
   const at = new Uint16Array(17);
   for (let n = 1; n < 16; n++) at[n + 1] = at[n]! + counts[n]!;
   const symbols = new Uint16Array(at[16]!);
+  const taken = counts.reduce((sum, count, length) => sum + count * 2 ** (15 - length), 0);
+  if (symbols.length > 1 && taken !== 2 ** 15) throw wrongCode('not complete');
   lengths.forEach((length, symbol) => {
     if (length) symbols[at[length]!++] = symbol;
   });
@@ -78,7 +87,7 @@ const predictors: ((l: number, t: number, tr: number, tl: number) => number)[] =
 /** The longest side of a picture that is read: twice that of a height tile. */
 const MOST_PX = 1024;
 
-/** A lossless WebP picture. Throws where the bytes are none, or are damaged. */
+/** A lossless WebP picture. Throws where the bytes are none, or can be told to be damaged. */
 export function readWebp(file: Uint8Array): Picture {
   const name = (at: number) => String.fromCharCode(...file.subarray(at, at + 4));
   if (name(0) !== 'RIFF' || name(8) !== 'WEBP') throw new Error('not a WebP picture');
@@ -90,12 +99,18 @@ export function readWebp(file: Uint8Array): Picture {
     if (at + 8 + size > file.length) throw new Error(cutOff);
     return at + 8 + size + (size % 2);
   };
+  if (file.length < 12) throw new Error(cutOff);
+  const told = 8 + view.getUint32(4, true);
+  if (told > file.length) throw new Error(cutOff);
+  const leftOver = 'a WebP picture with bytes left over';
+  // An odd length is made even by some.
+  if (file.length > told + (told % 2)) throw new Error(leftOver);
   let start = 12;
   while (endOf(start) < file.length && name(start) !== 'VP8L') start = endOf(start);
   if (file[start + 8] !== 0x2f) throw new Error('not a lossless WebP picture');
 
   let at = (start + 9) * 8;
-  const end = Math.min(file.length, endOf(start)) * 8;
+  const end = (start + 8 + view.getUint32(start + 4, true)) * 8;
   const bit = () => {
     if (at >= end) throw new Error(cutOff);
     const value = (file[at >> 3]! >> (at & 7)) & 1;
@@ -120,14 +135,15 @@ export function readWebp(file: Uint8Array): Picture {
       first = (first + count) << 1;
       code <<= 1;
     }
-    throw new Error('a WebP picture with a code that is not there');
+    throw wrongCode('not there');
   };
   const readCode = (size: number): Code => {
     const lengths = new Uint8Array(size);
     if (bit()) {
       const two = bit();
-      lengths[bits(bit() ? 8 : 1)] = 1;
-      if (two) lengths[bits(8)] = 1;
+      const symbols = [bits(bit() ? 8 : 1), ...(two ? [bits(8)] : [])];
+      if (symbols.some((symbol) => symbol >= size)) throw wrongCode(beyondAlphabet);
+      for (const symbol of symbols) lengths[symbol] = 1;
       return codeOf(lengths);
     }
     const ofLengths = new Uint8Array(19);
@@ -135,6 +151,7 @@ export function readWebp(file: Uint8Array): Picture {
     for (let i = 0; i < count; i++) ofLengths[lengthOrder[i]!] = bits(3);
     const code = codeOf(ofLengths);
     let left = bit() ? 2 + bits(2 + 2 * bits(3)) : size;
+    if (left > size) throw wrongCode(beyondAlphabet);
     for (let i = 0, before = 8; i < size && left > 0; left--) {
       const length = symbolOf(code);
       if (length < 16) {
@@ -142,6 +159,7 @@ export function readWebp(file: Uint8Array): Picture {
         if (length) before = length;
       } else {
         const times = length === 16 ? 3 + bits(2) : length === 17 ? 3 + bits(3) : 11 + bits(7);
+        if (i + times > size) throw wrongCode(beyondAlphabet);
         lengths.fill(length === 16 ? before : 0, i, i + times);
         i += times;
       }
@@ -158,7 +176,10 @@ export function readWebp(file: Uint8Array): Picture {
   /** A picture as its codes say it, a colour (ARGB) a pixel. Only the outermost has several sets of
    * codes, told by a picture of its own. */
   const image = (width: number, height: number, outermost = false): Uint32Array => {
-    const cacheBits = bit() ? bits(4) : 0;
+    const hasCache = bit(),
+      cacheBits = hasCache ? bits(4) : 0;
+    if (hasCache && (cacheBits < 1 || cacheBits > 11))
+      throw new Error(`a WebP picture with a cache of ${cacheBits} bits`);
     const cache = new Uint32Array(cacheBits ? 1 << cacheBits : 0);
     let setBits = 0,
       setOf: Uint32Array | undefined,
@@ -194,7 +215,9 @@ export function readWebp(file: Uint8Array): Picture {
         const place = nearPlaces[far - 1];
         const back = place ? Math.max(1, place[0] + place[1] * width) : far - nearPlaces.length;
         if (back > i) throw new Error('a WebP picture that copies from before its start');
-        for (const last = Math.min(out.length, i + length); i < last;) put(out[i - back]!);
+        const last = i + length;
+        if (last > out.length) throw new Error('a WebP picture that copies to beyond its end');
+        while (i < last) put(out[i - back]!);
       } else put(cache[symbol - 280]!);
     }
     return out;
@@ -207,8 +230,10 @@ export function readWebp(file: Uint8Array): Picture {
     height = bits(14) + 1;
   if (Math.max(width, height) > MOST_PX)
     throw new Error(`a WebP picture of ${width} by ${height} pixels is too large`);
-  // Whether it has an alpha, which a canvas would tell in the pixels, and the version.
-  bits(4);
+  // Whether it has an alpha, which a canvas would tell in the pixels.
+  bit();
+  const version = bits(3);
+  if (version) throw new Error(`a WebP picture of version ${version}`);
   /** What undoes each change that was made to the colours, in the order they were made. */
   const undo: ((colours: Uint32Array) => Uint32Array)[] = [];
   let packedWidth = width;
@@ -280,7 +305,10 @@ export function readWebp(file: Uint8Array): Picture {
         });
     }
   }
-  const colours = undo.reduceRight((made, step) => step(made), image(packedWidth, height, true));
+  const coded = image(packedWidth, height, true);
+  // Its last byte may have bits that say nothing.
+  if (end - at >= 8) throw new Error(leftOver);
+  const colours = undo.reduceRight((made, step) => step(made), coded);
   const pixels = new Uint8ClampedArray(4 * colours.length);
   colours.forEach((c, i) => {
     pixels[4 * i] = (c >>> 16) & 255;

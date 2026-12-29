@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { assembleBuildings } from '../../dev/globe/assemble';
 import type { LaneRule, LaneStreet } from '../../dev/globe/lanes';
 import { tileFrame, tileKey, type TileId } from '../../dev/globe/overture';
-import { changeSection, previewSection, type PanelApp } from '../../dev/globe/panel';
+import { changeSection, previewSection, rulesSection, type PanelApp } from '../../dev/globe/panel';
 import { patchSet, type PatchSet } from '../../dev/globe/patches';
 import { usesOf } from '../../dev/globe/rebuild';
 import {
@@ -838,6 +838,24 @@ describe('a rule for lanes', () => {
   });
 });
 
+describe('a region that is called like the world sheet', () => {
+  it('is told from it, and is edited by the name that is read', () => {
+    const region = { ...oldTown({ 'height.default': 7 }), name: 'world' };
+    const { tools, force } = pageOf({ world: worldSheet, region });
+    const { name } = tools.read().sheets.region!;
+    expect(name).not.toBe('world');
+    const where = tools.where('height.default');
+    expect(where.settings).toEqual({ world: 10, region: { name, value: 7 } });
+    const scopes = where.tiles.map(({ scopes }) => scopes);
+    expect(scopes.some((of) => of.world && of[name])).toBe(true);
+    tools.preview(accepted(tools, { ...rule('height.default', 9), scope: name }));
+    expect(force.sheets).toMatchObject({
+      world: { 'height.default': 10 },
+      region: { sheet: { 'height.default': 9 } },
+    });
+  });
+});
+
 describe('what near details lack', () => {
   type Near = NonNullable<HeldTile['near']>;
   const built = (...errors: string[]): Near => ({ state: 'built', errors });
@@ -880,6 +898,14 @@ describe('what near details lack', () => {
     isPlain(nearDetail);
   });
 
+  it('is not known of a proposal before it is previewed: each is awaited, once', () => {
+    const { tools } = page(built('trees: x'), { state: 'failed', errors: ['no answer'] });
+    const compared = tools.compare(accepted(tools, rule('height.default', 17)));
+    expect(compared).toMatchObject({
+      nearDetail: { built: 0, awaited: 2, lacking: [], lost: [] },
+    });
+  });
+
   it('is held against a proposal only of what was there before', () => {
     const { tools, near } = page(built('trees: x'), undefined);
     const proposal = accepted(tools, rule('height.default', 17));
@@ -905,7 +931,46 @@ describe('what near details lack', () => {
   });
 });
 
+describe('what is proposed', () => {
+  it('is patches or rules, and refused if it is both', () => {
+    const { tools } = pageOf();
+    const both = { ...patchFile(0, { height: 14 }), ...rule('height.default', 12) };
+    expect(refused(tools, both)).toMatchObject([{ path: 'rules' }]);
+    expect(refused(tools, { ...patchFile(0, { height: 14 }), scope: 'world' })).toMatchObject([
+      { path: 'scope' },
+    ]);
+    // What `read` gives of a file can be proposed as it is.
+    tools.preview(accepted(tools, { ...patchFile(0, { height: 14 }), count: 1 }));
+  });
+
+  it('is no longer than a patch file that is dropped may be', () => {
+    const { tools } = pageOf();
+    const file = patchFile(0, { height: 14 });
+    const [patch] = file.patches;
+    const long = { ...file, patches: [{ ...patch, evidence: 'x'.repeat(4e6) }] };
+    expect(refused(tools, long)).toMatchObject([{ message: expect.stringMatching(/4 MB/) }]);
+    // In bytes, as a file is measured.
+    const wide = { ...file, patches: [{ ...patch, evidence: '\u00e4'.repeat(2.1e6) }] };
+    expect(refused(tools, wide)).toMatchObject([{ message: expect.stringMatching(/4 MB/) }]);
+    accepted(tools, { ...file, patches: [{ ...patch, evidence: 'x'.repeat(3e6) }] });
+  });
+});
+
 describe('the panel', () => {
+  it('shows the values of a rule sheet as text, whoever wrote it', () => {
+    const text = '"/><img src=x onerror=alert(1)>' as never;
+    const sheet = { 'roof.shape': { flat: text }, 'height.default': text, 'storey.height': text };
+    for (const sheets of [
+      { world: { ...worldSheet, ...sheet } },
+      { world: worldSheet, region: { ...oldTown(sheet), name: text } },
+    ]) {
+      const state = { editing: 'region', mode: 'view', sheets };
+      const html = rulesSection({ state } as unknown as PanelApp).html(undefined as never);
+      expect(html).not.toContain('<img');
+      expect(html.split('&lt;img').length - 1).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it('says of an edit of lanes what is built for it, and gives no time that leaves that out', () => {
     const line = (tiles: number, streets: number) => {
       const lastChange = {

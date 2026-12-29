@@ -27,7 +27,6 @@ import {
   type Painting,
 } from '../../dev/globe/palette';
 import {
-  colourOnly,
   paintKey,
   shapeKey,
   nearKey,
@@ -319,38 +318,6 @@ describe('an edit that only paints', () => {
       repaint(painting, picks, world, paintKey(world, tile));
       expect(painting.texels).toEqual(build('near').painting.texels);
     }
-  });
-
-  it('is told from one that changes a shape', () => {
-    const polygon: [number, number][] = [
-      [7, 47],
-      [9, 47],
-      [9, 49],
-      [7, 49],
-    ];
-    const taller = { world: { ...worldSheet, 'height.default': 14 } };
-    const own = { name: 'r', polygon, sheet: { 'height.default': 9 } };
-    const tinted = {
-      ...own,
-      sheet: { ...own.sheet, 'roof.colour': { '#223344': 1 } },
-      levels: { 'roof.colour': { from: 'L1', to: 'L1' } } as const,
-    };
-    const is = (before: Sheets, after: Sheets) => colourOnly({ sheets: before }, { sheets: after });
-    expect(is(world, repainted)).toBe(true);
-    expect(is(repainted, world)).toBe(true);
-    expect(is({ ...world, region: own }, { ...world, region: tinted })).toBe(true);
-    expect(is(world, world)).toBe(false);
-    expect(is(world, taller)).toBe(false);
-    expect(is(world, { world: { ...worldSheet, 'lanes.primary.one-way': 3 } })).toBe(false);
-    expect(is(world, { world: { ...repainted.world, 'height.default': 14 } })).toBe(false);
-    // A region's outline is drawn on the ground.
-    expect(is(world, { ...world, region: tinted })).toBe(false);
-    const withPatches = (list: readonly PlacedPatch[]) => ({ sheets: world, patches: list });
-    expect(colourOnly(withPatches([]), withPatches(patches))).toBe(true);
-    const tall = patch('house-3', { height: 20 });
-    expect(colourOnly(withPatches([]), withPatches([tall]))).toBe(false);
-    const both = patch('house-3', { height: 20, wallColour: '#112233' });
-    expect(colourOnly(withPatches([tall]), withPatches([both]))).toBe(true);
   });
 
   it('keeps the key of a tile’s shape and changes that of its paint', () => {

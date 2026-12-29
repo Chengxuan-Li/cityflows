@@ -4,9 +4,11 @@
 //   node bench/globe-detail.mjs <out.json> <reps> <query> [pictures-dir] ["name|lon|lat[|dist|pitch|bearing]" ...]
 // Without places it runs the list below. `query` is added to the page's address, for example
 // "near=0&far=0&detail=1" (one tile) or "detail=4" (a view). Uses the server at GLOBE_URL
-// (bench/globe-with-server.mjs sets it), else the dev server on port 5173.
+// (bench/globe-with-server.mjs sets it), else the dev server on port 5173. The exit code is 1 if a place
+// did not settle, a page or its console had an error, or a tile or near detail was not there at rest.
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { exitCode, isTry, listenTo, pageProblems, saysNoTile } from './globe-problems.ts';
 
 const [out, repsText = '1', query = 'near=0&far=0&detail=1', pictures = '', ...given] =
   process.argv.slice(2);
@@ -61,15 +63,12 @@ for (const place of places)
     const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
     const page = await context.newPage();
     const errors = [];
-    page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
-    page.on('console', (message) => {
-      if (message.type() === 'error' && !message.text().includes('status of 404'))
-        errors.push(message.text().slice(0, 300));
-    });
-    // A tile an archive does not hold answers 404: counted, not an error.
+    listenTo(page, errors);
+    // Also those the console says nothing of.
     page.on('response', (response) => {
-      if (response.status() >= 400 && !/pmtiles|mapterhorn/.test(response.url()))
-        errors.push(`${response.status()} ${response.url().slice(0, 200)}`);
+      const [status, url] = [response.status(), response.url()];
+      if (status >= 400 && !isTry(url, status) && !(status === 404 && saysNoTile(url)))
+        errors.push(`${status} ${url.slice(0, 200)}`);
     });
     const url = `${base}/dev/globe.html?lat=${place.lat}&lon=${place.lon}&dist=${place.dist}&pitch=${place.pitch}&bearing=${place.bearing}&${query}`;
     const row = { name: place.name, rep, url };
@@ -87,6 +86,7 @@ for (const place of places)
         polling: 100,
       });
       row.settledMs = Date.now() - started;
+      errors.push(...(await pageProblems(page)));
       // Frames with everything drawn: a turn of the camera, timed.
       await page.waitForTimeout(1500);
       row.frame = await page.evaluate(async () => {
@@ -189,3 +189,8 @@ for (const place of places)
     await context.close();
   }
 await browser.close();
+process.exitCode = exitCode(
+  results.flatMap(({ name, failed, errors }) =>
+    [...(failed ? [failed] : []), ...errors].map((problem) => `${name}: ${problem}`),
+  ),
+);

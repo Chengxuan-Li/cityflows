@@ -6,7 +6,9 @@
 // The command finds the server's address in GLOBE_URL; its exit code is this script's. It is run
 // without a shell, so an argument may hold any character, but `npx` and `npm` do not start on Windows.
 import { spawn } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import { constants } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
@@ -18,6 +20,8 @@ if (!command) {
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cwd = process.cwd();
+// Of this run alone: apart from that of a server started by hand in the same worktree, or of another run.
+const cacheDir = `node_modules/.vite-globe-${process.pid}`;
 // vite.config.ts reads files relative to the working directory.
 process.chdir(root);
 // Vite's notice about how the config's imports are written says nothing about the command.
@@ -38,8 +42,7 @@ try {
   server = await createServer({
     root,
     configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
-    // Apart from the cache of a server started by hand in the same worktree.
-    cacheDir: 'node_modules/.vite-globe',
+    cacheDir,
     logLevel: 'warn',
     // The page and its worker: a package found only once the page runs would reload it.
     optimizeDeps: { entries: ['dev/globe.html', 'dev/globe/worker.ts'] },
@@ -59,8 +62,13 @@ try {
       child.on('exit', (status, signal) => resolve(status ?? 128 + constants.signals[signal]));
     });
 } catch (error) {
-  console.error(`globe-with-server: ${error instanceof Error ? error.message : error}`);
-} finally {
-  await server?.close();
+  console.error('globe-with-server:', error);
+}
+// Whatever fails here, the command's exit code is this script's.
+await server?.close().catch(console.error);
+try {
+  rmSync(join(root, cacheDir), { recursive: true, force: true, maxRetries: 5 });
+} catch (error) {
+  console.error(`the server's cache is left behind: ${error.code}`);
 }
 process.exit(signalled ? 128 + constants.signals[signalled] : code);

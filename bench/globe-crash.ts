@@ -2,7 +2,7 @@
 // out of memory ends without a word to anybody: the browser tells neither the page nor who drives it, and
 // every question to it then goes unanswered. So the list of the browser's processes is watched, and the
 // browser's own crash report is read. Used by globe-freeze.mjs and globe-journey.mjs.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -17,6 +17,41 @@ export const inTime = <T>(ms: number, promise: Promise<T>, what: string): Promis
   });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 };
+
+/** Ends a bench, whatever holds it: saves, closes the browser, takes folders away, and ends the process at
+ * once, since a browser that did not close would hold node open for ever. Playwright ends its process with
+ * node's. `isGood` is asked once all is saved: what cannot be saved is not good. */
+export async function endBench({
+  save,
+  isGood,
+  close,
+  folders = [],
+  exit,
+  closeMs = 10_000,
+}: {
+  save: () => void;
+  isGood: () => boolean;
+  close: () => Promise<unknown>;
+  folders?: readonly string[];
+  exit: (code: number) => void;
+  closeMs?: number;
+}) {
+  let code = 1;
+  try {
+    save();
+    if (isGood()) code = 0;
+  } catch (error) {
+    console.error(error);
+  }
+  await within(closeMs, Promise.resolve().then(close));
+  for (const folder of folders)
+    try {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+    } catch (error) {
+      console.error(`a folder of the browser is left behind: ${(error as { code?: string }).code}`);
+    }
+  exit(code);
+}
 
 /** Gone for so long, with no answer of the page after it: the page has crashed. */
 const GONE_MS = 1500;

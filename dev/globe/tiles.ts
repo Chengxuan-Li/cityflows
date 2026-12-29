@@ -35,6 +35,7 @@ import type { PatchSet, TilePatches } from './patches';
 import type { LaneStreet } from './lanes';
 import type { HeldTile } from './tools';
 import { NEAR_WAIT_MS, type Programs } from './programs';
+import { isAsWholeAsCanBe } from './near-lacks';
 import { nearEdit, type NearEdit } from './near-rebuild';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
@@ -1630,15 +1631,18 @@ export class Tiles {
     return [...tiles.values()];
   }
 
-  /** How the near detail of a tile stands to the rules in force, if it is asked for. */
+  /** How the near detail of a tile stands to the rules in force, if it is asked for. One that failed for
+   * now is awaited, as is one whose tile did: each has so many tries, so that the waiting ends. One that is
+   * asked for after them all the same (`TilePlan.givenUp`) is failed until it comes. */
   private nearOf(tile: TileId): HeldTile['near'] {
     const slot = this.plan.slots.get(nameOf({ tile, level: 'N' }));
     if (!slot) return undefined;
-    if (slot.state === 'failed') {
-      const reason = this.plan.failureOf(slot);
-      return { state: 'failed', errors: reason ? [reason] : [] };
-    }
     const isBuilt = slot.state === 'complete' && slot.madeWith === slot.rules;
+    const under = this.plan.slots.get(nameOf({ tile, level: 'L1' }));
+    const reason = this.plan.givenUp(slot);
+    if (reason !== undefined) return { state: 'failed', errors: [reason] };
+    const tiles = under && !isBuilt ? this.plan.givenUp(under) : undefined;
+    if (tiles !== undefined) return { state: 'failed', errors: [`its tile failed: ${tiles}`] };
     const errors = (isBuilt && slot.made?.detail?.stats?.errors) || [];
     return { state: isBuilt ? 'built' : 'awaited', errors: [...errors] };
   }
@@ -1648,6 +1652,8 @@ export class Tiles {
    * older ones (`TilePlan`), and one that failed is told also where the tile is drawn without it. */
   private behind(slot: TileSlot, made: Layer) {
     const near = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'N' }));
+    const hasFailed = (one: TileSlot) =>
+      one.state === 'failed' || this.plan.givenUp(one) !== undefined;
     const isOld = (part: NearPart) => {
       const shows = this.partShows.get(part);
       return shows !== undefined && shows.rules !== near?.rules;
@@ -1655,15 +1661,15 @@ export class Tiles {
     const old = [
       ...(this.isUpToDate(slot, made) ? [] : [slot]),
       ...(near &&
-      (near.state === 'failed' ||
+      (hasFailed(near) ||
         (near.made === made &&
           (near.madeWith !== near.rules || [...(made.detail?.parts.values() ?? [])].some(isOld))))
         ? [near]
         : []),
     ];
-    const failed = old.some(({ state }) => state === 'failed');
+    const failed = old.some(hasFailed);
     // Where the tile's own view failed, its near detail cannot begin.
-    const waits = old.some((one) => one.state !== 'failed') && old[0]!.state !== 'failed';
+    const waits = old.length > 0 && !hasFailed(old[0]!);
     return { rebuilding: waits, ...(failed && { failed }) };
   }
 
@@ -1812,7 +1818,13 @@ export class Tiles {
       detailPending: this.plan.pending().near,
       /** What became of the near detail of every tile that is to have it by the settings, the nearest
        * first. The page is at rest also where it failed or has no room: this says so. */
-      near: nearDetail,
+      near: nearDetail.map((one) => {
+        const { tile, state, reason } = one;
+        const stats = tiles.find((row) => row.tile === tile && row.detailStats)?.detailStats;
+        // It is without the car parks that the importer always leaves out, and else whole.
+        const lasting = state === 'done' && !!reason && !!stats && isAsWholeAsCanBe(stats);
+        return lasting ? { ...one, lasting } : one;
+      }),
       detailWanted: [...wanted].filter((name) => name.startsWith('N ')).length,
       lastChange: this.lastChange,
       /** The near detail's trees by what stands for them. */

@@ -9,10 +9,14 @@
 // view is held: two versions of the code then draw the same tiles, and their pictures can be compared.
 // The second form compares pictures pixel by pixel.
 // Run it through bench/globe-with-server.mjs. GLOBE_SHOT_PREFIX is put before every file name.
+// The exit code is 1 if a page or its console had an error, a tile or near detail was not there at rest (one
+// that the budget has no room for is only noted), or a picture to compare is not in both folders.
 import { chromium } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { exitCode, listenTo, pageProblems } from './globe-problems.ts';
 
 const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
+const problems = [];
 const prefix = process.env.GLOBE_SHOT_PREFIX ?? '';
 const slugOf = (text) =>
   text
@@ -138,12 +142,7 @@ async function measure(out, query, places) {
     const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
     const page = await context.newPage();
     const errors = [];
-    page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
-    page.on('console', (message) => {
-      const text = message.text();
-      if (message.type() === 'error' && !text.includes('status of 404'))
-        errors.push(text.slice(0, 1500));
-    });
+    listenTo(page, errors);
     await page.addInitScript(weigh);
     if (factor) {
       // Entered by hand, once the plan is pinned.
@@ -196,6 +195,8 @@ async function measure(out, query, places) {
         tiles: rows,
       };
     });
+    errors.push(...(await pageProblems(page)));
+    problems.push(...errors.map((problem) => `${name}: ${problem}`));
     rows.push({ name, slug, query, pinned: factor ? Number(factor) : null, errors, ...found });
     writeFileSync(`${out}/${prefix}weights.json`, JSON.stringify(rows, null, 1));
     const levels = found.levels
@@ -214,7 +215,7 @@ async function compare(dirA, prefixA, dirB, prefixB, names) {
   for (const name of names) {
     const files = [`${dirA}/${prefixA}${name}.png`, `${dirB}/${prefixB}${name}.png`];
     if (!files.every(existsSync)) {
-      console.log(`${name}: not in both`);
+      problems.push(`${name}: not in both`);
       continue;
     }
     const found = await page.evaluate(
@@ -259,3 +260,4 @@ try {
 } finally {
   await browser.close();
 }
+process.exitCode = exitCode(problems);

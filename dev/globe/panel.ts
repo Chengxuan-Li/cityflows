@@ -412,7 +412,7 @@ export const rulesSection = (app: PanelApp): Section => {
         .filter((choice) => ['flat', 'gabled', 'hipped'].includes(choice))
         .map(
           (choice) =>
-            `<tr><td>Roof: ${choice}</td><td><input type="range" min="0" max="1" step="0.05" data-share="${choice}" value="${shares[choice] ?? 0}"/></td><td>${Math.round(
+            `<tr><td>Roof: ${choice}</td><td><input type="range" min="0" max="1" step="0.05" data-share="${choice}" value="${esc(shares[choice] ?? 0)}"/></td><td>${Math.round(
               ((shares[choice] ?? 0) /
                 Math.max(
                   1e-9,
@@ -422,8 +422,8 @@ export const rulesSection = (app: PanelApp): Section => {
             )} %</td></tr>`,
         )
         .join('')}
-      <tr><td>Default height</td><td><input type="number" min="3" max="60" step="0.5" data-rule="height.default" value="${sheet['height.default']}"/></td><td>m</td></tr>
-      <tr><td>Storey height</td><td><input type="number" min="2" max="6" step="0.1" data-rule="storey.height" value="${sheet['storey.height']}"/></td><td>m</td></tr>
+      <tr><td>Default height</td><td><input type="number" min="3" max="60" step="0.5" data-rule="height.default" value="${esc(sheet['height.default'])}"/></td><td>m</td></tr>
+      <tr><td>Storey height</td><td><input type="number" min="2" max="6" step="0.1" data-rule="storey.height" value="${esc(sheet['storey.height'])}"/></td><td>m</td></tr>
     </table>
     <p class="row">
       <button data-do="apply">Apply</button>

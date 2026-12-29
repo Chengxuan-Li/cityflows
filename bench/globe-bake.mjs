@@ -14,11 +14,15 @@
 //   --release <name>   Overture's release (the page's)
 //   --store <dir>      keeps what is fetched, for the next run (a folder among the temporary files)
 //   --requests <n>     requests to the public servers at a time, all jobs together (4)
-// A tile's files are in <out-dir>/14-x-y; `manifest.json` is written last. The same command again goes on
-// where a run stopped: a tile made of the same facts, heights, versions and options is skipped, one that
-// failed or lacks a layer is tried once more. Each tile is made in a process of its own, so that its
-// memory is told apart, and one that runs out of it ends nothing else. Only the first process reads the
-// network. The exit code is 1 if a tile failed or lacks a layer, also one that was left as it was.
+// A tile's files are in <out-dir>/14-x-y; `manifest.json` is written last, and names the sources of the data
+// and their licences, as the head of the output does. The files are a prototype's, not for publication. The
+// same command again goes on where a run stopped: a tile made of the same facts, heights, versions, rules
+// and options is skipped if its files are there, one that failed or lacks a layer is tried once more. One
+// from which the importer leaves out the same each time (car parks) is as whole as it can
+// be: it counts as made, and its line and its manifest (`errors`, `lasting`) name what is left out. Each
+// tile is made in a process of its own, so that its memory is told apart, and one that runs out of it ends
+// nothing else. Only the first process reads the network. The exit code is 1 if a tile failed or lacks a
+// layer, also one that was left as it was.
 import { execFileSync, fork } from 'node:child_process';
 import {
   existsSync,
@@ -27,6 +31,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -156,7 +161,7 @@ function gate(limit) {
 /** What tiles are made of: from the folder `store`, else from the public servers, which it then keeps. A
  * file without a byte says that there is no such tile. */
 function reader(
-  { Fetcher, HEIGHTS, OutOfTime, heightFile, heightPixels, withRetries },
+  { Fetcher, HEIGHTS, OutOfTime, factsSound, heightFile, heightPixels, withRetries },
   release,
   store,
   requests,
@@ -199,10 +204,12 @@ function reader(
       clearTimeout(limit);
     }
   };
-  /** Whether a height tile that was kept before can be used. */
-  const sound = (bytes) => {
+  /** Whether what was kept before can be used. */
+  const sound = (bytes, high) => {
     try {
-      if (bytes.length) heightPixels(bytes);
+      if (!bytes.length) return true;
+      if (!high) return factsSound(open(bytes));
+      heightPixels(bytes);
       return true;
     } catch {
       return false;
@@ -215,7 +222,7 @@ function reader(
   return async (theme, tile) => {
     const high = theme === 'heights';
     const path = high ? join(heights, `${nameOf(tile)}.webp`) : pathOf(theme, tile);
-    if (high && !known.has(path) && existsSync(path) && !sound(readFileSync(path))) rmSync(path);
+    if (!known.has(path) && existsSync(path) && !sound(readFileSync(path), high)) rmSync(path);
     if (!existsSync(path)) {
       const load =
         coming.get(path) ??
@@ -275,6 +282,18 @@ function bakeApart({ bundle, tile, options, dir, heapMb, minutes, read }) {
     });
     send({ bundle, tile, options, dir });
   });
+}
+
+/** A manifest to be read by people too: what the page keeps of a tile, thousands of numbers, is a line each. */
+function textOf(manifest) {
+  const { uses, lanes } = manifest.made ?? {};
+  const whole = { uses, lanes };
+  const text = JSON.stringify(
+    manifest,
+    (name, value) => (value && value === whole[name] ? `<${name}>` : value),
+    2,
+  );
+  return `${text.replace(/"<(uses|lanes)>"/g, (_, name) => JSON.stringify(whole[name]))}\n`;
 }
 
 const mb = (bytes = 0) => (bytes / 1e6).toFixed(1);
@@ -363,16 +382,19 @@ async function main() {
       if (/\.pack(\.\d+\.part)?$/.test(name)) rmSync(join(dir, name));
   };
 
+  for (const line of baker.sourceLines(baker.sourcesOf(options))) console.log(line);
   let n = 0;
   const counts = await baker.bakeAll(
     tiles,
     options,
     maker,
     {
-      found: (tile) =>
-        existsSync(manifestOf(tile))
-          ? JSON.parse(readFileSync(manifestOf(tile), 'utf8'))
-          : undefined,
+      found: (tile) => {
+        if (!existsSync(manifestOf(tile))) return undefined;
+        const manifest = JSON.parse(readFileSync(manifestOf(tile), 'utf8'));
+        const sizeOf = (file) => statSync(join(dirOf(tile), file), { throwIfNoEntry: false })?.size;
+        return baker.hasItsFiles(manifest, sizeOf) ? manifest : undefined;
+      },
       bake: async (tile) => {
         const dir = dirOf(tile);
         mkdirSync(dir, { recursive: true });
@@ -381,7 +403,7 @@ async function main() {
       },
       keep: (tile, manifest) => {
         if (manifest.state === 'failed') empty(tile);
-        writeWhole(manifestOf(tile), `${JSON.stringify(manifest, null, 2)}\n`);
+        writeWhole(manifestOf(tile), textOf(manifest));
       },
       tell: (manifest, skipped) =>
         console.log(`${++n}/${tiles.length}  ${lineOf(manifest, skipped, maker.commit)}`),

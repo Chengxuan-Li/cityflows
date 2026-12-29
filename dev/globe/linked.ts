@@ -81,7 +81,8 @@ export function planes(values: Uint32Array, count = values.length): Bytes {
 }
 export function fromPlanes(bytes: Uint8Array, count: number) {
   const width = bytes[0]!;
-  if (bytes.length !== 1 + count * width) throw new Error('a stream of another length');
+  if (width > 4 || bytes.length !== 1 + count * width)
+    throw new Error('a stream of another length');
   const values = new Uint32Array(count);
   for (let w = 0, at = 1; w < width; w++, at += count)
     for (let i = 0; i < count; i++) values[i]! |= bytes[at + i]! << (8 * w);
@@ -110,6 +111,9 @@ export class Reader {
     const stream = this.streams[this.next++];
     if (!stream) throw new Error('a stream is missing');
     return stream;
+  }
+  end() {
+    if (this.next !== this.streams.length) throw new Error('more streams than were told');
   }
   numbers(count: number) {
     return fromPlanes(this.bytes(), count);
@@ -829,15 +833,30 @@ class Vertices {
   }
 }
 
+/** Throws where head and streams do not belong together. What it gives never points outside itself,
+ * whatever was put in: no index is beyond the last vertex, no row beyond the table. */
 export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
   const { fine, triangles, points: count, across, vertices, loose, far } = head;
   const { octBits, stated, uvM, table } = head;
   const read = new Reader(streams);
   const hangs = read.bytes(),
-    pairs = read.bytes(),
-    back = read.numbers(far);
+    pairs = read.bytes();
   if (hangs.length !== triangles || pairs.length !== loose)
     throw new Error('triangles are missing');
+  // Held against the streams before room is made: a stream of zeros has one byte, whatever its count.
+  const corners = triangles * 3;
+  for (const [told, most] of [
+    [count, corners],
+    [across, count],
+    [far, corners],
+    [vertices, corners],
+    [stated ?? 0, corners],
+    [table?.told ?? 0, corners],
+    [table?.rows ?? 0, table?.told ?? 0],
+  ] as const)
+    if (!Number.isInteger(told) || told < 0 || told > most)
+      throw new Error(`${told} told, where there can be ${most}`);
+  const back = read.numbers(far);
   const [offX, offY, offZ] = [read.numbers(across), read.numbers(count), read.numbers(across)];
   const steps = new Int32Array(count * 3),
     points = new Uint32Array(triangles * 3);
@@ -849,6 +868,7 @@ export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
     nextPair = 0;
   const tell = (kind: number, a: number, b: number, c: number) => {
     if (kind < HAND) {
+      if (next >= count) throw new Error('more points than were told');
       const p = next++,
         to = p * 3;
       let from: number;
@@ -869,8 +889,13 @@ export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
       recent.point(p);
       return p;
     }
-    if (kind !== FAR) return recent.points[(recent.toldPoints - 1 - (kind - HAND)) % RECENT]!;
+    if (kind !== FAR) {
+      const slot = recent.toldPoints - 1 - (kind - HAND);
+      if (slot < 0) throw new Error('a point is missing');
+      return recent.points[slot % RECENT]!;
+    }
     const p = (lastFar += unzigzag(back[nextFar++]!));
+    if (!(p >= 0 && p < next)) throw new Error('a point is missing');
     recent.point(p);
     return p;
   };
@@ -886,6 +911,7 @@ export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
       r = tell(pair >> 4, q, q, q);
       recent.edge(q, p, r);
     } else {
+      if (edge >= recent.toldEdges) throw new Error('an edge is missing');
       const slot = ((recent.toldEdges - 1 - edge) % RECENT) * 3;
       p = recent.edges[slot]!;
       q = recent.edges[slot + 1]!;
@@ -897,12 +923,15 @@ export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
     points[i++] = q;
     points[i++] = r;
   }
-  if (next !== count || nextFar !== far || nextAcross !== across)
+  if (next !== count || nextFar !== far || nextAcross !== across || nextPair !== loose)
     throw new Error('points are missing');
   const drawn: DrawnMesh = { position: toMetres(steps, fine), rest: {} };
   drawn.index = indicesFor(vertices, points.length);
-  if (octBits === undefined && !table) drawn.index.set(points);
-  else {
+  if (octBits === undefined && !table) {
+    // Each point is a vertex then, and the numbers would not fit the index of fewer.
+    if (vertices !== count) throw new Error(`${vertices} vertices told, of ${count} points`);
+    drawn.index.set(points);
+  } else {
     const kinds = read.bytes();
     if (kinds.length !== triangles) throw new Error('corners are missing');
     const lit = octBits !== undefined;
@@ -924,6 +953,7 @@ export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
         const kind = (own >> k) & 3,
           p = points[i]!;
         if (kind === AGAIN) {
+          if (at[p] === NONE) throw new Error('a vertex is missing');
           index[i] = at[p]!;
           continue;
         }
@@ -945,12 +975,19 @@ export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
         let row = 0;
         if (rows) {
           row = newest - rows[nextRow++]!;
+          if (!(row >= 0)) throw new Error('a row is missing');
           if (row === newest) newest++;
         }
         index[i] = made.vertex(p, u, v, row);
       }
     }
     if (made.count !== vertices) throw new Error('vertices are missing');
+    if (
+      nextStated !== (stated ?? 0) ||
+      nextRow !== (table?.told ?? 0) ||
+      newest !== (table?.rows ?? 0)
+    )
+      throw new Error('normals or rows are missing');
     const position = new Float32Array(vertices * 3);
     for (let i = 0; i < vertices; i++) {
       const p = made.points[i]! * 3;
@@ -969,6 +1006,7 @@ export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
       }
     }
   }
+  read.end();
   if (uvM !== undefined) drawn.uv = uvOf(drawn.position, uvM);
   return drawn;
 }

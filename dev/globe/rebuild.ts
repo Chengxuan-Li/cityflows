@@ -12,6 +12,7 @@ import {
   patchVersion,
   regionTouches,
   resolve,
+  regionScope,
   ruleVersion,
   rulesRead,
   scopeAt,
@@ -198,7 +199,7 @@ export function reachOf(
   if (versions.shape !== uses.patches.shape || region?.name !== uses.region?.name) return 'object';
   const changed = uses.rules.filter(({ rule, scope, version, inside }) => {
     const own = region?.sheet[rule];
-    if (region && scope === region.name) return ruleVersion(own) !== version;
+    if (region && scope === regionScope(region)) return ruleVersion(own) !== version;
     // What asked the world stands in the region, which has a rule of its own now.
     return (own !== undefined && inside) || ruleVersion(sheets.world[rule]) !== version;
   });

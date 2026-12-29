@@ -2,7 +2,7 @@
 // tiles, and the height tiles it reads without a browser. The facts are a small town, as an archive has
 // them; nothing comes over the network.
 import { PbfWriter } from 'pbf';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BAKER,
   bakeAll,
@@ -11,10 +11,14 @@ import {
   layersNamed,
   pageOptions,
   pageRelease,
+  factsSound,
+  hasItsFiles,
   readBaked,
+  sourcesOf,
   tilesIn,
   withRetries,
   withoutPaths,
+  stateOf,
   type BakeOptions,
   type BakeReads,
   type Bakery,
@@ -25,8 +29,22 @@ import {
 import { detailLayers } from '../../dev/globe/detail';
 import mainText from '../../dev/globe/main.ts?raw';
 import { EXTENT, tileKey, type RawFeature, type TileId } from '../../dev/globe/overture';
+import { nearKey, sheetsAt, worldSheet } from '../../dev/globe/sheets';
 import { readWebp } from '../../dev/globe/webp';
 import { town } from './globe-town';
+
+/** How many of the next imports stop. */
+const importer = vi.hoisted(() => ({ stops: 0 }));
+vi.mock('../../src/importers/osm/index', async (original) => {
+  const real = await original<typeof import('../../src/importers/osm/index')>();
+  return {
+    ...real,
+    importOsmData: (...args: Parameters<typeof real.importOsmData>) => {
+      if (importer.stops-- > 0) throw new TypeError('Cannot read properties of undefined');
+      return real.importOsmData(...args);
+    },
+  };
+});
 
 const here = { z: 14, x: 8549, y: 5695 },
   elsewhere = { z: 14, x: 8203, y: 5450 };
@@ -162,6 +180,21 @@ describe('a baked tile', () => {
       expect(Buffer.compare(bytes, second.files.get(name)!)).toBe(0);
   });
 
+  it('is made without the car parks the importer stops on, and not without its streets', async () => {
+    importer.stops = 1;
+    const parked = await baked(here);
+    expect(parked.made).toMatchObject({ ok: true, lasting: 1 });
+    expect(parked.made.errors).toEqual([expect.stringMatching(/^import: car parks left out/)]);
+    expect(stateOf(parked, options.layers)).toBe('made');
+    // It stops without them too. The files are there, those of the streets without a triangle.
+    importer.stops = 2;
+    const bare = await baked(here);
+    expect(bare.made).toMatchObject({ ok: true, lasting: 1, counts: { streetless: 1 } });
+    expect(bare.made.layers.streets!.triangles).toBe(0);
+    expect(stateOf(bare, options.layers)).toBe('incomplete');
+    importer.stops = 0;
+  });
+
   it('is told of by its manifest, and read back by it', async () => {
     const files = new Map<string, Uint8Array<ArrayBuffer>>();
     const { bakery, manifest } = run(async (tile) => ({
@@ -187,12 +220,20 @@ describe('a baked tile', () => {
         three: expect.any(String),
       }),
       options: { layers: options.layers, cells: 160, landCover: false, crowns: 'model' },
+      // As the page's key of the same tile has them (stored.ts `nearKeys`).
+      sheets: nearKey(sheetsAt({ world: worldSheet }, 'N'), here),
+      sources: sourcesOf({ release: 'a-release', heights: 'synthetic', landCover: false }),
       memory: { peakHeap: 3, peakLive: 2, peakRss: 4 },
       cpuMs: 5,
     });
     expect(made!.ms.stages['core: import']).toBeGreaterThan(0);
     expect(made!.ms.whole).toBeGreaterThan(0);
     expect(made!.leftOut).toContain('canvas');
+    // What the page keeps beside the layers, to know what an edit reaches.
+    expect(made!.uses.blocks).toHaveLength(1);
+    expect(made!.uses.blocks[0]!.rules.length).toBeGreaterThan(0);
+    expect(made!.lanes.length).toBeGreaterThan(0);
+    expect(made!.lanes[0]).toMatchObject({ ref: expect.any(String), lanes: expect.any(Number) });
     expect(Object.keys(made!.layers)).toEqual(options.layers);
 
     for (const [name, layer] of Object.entries(made!.layers)) {
@@ -222,7 +263,7 @@ describe('a run', () => {
   /** A tile with every layer that is asked for, or without `lacks`. */
   const outcome = (more: object = {}, lacks?: string) => {
     const layers = options.layers.filter((name) => name !== lacks).map((name) => [name, {}]);
-    const made = { ok: true, errors: [], layers: Object.fromEntries(layers), ...more };
+    const made = { ok: true, errors: [], counts: {}, layers: Object.fromEntries(layers), ...more };
     return { made } as unknown as Outcome;
   };
   const made = outcome();
@@ -276,6 +317,7 @@ describe('a run', () => {
   it.each([
     ['a generator', { versions: { detail: 'an older one' } }],
     ['the baker', { baker: 'an older one' }],
+    ['the rules', { sheets: 'an older one' }],
   ])('makes a tile again that is of another version of %s', async (_, older) => {
     const { asked, bakery } = run(() => Promise.resolve(made));
     await bakeAll([here], options, maker, bakery);
@@ -305,6 +347,31 @@ describe('a run', () => {
     },
   );
 
+  const parked = 'import: car parks left out after no_ring: no such ring';
+  it('takes a tile as made that lacks only what the importer stops on each time', async () => {
+    const more = { errors: [parked], lasting: 1 };
+    const { asked, bakery, manifest } = run(() => Promise.resolve(outcome(more)));
+    const all = { made: 1, incomplete: 0, failed: 0, skipped: 0 };
+    expect(await bakeAll([here], options, maker, bakery)).toEqual(all);
+    expect(manifest(here)).toMatchObject({ state: 'made', made: more });
+    expect(await bakeAll([here], options, maker, bakery)).toEqual({ ...all, skipped: 1 });
+    expect(asked).toHaveLength(1);
+  });
+
+  it.each([
+    ['ran out of memory', { errors: [parked] }, undefined],
+    ['has another error too', { errors: [parked, 'rail: x'], lasting: 1 }, undefined],
+    ['has another that reads the same', { errors: [parked, parked], lasting: 1 }, undefined],
+    ['has no file of a layer', { errors: [parked], lasting: 1 }, 'rail'],
+    [
+      'is without its streets each time',
+      { errors: ['import: streets and rails left out'], lasting: 1, counts: { streetless: 1 } },
+      undefined,
+    ],
+  ])('takes none as made that %s', (_, more, lacks) => {
+    expect(stateOf(outcome(more, lacks), options.layers)).toBe('incomplete');
+  });
+
   it('goes on past a file that cannot be read or written', async () => {
     const { asked, bakery } = run(() => Promise.resolve(made));
     const locked = (): never => {
@@ -333,6 +400,36 @@ describe('a run', () => {
     expect(manifest(here).error).toBe('ENOSPC: no space left');
   });
 
+  it('makes a tile again whose files are not as its manifest says', async () => {
+    const files = new Map<string, number>();
+    const bake = async (tile: TileId) => ({
+      made: await bakeTile(tile, options, townReads(tile), (name, { length }) => {
+        files.set(name, length);
+      }),
+    });
+    const { asked, bakery } = run(bake);
+    const again = async () => {
+      asked.length = 0;
+      await bakeAll([here], options, maker, {
+        ...bakery,
+        found: (tile) => {
+          const manifest = bakery.found(tile);
+          return manifest && hasItsFiles(manifest, (file) => files.get(file))
+            ? manifest
+            : undefined;
+        },
+      });
+      return asked.length;
+    };
+    expect(await again()).toBe(1);
+    expect(await again()).toBe(0);
+    files.set('ground.pack', 7);
+    expect(await again()).toBe(1);
+    files.delete('rail.pack');
+    expect(await again()).toBe(1);
+    expect(await again()).toBe(0);
+  });
+
   it('makes no more tiles at a time than it may', async () => {
     let now = 0,
       most = 0;
@@ -347,6 +444,42 @@ describe('a run', () => {
     expect(asked).toHaveLength(5);
     expect(most).toBe(2);
   });
+});
+
+describe('the sources of a baked tile', () => {
+  const release = '2026-12-16.0';
+  const of = (more: object) =>
+    sourcesOf({ release, heights: 'mapterhorn', landCover: false, ...more });
+  const names = (more: object) => of(more).data.map(({ name }) => name);
+
+  it('are those it was made of, with the licences that are known', () => {
+    const { data, note } = of({});
+    expect(data).toMatchObject(
+      [
+        { name: 'OpenStreetMap', credit: '© OpenStreetMap contributors', licence: /ODbL/ },
+        { name: 'Overture Maps Foundation', release, licence: /overturemaps\.org\/attribution/ },
+        { name: 'Mapterhorn', credit: '© Mapterhorn' },
+      ].map(({ licence, ...rest }) => ({
+        ...rest,
+        ...(licence && { licence: expect.stringMatching(licence) }),
+      })),
+    );
+    expect(note).toMatch(/prototype.*not for publication/);
+  });
+
+  it('name land cover and heights only where they were read', () => {
+    expect(names({ landCover: true })).toContain('ESA WorldCover');
+    expect(names({})).not.toContain('ESA WorldCover');
+    expect(names({ heights: 'synthetic' })).not.toContain('Mapterhorn');
+  });
+});
+
+it('tells kept facts that can be read from those that cannot', () => {
+  const tile = new Uint8Array(vectorTile(here, { building: town(here).own.buildings }));
+  expect(factsSound(tile)).toBe(true);
+  const page = new TextEncoder().encode('<html>Too many requests</html>');
+  for (const wrong of [tile.subarray(0, -9), new Uint8Array(900), page])
+    expect(factsSound(wrong)).toBe(false);
 });
 
 describe('what is asked for', () => {
@@ -448,11 +581,12 @@ describe('a height tile', () => {
     body[0] = 0x2f;
     all.forEach((bit, i) => (body[1 + (i >> 3)]! |= bit << (i & 7)));
     const text = (of: string) => [...of].map((c) => c.charCodeAt(0));
-    const size = [body.length, 0, 0, 0];
-    return new Uint8Array([
-      ...[...text('RIFF'), 0, 0, 0, 0, ...text('WEBP'), ...before],
-      ...[...text('VP8L'), ...size, ...body],
-    ]);
+    const sizeOf = (n: number) => [0, 8, 16, 24].map((by) => (n >> by) & 255);
+    const chunks = [
+      ...[...text('WEBP'), ...before, ...text('VP8L'), ...sizeOf(body.length), ...body],
+      ...(body.length % 2 ? [0] : []),
+    ];
+    return new Uint8Array([...text('RIFF'), ...sizeOf(chunks.length), ...chunks]);
   };
 
   it('is found after another chunk, whose size may be odd', () => {
@@ -481,6 +615,72 @@ describe('a height tile', () => {
     expect(() => readWebp(written([side(4), side(4), [0, 4], green, green, [0, 40]]))).toThrow(
       'twice',
     );
+  });
+
+  it('is refused if it says what no picture may, though its bits can be read', () => {
+    type Field = [value: number, count: number];
+    const [size, plainBits]: Field[] = [
+      [3, 14],
+      [0, 4],
+    ];
+    const one = (symbol: number): Field[] => [
+      [0b101, 3],
+      [symbol, 8],
+    ];
+    const rest = [one(0), one(0), one(255), one(0)].flat();
+    const head: Field[] = [size!, size!, plainBits!, [0, 1]];
+    const picture =
+      (...fields: Field[]) =>
+      () =>
+        readWebp(written(fields));
+    /** A code whose lengths are told by a code of their own: `told`, three bits each, in the order of
+     * the form (17, 18, 0, 1, 2, 3, ...). */
+    const long = (told: number[], ...after: Field[]): Field[] => [
+      [0, 1],
+      [told.length - 4, 4],
+      ...told.map((length): Field => [length, 3]),
+      ...after,
+    ];
+    // It is read if nothing is wrong with it: 4 by 4 pixels, no cache, one set of codes.
+    expect(picture(...head, [0, 2], ...one(9), ...rest)().pixels[1]).toBe(9);
+    // The version, after the bit for alpha.
+    expect(picture(size!, size!, [0b0010, 4], [0, 3], ...one(9), ...rest)).toThrow('version');
+    // A cache of no bits, and of twelve.
+    for (const cache of [0, 12])
+      expect(picture(...head, [1, 1], [cache, 4], [0, 1], ...one(9), ...rest)).toThrow('cache');
+    // A distance of 40 has no meaning.
+    const { length } = rest;
+    expect(picture(...head, [0, 2], ...one(9), ...rest.slice(0, length - 2), ...one(40))).toThrow(
+      'alphabet',
+    );
+    // Lengths of 1 and 2 bits alone: one code in four is nobody's. Then three of one bit.
+    expect(picture(...head, [0, 2], ...long([0, 0, 0, 1, 2]))).toThrow('complete');
+    expect(picture(...head, [0, 2], ...long([0, 0, 1, 1, 1]))).toThrow('complete');
+    // 138 zeros three times are more than the 280 symbols: 18 is told by the bit 1, 0 by the bit 0.
+    const zeros: Field = [0b11111111, 8];
+    expect(picture(...head, [0, 2], ...long([0, 1, 1, 0], [0, 1], zeros, zeros, zeros))).toThrow(
+      'alphabet',
+    );
+    // 2 + 1023 lengths of 280.
+    expect(picture(...head, [0, 2], ...long([0, 1, 1, 0], [1, 1], [4, 3], [1023, 10]))).toThrow(
+      'alphabet',
+    );
+  });
+
+  it('is refused if bytes are left over, or missing by what the file says', () => {
+    const file = plain(4, 4, [1, 2, 3]);
+    readWebp(file);
+    expect(() => readWebp(new Uint8Array([...file, 1, 2]))).toThrow('left over');
+    const more = file.slice();
+    more[4]! += 2;
+    expect(() => readWebp(more)).toThrow('cut off');
+    // Eight bits more than its pixels take.
+    const five = [2, 1, 3, 255, 0].flatMap((symbol): [number, number][] => [
+      [0b101, 3],
+      [symbol, 8],
+    ]);
+    const long = written([[3, 14], [3, 14], [0, 7], ...five, [0, 16]]);
+    expect(() => readWebp(long)).toThrow('left over');
   });
 
   /** A picture of one colour. */

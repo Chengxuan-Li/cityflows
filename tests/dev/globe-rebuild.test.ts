@@ -224,6 +224,19 @@ describe('the objects an edit changes', () => {
         );
     });
 
+  it("a rule of a region that is called like the world sheet is not the world's", () => {
+    const named = (sheet: Partial<Sheet>): Ruling => ({
+      sheets: { ...world, region: { ...regionAt(13, sheet, 0.002), name: 'world' } },
+    });
+    const before = named({ 'height.default': 12 });
+    const { picks } = madeBy(before);
+    const uses = usesOf(frame, picks, before, {});
+    expect(reachOf(uses, here, before)).toBe('none');
+    expect(reachOf(uses, here, named({ 'height.default': 14 }))).toBe('object');
+    // Its own rule taken away: the world's holds, which is another value.
+    expect(reachOf(uses, here, named({}))).toBe('object');
+  });
+
   it('an edit that changes no resolved style changes no object', () => {
     const { picks, uses } = madeBy(before);
     const same = edits['a height as the rule has it']!;

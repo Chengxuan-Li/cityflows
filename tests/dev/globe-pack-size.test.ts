@@ -342,6 +342,19 @@ describe('the form of cache.ts, with changes', () => {
         expect(digest(columns(mesh, full))).toBe(digest(stored));
       });
 
+  it('reads a table that has rows no triangle needs', () => {
+    const position = new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1, 5, 0, 5]);
+    const mesh: PlainMesh = {
+      attributes: {
+        position: { array: position, itemSize: 3 },
+        kind: { array: new Float32Array([1, 1, 2, 3]), itemSize: 1 },
+      },
+      index: new Uint16Array([0, 1, 2]),
+    };
+    const drawn = fromColumns(columns(mesh, { fine, shared: true, rows: true }));
+    expect([...drawn.rest.kind!]).toEqual([1, 1, 2]);
+  });
+
   it('shares vertices', () => {
     const drawn = fromColumns(columns(meshes.soup, { fine, shared: true }));
     // Four corners a face, of the six it came with.
@@ -392,6 +405,54 @@ describe('the form proposed', () => {
       const cut = streams.map((stream, k) => (k === i ? stream.slice(0, -1) : stream));
       expect(() => fromLinked({ head, streams: cut }), `stream ${i}`).toThrow();
     }
+  });
+
+  it('gives back no mesh that points outside itself, whatever byte is another', () => {
+    const { head, streams } = linked(meshes.ground, variants['fine steps']!)!;
+    const random = createRandom(17);
+    const below = (n: number) => Math.floor(random.next() * n);
+    let threw = 0;
+    for (let i = 0; i < 3000; i++) {
+      const other = streams.map((stream) => stream.slice());
+      const stream = other[below(other.length)]!;
+      if (!stream.length) continue;
+      stream[below(stream.length)]! ^= 1 + below(255);
+      let drawn: DrawnMesh;
+      try {
+        drawn = fromLinked({ head, streams: other });
+      } catch {
+        threw++;
+        continue;
+      }
+      const count = drawn.position.length / 3;
+      expect(drawn.index!.every((v) => v < count)).toBe(true);
+    }
+    expect(threw).toBeGreaterThan(0);
+  });
+
+  it('reads no more than the streams can tell, whatever the head says', () => {
+    const { head, streams } = linked(meshes.ground, variants['fine steps']!)!;
+    for (const [name, value] of Object.entries(head)) {
+      if (typeof value !== 'number' || name === 'uvM' || name === 'octBits') continue;
+      for (const wrong of [4e9, -1, 1.5, NaN, value + 1])
+        expect(
+          () => fromLinked({ head: { ...head, [name]: wrong }, streams }),
+          `${name} ${wrong}`,
+        ).toThrow(/told|missing|length/);
+    }
+    for (const wrong of ['rows', 'told'] as const)
+      expect(() =>
+        fromLinked({ head: { ...head, table: { ...head.table!, [wrong]: 4e9 } }, streams }),
+      ).toThrow(/told|missing|length/);
+    expect(() => fromLinked({ head, streams: [...streams, new Uint8Array(1)] })).toThrow();
+    // Without normals and a table nothing but the head says how many vertices there are.
+    const plain = linked(meshes['soup without normals'], variants['fine steps']!)!;
+    expect(plain.head.table).toBeUndefined();
+    expect(plain.head.vertices).toBe(plain.head.points);
+    for (const wrong of [5, plain.head.points - 1, plain.head.points + 1])
+      expect(() =>
+        fromLinked({ head: { ...plain.head, vertices: wrong }, streams: plain.streams }),
+      ).toThrow(/told|missing/);
   });
 
   it('leaves a mesh to the form of cache.ts where a place is none, or beyond all steps', () => {
