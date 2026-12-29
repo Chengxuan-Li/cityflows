@@ -273,10 +273,19 @@ export function createFlightOperations(
     if (now === concept && !windOut) return;
     const next = chooser.choose(timeOfDay(timeS), wind);
     // TASK-591: a closing waits for the day's delayed movements (the concept is looked at again
-    // each second until it closes).
-    if (!next && configuration && cyclic && lateMovements(timeS)) {
-      closingS ??= timeS;
-      if (timeS - closingS < (cyclic.lateUntilS ?? 3 * 3600)) return;
+    // each second until it closes). TASK-715: on any run, it waits for the schedule's permitted
+    // late movements (`curfewLate`) up to the end of their window.
+    if (!next && configuration) {
+      const waitS =
+        cyclic && lateMovements(timeS)
+          ? (cyclic.lateUntilS ?? 3 * 3600)
+          : permittedLate(timeS)
+            ? ((profile as ScheduleProfile).curfewLate?.untilS ?? 3600)
+            : 0;
+      if (waitS) {
+        closingS ??= timeS;
+        if (timeS - closingS < waitS) return;
+      }
     }
     closingS = undefined;
     concept = now;
@@ -294,8 +303,26 @@ export function createFlightOperations(
     for (const turn of active) {
       const { phase, flight } = turn;
       if (phase === 'scheduled' || phase === 'holding' || phase === 'arriving') {
-        if (inDay(flight.arrivalS) && flight.arrivalS <= timeS + 3600) return true;
+        if (inDay(flight.arrivalS) && flight.arrivalS + (flight.arrivalLateS ?? 0) <= timeS + 3600)
+          return true;
       } else if (phase !== 'done' && phase !== 'diverted' && inDay(flight.departureS)) return true;
+    }
+    return false;
+  }
+
+  /** TASK-715: a late arrival the schedule permits in the curfew still to come or land, or a
+   * permitted late departure still on the ground. */
+  function permittedLate(timeS: number) {
+    // All turns: a late arrival may not be released (`active`) yet.
+    for (const { phase, flight } of turns) {
+      if (phase === 'scheduled' || phase === 'holding' || phase === 'arriving') {
+        if (
+          flight.arrivalLateS !== undefined &&
+          flight.arrivalS + flight.arrivalLateS <= timeS + 3600
+        )
+          return true;
+      } else if (phase !== 'done' && phase !== 'diverted' && flight.departureLateS !== undefined)
+        return true;
     }
     return false;
   }
@@ -467,7 +494,9 @@ export function createFlightOperations(
           ? 'out'
           : 'done',
       returnS: Infinity,
-      dispatchS: midnight + flight.arrivalS - fleet.arrivalLeadS(flight.typeId),
+      // TASK-715: a late arrival is released as late as it comes.
+      dispatchS:
+        midnight + flight.arrivalS + (flight.arrivalLateS ?? 0) - fleet.arrivalLeadS(flight.typeId),
     }))
     .sort((a, b) => a.dispatchS - b.dispatchS);
   const inDay = (timeS: number) => timeS >= midnight && timeS < midnight + dayS;
@@ -860,7 +889,7 @@ export function createFlightOperations(
       } else if (event.kind === 'parked') {
         turn.phase = 'parked';
         turn.readyS = Math.max(
-          flight.departureS,
+          flight.departureS + (flight.departureLateS ?? 0),
           event.timeS + aircraftTurnaroundMinutes[flight.typeId]! * 60,
         );
         onBlock(turn, event.timeS, true);

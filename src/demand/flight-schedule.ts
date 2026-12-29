@@ -37,6 +37,13 @@ export interface ScheduleProfile {
   maintenanceRate: number;
   irregularTowRate: number;
   helicopterMovements?: number;
+  /** TASK-715 (docs/decisions/2026-12-28-fra-ground.md): the curfew's permitted late movements.
+   * Each day `arrivals` of the overnight arrivals planned in the hour before the curfew land late,
+   * within its first `untilS` seconds, and `departures` of the turns departing in that hour are
+   * ready to go only once it has started. Their planned times stay (`arrivalLateS`,
+   * `departureLateS`). Drawn apart from the rest of the day, which is the same with or without
+   * them. */
+  curfewLate?: { untilS: number; arrivals: number; departures: number };
 }
 
 export interface FlightScheduleInput extends ScheduleProfile {
@@ -56,6 +63,10 @@ export interface ScheduledFlight {
   overnight: boolean;
   maintenance: boolean;
   irregularTow: boolean;
+  /** TASK-715 (`curfewLate`): the arrival comes this long after `arrivalS`. */
+  arrivalLateS?: number;
+  /** TASK-715 (`curfewLate`): the departure is ready this long after `departureS`. */
+  departureLateS?: number;
 }
 
 export const londonCitySchedule = {
@@ -249,6 +260,7 @@ export const frankfurtSchedule = {
   overnightShare: 0.12,
   maintenanceRate: 0.02,
   irregularTowRate: 0.04,
+  curfewLate: { untilS: hourS, arrivals: 4, departures: 1 },
 } satisfies ScheduleProfile;
 
 /** The schedule profiles of airports with their own, by ICAO code; others take the large
@@ -486,7 +498,47 @@ export function generateFlightSchedule(
       random.derive('helicopter'),
     ),
   ];
-  return flights
+  const day = flights
     .sort((a, b) => a.arrivalS - b.arrivalS || a.departureS - b.departureS)
-    .map((flight, index) => ({ id: `flight:${index + 1}`, ...flight }));
+    .map((flight, index): ScheduledFlight => ({ id: `flight:${index + 1}`, ...flight }));
+  if (input.curfew && input.curfewLate) lateIntoCurfew(day, input.curfew, input.curfewLate, seed);
+  return day;
+}
+
+/** TASK-715: Frankfurt's curfew rule, stated approximately: a flight planned before 23:00 that
+ * runs late may still land up to 24:00, and a late departure goes then only by exemption. The
+ * late arrivals are overnight ones (their aircraft stay for the night), drawn from those planned
+ * in the hour before the curfew, each landing at a time drawn in its first `untilS` (from 5
+ * minutes in to 10 before the end) and at least 15 minutes after its planned time; the late
+ * departures are drawn from the turns departing in that hour, each ready between the curfew's
+ * start and half its window in. A random of its own: the other flights do not change. */
+function lateIntoCurfew(
+  day: ScheduledFlight[],
+  curfew: TimeWindow,
+  late: NonNullable<ScheduleProfile['curfewLate']>,
+  seed: number,
+) {
+  const random = createRandom(seed).derive('curfew-late');
+  const startS = curfew.startS;
+  const before = (s: number) => s >= startS - hourS && s < startS;
+  const draw = <T>(pool: T[], count: number) => {
+    const picked: T[] = [];
+    while (picked.length < count && pool.length)
+      picked.push(pool.splice(Math.floor(random.next() * pool.length), 1)[0]!);
+    return picked;
+  };
+  const arrivals = day.filter(
+    (f) => f.overnight && f.standCode !== null && f.departureS >= dayS && before(f.arrivalS),
+  );
+  for (const flight of draw(arrivals, late.arrivals)) {
+    const atS = random.uniform(startS + 5 * 60, startS + late.untilS - 10 * 60);
+    flight.arrivalLateS = Math.round(Math.max(atS, flight.arrivalS + 15 * 60) - flight.arrivalS);
+  }
+  const departures = day.filter(
+    (f) => !f.overnight && f.standCode !== null && !f.maintenance && before(f.departureS),
+  );
+  for (const flight of draw(departures, late.departures)) {
+    const atS = random.uniform(startS, startS + late.untilS / 2);
+    flight.departureLateS = Math.round(atS - flight.departureS);
+  }
 }
