@@ -33,7 +33,7 @@ import {
 //   node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts \
 //     bench/fra-flight-day.ts --project <unit dir> --out <dir> [--seed 1] [--daily N] [--hours 24]
 //     [--air 20] [--wind HH:MM/FROM/KT ...]
-//     [--rederive-codes] [--wrap 3] [--cyclic]
+//     [--rederive-codes] [--wrap 3] [--cyclic] [--pass-held]
 // --wrap H (TASK-587, docs/decisions/2026-12-26-day-traffic.md): the run goes on H hours past
 // 24:00 (the schedule's carry-outs parked through the night), and the clock's hours before H are
 // written from it, a day later: the evening goes on past midnight with the same aircraft and
@@ -43,6 +43,9 @@ import {
 // registration, the night on the carry-in's stand at the start), the day's delayed movements still
 // go in the curfew, no tug stands at a nose from the start, and a vehicle stuck 10 minutes leaves.
 // The manifest's `run.seam` compares the run at H with the run at 24 h + H.
+// --pass-held (TASK-715, docs/decisions/2026-12-28-fra-ground.md): ground vehicles pass aircraft
+// held where they stand (a push the start order refuses, an aircraft standing still in a queue)
+// instead of queueing behind them on the service lanes (`passHeld`).
 // --daily: fixed-wing movements in place of the airport profile's. --wind: the wind from that time
 // (repeatable), to run the other configuration for part of the day. --rederive-codes: the inferred
 // stand and taxi edge codes again by today's rules (`derivedAirsideCodes`, as the editor does), for
@@ -62,6 +65,7 @@ const seed = Number(flag('seed') ?? 1);
 const hours = Number(flag('hours') ?? 24);
 const wrapH = Number(flag('wrap') ?? 0);
 const cyclic = args.includes('--cyclic');
+const passHeld = args.includes('--pass-held');
 if (cyclic && !wrapH) throw new Error('--cyclic needs --wrap: the clock hours before it');
 const airM = Number(flag('air') ?? 20) * 1000;
 const winds = all('wind').map((w) => {
@@ -132,7 +136,10 @@ const ground = createGroundVehicles(
     movementSpace: () => fleet.movementSpace(),
     drainTurnarounds: () => operations.drainTurnarounds(),
   },
-  cyclic ? { startTugs: false, stuckLeaveS: 600 } : {},
+  {
+    ...(cyclic ? { startTugs: false, stuckLeaveS: 600 } : {}),
+    ...(passHeld ? { passHeld: true } : {}),
+  },
 );
 console.info(`${elapsed()} s: operations ready, ${operations.metrics().scheduled} movements`);
 
@@ -502,6 +509,7 @@ const run: AircraftManifestRun = {
   winds: winds.map(({ timeS, wind }) => ({ timeS, ...wind })),
   ...(wrapH ? { wrapS: wrapH * 3600 } : {}),
   ...(cyclic ? { cyclic: true, seam: seamFigures() } : {}),
+  ...(passHeld ? { passHeld: true } : {}),
   curfewMovements: curfewMovements(),
 };
 const dir = `${out}/airport`;

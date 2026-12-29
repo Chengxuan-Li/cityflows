@@ -924,7 +924,17 @@ export interface GroundVehicleOptions {
   /** A vehicle standing still this long away from its position (`stuck`) leaves the simulation,
    * as one held off by another does after 15 s. Default: never. */
   stuckLeaveS?: number;
+  /** TASK-715 (docs/decisions/2026-12-28-fra-ground.md): vehicles pass aircraft that are held
+   * where they stand. A push the fleet's start order refuses (`startRefused`) is not taken to be
+   * a minute off (its space is crossed, as a parked aircraft's push a minute or more off), and the
+   * aircraft closes no zone; an aircraft standing still on the ground for `STILL_S` closes a zone
+   * only within its reach (half its size and 30 m), not by its route from up to 250 m, and holds
+   * vehicles short of the near part of its way ahead only. Default false. */
+  passHeld?: boolean;
 }
+
+/** TASK-715 (`passHeld`): an aircraft on the ground standing still this long is held. */
+const STILL_S = 30;
 
 export function createGroundVehicles(
   compiled: CompiledCity,
@@ -933,6 +943,13 @@ export function createGroundVehicles(
 ) {
   const startTugs = options.startTugs ?? true;
   const stuckLeaveS = options.stuckLeaveS ?? Infinity;
+  const passHeld = options.passHeld ?? false;
+  /** TASK-715 (`passHeld`): since when each aircraft on the ground has stood still. */
+  const stillSince = new Map<number, number>();
+  const held = (a: AircraftPoseSnapshot) =>
+    passHeld &&
+    (a.startRefused === true ||
+      (!standing(a.state) && nowS - (stillSince.get(a.id) ?? Infinity) >= STILL_S));
   const graph = compiled.airside!;
   const network: ServiceNetwork | null = serviceNetwork(compiled);
   const vehicles: Vehicle[] = [];
@@ -1259,6 +1276,11 @@ export function createGroundVehicles(
     aircraft = source.snapshot();
     byId.clear();
     for (const a of aircraft) byId.set(a.id, a);
+    if (passHeld)
+      for (const a of aircraft) {
+        if (a.heightM > 1 || standing(a.state) || a.speedMps > 0.1) stillSince.delete(a.id);
+        else if (!stillSince.has(a.id)) stillSince.set(a.id, timeS);
+      }
     parkedBoxes = [];
     parkedOwners = [];
     for (const a of aircraft) {
@@ -1480,16 +1502,26 @@ export function createGroundVehicles(
       if (!due && pose) {
         const ready = Math.min(readyOf.get(id) ?? Infinity, towOf.get(id) ?? Infinity);
         due = pose.state === 'ready-for-pushback' || ready <= timeS + CLEAR_BEFORE_READY_S;
-        soon = pose.state === 'ready-for-pushback' || ready <= timeS + CROSS_BEFORE_S;
+        // TASK-715 (`passHeld`): a push its start order refuses is not taken to be soon.
+        soon =
+          !held(pose) && (pose.state === 'ready-for-pushback' || ready <= timeS + CROSS_BEFORE_S);
       }
       if (!due) continue;
       const near = Math.max(15, 3 * (pose?.speedMps ?? 0));
+      // TASK-715: an aircraft standing still holds vehicles short of the near part of its way.
+      const still = kind === 'moving' && pose !== undefined && held(pose);
       bodies.forEach((body, i) => {
         const imminent =
           (kind === 'moving' && (aheadM?.[i] ?? 0) <= near) ||
           (kind === 'push' && pose !== undefined && !standing(pose.state));
         for (const part of bodyBoxes3(body))
-          boxes.push({ aircraft: id, box: part, due, imminent, soon });
+          boxes.push({
+            aircraft: id,
+            box: part,
+            due,
+            imminent,
+            soon: soon && (!still || imminent),
+          });
       });
     }
     return boxes;
@@ -1698,24 +1730,28 @@ export function createGroundVehicles(
       for (let s = zone.fromM; s < zone.toM + 2; s += 4)
         zone.samples.push(pointAtDistance(path.points, path.cumulative, Math.min(s, zone.toM)));
     }
-    for (const a of aircraft) {
-      // Its own aircraft, parked, does not hold a vehicle in or out of its stand.
-      if (a.heightM > 60 || (a.id === own && standing(a.state))) continue;
-      const type = typeById.get(a.typeId)!;
-      const radius = Math.max(type.lengthM, type.spanM) / 2;
-      let d = Infinity;
-      for (const p of zone.samples) d = Math.min(d, Math.hypot(p.x - a.x, p.y - a.y));
-      // A parked aircraft starts its push slowly (under 1 m/s2): a vehicle in a zone clears it
-      // first; once it moves it closes the zones near it.
-      if (a.state === 'parked') continue;
-      if (d < radius + 30) return true;
-      if (
-        d < Math.max(250, 40 * a.speedMps) + radius &&
-        a.route.some((e) => zone.edges.includes(e))
-      )
-        return true;
-    }
-    return false;
+    return aircraft.some((a) => closes(a, zone, own));
+  }
+
+  /** Whether one aircraft closes a zone (`zoneClosed`). */
+  function closes(a: AircraftPoseSnapshot, zone: PathZone, own: number) {
+    // Its own aircraft, parked, does not hold a vehicle in or out of its stand.
+    if (a.heightM > 60 || (a.id === own && standing(a.state))) return false;
+    // A parked aircraft starts its push slowly (under 1 m/s2): a vehicle in a zone clears it
+    // first; once it moves it closes the zones near it.
+    if (a.state === 'parked') return false;
+    // TASK-715 (`passHeld`): a push its start order refuses, as a parked one.
+    if (passHeld && a.startRefused) return false;
+    const type = typeById.get(a.typeId)!;
+    const radius = Math.max(type.lengthM, type.spanM) / 2;
+    let d = Infinity;
+    for (const p of zone.samples!) d = Math.min(d, Math.hypot(p.x - a.x, p.y - a.y));
+    if (d < radius + 30) return true;
+    // TASK-715: one standing still does not close it by its route from afar.
+    if (held(a)) return false;
+    return (
+      d < Math.max(250, 40 * a.speedMps) + radius && a.route.some((e) => zone.edges.includes(e))
+    );
   }
 
   function holdBlocker(vehicle: Vehicle, hold: Hold) {
@@ -2594,19 +2630,8 @@ export function createGroundVehicles(
       const front = vehicle.s + vehicle.lengthM / 2;
       const zone = vehicle.path.zones.find((z) => z.toM > front - 0.01);
       if (zone?.samples)
-        for (const a of aircraft) {
-          if (a.heightM > 60 || a.state === 'parked') continue;
-          const type = typeById.get(a.typeId)!;
-          const radius = Math.max(type.lengthM, type.spanM) / 2;
-          let d = Infinity;
-          for (const p of zone.samples) d = Math.min(d, Math.hypot(p.x - a.x, p.y - a.y));
-          if (
-            d < radius + 30 ||
-            (d < Math.max(250, 40 * a.speedMps) + radius &&
-              a.route.some((e) => zone.edges.includes(e)))
-          )
-            found.add(a.id);
-        }
+        for (const a of aircraft)
+          if (closes(a, zone, vehicle.turn?.aircraft ?? -1)) found.add(a.id);
     }
     return [...found];
   }
