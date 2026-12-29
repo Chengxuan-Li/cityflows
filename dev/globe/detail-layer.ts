@@ -203,6 +203,7 @@ export class DetailLayers {
   finish(layer: Layer, job: number, stats: DetailTimes, asked: number, edit?: NearEdit) {
     const detail = (layer.detail ??= nothingYet());
     if (edit && detail.stats) {
+      // No part is made of a near detail whose streets get other lanes: what gave them theirs stands.
       const { errors, uses } = stats;
       const anew = edit.blocks.length === uses.blocks.length ? edit.layers : [];
       const stand = detail.stats.errors.filter(

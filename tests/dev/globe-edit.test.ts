@@ -11,7 +11,13 @@ import type { DetailJob, DetailMessage } from '../../dev/globe/job-detail';
 import type { RebuildJob } from '../../dev/globe/job-rebuild';
 import { EXTENT, tileKey, unitToLonLat, type TileId, type Unit } from '../../dev/globe/overture';
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
-import { worldSheet, type Property, type Sheet, type Sheets } from '../../dev/globe/sheets';
+import {
+  worldSheet,
+  type Property,
+  type Region,
+  type Sheet,
+  type Sheets,
+} from '../../dev/globe/sheets';
 import type { Layer } from '../../dev/globe/tile-layer';
 import type { Slot } from '../../dev/globe/tile-plan';
 
@@ -454,6 +460,91 @@ describe('an edit on the page', () => {
     expect(did(tiles)).toEqual({
       ...{ tiles: 1, whole: { outline: 1 }, nearWhole: { under: 1 } },
     });
+  });
+
+  it('of the lanes of its streets builds its near detail whole, and nothing of its own view', async () => {
+    const tiles = await open();
+    const was = objects(tiles);
+    const sheets = withRule('lanes.minor.two-way', 2);
+    tiles.setSheets(sheets);
+    await settle(tiles);
+    expect(done()).toEqual([`detail ${key}`]);
+    expect(did(tiles)).toEqual({ nearWhole: { streets: 1 } });
+    const now = objects(tiles);
+    expect([now.layer, now.ground, now.buildings]).toEqual([was.layer, was.ground, was.buildings]);
+    expect(now.buildings).toBe(was.buildings);
+    for (const [name, part] of now.parts) expect(part, name).not.toBe(was.parts.get(name));
+    expect(drawn(tiles)).toEqual(drawn(await open(sheets)));
+    // It says what it is built by now: the same again is nothing, and back is an edit.
+    sent = [];
+    tiles.setSheets(structuredClone(sheets));
+    await settle(tiles);
+    expect(done()).toEqual([]);
+    tiles.setSheets(world);
+    await settle(tiles);
+    expect(done()).toEqual([`detail ${key}`]);
+    expect(drawn(tiles)).toEqual(drawn(await open(world)));
+  });
+
+  it('of lanes that no street of it asks for, or that they have already, starts no job', async () => {
+    const tiles = await open();
+    const was = objects(tiles);
+    for (const [rule, count] of [
+      ['lanes.primary.one-way', 3],
+      ['lanes.minor.two-way', 1],
+    ] as const) {
+      tiles.setSheets(withRule(rule, count));
+      await settle(tiles);
+      expect(done()).toEqual([]);
+      expect(did(tiles)).toEqual({});
+    }
+    staysBut(tiles, was, []);
+  });
+
+  it('of the lanes and of a building does both', async () => {
+    const tiles = await open();
+    const was = objects(tiles);
+    const patches = flat({ height: 17 }),
+      sheets = withRule('lanes.minor.two-way', 2);
+    tiles.setSheets(sheets, patches);
+    await settle(tiles);
+    expect(done()).toEqual([`rebuild ${key}`, `detail ${key}`]);
+    expect(did(tiles)).toMatchObject({ inPlace: 1, nearWhole: { streets: 1 } });
+    expect(objects(tiles).buildings).toBe(was.buildings);
+    expect(drawn(tiles)).toEqual(drawn(await open(sheets, 'quarter', patches)));
+    // An edit of a building alone leaves the streets, and what is known of their lanes.
+    sent = [];
+    tiles.setSheets(sheets, flat({ height: 18 }));
+    await settle(tiles);
+    expect(done()).toEqual([`rebuild ${key}`, `detail buildings 1 ${key}`]);
+    sent = [];
+    tiles.setSheets(world, flat({ height: 18 }));
+    await settle(tiles);
+    expect(done()).toEqual([`detail ${key}`]);
+  });
+
+  it('of a region’s lanes holds where the region does, and at its levels', async () => {
+    const [from, to] = [unitToLonLat(...at(-300, -300)), unitToLonLat(...at(4400, 4400))];
+    const polygon: [number, number][] = [
+      [from.lon, from.lat],
+      [to.lon, from.lat],
+      [to.lon, to.lat],
+      [from.lon, to.lat],
+    ];
+    const region = (more: Partial<Region>): Sheets => ({
+      ...world,
+      region: { name: 'r', polygon, sheet: {}, ...more },
+    });
+    const sheet = { 'lanes.minor.two-way': 2 };
+    const tiles = await open(region({}));
+    const coarse = { 'lanes.minor.two-way': { from: 'L1', to: 'L5' } } as const;
+    tiles.setSheets(region({ sheet, levels: coarse }));
+    await settle(tiles);
+    expect(done()).toEqual([]);
+    tiles.setSheets(region({ sheet }));
+    await settle(tiles);
+    expect(done()).toEqual([`detail ${key}`]);
+    expect(drawn(tiles).near).toEqual(drawn(await open(withRule('lanes.minor.two-way', 2))).near);
   });
 
   it('that comes before a tile is there has it built whole', async () => {

@@ -1,0 +1,291 @@
+// Prototype (not for main): the lanes of a tile's streets from the table and the sheets (dev/globe/lanes.ts)
+// as they reach the importer (osm.ts) and the near detail (detail.ts), and what the near detail does with
+// a tile the importer stops on.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { town } from './globe-town';
+import { buildDetail, type DetailOptions } from '../../dev/globe/detail';
+import { type LaneCount, type LaneRule } from '../../dev/globe/lanes';
+import { tileOsm } from '../../dev/globe/osm';
+import {
+  EXTENT,
+  tileFrame,
+  unitToLonLat,
+  type Props,
+  type RawFeature,
+  type Unit,
+} from '../../dev/globe/overture';
+import { joinRules, laneUses, lanesChanged } from '../../dev/globe/rebuild';
+import { worldSheet, type Region, type Sheet, type Sheets } from '../../dev/globe/sheets';
+
+/** What the importer was given, and whether it stops on whatever that is. */
+const importer = vi.hoisted(() => ({ stops: false, given: [] as { way: object[] }[] }));
+vi.mock('../../src/importers/osm/index', async (original) => {
+  const real = await original<typeof import('../../src/importers/osm/index')>();
+  return {
+    ...real,
+    importOsmData: (...args: Parameters<typeof real.importOsmData>) => {
+      importer.given.push(args[0]);
+      if (importer.stops)
+        throw new TypeError("Cannot read properties of undefined (reading 'outgoing')");
+      return real.importOsmData(...args);
+    },
+  };
+});
+beforeEach(() => Object.assign(importer, { stops: false, given: [] }));
+
+const here = { z: 14, x: 8549, y: 5695 };
+const frame = tileFrame(here);
+const at = (x: number, y: number): Unit => [here.x * EXTENT + x, here.y * EXTENT + y];
+const none = { land: [], landUse: [], water: [], infrastructure: [], landCover: [] };
+const oneWay = '[{"access_type":"denied","when":{"heading":"backward"}}]';
+
+/** A street from west to east at a height of the tile. */
+const street = (id: string, y: number, props: Props, from = 200, to = 3900): RawFeature => ({
+  ...{ id, type: 2, crosses: false, geometry: [[at(from, y), at((from + to) / 2, y), at(to, y)]] },
+  props: { subtype: 'road', ...props },
+});
+/** Of a tile with these streets, the lanes tag of each. */
+function tagsOf(segments: RawFeature[], sheets?: Sheets) {
+  const { data, lanes } = tileOsm(frame, { ...none, segments, connectors: [] }, { sheets });
+  const byName = new Map(data.way.map(({ tag }) => [tag.name, tag.lanes]));
+  return { lanes, tags: segments.map(({ props }) => byName.get(String(props['@name']))) };
+}
+/** A region over the west half of the tile. */
+const west = (sheet: Partial<Sheet>): Region => {
+  const [a, b] = [unitToLonLat(...at(-200, -200)), unitToLonLat(...at(2048, 4300))];
+  const polygon: Region['polygon'] = [
+    [a.lon, a.lat],
+    [b.lon, a.lat],
+    [b.lon, b.lat],
+    [a.lon, b.lat],
+  ];
+  return { name: 'west', polygon, sheet };
+};
+
+describe('a tile’s streets as OSM data', () => {
+  const primary = { class: 'primary', access_restrictions: oneWay };
+  const segments = [
+    street('a', 500, { ...primary, '@name': 'half of a divided street' }),
+    street('b', 900, {
+      ...{ class: 'residential', '@name': 'narrow' },
+      width_rules: '[{"value":5}]',
+    }),
+    street('c', 1300, { class: 'residential', '@name': 'plain' }),
+    street('d', 1700, { class: 'footway', '@name': 'path' }),
+  ];
+
+  it('have the lanes the table names, and none where the importer comes to them itself', () => {
+    const { tags, lanes } = tagsOf(segments);
+    expect(tags).toEqual(['2', '1', undefined, undefined]);
+    expect(lanes.map(({ rule, scope, read }) => [rule, scope, read])).toEqual([
+      ['lanes.primary.one-way', 'world', 1],
+      ['lanes.minor.narrow', 'world', 1],
+      ['lanes.minor.two-way', 'world', 1],
+    ]);
+  });
+
+  it('have those of the sheet that holds where they are', () => {
+    const inEast = street('e', 2100, { ...primary, '@name': 'east' }, 2500, 3900);
+    const inWest = street('f', 2500, { ...primary, '@name': 'west' }, 200, 1800);
+    const region = west({ 'lanes.primary.one-way': 4 });
+    const { tags, lanes } = tagsOf([inEast, inWest], { world: worldSheet, region });
+    expect(tags).toEqual(['2', '4']);
+    expect(lanes.map(({ rule, scope }) => [rule, scope])).toEqual([
+      ['lanes.primary.one-way', 'world'],
+      ['lanes.primary.one-way', 'west'],
+    ]);
+    const world = { ...worldSheet, 'lanes.primary.one-way': 3 };
+    expect(tagsOf([inEast, inWest], { world }).tags).toEqual(['3', '3']);
+  });
+
+  it('are read at each piece where a segment is cut', () => {
+    const bridged = street('g', 2900, {
+      ...{ class: 'secondary', '@name': 'bridged' },
+      connectors: '[{"connector_id":"c0","at":0},{"connector_id":"c1","at":1}]',
+      road_flags: '[{"values":["is_bridge"],"between":[0.5,1]}]',
+      access_restrictions: oneWay.replace('}}', '},"between":[0.5,1]}'),
+    });
+    const connectors = [at(200, 2900), at(3900, 2900)].map((p, i): RawFeature => ({
+      ...{ id: `c${i}`, type: 1, crosses: false, geometry: [[p]], props: {} },
+    }));
+    const { data } = tileOsm(frame, { ...none, segments: [bridged], connectors });
+    expect(data.way).toHaveLength(2);
+    const byBridge = (yes: boolean) => data.way.find(({ tag }) => !!tag.bridge === yes)!.tag;
+    expect(byBridge(true)).toMatchObject({ oneway: 'yes', lanes: '2' });
+    expect(byBridge(false).oneway ?? byBridge(false).lanes).toBeUndefined();
+  });
+});
+
+describe('whether an edit gives a street other lanes', () => {
+  const primary = { class: 'primary', access_restrictions: oneWay };
+  const segments = [
+    street('a', 500, { ...primary, '@name': 'west' }, 200, 1800),
+    street('b', 900, { ...primary, '@name': 'east' }, 2500, 3900),
+    street('c', 1300, { class: 'residential', '@name': 'side street' }, 200, 1800),
+  ];
+  const recordOf = (sheets: Sheets) => {
+    const record = laneUses(here, sheets);
+    joinRules(record.rules, tagsOf(segments, sheets).lanes);
+    return record;
+  };
+  const edited = (from: Sheets, to: Sheets) => lanesChanged(recordOf(from), here, to);
+  const world: Sheets = { world: worldSheet };
+  const set = (sheet: Partial<Sheet>): Sheets => ({ world: { ...worldSheet, ...sheet } });
+
+  it('is told by the rules that its streets asked, and by the count they come to', () => {
+    expect(edited(world, world)).toBe(false);
+    expect(edited(world, set({ 'lanes.primary.one-way': 3 }))).toBe(true);
+    // What the table says, what the importer would not read, and what no street here asks.
+    expect(edited(world, set({ 'lanes.primary.one-way': 2 }))).toBe(false);
+    expect(edited(world, set({ 'lanes.primary.one-way': 0 }))).toBe(false);
+    expect(edited(world, set({ 'lanes.secondary.one-way': 3 }))).toBe(false);
+    expect(edited(world, set({ 'height.default': 20 }))).toBe(false);
+  });
+
+  it('is told of a region by the streets in it', () => {
+    const region = (sheet: Partial<Sheet>, sheets = world): Sheets => ({
+      ...sheets,
+      region: west(sheet),
+    });
+    // Its outline alone gives no street another count, nor does its name.
+    expect(edited(world, region({}))).toBe(false);
+    expect(edited(world, region({ 'lanes.primary.one-way': 3 }))).toBe(true);
+    expect(edited(region({}), region({ 'lanes.minor.two-way': 'shared' }))).toBe(true);
+    const own = region({ 'lanes.primary.one-way': 3 });
+    expect(edited(own, { ...own, region: { ...own.region!, name: 'another' } })).toBe(false);
+    expect(edited(own, region({}))).toBe(true);
+    expect(edited(own, world)).toBe(true);
+    // The world's rule for the side street, which stands in the region, where that has its own.
+    const side = region({ 'lanes.minor.two-way': 2 });
+    const all = region({ 'lanes.minor.two-way': 2 }, set({ 'lanes.minor.two-way': 'shared' }));
+    expect(edited(side, all)).toBe(false);
+  });
+
+  it('is never missed, and with the outline as it was never told for nothing', () => {
+    let seed = 7;
+    const pick = <T>(list: readonly T[]) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return list[(seed >>> 8) % list.length]!;
+    };
+    const rules = ['lanes.primary.one-way', 'lanes.minor.two-way', 'lanes.motorway'] as const;
+    const counts: (LaneCount | undefined)[] = [undefined, 1, 2, 3, 0];
+    const some = () =>
+      Object.fromEntries(
+        rules.flatMap((rule) => {
+          const count = pick(counts);
+          return count === undefined ? [] : [[rule, count]];
+        }),
+      ) as Partial<Sheet>;
+    const narrow = (region: Region): Region => ({
+      ...region,
+      polygon: region.polygon.map(([lon, lat], i) => [i === 1 || i === 2 ? lon + 0.02 : lon, lat]),
+    });
+    const sheetsBy = (): Sheets => {
+      const own = pick([undefined, west(some()), narrow(west(some()))]);
+      return { ...set(some()), ...(own && { region: own }) };
+    };
+    let changes = 0;
+    for (let n = 0; n < 600; n++) {
+      const [from, to] = [sheetsBy(), sheetsBy()];
+      const other =
+        String(tagsOf(segments, from).tags.map(String)) !==
+        String(tagsOf(segments, to).tags.map(String));
+      const told = edited(from, to);
+      if (other) changes++;
+      if (other) expect(told, `edit ${n}`).toBe(true);
+      const same = JSON.stringify(from.region?.polygon) === JSON.stringify(to.region?.polygon);
+      if (same) expect(told, `edit ${n}`).toBe(other);
+    }
+    expect(changes).toBeGreaterThan(200);
+  });
+});
+
+const options: DetailOptions = {
+  layers: ['streets'],
+  ...{ cells: 80, landCover: false, crowns: 'kit' },
+};
+const build = (facts: ReturnType<typeof town>['facts'], more: Partial<DetailOptions> = {}) =>
+  buildDetail(frame, facts, [], town(here).heightAt, { ...options, ...more });
+const triangles = ({ stats }: ReturnType<typeof build>) => stats.sizes.streets!.triangles;
+
+describe('the near detail', () => {
+  it('draws the lanes of the sheets, and says what gave them', () => {
+    const world = { ...worldSheet, 'lanes.minor.two-way': 2 };
+    const plain = build(town(here).facts),
+      wide = build(town(here).facts, { sheets: { world } });
+    expect(plain.stats.errors).toEqual([]);
+    expect(wide.stats.errors).toEqual([]);
+    const rules = [expect.objectContaining({ rule: 'lanes.minor.two-way', read: 2 }) as object];
+    expect(plain.stats.lanes).toEqual({ rules });
+    expect(wide.stats.lanes).toEqual({ rules });
+    expect(wide.stats.lanes.rules[0]!.version).not.toBe(plain.stats.lanes.rules[0]!.version);
+    // Each street has a line more to either side of its middle.
+    expect(triangles(wide)).toBeGreaterThan(triangles(plain));
+  });
+
+  it('says the same of a tile that is built in quarters', () => {
+    const { stats } = build(town(here).facts, { quarters: [0, 1, 2, 3] });
+    const [one, ...others] = stats.lanes.rules;
+    expect(one).toMatchObject({ rule: 'lanes.minor.two-way' satisfies LaneRule });
+    expect(others).toEqual([]);
+    expect(stats.lanes.outline).toBeUndefined();
+    const sheets = { world: worldSheet, region: west({}) };
+    expect(build(town(here).facts, { sheets }).stats.lanes.outline).toBeDefined();
+  });
+});
+
+describe('a tile that the importer stops on', () => {
+  /** A car park that no street reaches, and beside it a closed street that the edge cuts: the importer
+   * looks for a way out of it and reads lanes that are not there (Zurich airport). */
+  const lot = () => {
+    const { facts } = town(here);
+    const closed = street(
+      'gers-w950',
+      3400,
+      { class: 'service', access_restrictions: '[{"access_type":"denied"}]' },
+      3700,
+      5200,
+    );
+    const ring = [at(3750, 3520), at(3900, 3520), at(3900, 3620), at(3750, 3620)];
+    const parking: RawFeature = {
+      ...{ id: 'gers-w951', type: 3, crosses: false, geometry: [ring] },
+      props: { source_tags: '{"amenity":"parking"}' },
+    };
+    return {
+      ...facts,
+      segments: [closed],
+      connectors: [],
+      landUse: [...facts.landUse, parking],
+    };
+  };
+  const isParking = ({ tag }: { tag?: Record<string, string> }) => tag?.amenity === 'parking';
+
+  it('for a car park is built without its car parks', () => {
+    const { parts, stats } = build(lot());
+    expect(stats.ok).toBe(true);
+    expect(stats.counts).toMatchObject({ withoutParking: 1 });
+    expect(stats.counts).not.toHaveProperty('streetless');
+    expect(stats.errors).toHaveLength(1);
+    expect(stats.errors[0]).toMatch(/^import: car parks left out after .*reading 'lane'/s);
+    expect(importer.given.map(({ way }) => way.filter(isParking).length)).toEqual([1, 0]);
+    expect(parts.map(({ name }) => name)).toContain('streets');
+    expect(triangles({ parts, stats })).toBeGreaterThan(0);
+  });
+
+  it('whatever is left out is built without its streets', () => {
+    importer.stops = true;
+    const { facts, heightAt } = town(here);
+    const { parts, stats } = buildDetail(frame, facts, [], heightAt, {
+      ...options,
+      layers: ['streets', 'ground', 'trees'],
+    });
+    expect(importer.given).toHaveLength(2);
+    expect(stats.ok).toBe(true);
+    expect(stats.counts).toMatchObject({ streetless: 1, roadless: 1 });
+    expect(stats.errors[0]).toMatch(/^import: streets and rails left out after .*'outgoing'/s);
+    expect(parts.map(({ name }) => name)).toEqual(expect.arrayContaining(['ground', 'trees']));
+    expect(stats.sizes.ground!.triangles).toBeGreaterThan(0);
+    // The rules were asked all the same: another count may be one that the importer does not stop on.
+    expect(stats.lanes.rules).toHaveLength(1);
+  });
+});

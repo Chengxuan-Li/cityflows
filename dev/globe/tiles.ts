@@ -36,7 +36,7 @@ import { NEAR_WAIT_MS, type Programs } from './programs';
 import { nearEdit, type NearEdit } from './near-rebuild';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
-import { changeOf, readAlike } from './rebuild';
+import { changeOf, lanesChanged, readAlike } from './rebuild';
 import type { Unfit } from './replace';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
@@ -103,11 +103,12 @@ type Message =
 
 /** Why an edit has all of a tile built, or all of its near detail. Found before any job is sent: `coarse`
  * does not tell its buildings, on another `outline` of a region the ground is another, `unmade` was not
- * there yet or not all of it, and the near detail goes with the view `under` it that is built whole.
+ * there yet or not all of it, the near detail goes with the view `under` it that is built whole, and
+ * where some of its `streets` get other lanes nearly every layer of it may be another.
  * Found after a job for a part was sent: the facts are not those it was built of (`read`), or not as many
  * buildings (`count`); the job `failed` or got `stuck`; or the view it was for is gone (`behind`). */
 const whys = [
-  ...(['coarse', 'outline', 'unmade', 'under'] as const),
+  ...(['coarse', 'outline', 'unmade', 'under', 'streets'] as const),
   ...(['read', 'count', 'failed', 'stuck', 'behind'] as const),
 ];
 type Why = (typeof whys)[number];
@@ -1259,13 +1260,13 @@ export class Tiles {
       }
       const near = this.nearChange(slot, layer);
       if (near) {
-        if (near !== 'all') {
+        if (typeof near === 'object') {
           this.edits.set(slot, { rules, layer, near });
           // It is found from what is drawn. What came for older rules would be drawn over that.
           this.plan.unstage(slot);
           const arrival = this.nearing.get(slot);
           if (arrival) arrival.lost = true;
-        } else whole.set(slot, 'read');
+        } else whole.set(slot, near);
         continue;
       }
       this.plan.keep(slot, rules);
@@ -1274,10 +1275,11 @@ export class Tiles {
     return whole;
   }
 
-  /** What of a near detail the rules and patches in force change: nothing if undefined. */
-  private nearChange(slot: TileSlot, { detail, picks, uses }: Layer): NearEdit | 'all' | undefined {
+  /** What of a near detail the rules and patches in force change: nothing if undefined, all of it for a
+   * reason. */
+  private nearChange(slot: TileSlot, { detail, picks, uses }: Layer): NearEdit | Why | undefined {
     // Where a neighbour did not come for the tile's own view, that has other buildings.
-    if (!detail?.stats?.uses || detail.stats.uses.known !== uses?.read?.known) return 'all';
+    if (!detail?.stats?.uses || detail.stats.uses.known !== uses?.read?.known) return 'read';
     const { tile } = slot;
     const near = ({ sheets, patches }: Ruling) => ({ sheets: sheetsAt(sheets, 'N'), patches });
     const parts = [...detail.parts.values()].filter(({ name }) => name === 'buildings');
@@ -1287,6 +1289,7 @@ export class Tiles {
       return shows && near(shows);
     };
     const now = near({ sheets: this.sheets, patches: this.patchesAt(tile, 'N')?.patches });
+    if (lanesChanged(detail.stats.lanes, tile, now.sheets)) return 'streets';
     const edit = nearEdit(this.frameOf(slot), detail.stats, picks, was, now);
     const layers = edit?.layers.filter((name) => this.settings.layers.includes(name));
     return edit && layers?.length ? { ...edit, layers } : undefined;

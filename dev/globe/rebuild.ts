@@ -4,7 +4,8 @@
 // come out otherwise are what is built anew (replace.ts, job-rebuild.ts). No DOM, no three.js.
 import { drawnAs, type Pick as Picked } from './assemble';
 import { hashText } from '../../src/geo/seed';
-import { unitToLonLat, type TileFrame, type TileId } from './overture';
+import { countIn, isLaneRule } from './lanes';
+import { tilesRound, unitToLonLat, type TileFrame, type TileId } from './overture';
 import type { PlacedPatch } from './patches';
 import {
   onlyPaints,
@@ -20,16 +21,18 @@ import {
   type Resolved,
   type Ruling,
   type Scope,
+  type Sheet,
   type Sheets,
 } from './sheets';
 
-/** What a tile's buildings asked of one rule, as it was in one scope. */
+/** What a tile's buildings, or the streets of its near detail, asked of one rule, as it was in one
+ * scope. */
 export interface RuleUse {
   rule: Property;
   scope: string;
   version: string;
-  /** Buildings it was asked about, and those whose drawn value it gave: the map or a patch may give
-   * the value, and a rule that was asked can decide by its next version. */
+  /** Buildings (pieces of streets) it was asked about, and those whose drawn value it gave: the map or
+   * a patch may give the value, and a rule that was asked can decide by its next version. */
   read: number;
   won: number;
   /** Of the world's rules: how many of the buildings asking stand in the region, which has none of its
@@ -80,6 +83,27 @@ const versionsOf = (patches: readonly PlacedPatch[]) => ({
 const add = (counts: Record<string, number>, name: string, n = 1) =>
   (counts[name] = (counts[name] ?? 0) + n);
 
+/** The version of a rule in a sheet: of a lane rule that of the count it comes to. */
+const versionIn = (sheet: Partial<Sheet>, rule: Property) =>
+  ruleVersion(isLaneRule(rule) ? countIn(sheet, rule) : sheet[rule]);
+
+/** Notes that something in a scope asked a rule, and whether that decided. */
+export function noteUse(
+  uses: Map<string, RuleUse>,
+  rule: Property,
+  { sheet, from, region }: Pick<Scope, 'sheet' | 'from' | 'region'>,
+  won: boolean,
+) {
+  const scope = from[rule] ?? 'world',
+    key = `${rule} ${scope}`;
+  let use = uses.get(key);
+  if (!use)
+    uses.set(key, (use = { rule, scope, version: versionIn(sheet, rule), read: 0, won: 0 }));
+  use.read++;
+  if (won) use.won++;
+  if (region && scope !== region) use.inside = (use.inside ?? 0) + 1;
+}
+
 /** What buildings asked of the rules: part of a record. `why`: the reasons for how each is drawn. */
 export function recordOf(
   buildings: Iterable<
@@ -90,23 +114,15 @@ export function recordOf(
     classes: Uses['classes'] = {},
     rules = new Map<string, RuleUse>();
   for (const { facts, areaM2, partFloors, why, scope } of buildings) {
-    const { sheet, from, region } = scope;
+    const { sheet, region } = scope;
     add(scopes, region ?? 'world');
     add(classes, facts.sub ?? 'yes');
     // The reasons that name a scope are rules' values. Of the roof of an outbuilding, flat whatever the
     // rules say, the reason names none.
     const won = new Set(Object.values(why).flatMap(({ scope, rule }) => (scope && rule) || []));
     const floors = facts.levels !== undefined || why.levels?.source === 'patch';
-    for (const rule of rulesRead(facts, areaM2, sheet, { floors, partFloors })) {
-      const scope = from[rule] ?? 'world',
-        key = `${rule} ${scope}`;
-      let use = rules.get(key);
-      if (!use)
-        rules.set(key, (use = { rule, scope, version: ruleVersion(sheet[rule]), read: 0, won: 0 }));
-      use.read++;
-      if (won.has(rule)) use.won++;
-      if (region && scope !== region) use.inside = (use.inside ?? 0) + 1;
-    }
+    for (const rule of rulesRead(facts, areaM2, sheet, { floors, partFloors }))
+      noteUse(rules, rule, scope, won.has(rule));
   }
   return { scopes, classes, rules: [...rules.values()] };
 }
@@ -150,17 +166,50 @@ export function joinUses(
   for (const { scopes, classes, rules } of others) {
     for (const [name, n] of Object.entries(scopes)) add(joined.scopes, name, n);
     for (const [name, n] of Object.entries(classes)) add(joined.classes, name, n);
-    for (const use of rules) {
-      const same = joined.rules.find(({ rule, scope }) => rule === use.rule && scope === use.scope);
-      if (!same) joined.rules.push({ ...use });
-      else {
-        same.read += use.read;
-        same.won += use.won;
-        if (use.inside) same.inside = (same.inside ?? 0) + use.inside;
-      }
-    }
+    joinRules(joined.rules, rules);
   }
   return joined;
+}
+
+/** Adds what was asked of the rules to a list of that. */
+export function joinRules(to: RuleUse[], more: readonly RuleUse[]) {
+  for (const use of more) {
+    const same = to.find(({ rule, scope }) => rule === use.rule && scope === use.scope);
+    if (!same) to.push({ ...use });
+    else {
+      same.read += use.read;
+      same.won += use.won;
+      if (use.inside) same.inside = (same.inside ?? 0) + use.inside;
+    }
+  }
+}
+
+/** What the streets of a near detail were given their lanes by. */
+export interface LaneUses {
+  rules: RuleUse[];
+  /** The version of the region's outline, where that touches the tile or one beside it. */
+  outline?: string;
+}
+/** That record, with nothing asked yet: `joinRules` adds what the streets of each block did (osm.ts).
+ * `sheets`: as they hold at the near detail. */
+export function laneUses(tile: TileId, sheets: Sheets): LaneUses {
+  const region = regionOn(sheets, tilesRound(tile));
+  return { rules: [], ...(region && { outline: outlineVersion(region) }) };
+}
+
+/** Whether other sheets give a street of a near detail another count of lanes than it was built with. By
+ * the record alone: with the region's outline elsewhere it does not tell which streets are in it, and
+ * a rule that some street asked must come to the same in both scopes. */
+export function lanesChanged({ rules, outline }: LaneUses, tile: TileId, sheets: Sheets): boolean {
+  const region = regionOn(sheets, tilesRound(tile));
+  const moved = (region && outlineVersion(region)) !== outline;
+  return rules.some(({ rule, scope, version, read, inside = 0 }) => {
+    const world = versionIn(sheets.world, rule);
+    const own = region?.sheet[rule] === undefined ? world : versionIn(region.sheet, rule);
+    if (moved) return world !== version || own !== version;
+    const within = scope === 'world' ? inside : read;
+    return (within > 0 && own !== version) || (within < read && world !== version);
+  });
 }
 
 /** What an edit can do to a tile. `paint`: colours alone (palette.ts `repaint`). `object`: some of its

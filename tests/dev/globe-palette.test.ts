@@ -341,6 +341,7 @@ describe('an edit that only paints', () => {
     expect(is({ ...world, region: own }, { ...world, region: tinted })).toBe(true);
     expect(is(world, world)).toBe(false);
     expect(is(world, taller)).toBe(false);
+    expect(is(world, { world: { ...worldSheet, 'lanes.primary.one-way': 3 } })).toBe(false);
     expect(is(world, { world: { ...repainted.world, 'height.default': 14 } })).toBe(false);
     // A region's outline is drawn on the ground.
     expect(is(world, { ...world, region: tinted })).toBe(false);
@@ -358,6 +359,11 @@ describe('an edit that only paints', () => {
     const denser = { world: { ...worldSheet, 'urban.built-missing': 0.4 } };
     expect(shapeKey(denser, tile)).toBe(shapeKey(world, tile));
     expect(paintKey(denser, tile)).not.toBe(paintKey(world, tile));
+    // Lanes are the near detail's alone.
+    const lanes = { world: { ...worldSheet, 'lanes.primary.one-way': 3 } };
+    expect(shapeKey(lanes, tile)).toBe(shapeKey(world, tile));
+    expect(paintKey(lanes, tile)).toBe(paintKey(world, tile));
+    expect(nearKey(lanes, tile)).not.toBe(nearKey(world, tile));
     // The near detail has its colours in its geometry, and nothing of coarse tiles.
     expect(nearKey(repainted, tile)).not.toBe(nearKey(world, tile));
     expect(nearKey(denser, tile)).toBe(nearKey(world, tile));

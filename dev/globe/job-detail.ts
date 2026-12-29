@@ -102,7 +102,7 @@ async function postStored(job: DetailJob, keys: readonly string[], start: number
   const units = await Promise.all(
     keys.map((key) =>
       storedTile(key, ({ parts, stats }: Stored) => {
-        mustHave(stats, 'ok', 'errors', 'uses');
+        mustHave(stats, 'ok', 'errors', 'uses', 'lanes');
         const messages = parts.map(({ layer, about }) => {
           mustHave(layer, 'buffers', 'geometries', 'textures');
           mustHave(about, 'name', 'place', 'block');
@@ -228,6 +228,7 @@ export async function detail(job: DetailJob) {
       cells: job.cells,
       landCover: job.landCover,
       crowns: job.crowns,
+      sheets: sheetsAt(job.sheets, 'N'),
       quarters: job.quarters?.filter((quarter) => !only || only.blocks.includes(quarter)),
     },
     beside.features,

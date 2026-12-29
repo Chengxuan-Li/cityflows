@@ -4,6 +4,7 @@
 // patch (patches.ts) wins over both, for the properties it sets.
 import { childSeed, hashText, seedOfRef, unit } from '../../src/geo/seed';
 import { storeyM } from '../../src/render3d/roofs';
+import { laneRows, type LaneSheet } from './lanes';
 import { inRange, type LevelRange } from './levels';
 import {
   EXTENT,
@@ -19,7 +20,8 @@ import type { Level } from './select';
 export const roofChoices = ['flat', 'gabled', 'hipped', 'pyramidal', 'mansard'] as const;
 export type RoofChoice = (typeof roofChoices)[number];
 
-export interface Sheet {
+/** Its rules for lanes are absent where the table's hold (lanes.ts). */
+export interface Sheet extends Partial<LaneSheet> {
   /** The whole height, roof included, of a building with no height and no floor count. */
   'height.default': number;
   /** The same for an outbuilding (a garage, a shed, a small hut). */
@@ -240,6 +242,10 @@ export function sheetKey(sheets: Sheets, tile: TileId) {
 const pickKeys = <T extends object>(record: T, paint: boolean, among = paints) =>
   Object.fromEntries(Object.entries(record).filter(([key]) => among.has(key) === paint)) as T;
 
+/** The rules that a tile's own view and a coarse tile have nothing of in their shape: those that only
+ * paint, and those for lanes, which the streets of the near detail alone read. */
+const unshaped = new Set<string>([...paints, ...laneRows.map(({ rule }) => rule)]);
+
 /** The sheets without some rules: those that only paint, unless others are named. */
 function withoutPaint({ world, region }: Sheets, rules = paints): Sheets {
   if (!region) return { world: pickKeys(world, false, rules) };
@@ -269,10 +275,10 @@ export const shapesOf = (patch: PlacedPatch) => partOf(patch, false);
 const patchKey = (patches: readonly string[]) =>
   patches.length ? `+${hashOf(patches.join(''))}` : '';
 
-/** `sheetKey` of all but the rules that only paint, and the patches that touch the tile but for what
- * of them only paints: while it stays, so does a tile's geometry. */
+/** `sheetKey` of all but the rules that leave the shape alone (`unshaped`), and the patches that touch
+ * the tile but for what of them only paints: while it stays, so does a tile's geometry. */
 export const shapeKey = (sheets: Sheets, tile: TileId, patches: readonly PlacedPatch[] = []) =>
-  sheetKey(withoutPaint(sheets), tile) + patchKey(partsOf(patches, false));
+  sheetKey(withoutPaint(sheets, unshaped), tile) + patchKey(partsOf(patches, false));
 
 /** The rules that only the ground of coarse tiles reads. */
 const coarseOnly = new Set<string>(['urban.built-missing' satisfies Property]);

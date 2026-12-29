@@ -7,8 +7,8 @@
 // that carry `lanes`. A reason ends with how many of the ways its row decides have the row's count,
 // each way counted once. A row leaves the importer's default only where it has 20 ways or more.
 import { hashText } from '../../src/geo/seed';
-import type { Props } from './overture';
-import type { Region, Scope, Why } from './sheets';
+import { holdsAt, jsonOf, type Props, type Scoped } from './overture';
+import type { Region, Why } from './sheets';
 
 /** Lanes a direction, or one lane that both directions of a two-way street use in turn, which the
  * importer draws without a centre line. */
@@ -139,18 +139,17 @@ export const laneRows = [
 ] as const satisfies readonly LaneRow[];
 
 /** Names the table: it changes when a row does. The world's rows are in no sheet, so `sheetKey`
- * (sheets.ts) does not cover them: it belongs in the cache key of what is built from them. */
+ * (sheets.ts) does not cover them: it is in the key of what is built from them (stored.ts). */
 export const lanesVersion = hashText(JSON.stringify(laneRows)).toString(16).padStart(8, '0');
 
 export type LaneRule = (typeof laneRows)[number]['rule'];
 /** What a sheet can set: a row's count. A row it leaves out keeps the table's. */
 export type LaneSheet = Record<LaneRule, LaneCount>;
 
-/** The part of a scope that is read here. `scopeAt` (sheets.ts) copies every rule of a region's
- * sheet by its name, these too, though its `Sheet` does not list them yet. */
+/** The part of a scope that is read here. */
 export interface LaneScope {
-  sheet: Partial<Scope['sheet'] & LaneSheet>;
-  from: Readonly<Record<string, string>>;
+  sheet: Partial<LaneSheet>;
+  from: Readonly<Partial<Record<LaneRule, string>>>;
 }
 
 export interface LaneWhy extends Pick<Why, 'value' | 'scope'> {
@@ -167,8 +166,7 @@ export interface Lanes {
   why: LaneWhy;
 }
 
-interface Rule {
-  between?: [number, number];
+interface Rule extends Scoped {
   when?: { heading?: string; mode?: string[]; recognized?: string[]; using?: string[] };
 }
 interface Access extends Rule {
@@ -181,22 +179,9 @@ interface Flags extends Rule {
   values?: string[];
 }
 
-/** A property's rules that hold at a place along the segment, read as osm.ts reads them: `at`
- * undefined, those that cover most of it. */
-function rulesAt<T extends Rule>(value: unknown, at: number | undefined): T[] {
-  if (typeof value !== 'string') return [];
-  let rules: T[];
-  try {
-    rules = JSON.parse(value) as T[];
-  } catch {
-    return [];
-  }
-  return rules.filter(({ between }) => {
-    if (!between) return true;
-    const [a, b] = between;
-    return at === undefined ? b - a >= 0.5 : at >= a - 1e-6 && at <= b + 1e-6;
-  });
-}
+/** A property's rules that hold at a place along the segment. */
+const rulesAt = <T extends Rule>(value: unknown, at: number | undefined) =>
+  jsonOf<T[]>(value, []).filter((rule) => holdsAt(rule, at));
 
 const linkable = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
 const drivable = new Set([...linkable, ...minor]);
@@ -204,6 +189,16 @@ const mappedKeys = ['lanes', 'lanes:forward', 'lanes:backward'];
 /** The most the importer reads. */
 const mostLanes = 32;
 const isCount = (n: number) => Number.isInteger(n) && n >= 1 && n <= mostLanes;
+
+const tableCounts = new Map<string, LaneCount>(laneRows.map(({ rule, lanes }) => [rule, lanes]));
+/** Whether a rule of a sheet is one for lanes. */
+export const isLaneRule = (rule: string): rule is LaneRule => tableCounts.has(rule);
+/** The count a sheet gives a rule: what it sets, or the table's where it sets none or none that could be
+ * read anywhere. Two sheets that give a rule the same draw its streets the same. */
+export function countIn(sheet: Partial<LaneSheet>, rule: LaneRule): LaneCount {
+  const set = sheet[rule];
+  return set !== undefined && (set === 'shared' || isCount(set)) ? set : tableCounts.get(rule)!;
+}
 
 /** The lanes the importer gives a street with no `lanes` tag, both directions together
  * (`roadSpecs`, src/importers/osm/roads.ts). */
@@ -255,8 +250,9 @@ export function lanesOf(props: Props, scope: LaneScope, at?: number): Lanes | un
   const totalOf = (lanes: LaneCount) => (lanes === 'shared' ? 1 : lanes * (oneWay ? 1 : 2));
   // A sheet's count that the importer would not read is passed over, as a mapped one is.
   const set = scope.sheet[row.rule];
-  const holds = set !== undefined && isCount(totalOf(set)) && (set === 'shared' || isCount(set));
-  const lanes = holds ? set : row.lanes;
+  const counted = countIn(scope.sheet, row.rule);
+  const holds = set === counted && isCount(totalOf(counted));
+  const lanes = holds ? counted : row.lanes;
   const total = totalOf(lanes);
   return {
     tags: total === importerTotal(kind, link, oneWay) ? {} : { lanes: String(total) },
@@ -273,7 +269,7 @@ export function lanesOf(props: Props, scope: LaneScope, at?: number): Lanes | un
 /** A region as an example of a sheet's own counts, from the mapped one-way streets of Punggol:
  * residential, 21 ways of 2 lanes, 14 of 3 and 5 of 4; secondary, 7 of 2, 50 of 3 and 38 of more.
  * Sengkang's, which are other ways, say the same: 45 of 64 have 2, and 20 of 33 have 3. */
-export const singapore: Omit<Region, 'sheet'> & { sheet: Partial<LaneSheet> } = {
+export const singapore: Region = {
   name: 'Singapore (rough)',
   // Drawn by hand: a rough outline of the main island, not a boundary.
   polygon: [

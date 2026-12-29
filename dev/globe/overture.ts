@@ -149,6 +149,28 @@ export function geometrySource(props: Props) {
   }
 }
 
+/** A property that the tiles give as JSON; `fallback` where it is missing or cannot be read. */
+export function jsonOf<T>(value: unknown, fallback: T): T {
+  if (typeof value !== 'string') return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/** A rule of a street or a rail that may hold for a part of its length: from and to, 0 to 1. */
+export interface Scoped {
+  between?: [number, number];
+}
+/** Whether such a rule holds at a place along the segment; `at` undefined: the place is unknown, and it
+ * holds if it covers most of the segment. */
+export function holdsAt({ between }: Scoped, at: number | undefined) {
+  if (!between) return true;
+  const [a, b] = between;
+  return at === undefined ? b - a >= 0.5 : at >= a - 1e-6 && at <= b + 1e-6;
+}
+
 const osmTypes: Record<string, string> = { n: 'node', w: 'way', r: 'relation' };
 
 /** The feature's ref (TASK-593): the OSM object Overture names as its source, else Overture's own
