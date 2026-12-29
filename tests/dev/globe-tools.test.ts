@@ -64,8 +64,7 @@ function pageOf(sheets: Sheets = { world: worldSheet }, patches?: PatchSet) {
       ruling.sheets,
       ruling.patches,
     );
-    const uses = usesOf(frame, picks, ruling, {});
-    return { tile, level: 'L1', drawn, rebuilding: false, uses, picks };
+    return { tile, level: 'L1', drawn, rebuilding: false, picks };
   };
   const held = (): HeldTile[] => {
     const [first, second] = [zoom14(here, 48, true), zoom14(beside, 8, false)];
@@ -147,7 +146,7 @@ describe('the version that is read', () => {
 });
 
 describe('where a rule wins', () => {
-  it('is counted and sampled by tile, from the records', () => {
+  it('is counted and sampled by tile', () => {
     const { tools } = pageOf();
     const found = tools.where('height.default');
     expect(found).toMatchObject({
@@ -179,6 +178,89 @@ describe('where a rule wins', () => {
     expect(found.tiles[0]).toMatchObject({
       ...{ won: 11, read: 12, scopes: { 'old town': 1, world: 10 } },
     });
+  });
+
+  it('counts a building whose parts take the height of a storey, with a height of its own', () => {
+    // These flats are in parts, of which one has floors alone.
+    const { tools } = pageOf({ world: worldSheet }, patched(here, { 5: { height: 20 } }));
+    const found = tools.where('storey.height', 100);
+    expect(found).toMatchObject({ won: 14, read: 14 });
+    expect(found.tiles[0]!.sample.find(({ ref }) => ref === 'osm:way/105')).toMatchObject({
+      ...{ value: '3 m a storey, in parts', scope: 'world' },
+    });
+  });
+
+  it('is by the rules in force, also in a tile that is still drawn by others', () => {
+    const { tools, held } = pageOf();
+    // The buildings keep the reasons they were drawn by until they are built again.
+    const old = held();
+    const force = { sheets: { world: { ...worldSheet, 'height.default': 17 } } as Sheets };
+    const late = agentTools({
+      inForce: () => force,
+      held: () => old.map((tile) => ({ ...tile, rebuilding: true })),
+      put: () => undefined,
+    });
+    expect(late.where('height.default')).toMatchObject({
+      ...{ won: tools.where('height.default').won, rebuilding: 3 },
+      tiles: [{ sample: [{ value: '17 m' }, {}, {}] }, {}],
+    });
+  });
+
+  it('is worked out once for the same rules', () => {
+    const { held, force } = pageOf();
+    let asked = 0;
+    const tiles = held().map((tile) => ({
+      ...tile,
+      ...(tile.picks && {
+        picks: tile.picks.map((pick) =>
+          Object.defineProperty({ ...pick }, 'facts', { get: () => (asked++, pick.facts) }),
+        ),
+      }),
+    }));
+    const host = { sheets: force.sheets as Sheets };
+    const tools = agentTools({
+      inForce: () => host,
+      held: () => tiles,
+      put: (sheets, patches) => Object.assign(host, { sheets, patches }),
+    });
+    const during = (call: () => unknown) => {
+      const before = asked;
+      call();
+      return asked - before;
+    };
+    const where = (name: Property) => during(() => tools.where(name, 0));
+    expect(where('height.default')).toBeGreaterThan(0);
+    // For any rule, and for the rules below a preview once it is dropped.
+    expect([where('height.default'), where('wall.colour')]).toEqual([0, 0]);
+    tools.preview(accepted(tools, rule('height.default', 12)));
+    expect(where('height.default')).toBeGreaterThan(0);
+    expect(where('height.default')).toBe(0);
+    expect(tools.drop()).toMatchObject({ dropped: true });
+    expect(where('height.default')).toBe(0);
+  });
+
+  it('says which preview it tells of', () => {
+    const { tools } = pageOf();
+    const { readVersion } = tools.read();
+    expect(tools.where('height.default')).toMatchObject({ preview: null, readVersion });
+    const proposal = accepted(tools, rule('height.default', 12));
+    tools.preview(proposal);
+    expect(tools.where('height.default')).toMatchObject({
+      ...{ preview: proposal.id, readVersion, settings: { world: 12 } },
+    });
+    tools.drop();
+    expect(tools.where('height.default')).toMatchObject({ preview: null, readVersion });
+  });
+
+  it('gives a copy of what a rule is set to', () => {
+    const { tools, force } = pageOf({
+      world: worldSheet,
+      region: oldTown({ 'roof.shape': { flat: 1 } }),
+    });
+    const { settings } = tools.where('roof.shape');
+    expect(settings.world).toEqual(force.sheets.world['roof.shape']);
+    expect(settings.world).not.toBe(force.sheets.world['roof.shape']);
+    expect(settings.region!.value).not.toBe(force.sheets.region!.sheet['roof.shape']);
   });
 
   it('is nowhere for a rule that nothing asks, and no answer for one there is not', () => {
@@ -278,6 +360,20 @@ describe('a proposal', () => {
     });
   });
 
+  it('is rejected for a building of which it changes the parts alone', () => {
+    const { tools } = pageOf({ world: worldSheet }, patched(here, { 5: { height: 20 } }));
+    const flats = { ref: 'osm:way/105' };
+    const storeys = (examples: object) => rule('storey.height', 4, { examples });
+    expect(refused(tools, storeys({ noMatch: [flats.ref] }))).toMatchObject([
+      { code: 'noMatch', rule: 'storey.height', ref: flats.ref },
+    ]);
+    const proposal = accepted(tools, storeys({ match: [flats.ref] }));
+    // It does change that one.
+    expect(
+      tools.compare({ ...proposal, edit: { ...proposal.edit, select: { classes: ['house'] } } }),
+    ).toMatchObject({ ok: false, outside: { byProperty: { partStorey: {} } } });
+  });
+
   it('is held to the scope it edits in its examples', () => {
     const { tools } = pageOf({ world: worldSheet, region: oldTown({}) });
     const inside = { examples: { match: ['osm:way/100'], noMatch: ['osm:way/108'] } };
@@ -344,9 +440,27 @@ describe('a preview', () => {
     const file = patchFile(0, { height: 14, roofShape: 'flat' });
     file.patches.push({ ...file.patches[0]!, ref: 'osm:way/9' });
     expect(tools.preview(accepted(tools, file))).toMatchObject({
-      ...{ objects: 1, tiles: 1, notHere: ['osm:way/9'] },
+      ...{ objects: 1, tiles: 1, notHere: { count: 1, refs: ['osm:way/9'] } },
       sample: [{ ref: 'osm:way/100', after: { height: 14, roofShape: 'flat' } }],
     });
+  });
+
+  it('names the first few of many patches, and says how many there are', () => {
+    const { tools, force } = pageOf();
+    const file = patchFile(0, { height: 14 });
+    for (let i = 0; i < 40; i++)
+      file.patches.push({ ...file.patches[0]!, ref: `osm:way/${9000 + i}` });
+    const preview = tools.preview(accepted(tools, file));
+    if (preview.status !== 'previewed') throw new Error();
+    expect(preview.notHere!.count).toBe(40);
+    expect(preview.notHere!.refs).toHaveLength(12);
+    expect(preview.notHere!.refs[0]).toBe('osm:way/9000');
+    const { patches } = pageOf(force.sheets, force.patches).tools.read();
+    expect(patches).toMatchObject([{ header: { id: 'agent' }, count: 41 }]);
+    expect(patches[0]!.patches).toHaveLength(12);
+    expect(pageOf(force.sheets, force.patches).tools.read(100).patches[0]!.patches).toHaveLength(
+      41,
+    );
   });
 
   it('that says what the map says changes nothing', () => {
@@ -377,6 +491,33 @@ describe('a preview', () => {
     expect({ read: tools.read(), held: held() }).toEqual(before);
     expect(tools.drop()).toMatchObject({ dropped: false });
     expect(puts).toHaveLength(3);
+  });
+
+  it('can be dropped where the page failed at drawing it', () => {
+    const force = { sheets: { world: worldSheet } as Sheets };
+    let fails: '' | 'early' | 'late' = '';
+    const tools = agentTools({
+      inForce: () => force,
+      held: () => pageOf().held(),
+      put(sheets, patches) {
+        if (fails === 'early') throw new Error('made to fail');
+        Object.assign(force, { sheets, patches });
+        if (fails === 'late') throw new Error('made to fail');
+      },
+    });
+    const first = accepted(tools, rule('height.default', 12)),
+      second = accepted(tools, rule('height.default', 17));
+    // The tiles have the rules already.
+    fails = 'late';
+    expect(() => tools.preview(first)).toThrow('made to fail');
+    expect(tools.read()).toMatchObject({ preview: first.id, sheets: { world: worldSheet } });
+    // They have not got them: the preview from before is still there.
+    fails = 'early';
+    expect(() => tools.preview(second)).toThrow('made to fail');
+    expect(tools.read().preview).toBe(first.id);
+    fails = '';
+    expect(tools.drop()).toMatchObject({ dropped: true, id: first.id });
+    expect(force.sheets.world).toBe(worldSheet);
   });
 
   it('ends with an edit of the rules, which dropping it does not undo', () => {
@@ -437,6 +578,21 @@ describe('the comparison of two sets', () => {
     });
   });
 
+  it('takes two outlines of one ref for two', () => {
+    const two = [object('b', 4), object('b', 9)];
+    expect(compareSets(two, structuredClone(two), isA)).toMatchObject({
+      ...{ ok: true, looked: { objects: 2, tiles: 1 }, selected: 0 },
+    });
+    expect(compareSets(two, [object('b', 4), object('b', 7)], isA)).toMatchObject({
+      outside: { objects: 1, sample: [{ before: { height: 9 }, after: { height: 7 } }] },
+    });
+    // One of them alone is meant.
+    const isLow = ({ values }: StyledObject) => values.height === 4;
+    expect(compareSets(two, [object('b', 5), object('b', 7)], isLow)).toMatchObject({
+      ...{ ok: false, selected: 1, inside: { objects: 1 }, outside: { objects: 1 } },
+    });
+  });
+
   it('finds an object that is in one of them alone, and tells tiles apart', () => {
     const there = object('b', 4, { tile: tileKey(beside) });
     expect(compareSets([object('b', 4)], [object('b', 4), there], isA)).toMatchObject({
@@ -457,6 +613,8 @@ describe('the comparison of a proposal', () => {
     expect(found).toMatchObject({
       ...{ status: 'compared', ok: true, selection: 'asks', selected: 14 },
       ...{ inside: { objects: 14 }, outside: { objects: 0 } },
+      // It could not be otherwise, and it says so.
+      ...{ canFail: false, note: expect.stringContaining('select') as string },
     });
     expect(puts).toEqual([]);
     isPlain(found);
@@ -470,9 +628,10 @@ describe('the comparison of a proposal', () => {
     const compare = (select: object) =>
       tools.compare(accepted(tools, { ...rule('height.default', 12), select }));
     expect(compare({ refs: ['osm:way/100', 'osm:way/101'] })).toMatchObject({
-      ...{ ok: false, selection: 'select', selected: 2 },
+      ...{ ok: false, selection: 'select', selected: 2, canFail: true },
       ...{ inside: { objects: 1 }, outside: { objects: 13 } },
     });
+    expect(compare({ refs: ['osm:way/100'] })).not.toHaveProperty('note');
     // Those that are residential and no more are changed too.
     const houses = compare({ classes: ['house'] });
     expect(houses).toMatchObject({ ok: false, inside: { objects: 7 }, outside: { objects: 7 } });
@@ -487,7 +646,7 @@ describe('the comparison of a proposal', () => {
     const { tools } = pageOf({ world: worldSheet }, patched(here, { 8: { height: 14 } }));
     const file = patchFile(0, { height: 20 }, { id: 'test' });
     expect(tools.compare(accepted(tools, file))).toMatchObject({
-      ...{ ok: false, selection: 'refs', selected: 1, inside: { objects: 1 } },
+      ...{ ok: false, selection: 'refs', selected: 1, canFail: true, inside: { objects: 1 } },
       outside: {
         ...{ objects: 1, sample: [{ ref: 'osm:way/108', before: { height: 14 } }] },
       },

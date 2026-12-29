@@ -19,8 +19,9 @@
 // or a patch file (dev/globe/patches.ts), which may have a `select` too. For example
 //   node bench/globe-with-server.mjs node bench/globe-tools.mjs where=height.default compare=edit.json
 // Every run is a new page with the rules it begins with. The version is a hash of what the rules say, so
-// that of one run holds in the next. The exit code is 1 where a call or the page failed; a proposal that
-// is rejected is an answer.
+// that of one run holds in the next. The exit code is 1 where a call, the browser or the page failed, also
+// for an error in the page's console, and 2 for a call or an option that cannot be read; a proposal that is
+// rejected is an answer.
 import { chromium } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -51,7 +52,10 @@ for (const arg of process.argv.slice(2)) {
 if (!calls.length) usage('no call: read, where=, propose=, preview=, compare= or drop');
 
 const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
-const [lon, lat, dist, pitch, bearing] = options.view.split('|').map(Number);
+const view = options.view.split('|').map((part) => (part.trim() ? Number(part) : NaN));
+if (view.length !== 5 || !view.every(Number.isFinite))
+  usage(`not a view, lon|lat|dist|pitch|bearing in numbers: ${options.view.slice(0, 80)}`);
+const [lon, lat, dist, pitch, bearing] = view;
 const url = `${base}/dev/globe.html?lat=${lat}&lon=${lon}&dist=${dist}&pitch=${pitch}&bearing=${bearing}&${options.query}`;
 
 /** In the page. */
@@ -85,12 +89,12 @@ async function picture(page, name) {
 
 const problems = [],
   results = [];
-let error;
-const browser = await chromium.launch({
-  channel: 'chromium',
-  args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'],
-});
+let error, browser;
 try {
+  browser = await chromium.launch({
+    channel: 'chromium',
+    args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'],
+  });
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   page.setDefaultTimeout(300_000);
   page.on('pageerror', (e) => problems.push(`page error: ${String(e).slice(0, 300)}`));
@@ -115,7 +119,7 @@ try {
 } catch (e) {
   error = String(e).slice(0, 600);
 } finally {
-  await browser.close();
+  await browser?.close();
 }
 console.log(JSON.stringify({ results, problems, ...(error && { error }) }, null, 1));
-process.exitCode = error ? 1 : 0;
+process.exitCode = error || problems.length ? 1 : 0;

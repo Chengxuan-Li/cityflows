@@ -29,11 +29,13 @@ export interface HeldTile {
   tile: TileId;
   level: Level;
   drawn: boolean;
-  /** It does not show the rules and patches in force yet: record and buildings are of those before. */
+  /** It does not show the rules and patches in force yet. */
   rebuilding: boolean;
-  uses?: Uses;
-  /** Its buildings; none of a coarse tile, which does not tell them. */
+  /** Its buildings; none of a coarse tile, which does not tell them. Of these the tools read what the map
+   * says. Why each is drawn as it is they work out themselves, since that is of older rules at times. */
   picks?: readonly Picked[];
+  /** What a coarse tile was built by. */
+  uses?: Uses;
 }
 
 /** All rules and patches. */
@@ -165,7 +167,6 @@ const spread = <T>(list: readonly T[], most: number) =>
     ? [...list]
     : Array.from({ length: most }, (_, i) => list[Math.floor((i * list.length) / most)]!);
 
-const keyOf = ({ tile, ref }: Pick<StyledObject, 'tile' | 'ref'>) => `${tile} ${ref}`;
 const rounded = (values: Values): Values =>
   Object.fromEntries(
     Object.entries(values).map(([name, value]) => [
@@ -174,36 +175,51 @@ const rounded = (values: Values): Values =>
     ]),
   );
 
-/** Every object that is not the same in two sets of them, whatever their order. */
-export function differences(
+/** Two sets of objects in pairs, whatever their order: an object of one set alone is there by itself.
+ * Outlines of one ref in one tile are paired by their places, the first with the first. */
+function pairsOf(before: readonly StyledObject[], after: readonly StyledObject[]) {
+  const keyed = (objects: readonly StyledObject[]) => {
+    const seen = new Map<string, number>();
+    return new Map(
+      objects.map((object) => {
+        const name = `${object.tile} ${object.ref}`,
+          n = seen.get(name) ?? 0;
+        seen.set(name, n + 1);
+        return [`${name} ${n}`, object];
+      }),
+    );
+  };
+  const was = keyed(before),
+    is = keyed(after);
+  return [
+    ...[...is].map(([key, object]) => ({ from: was.get(key), to: object })),
+    ...[...was].flatMap(([key, object]) => (is.has(key) ? [] : [{ from: object, to: undefined }])),
+  ];
+}
+type Pair = ReturnType<typeof pairsOf>[number];
+
+/** How the two of a pair differ, if they do. */
+function differenceOf({ from, to }: Pair): Difference | undefined {
+  const [was, is] = [from?.values, to?.values];
+  const changed =
+    was && is
+      ? [...new Set([...Object.keys(was), ...Object.keys(is)])].filter(
+          (name) => was[name] !== is[name],
+        )
+      : ['there'];
+  if (!changed.length) return undefined;
+  const { ref, tile, class: kind, at } = (to ?? from)!;
+  return {
+    ...{ ref, tile, class: kind, at, changed },
+    ...{ before: was ? rounded(was) : null, after: is ? rounded(is) : null },
+  };
+}
+
+/** Every object that is not the same in two sets of them. */
+export const differences = (
   before: readonly StyledObject[],
   after: readonly StyledObject[],
-): Difference[] {
-  const was = new Map(before.map((object) => [keyOf(object), object]));
-  const found: Difference[] = [];
-  const note = (a: StyledObject | undefined, b: StyledObject | undefined) => {
-    const [from, to] = [a?.values, b?.values];
-    const changed =
-      from && to
-        ? [...new Set([...Object.keys(from), ...Object.keys(to)])].filter(
-            (name) => from[name] !== to[name],
-          )
-        : ['there'];
-    if (!changed.length) return;
-    const { ref, tile, class: kind, at } = (b ?? a)!;
-    found.push({
-      ...{ ref, tile, class: kind, at, changed },
-      ...{ before: from ? rounded(from) : null, after: to ? rounded(to) : null },
-    });
-  };
-  for (const object of after) {
-    const key = keyOf(object);
-    note(was.get(key), object);
-    was.delete(key);
-  }
-  for (const object of was.values()) note(object, undefined);
-  return found;
-}
+): Difference[] => pairsOf(before, after).flatMap((pair) => differenceOf(pair) ?? []);
 
 const tilesIn = (objects: readonly { tile: string }[]) =>
   new Set(objects.map(({ tile }) => tile)).size;
@@ -238,15 +254,19 @@ export function compareSets(
   after: readonly StyledObject[],
   isSelected: (object: StyledObject) => boolean,
 ): Comparison {
-  const selected = new Set([...before, ...after].filter(isSelected).map(keyOf));
-  const all = new Map([...before, ...after].map((object) => [keyOf(object), object]));
-  const found = differences(before, after);
-  const outside = found.filter((one) => !selected.has(keyOf(one)));
+  const pairs = pairsOf(before, after).map((pair) => ({
+    isMeant: [pair.from, pair.to].some((object) => object && isSelected(object)),
+    tile: (pair.to ?? pair.from)!.tile,
+    difference: differenceOf(pair),
+  }));
+  const found = (meant: boolean) =>
+    pairs.flatMap(({ isMeant, difference }) => (isMeant === meant && difference) || []);
+  const outside = found(false);
   return {
     ok: !outside.length,
-    looked: countOf([...all.values()]),
-    selected: selected.size,
-    inside: changesOf(found.filter((one) => selected.has(keyOf(one)))),
+    looked: countOf(pairs),
+    selected: pairs.filter(({ isMeant }) => isMeant).length,
+    inside: changesOf(found(true)),
     outside: { ...changesOf(outside), sample: spread(outside, SAMPLE) },
   };
 }
@@ -315,6 +335,52 @@ const objectsBy = (tiles: readonly Zoom14[], rules: Rules) =>
       askName(rule, scope.from[rule] ?? 'world'),
     ),
   }));
+
+/** The rules that gave a building's drawn values, once each, with the scope and what each gave. Parts with
+ * floors alone are so high a storey, which the building's own reasons do not say. */
+function winsOf({ partFloors }: Picked, { why }: Resolved, { sheet, from }: Scope) {
+  const wins = new Map(wonBy(why).map((by) => [by.rule, by]));
+  const rule = 'storey.height';
+  if (partFloors && !wins.has(rule))
+    wins.set(rule, {
+      rule,
+      scope: from[rule] ?? 'world',
+      value: `${sheet[rule]} m a storey, in parts`,
+    });
+  return [...wins.values()];
+}
+
+/** What the buildings of a tile ask of each rule. */
+type Tally = Map<Property, { read: number; won: { at: number; scope: string; value: string }[] }>;
+/** The tallies of tiles by the rules in force. It costs as much as to resolve the tile, so that is done
+ * once for each of the last two rulings: the rules, and a preview over them. It goes by the tile's list of
+ * buildings: an edit puts others in their places there, and what the map says of them stays. */
+function talliesOf() {
+  const kept = new WeakMap<readonly Picked[], Map<string, Tally>>();
+  return (one: Zoom14, rules: Rules, version: string) => {
+    let of = kept.get(one.picks);
+    if (!of) kept.set(one.picks, (of = new Map()));
+    const key = `${one.level} ${version}`;
+    let tally = of.get(key);
+    if (tally) return tally;
+    tally = new Map();
+    const entryOf = (rule: Property) => {
+      const use = tally!.get(rule) ?? { read: 0, won: [] };
+      tally!.set(rule, use);
+      return use;
+    };
+    eachBy([one], rules, (pick, resolved, scope) => ({
+      asks: askedBy(pick, resolved.why, scope.sheet),
+      wins: winsOf(pick, resolved, scope),
+    })).forEach(({ asks, wins }, at) => {
+      for (const rule of asks) entryOf(rule).read++;
+      for (const { rule, scope, value } of wins) entryOf(rule).won.push({ at, scope, value });
+    });
+    if (of.size > 1) of.delete([...of.keys()][0]!);
+    of.set(key, tally);
+    return tally;
+  };
+}
 
 // --- Whether an edit can be taken -----------------------------------------------------------------
 
@@ -417,8 +483,9 @@ function tryExamples(
     }))
     .filter(({ picks }) => picks.length);
   const wins = new Map<string, Set<string>>();
-  eachBy(tiles, after, ({ ref }, { why }) => {
-    const won = wonBy(why).map((by) => askName(by.rule, by.scope));
+  eachBy(tiles, after, (pick, resolved, scope) => {
+    const { ref } = pick;
+    const won = winsOf(pick, resolved, scope).map((by) => askName(by.rule, by.scope));
     for (const name of new Set([ref, wholeRef(ref)]))
       wins.set(name, new Set([...(wins.get(name) ?? []), ...won]));
   });
@@ -482,11 +549,14 @@ export interface Where {
   rule: Property;
   /** What the sheets in force set it to; null where one leaves it out. */
   settings: { world: Sheet[Property] | null; region?: { name: string; value: unknown } };
+  /** Of the rules without a preview, as `read` tells it. */
   readVersion: string;
-  /** Buildings whose drawn value it gave, and those that asked it. */
+  /** The preview whose rules these are, if one is on: counts, settings and samples are by it. */
+  preview: string | null;
+  /** Buildings that it gives a drawn value, and those that ask it. */
   won: number;
   read: number;
-  /** Tiles that are still drawn by the rules before the last edit. */
+  /** Tiles that are not drawn by these rules yet. */
   rebuilding: number;
   /** The zoom-14 tiles whose buildings ask it. */
   tiles: {
@@ -510,8 +580,8 @@ export type Previewed = {
   /** Zoom-14 tiles that were asked, and the buildings in them. */
   looked: Count;
   sample: Difference[];
-  /** Refs of its patches that no tile on the page has. */
-  notHere?: string[];
+  /** How many of its patches are of a ref that no tile on the page has, with the first of those. */
+  notHere?: { count: number; refs: string[] };
 } & Changes;
 
 export type Compared = Comparison & {
@@ -520,7 +590,15 @@ export type Compared = Comparison & {
   readVersion: string;
   /** What said which objects were meant (`selectionOf`). */
   selection: 'select' | 'refs' | 'asks';
+  /** Whether `ok` could have been false. Without a `select` it cannot be for an edit of rules: a rule
+   * changes the buildings that ask it, and those are the ones that were meant. */
+  canFail: boolean;
+  /** What to do about that. */
+  note?: string;
 };
+
+const cannotFail =
+  'ok says nothing here: a rule changes only the buildings that ask it, and without a select those are the ones that were meant. Give a select (refs, classes) for a real check.';
 
 /** The tools over a page. */
 export function agentTools(host: ToolsHost) {
@@ -540,6 +618,7 @@ export function agentTools(host: ToolsHost) {
     return preview()?.under ?? { sheets, patches };
   };
   const versionOf = ({ sheets, patches }: Rules) => rulingVersion(sheets, patches.files);
+  const tallyOf = talliesOf();
 
   /** An edit against the rules as they are now. */
   function check(
@@ -592,12 +671,15 @@ export function agentTools(host: ToolsHost) {
     /** The rules and patches without a preview, for whoever edits them (main.ts). Not JSON. */
     base,
 
-    /** What there is to propose edits of, with its version, and the id of the preview over it. */
-    read() {
+    /** What there is to propose edits of, with its version, and the id of the preview over it. Of each
+     * patch file it tells how many patches it has, and up to `most` of them. */
+    read(most = SAMPLE) {
       const now = base();
       const { sheets, patches } = structuredClone({
         sheets: now.sheets,
-        patches: now.patches.files.map(({ header, patches }) => ({ header, patches })),
+        patches: now.patches.files.map(({ header, patches }) => ({
+          ...{ header, count: patches.length, patches: patches.slice(0, most) },
+        })),
       });
       const { world, region } = sheets;
       return {
@@ -608,53 +690,61 @@ export function agentTools(host: ToolsHost) {
       };
     },
 
-    /** The buildings that a rule wins on, by tile: counted by the tiles' records (rebuild.ts `Uses`), with
-     * up to `most` of each tile, by the reasons that its buildings hold. It tells what is drawn, a
-     * preview included. */
+    /** The buildings that a rule wins on, by tile, with up to `most` of each: by the rules in force, a
+     * preview included, also where a tile is still drawn by those before (`rebuilding`). */
     where(rule: string, most = 3): Where {
       if (!ruleNames.includes(rule as Property))
         throw new Error(`There is no rule "${rule}". The rules are ${ruleNames.join(', ')}.`);
       const name = rule as Property,
-        held = host.held(),
-        { world, region } = host.inForce().sheets;
-      const usesIn = ({ uses }: HeldTile) =>
-        uses?.rules.filter((use) => use.rule === name && use.read > 0) ?? [];
+        held = host.held();
+      const { sheets, patches = none } = host.inForce();
+      const { world, region } = sheets,
+        now = { sheets, patches },
+        version = versionOf(now),
+        over = preview();
       const sum = (list: readonly number[]) => list.reduce((all, n) => all + n, 0);
       const tiles = withBuildings(held).flatMap((one) => {
-        const uses = usesIn(one);
-        if (!uses.length) return [];
-        const frame = tileFrame(one.tile);
-        const winners = one.picks.flatMap((pick) => {
-          const by = wonBy(pick.why).find((won) => won.rule === name);
-          return by ? [{ pick, by }] : [];
-        });
+        const use = tallyOf(one, now, version).get(name);
+        if (!use) return [];
+        const { read, won } = use,
+          frame = tileFrame(one.tile),
+          scopes: Record<string, number> = {};
+        for (const { scope } of won) scopes[scope] = (scopes[scope] ?? 0) + 1;
         return [
           {
             ...{ tile: tileKey(one.tile), drawn: one.drawn, rebuilding: one.rebuilding },
-            won: sum(uses.map(({ won }) => won)),
-            read: sum(uses.map(({ read }) => read)),
-            scopes: Object.fromEntries(
-              uses.filter(({ won }) => won).map(({ scope, won }) => [scope, won]),
-            ),
-            sample: spread(winners, most).map(({ pick, by: { value, scope } }) => ({
-              ...{ ref: pick.ref, class: classOf(pick), at: middleOf(frame, pick), value, scope },
-            })),
+            ...{ won: won.length, read, scopes },
+            sample: spread(won, most).map(({ at, value, scope }) => {
+              const pick = one.picks[at]!;
+              return {
+                ref: pick.ref,
+                class: classOf(pick),
+                at: middleOf(frame, pick),
+                value,
+                scope,
+              };
+            }),
           },
         ];
       });
       return {
         rule: name,
-        settings: {
+        // A copy: whoever changes the answer does not change the page's rules.
+        settings: structuredClone({
           world: world[name] ?? null,
           ...(region && { region: { name: region.name, value: region.sheet[name] ?? null } }),
-        },
-        readVersion: versionOf(base()),
+        }),
+        readVersion: over ? versionOf(over.under) : version,
+        preview: over?.id ?? null,
         won: sum(tiles.map(({ won }) => won)),
         read: sum(tiles.map(({ read }) => read)),
         rebuilding: held.filter(({ rebuilding }) => rebuilding).length,
         tiles,
         coarse: held
-          .filter((one) => !one.picks && usesIn(one).length)
+          .filter(
+            ({ picks, uses }) =>
+              !picks && uses?.rules.some((use) => use.rule === name && use.read > 0),
+          )
           .map(({ tile, level }) => ({ tile: tileKey(tile), level })),
       };
     },
@@ -677,16 +767,24 @@ export function agentTools(host: ToolsHost) {
       const now = objectsBy(tiles, before);
       const found = differences(now, objectsBy(tiles, after));
       const here = new Set(now.map(({ ref }) => wholeRef(ref)));
-      host.put(after.sheets, after.patches, 'preview');
+      const last = preview();
+      // Known before it is put: if the page fails at that, the preview can be dropped all the same.
       shown = { id, under: before, put: after };
+      try {
+        host.put(after.sheets, after.patches, 'preview');
+      } catch (error) {
+        // Or it did not come so far, and what was there is there still.
+        if (!preview()) shown = last;
+        throw error;
+      }
+      const missing =
+        'patches' in edit && edit.patches.map(({ ref }) => ref).filter((ref) => !here.has(ref));
       return {
         ...{ status: 'previewed', id, readVersion },
         looked: { objects: now.length, tiles: tiles.length },
         ...changesOf(found),
         sample: spread(found, SAMPLE),
-        ...('patches' in edit && {
-          notHere: edit.patches.map(({ ref }) => ref).filter((ref) => !here.has(ref)),
-        }),
+        ...(missing && { notHere: { count: missing.length, refs: missing.slice(0, SAMPLE) } }),
       };
     },
 
@@ -699,8 +797,10 @@ export function agentTools(host: ToolsHost) {
         { id, readVersion, edit } = checked.proposal;
       const tiles = withBuildings(host.held());
       const { by, isSelected } = selectionOf(edit);
+      const canFail = by !== 'asks';
       return {
-        ...{ status: 'compared', id, readVersion, selection: by },
+        ...{ status: 'compared', id, readVersion, selection: by, canFail },
+        ...(!canFail && { note: cannotFail }),
         ...compareSets(objectsBy(tiles, before), objectsBy(tiles, after), isSelected),
       };
     },

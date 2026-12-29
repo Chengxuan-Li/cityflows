@@ -9,7 +9,6 @@ import type { PlacedPatch } from './patches';
 import {
   onlyPaints,
   outlineVersion,
-  paintedAs,
   patchVersion,
   regionTouches,
   resolve,
@@ -38,8 +37,7 @@ export interface RuleUse {
   inside?: number;
 }
 
-/** What a tile was built by. Plain data, sent and stored with it. That of a zoom-14 tile's own view goes on
- * to say what it is drawn by where rules change that leave its shape alone (`recordAnew`). */
+/** What a tile was built by. Plain data, sent and stored with it. */
 export interface Uses {
   /** Its buildings by the scope they stand in, and by class (`BuildingFacts.sub`). */
   scopes: Record<string, number>;
@@ -147,16 +145,6 @@ export function usesOf(
     generators,
   };
 }
-
-/** The record of a zoom-14 tile's own view that stays as it was built, or was painted, under other rules
- * and patches: `picks` say by now what gives each value. It is that of a tile built by those, so what the
- * page tells of a rule holds, and an edit that is taken back leaves the record that was there. */
-export const recordAnew = (
-  frame: TileFrame,
-  { generators, read }: Uses,
-  picks: Parameters<typeof usesOf>[1],
-  ruling: Ruling,
-): Uses => ({ ...usesOf(frame, picks, ruling, generators), ...(read && { read }) });
 
 /** What a tile's own view was read as (`Uses.read`). */
 export const readAs = (
@@ -266,38 +254,17 @@ export const drawnBy = (frame: TileFrame, picks: readonly Asked[], ruling: Rulin
 
 /** What new rules and patches make of a tile that is held: nothing of another shape, some of its
  * buildings (their places in `picks`), or all of it. A coarse tile does not tell its buildings: it has no
- * `picks`. `seen` gets those that were resolved again as they are now. */
+ * `picks`. */
 export function changeOf(
   frame: TileFrame,
   { uses, picks }: { uses?: Uses; picks?: readonly (Asked & Pick<Drawn, 'drawn'>)[] },
   ruling: Ruling,
-  seen?: (now: Drawn[]) => void,
 ): 'none' | 'tile' | number[] {
   const reach = uses ? reachOf(uses, frame.tile, ruling) : 'tile';
   if (reach === 'none' || reach === 'paint') return 'none';
   if (reach === 'tile' || !picks) return 'tile';
-  const now = drawnBy(frame, picks, ruling);
-  seen?.(now);
-  const changed = changedBy(picks, now);
+  const changed = changedBy(picks, drawnBy(frame, picks, ruling));
   return changed.length ? changed : 'none';
-}
-
-/** Has the buildings of a tile say why they have the shape they have now, also those that no edit made
- * anew: another rule or a patch may give the same. Their colours, and the
- * reasons for those, stay until they are painted (palette.ts `repaintSteps`). */
-export function reasonAnew(picks: Drawn[], now: readonly Drawn[]) {
-  now.forEach(({ drawn, why, scope }, i) => {
-    const pick = picks[i]!;
-    const { roofColour, wallColour, wallMaterial } = pick.why;
-    const paint = {
-      ...(roofColour && { roofColour }),
-      ...(wallColour && { wallColour }),
-      ...(wallMaterial && { wallMaterial }),
-    };
-    Object.assign(pick, paintedAs({ drawn, why }, paint));
-    if (scope) pick.scope = scope;
-    else delete pick.scope;
-  });
 }
 
 /** The places in the list of the buildings that have another shape than they had; with `paint`, also
