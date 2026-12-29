@@ -214,7 +214,7 @@ function setRegion(region: Region | undefined) {
   if (region) state.editing = 'region';
   else state.editing = 'world';
   globe.showRegion(region?.polygon);
-  if (state.mode === 'view') apply();
+  apply();
 }
 
 /** What an agent asks and proposes (tools.ts). A preview is drawn as an edit is, and is not in the panel's
@@ -231,13 +231,14 @@ const tools = agentTools({
   },
 });
 
-/** Sends the sheets to the tiles: those the change reaches are built again. */
+/** Sends the sheets to the tiles: those the change reaches are built again. On the globe too, or the 3D
+ * view would come with the rules it was left with. */
 function apply() {
   // Not those of a preview.
   const { patches } = tools.base();
   tiles.clearBefore();
   tiles.setSheets(structuredClone(state.sheets), patches);
-  view.split = 0.5;
+  view.split = state.mode === 'view' ? 0.5 : 0;
   render();
 }
 

@@ -284,6 +284,7 @@ async function tilesAt(
   southM = 0,
   asked: string[] = [],
   kept = false,
+  before: (tiles: Tiles) => void = () => {},
 ) {
   const tiles = new Tiles(
     { world: structuredClone(worldSheet) },
@@ -310,6 +311,7 @@ async function tilesAt(
       note(theme, tile);
       return Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
     };
+  before(tiles);
   tiles.enter(lon, lat);
   tiles.see(seen(lon, lat, 500, southM));
   await settle(tiles);
@@ -342,6 +344,20 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 afterEach(() => vi.useRealTimers());
+
+describe('rules that are changed on the globe', () => {
+  const sheets = { world: { ...worldSheet, 'height.default': 14 } };
+
+  it('hold before the first place is entered', async () => {
+    const tiles = await tilesAt(...FREIBURG, {}, 0, [], false, (tiles) => tiles.setSheets(sheets));
+    expect(tiles.inForce().sheets).toEqual(sheets);
+    // Nothing is left that was made by others.
+    const { length } = FakeWorker.jobs;
+    tiles.setSheets(structuredClone(sheets));
+    await settle(tiles);
+    expect(FakeWorker.jobs).toHaveLength(length);
+  });
+});
 
 describe('a click on a building', () => {
   it('gives its ref, and where it is in the mesh that draws it', async () => {

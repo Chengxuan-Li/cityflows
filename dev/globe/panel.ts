@@ -5,6 +5,7 @@ import { detailLayers, type DetailLayer } from './detail';
 import { esc } from './esc';
 import type { Picked } from './explain';
 import type { Globe } from './globe';
+import { morph } from './morph';
 import { endedLine } from './near-mark';
 import type { PatchFile } from './patches';
 import type { StoreCounts } from './stored';
@@ -62,10 +63,19 @@ export interface PanelApp {
   setSplit(share: number): void;
 }
 
+const parseHtml = (html: string): Node => {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  return template.content;
+};
+
 export class Panel {
+  private html = '';
+
   constructor(
     private readonly element: HTMLElement,
     readonly sections: readonly Section[],
+    private readonly parse = parseHtml,
   ) {
     for (const type of ['change', 'input', 'click'])
       element.addEventListener(type, (event) => {
@@ -73,9 +83,15 @@ export class Panel {
       });
   }
 
+  /** Called up to every 120 ms while tiles arrive: only what says something else than before is changed, so
+   * that a control can be used meanwhile (morph.ts). */
   render(report: Report) {
-    const html = this.sections.map((section) => section.html(report));
-    this.element.innerHTML = `\n    ${html.join('\n    ')}\n  `;
+    const html = this.sections
+      .map((section) => `<div data-section="${section.id}">${section.html(report)}</div>`)
+      .join('');
+    if (html === this.html) return;
+    this.html = html;
+    morph(this.element, this.parse(html));
   }
 }
 
@@ -134,6 +150,8 @@ export const placeSection = (app: PanelApp): Section => ({
       void view.changeLook(target.value === 'plain' ? 'plain' : 'model').then(app.render);
     if (action === 'place' && target.value) {
       const chosen = places[Number(target.value)]!;
+      // The list is one of things to do: the same place can be chosen again.
+      target.value = '';
       state.place = chosen;
       if (state.mode === 'view') app.enter(chosen.lon, chosen.lat, chosen.name);
       else if (app.flyTo) app.flyTo(chosen.lon, chosen.lat, chosen.name);
@@ -378,7 +396,7 @@ export const rulesSection = (app: PanelApp): Section => {
   return {
     id: 'rules',
     html() {
-      const { editing, mode, sheets } = state;
+      const { editing, sheets } = state;
       const sheet = current();
       const shares = sheet['roof.shape'];
       return `<h2>Rules</h2>
@@ -406,7 +424,7 @@ export const rulesSection = (app: PanelApp): Section => {
       <tr><td>Storey height</td><td><input type="number" min="2" max="6" step="0.1" data-rule="storey.height" value="${sheet['storey.height']}"/></td><td>m</td></tr>
     </table>
     <p class="row">
-      <button data-do="apply" ${mode === 'view' ? '' : 'disabled'}>Apply</button>
+      <button data-do="apply">Apply</button>
       <button data-do="reset">Reset rules</button>
     </p>`;
     },
@@ -420,8 +438,7 @@ export const rulesSection = (app: PanelApp): Section => {
             world: structuredClone(worldSheet),
             ...(region && { region: { ...region, sheet: {} } }),
           };
-          if (state.mode === 'view') app.apply();
-          else app.render();
+          app.apply();
         }
       }
       if (event.type !== 'change') return;
@@ -435,7 +452,12 @@ export const rulesSection = (app: PanelApp): Section => {
         });
         app.render();
       } else if (target.dataset.rule) {
-        edit(target.dataset.rule as 'height.default' | 'storey.height', Number(target.value));
+        const rule = target.dataset.rule as 'height.default' | 'storey.height';
+        const { value, min, max } = target as HTMLInputElement;
+        // The box holds a typed number to neither end, and an empty one is not 0.
+        if (value.trim() && Number.isFinite(Number(value)))
+          edit(rule, Math.min(Number(max), Math.max(Number(min), Number(value))));
+        target.value = String(current()[rule]);
         app.render();
       }
     },
@@ -459,7 +481,7 @@ export const previewSection = (id: () => string | undefined): Section => ({
 export const changeSection = (app: PanelApp): Section => ({
   id: 'change',
   html({ lastChange: change }) {
-    if (!change) return '';
+    if (!change || app.state.mode !== 'view') return '';
     const { view } = app;
     const { inPlace, layers, nearWhole } = change;
     // It is not in the time, which is that of the tiles' own views.
@@ -504,7 +526,10 @@ export const regionSection = (app: PanelApp): Section => ({
     }
     if (event.type !== 'change') return;
     if (action === 'region' && target.value) {
-      if (target.value === 'here') {
+      const { value } = target;
+      // Its first line names the region that is there.
+      target.value = '';
+      if (value === 'here') {
         const centre = state.place ?? globe.centre();
         const dLat = 1 / 111.32,
           dLon = dLat / Math.cos((centre.lat * Math.PI) / 180);
@@ -519,7 +544,7 @@ export const regionSection = (app: PanelApp): Section => ({
           sheet: {},
         });
       } else {
-        const chosen = regions[Number(target.value)]!;
+        const chosen = regions[Number(value)]!;
         app.setRegion({ name: chosen.name, polygon: chosen.polygon, sheet: {} });
       }
       app.render();
