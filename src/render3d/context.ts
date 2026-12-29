@@ -610,17 +610,24 @@ export function buildingMaterial(
         ) {
           float litLevel = fract(vWindowInfo.y / vWindowInfo.z);
           float litAlong = fract(vWindowInfo.x / 2.8);
-          float pane = smoothstep(0.28, 0.33, litLevel) * (1.0 - smoothstep(0.72, 0.77, litLevel));
-          pane *= smoothstep(0.16, 0.21, litAlong) * (1.0 - smoothstep(0.74, 0.79, litAlong));
+          // TASK-717: a cell's size on screen (cells a pixel), for the panes' edges and the fade.
+          float cellPx = max(fwidth(vWindowInfo.y) / vWindowInfo.z, fwidth(vWindowInfo.x) / 2.8);
+          float pe = max(0.025, 0.75 * cellPx - 0.075);
+          float pane = smoothstep(0.305 - pe, 0.305 + pe, litLevel) * (1.0 - smoothstep(0.745 - pe, 0.745 + pe, litLevel));
+          pane *= smoothstep(0.185 - pe, 0.185 + pe, litAlong) * (1.0 - smoothstep(0.765 - pe, 0.765 + pe, litAlong));
           uint cell = cfWindowHash(
             uint(vWindowSeed + 0.5),
             uint(floor(vWindowInfo.y / vWindowInfo.z)),
             uint(floor(vWindowInfo.x / 2.8)));
           float lit = float(cell & 0xffffu) / 65536.0 < windowShare ? 1.0 : 0.0;
           float tone = float((cell >> 16u) & 0xffu) / 255.0;
-          vec3 light = mix(litColour, vec3(0.62, 0.72, 1.0), step(0.82, tone)) * (0.65 + 0.35 * tone);
-          // Far off, cells shrink below a pixel: their average glow, without shimmer.
-          float far = smoothstep(${style.buildings.litWindowFadeM[0]}.0, ${style.buildings.litWindowFadeM[1]}.0, length(vViewPosition));
+          // Far off, or where cells shrink below a few pixels (a tower from a district pose): their
+          // average glow, colour and tone included, without shimmer (TASK-717: by size as well).
+          float far = max(smoothstep(${style.buildings.litWindowFadeM[0]}.0, ${style.buildings.litWindowFadeM[1]}.0, length(vViewPosition)),
+            smoothstep(0.18, 0.42, cellPx));
+          // The colour and tone fade over the second half (cells of 3.3 to 2.4 pixels and less).
+          float farC = smoothstep(0.5, 1.0, far);
+          vec3 light = mix(litColour, vec3(0.62, 0.72, 1.0), mix(step(0.82, tone), 0.18, farC)) * (0.65 + 0.35 * mix(tone, 0.5, farC));
           totalEmissiveRadiance += windowGlow * light * mix(pane * lit, 0.27 * windowShare, far);
         } else if (vWindowInfo.z < 0.0) {
           // TASK-263: an elevator shaft's glass, lit evenly from inside.
