@@ -543,21 +543,49 @@ function onGrids(array: Float32Array, grids: Grid[]) {
   return steps;
 }
 
+const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+
+/** Holds what is said of an array against itself and against the body, before room is made for it or any of
+ * it is read: each of its rows has a byte there at least, and each column has a stream. */
+function holdArray(
+  body: Uint8Array,
+  { type, length, at, stride = 1, widths, distinct }: StoredArray,
+) {
+  const { BYTES_PER_ELEMENT } = typeOf(type);
+  const hold = (holds: boolean) => {
+    if (!holds) throw new Error('an array that contradicts itself');
+  };
+  hold(isCount(length) && isCount(at));
+  let size = length * BYTES_PER_ELEMENT;
+  if (widths) {
+    hold(isCount(stride) && stride > 0 && length % stride === 0);
+    const count = length / stride,
+      codes = distinct === undefined ? 0 : 1;
+    hold(!codes || (isCount(distinct) && distinct <= count));
+    hold(Array.isArray(widths) && widths.length === stride + codes);
+    hold(widths.every((width) => isCount(width) && width >= 1 && width <= 4));
+    size = widths.reduce(
+      (sum, width, i) => sum + width * (i < codes ? count : (distinct ?? count)),
+      0,
+    );
+  }
+  if (at + size > body.length) throw new Error('an array past the end');
+}
+
 /** The array a `StoredArray` was made from, written to `out` if given. */
 function decodeArray(body: Uint8Array<ArrayBuffer>, stored: StoredArray, out?: ArrayBufferView) {
+  holdArray(body, stored);
   const { type, length, stride = 1, grids, widths, distinct } = stored;
   const target = (out ?? new (typeOf(type))(length)) as Numbers;
   let { at } = stored;
   if (!widths) {
     const size = target.byteLength;
-    if (at + size > body.length) throw new Error('an array past the end');
     new Uint8Array(target.buffer, target.byteOffset, size).set(body.subarray(at, at + size));
     return target;
   }
   let next = 0;
   const stream = (count: number) => {
     const width = widths[next++]!;
-    if (at + count * width > body.length) throw new Error('an array past the end');
     const values = new Uint32Array(count);
     for (let w = 0; w < width; w++, at += count)
       for (let i = 0; i < count; i++) values[i]! |= body[at + i]! << (8 * w);
@@ -608,11 +636,60 @@ export async function packTile(tile: TileId, value: object) {
   return new Uint8Array(await through(blob, new CompressionStream('gzip')));
 }
 
-/** The value `packTile` was given. Throws where the bytes are damaged or of another form. */
-export async function unpackTile<T extends object>(bytes: Uint8Array<ArrayBuffer>): Promise<T> {
-  const all = await through(new Blob([bytes]), new DecompressionStream('gzip'));
+/** Gunzips what is `most` bytes at most. A gzip says at its end how many it holds: room is made for so many,
+ * and it is read no further than that. */
+export async function inflated(bytes: Uint8Array<ArrayBuffer>, most: number) {
+  // The least that a gzip has: its head, an empty block, a checksum and the size.
+  if (bytes.length < 20) throw new Error('a gzip that is cut off');
+  const size = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 4, 4).getUint32(
+    0,
+    true,
+  );
+  if (size > most) throw new Error(`a gzip of ${size} bytes, of ${most} at most`);
+  const all = new Uint8Array(size);
+  const reader = new Blob([bytes])
+    .stream()
+    .pipeThrough(new DecompressionStream('gzip'))
+    .getReader();
+  let at = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (at + value.length > size) {
+      reader.cancel().catch(() => undefined);
+      throw new Error('a gzip of more bytes than it says');
+    }
+    all.set(value, at);
+    at += value.length;
+  }
+  if (at !== size) throw new Error('a gzip of fewer bytes than it says');
+  return all;
+}
+
+/** What `unpackTile` may take in and give, in bytes. */
+export interface Room {
+  /** Of the stored form, once it is no longer packed. */
+  inflated: number;
+  /** Of all arrays, buffers and pictures together. */
+  drawn: number;
+}
+
+/** The value `packTile` was given. Throws where the bytes are damaged or of another form. Bytes from
+ * elsewhere than the browser's own store are to be given a `room`: a small file may ask for a large one. */
+export async function unpackTile<T extends object>(
+  bytes: Uint8Array<ArrayBuffer>,
+  room?: Room,
+): Promise<T> {
+  const all = room
+    ? (await inflated(bytes, room.inflated)).buffer
+    : await through(new Blob([bytes]), new DecompressionStream('gzip'));
   const [format, length] = new Uint32Array(all, 0, 2);
   if (format !== FORMAT) throw new Error('another stored form');
+  let left = room?.drawn ?? Infinity;
+  const take = (what: string, size: number) => {
+    left -= size;
+    if (!(left >= 0)) throw new Error(`${what} larger than there is room for`);
+  };
   const text = new TextDecoder().decode(new Uint8Array(all, 8, length));
   const body = new Uint8Array(all, 8 + length!);
   const waiting: Promise<void>[] = [];
@@ -625,9 +702,24 @@ export async function unpackTile<T extends object>(bytes: Uint8Array<ArrayBuffer
       case 'number':
         return Number(mark.text);
       case 'array':
+        holdArray(body, mark.array);
+        take('an array', mark.array.length * typeOf(mark.array.type).BYTES_PER_ELEMENT);
         return decodeArray(body, mark.array);
       case 'layer': {
         const buffers = mark.buffers.map(({ byteLength, parts }) => {
+          // What no array reads of a buffer is not stored, so the body does not tell its size: that has only
+          // the room to be held against. Its arrays lie in it one after the other, none twice.
+          if (!isCount(byteLength)) throw new Error('a buffer of no size');
+          let end = 0;
+          for (const part of parts) {
+            holdArray(body, part);
+            const { type, offset, length } = part;
+            if (!isCount(offset) || offset < end)
+              throw new Error('a buffer with a part told twice');
+            end = offset + length * typeOf(type).BYTES_PER_ELEMENT;
+          }
+          if (end > byteLength) throw new Error('a buffer smaller than its parts');
+          take('a buffer', byteLength);
           const buffer = new ArrayBuffer(byteLength);
           for (const part of parts)
             decodeArray(body, part, new (typeOf(part.type))(buffer, part.offset, part.length));
@@ -637,6 +729,8 @@ export async function unpackTile<T extends object>(bytes: Uint8Array<ArrayBuffer
       }
       case 'blob':
       case 'bitmap':
+        if (!isCount(mark.at) || !isCount(mark.size)) throw new Error('a picture of no size');
+        take('a picture', mark.size);
         return new Blob([body.slice(mark.at, mark.at + mark.size)], { type: mark.type });
     }
     const out = Array.isArray(value) ? [] : {};

@@ -310,6 +310,13 @@ export function chained(corners: Uint32Array, points: number, of = corners) {
     for (let k = 0; k < 3; k++) out[i * 3 + k] = of[order[i]! * 3 + k]!;
   return out;
 }
+/** The most columns of a table, and the most numbers in one: a shader's attribute has four. */
+const COLUMNS = 16;
+/** Vertices that may be looked through to find one at a point, for each that is asked for and on the whole:
+ * else many in one place, each with a row of its own, would take a time that goes by their square. */
+const LOOKS = 64;
+/** The bytes that reading takes beside the mesh, about: for a corner and for a vertex. */
+const READING = { corner: 16, vertex: 48 };
 /** Edges and points that a triangle may name by how long ago they came. */
 const RECENT = 16;
 
@@ -318,6 +325,8 @@ export interface Stored<Head> {
   streams: Bytes[];
 }
 
+const sumOf = (list: readonly number[]) => list.reduce((sum, n) => sum + n, 0);
+
 /** Rows by their numbers in a table, a list for each name. */
 export function fromTable(
   table: Int32Array,
@@ -325,7 +334,7 @@ export function fromTable(
   ids: ArrayLike<number>,
   count: number,
 ) {
-  const stride = strides.reduce((sum, n) => sum + n, 0);
+  const stride = sumOf(strides);
   let from = 0;
   return Object.fromEntries(
     names.map((name, k) => {
@@ -802,6 +811,8 @@ class Vertices {
   readonly octs: Int32Array;
   readonly rows: Uint32Array;
   private readonly newest: Uint32Array;
+  /** How many more may be looked through (`LOOKS`). */
+  private looks = 2 ** 20;
   count = 0;
   constructor(points: number, most: number) {
     this.at = new Uint32Array(points).fill(NONE);
@@ -818,9 +829,12 @@ class Vertices {
   /** The vertex of a point with this normal and row, made if there is none. */
   vertex(point: number, u: number, v: number, row: number) {
     const { octs, rows } = this;
-    for (let i = this.newest[point]!; i < this.count; i = this.before[i]!)
+    this.looks += LOOKS;
+    for (let i = this.newest[point]!; i < this.count; i = this.before[i]!) {
+      if (!this.looks--) throw new Error('too many vertices in one place');
       if (octs[i * 2] === u && octs[i * 2 + 1] === v && rows[i] === row)
         return (this.at[point] = i);
+    }
     const made = this.count++;
     if (made >= rows.length) throw new Error('more vertices than were told');
     this.before[made] = this.newest[point]!;
@@ -833,9 +847,10 @@ class Vertices {
   }
 }
 
-/** Throws where head and streams do not belong together. What it gives never points outside itself,
- * whatever was put in: no index is beyond the last vertex, no row beyond the table. */
-export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
+/** Throws where head and streams do not belong together, or where reading the mesh would take more than
+ * `room` bytes. What it gives never points outside itself, whatever was put in: no index is beyond the last vertex,
+ * no row beyond the table. */
+export function fromLinked({ head, streams }: Stored<LinkHead>, room = Infinity): DrawnMesh {
   const { fine, triangles, points: count, across, vertices, loose, far } = head;
   const { octBits, stated, uvM, table } = head;
   const read = new Reader(streams);
@@ -856,6 +871,20 @@ export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
   ] as const)
     if (!Number.isInteger(told) || told < 0 || told > most)
       throw new Error(`${told} told, where there can be ${most}`);
+  const { names, strides } = table ?? { names: [], strides: [] };
+  if (
+    !(Array.isArray(names) && Array.isArray(strides) && names.length === strides.length) ||
+    names.length > COLUMNS ||
+    new Set(names).size !== names.length ||
+    !strides.every((size) => Number.isInteger(size) && size > 0 && size <= COLUMNS)
+  )
+    throw new Error('other columns told than a table has');
+  // A normal takes 8 bytes, and a corner's index 4 at most.
+  const perVertex =
+    12 + (octBits === undefined ? 0 : 8) + (uvM === undefined ? 0 : 8) + 4 * sumOf(strides);
+  const took = corners * (4 + READING.corner) + vertices * perVertex;
+  if (took + Math.max(vertices, count) * READING.vertex > room)
+    throw new Error(`a mesh larger than there is room for`);
   const back = read.numbers(far);
   const [offX, offY, offZ] = [read.numbers(across), read.numbers(count), read.numbers(across)];
   const steps = new Int32Array(count * 3),
@@ -998,8 +1027,7 @@ export function fromLinked({ head, streams }: Stored<LinkHead>): DrawnMesh {
     drawn.position = position;
     if (lit) drawn.normal = drawnNormals(octs, vertices, octBits);
     if (table) {
-      const stride = table.strides.reduce((sum, size) => sum + size, 0);
-      drawn.rest = fromTable(read.rows(table.rows, stride), table, made.rows, vertices);
+      drawn.rest = fromTable(read.rows(table.rows, sumOf(strides)), table, made.rows, vertices);
       if (drawn.rest.uv) {
         drawn.uv = drawn.rest.uv;
         delete drawn.rest.uv;

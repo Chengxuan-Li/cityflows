@@ -3,10 +3,10 @@
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { town } from './globe-town';
-import { packTile, unpackTile } from '../../dev/globe/cache';
+import { inflated, packTile, unpackTile } from '../../dev/globe/cache';
 import { buildDetail } from '../../dev/globe/detail';
 import { keptOf, type KeptPart } from '../../dev/globe/job-detail';
-import { fromLinked, linkable, linked } from '../../dev/globe/linked';
+import { fromLinked, linkable, linked, planes, type LinkHead } from '../../dev/globe/linked';
 import { summaryBytes, type CutSummary } from '../../dev/globe/near-summary';
 import { EXTENT, tileFrame, type TileId, type Unit } from '../../dev/globe/overture';
 import type { BufferRef, PackedLayer } from '../../dev/globe/pack';
@@ -93,6 +93,18 @@ function arraysOf(layer: PackedLayer, i: number): Attributes {
   };
 }
 
+/** Pictures as the page has them: their numbers, and all that is said of them. */
+const picturesOf = (layer: PackedLayer) =>
+  layer.textures.map(({ data, mipmaps, ...rest }) => ({
+    ...rest,
+    data: data && bytesAt(layer, data),
+    mipmaps: mipmaps?.map((level) => ({ ...level, data: bytesAt(layer, level.data) })),
+  }));
+const bytesAt = ({ buffers }: PackedLayer, { buffer, type, offset, length }: BufferRef) => {
+  const each = /8/.test(type) ? 1 : /16/.test(type) ? 2 : 4;
+  return [type, Buffer.from(buffers[buffer]!, offset, length * each).toString('base64')];
+};
+
 describe.each(names)('the file of a layer: %s', (name) => {
   const parts = made.layers[name];
 
@@ -112,6 +124,17 @@ describe.each(names)('the file of a layer: %s', (name) => {
       expect(about.bytes).toBe(bytes);
       expect(layer.objects).toEqual(was.layer.objects);
       expect(layer.materials).toEqual(stored.parts[n]!.layer.materials);
+      expect(picturesOf(layer)).toEqual(picturesOf(was.layer));
+      const drawn = layer.objects.reduce((sum, { geometry, kind, count = 1 }) => {
+        const { attributes, index } = layer.geometries[geometry]!;
+        const corners = index?.array.length ?? attributes.position!.array.length / 3;
+        return (
+          sum + (kind === 'mesh' ? corners / 3 : kind === 'instanced' ? (corners / 3) * count : 0)
+        );
+      }, 0);
+      const { triangles, ...size } = layer.sizes[name]!;
+      expect(triangles).toBe(drawn);
+      expect(size).toEqual({ ...was.layer.sizes[name], triangles: undefined, bytes });
       layer.objects.forEach((_, i) => {
         const mesh = linkable(was.layer, i);
         const { tileBits, heightStep } = packForm;
@@ -195,6 +218,251 @@ it('refuses what is no such file, of another version, or not whole', async () =>
   ] as const)
     await expect(readLayer(bytes)).rejects.toThrow(what);
   await expect(readLayer(file.slice(0, -9))).rejects.toThrow();
+});
+
+/** A layer's file of other contents: what stands in the rest, and the list with its streams. */
+type Marked = { parts: { layer: { layer: PackedLayer; buffers: StoredBuffer[] } }[] };
+interface StoredBuffer {
+  byteLength: number;
+  parts: Record<string, unknown>[];
+}
+async function changed(
+  file: Uint8Array<ArrayBuffer>,
+  change: {
+    rest?: (value: Marked) => void;
+    list?: (list: Entry[]) => unknown;
+    streams?: Uint8Array;
+  },
+) {
+  const [, , size, length] = new Uint32Array(file.slice(0, 16).buffer);
+  const rest = gunzipSync(file.subarray(16, 16 + size!)),
+    all = gunzipSync(file.subarray(16 + size!));
+  const text = rest.readUInt32LE(4);
+  const value = JSON.parse(rest.subarray(8, 8 + text).toString()) as Marked;
+  change.rest?.(value);
+  const told = Buffer.from(JSON.stringify(value));
+  const head = Buffer.from(rest.subarray(0, 8));
+  head.writeUInt32LE(told.length, 4);
+  const packed = gzipSync(Buffer.concat([head, told, rest.subarray(8 + text)]));
+  const list = JSON.parse(all.subarray(0, length).toString()) as Entry[];
+  const other = Buffer.from(JSON.stringify(change.list ? change.list(list) : list));
+  const streams = change.streams ?? all.subarray(length);
+  return new Uint8Array(
+    Buffer.concat([
+      file.subarray(0, 8),
+      new Uint8Array(Uint32Array.of(packed.length, other.length).buffer),
+      packed,
+      gzipSync(Buffer.concat([other, streams])),
+    ]),
+  );
+}
+interface Entry {
+  part: number;
+  geometry: number;
+  head: LinkHead;
+  sizes: number[];
+}
+
+describe('a file from a server that agrees with its manifest', async () => {
+  const file = await layerFile(west, made.layers.rail);
+  /** The arrays that the rest has of a layer; one has distinct rows. */
+  const arrayIn = ({ parts }: Marked) =>
+    parts[0]!.layer.buffers.flatMap((buffer) => buffer.parts).find((array) => 'distinct' in array)!;
+
+  it('is read, as these tests write it', async () => {
+    const [ours, theirs] = [await readLayer(await changed(file, {})), await readLayer(file)];
+    expect(ours).toEqual(theirs);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a row of three thousand million', { stride: 3e9, distinct: 0, length: 0 }],
+    ['rows of no whole length', { stride: 1.5 }],
+    ['rows of nothing', { stride: 0 }],
+    ['more distinct rows than rows', { distinct: 4e9 }],
+    ['less than none', { length: -3 }],
+    ['more numbers than there are', { length: 3e9, stride: 3 }],
+    ['streams of no width', { widths: [0, 0, 0, 0] }],
+    ['streams that are missing', { widths: [1] }],
+    ['streams that are none', { widths: 'x' }],
+    ['a place that is none', { at: -8 }],
+    ['raw bytes past the end', { widths: undefined, length: 4e9 }],
+  ])('has no array with %s', async (_, wrong) => {
+    const bad = await changed(file, { rest: (value) => void Object.assign(arrayIn(value), wrong) });
+    const started = performance.now();
+    await expect(readLayer(bad)).rejects.toThrow('not a layer of a street pack: an array');
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it.each<[string, (buffers: StoredBuffer[]) => void]>([
+    ['larger than all may be', (buffers) => (buffers[0]!.byteLength = 2 ** 40)],
+    ['too large together', (all) => all.forEach((buffer) => (buffer.byteLength = 2 ** 29))],
+    ['of no size', (buffers) => (buffers[0]!.byteLength = NaN)],
+    [
+      'told twice in one place',
+      (buffers) => {
+        const { parts } = buffers.find((buffer) => buffer.parts.length)!;
+        parts.push(...Array.from({ length: 9 }, () => parts[0]!));
+      },
+    ],
+  ])('has no buffer %s', async (_, spoil) => {
+    const bad = await changed(file, { rest: ({ parts }) => spoil(parts[0]!.layer.buffers) });
+    await expect(readLayer(bad)).rejects.toThrow('not a layer of a street pack: a buffer');
+  });
+
+  it('has no picture that makes room', async () => {
+    const picture = { $: 'blob', type: '', at: 0, size: -(2 ** 40) };
+    const bad = await changed(file, { rest: (value) => void Object.assign(value, { picture }) });
+    await expect(readLayer(bad)).rejects.toThrow('not a layer of a street pack: a picture');
+  });
+
+  it('is not inflated past a limit, whatever it says of itself', async () => {
+    const zeros = new Uint8Array(gzipSync(Buffer.alloc(3e6)));
+    expect(await inflated(zeros, 3e6)).toHaveLength(3e6);
+    await expect(inflated(zeros, 3e6 - 1)).rejects.toThrow('3000000 bytes, of 2999999 at most');
+    const saying = (bytes: Uint8Array<ArrayBuffer>, size: number) => {
+      const other = bytes.slice();
+      new DataView(other.buffer).setUint32(other.length - 4, size, true);
+      return other;
+    };
+    // It says fewer, and goes on.
+    await expect(inflated(saying(zeros, 1000), 3e6)).rejects.toThrow('more bytes than it says');
+    await expect(inflated(new Uint8Array(3), 9)).rejects.toThrow('cut off');
+    // Both of a layer's, and the summary's, have a limit.
+    const size = new DataView(file.buffer).getUint32(8, true);
+    const rest = file.slice();
+    new DataView(rest.buffer).setUint32(16 + size - 4, 2 ** 31, true);
+    for (const bytes of [rest, saying(file, 2 ** 31)])
+      await expect(readLayer(bytes)).rejects.toThrow('at most');
+    const summary = saying(await summaryFile(made.summary), 2 ** 31);
+    await expect(readSummaryFile(summary)).rejects.toThrow('at most');
+    await expect(checkFile('summary', summary)).rejects.toThrow('at most');
+  });
+
+  /** One triangle, or more in one place, with a table. */
+  const mesh = (corners: number, itemSize: number) => {
+    const position = Float32Array.from(
+      { length: corners * 3 },
+      (_, i) => [0, 0, 0, 1, 0, 0, 0, 0, 1][i % 9]!,
+    );
+    const array = Float32Array.from({ length: corners * itemSize }, (_, i) => i);
+    const attributes = { position: { array: position, itemSize: 3 }, tint: { array, itemSize } };
+    const fine = { sideM: 2, tileBits: 10, heightStep: 1 };
+    return linked({ attributes }, { fine, octBits: 10, bendDeg: 0 })!;
+  };
+
+  it('has no mesh with rows of any other length than it says', () => {
+    const { head, streams } = mesh(3, 2);
+    expect(fromLinked({ head, streams }).rest.tint).toHaveLength(6);
+    for (const [names, strides] of [
+      [
+        ['a', 'b'],
+        [3e8, 1 - 3e8],
+      ],
+      [['a'], [3e8]],
+      [['a'], [1.5]],
+      [['a'], [0]],
+      [['a'], [1, 1]],
+      [
+        ['a', 'a'],
+        [1, 1],
+      ],
+      [Array.from({ length: 99 }, (_, i) => `${i}`), Array.from({ length: 99 }, () => 1)],
+    ] as [string[], number[]][])
+      expect(() =>
+        fromLinked({ head: { ...head, table: { ...head.table!, names, strides } }, streams }),
+      ).toThrow('columns told');
+  });
+
+  it('has no mesh that takes more room than is left', async () => {
+    const { head, streams } = mesh(3, 2);
+    // Its places, its table and its index, and what it takes to read them.
+    const bytes = 3 * (4 * 3 + 4 * 2 + 4) + 3 * (16 + 48);
+    expect(fromLinked({ head, streams }, bytes).position).toHaveLength(9);
+    expect(() => fromLinked({ head, streams }, bytes - 1)).toThrow('room');
+    // Of zeros alone: 20 MB of triangles in some 20 kB.
+    const many = 20e6;
+    const flat = [new Uint8Array(many), new Uint8Array(0)];
+    const says = { ...head, triangles: many, points: 0, vertices: many * 3, loose: 0, far: 0 };
+    const list = ([first]: Entry[]) => [
+      { ...first!, head: { ...says, across: 0, table: undefined }, sizes: [many, 0] },
+    ];
+    const bad = await changed(file, { list, streams: Buffer.concat(flat) });
+    await expect(readLayer(bad)).rejects.toThrow('room');
+  });
+
+  it('does not look for a vertex among all of them again and again', () => {
+    // A triangle told again and again, each corner with a row of its own: three places with all vertices.
+    const { head, streams } = mesh(3, 1);
+    const triangles = 2e5,
+      corners = triangles * 3;
+    const [LOOSE, FAR] = [15, 15];
+    const each = (count: number, value: (i: number) => number) =>
+      Uint32Array.from({ length: count }, (_, i) => value(i));
+    const again = triangles - 1;
+    const first = streams[0]![0]!,
+      pair = streams[1]![0]!;
+    const told: LinkHead = {
+      ...head,
+      ...{ triangles, loose: triangles, far: again * 3, vertices: corners },
+      table: { ...head.table!, rows: corners, told: corners },
+    };
+    // Points 0, 1, 2 and then 0 again, as steps from the one before, turned to whole numbers.
+    const back = each(again * 3, (i) => (i % 3 ? 2 : i ? 3 : 0));
+    const list = [
+      Uint8Array.from({ length: triangles }, (_, i) => (i ? (LOOSE << 4) | FAR : first)),
+      Uint8Array.from({ length: triangles }, (_, i) => (i ? (FAR << 4) | FAR : pair)),
+      planes(back),
+      ...streams.slice(3, 6),
+      // Each corner has the triangle's own normal, of which there is none, and a row that is new.
+      new Uint8Array(triangles).fill(0b010101),
+      planes(new Uint32Array(corners)),
+      planes(each(corners, () => 2)),
+    ];
+    const started = performance.now();
+    expect(() => fromLinked({ head: told, streams: list })).toThrow(
+      'too many vertices in one place',
+    );
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  it('has no shape that is missing, or told twice, or of another object', async () => {
+    const none = await changed(file, { list: () => [], streams: new Uint8Array(0) });
+    await expect(readLayer(none)).rejects.toThrow('a shape is missing');
+    for (const [list, what] of [
+      [(all: Entry[]) => [all[0], { ...all[0], sizes: [] }], 'told twice'],
+      [(all: Entry[]) => all.map((one) => ({ ...one, geometry: 99 })), 'a shape of no object'],
+      [(all: Entry[]) => all.map((one) => ({ ...one, sizes: [-1, 1] })), 'its list'],
+      [(all: Entry[]) => all.map(({ head, ...one }) => (void head, one)), 'its list'],
+      [() => null, 'its list'],
+      [() => [null], 'its list'],
+      [() => ({}), 'its list'],
+    ] as [(all: Entry[]) => unknown, string][])
+      await expect(readLayer(await changed(file, { list })), what).rejects.toThrow(
+        `not a layer of a street pack: ${what === 'told twice' ? 'a shape told twice' : what}`,
+      );
+    // Nor one whose numbers are not there.
+    const gone = await changed(file, {
+      rest: ({ parts }) => {
+        for (const { array } of parts[0]!.layer.layer.geometries.flatMap(({ attributes }) =>
+          Object.values(attributes),
+        ))
+          array.offset += 2 ** 20;
+      },
+    });
+    await expect(readLayer(gone)).rejects.toThrow('numbers that are missing');
+    for (const parts of [null, {}, [null], [{}]])
+      await expect(
+        readLayer(await changed(file, { rest: (value) => void Object.assign(value, { parts }) })),
+      ).rejects.toThrow('not a layer of a street pack: ');
+  });
+});
+
+it('says of its gzips no machine they were made on', async () => {
+  const file = await layerFile(west, made.layers.ground);
+  const size = new DataView(file.buffer).getUint32(8, true);
+  const summary = await summaryFile(made.summary);
+  for (const gzip of [file.subarray(16), file.subarray(16 + size), summary])
+    expect([...gzip.subarray(0, 10)]).toEqual([31, 139, 8, 0, 0, 0, 0, 0, gzip[8], 255]);
 });
 
 describe('the file of the summary', () => {

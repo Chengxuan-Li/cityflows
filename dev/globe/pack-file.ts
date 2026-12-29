@@ -9,8 +9,11 @@
 //     list is JSON: for each mesh, in the order of parts and objects, which shape it is, its head, and how
 //     long its streams are.
 // The summary's file is near-summary.ts `summaryBytes`, gzipped.
+//
+// The reader takes the bytes for a stranger's, also where they agree with a manifest: whatever they say of
+// themselves is held against what there is, and against `ROOM`, before room is made for it.
 import type { BakedLayer } from './bake';
-import { packTile, unpackTile } from './cache';
+import { inflated, packTile, unpackTile } from './cache';
 import type { KeptPart } from './job-detail';
 import { fromLinked, linkable, linked, type Bytes, type LinkHead } from './linked';
 import { readSummary, summaryBytes, type CutSummary } from './near-summary';
@@ -21,6 +24,19 @@ import { packForm } from './street-pack';
 
 const MAGIC = 0x4b434150;
 const HEAD = 16;
+
+const MB = 2 ** 20;
+/** The most bytes that a file may come to. Of the packs that were baked, central Tokyo among them, the
+ * largest came to 0.1 MB of the rest, 35 MB of list and streams, 126 MB of arrays and 1.1 MB of a summary:
+ * each has some four times that, or more. The baker reads what it writes, so none is written that a page
+ * would refuse. */
+export const ROOM = {
+  rest: 16 * MB,
+  linked: 128 * MB,
+  /** All arrays of a layer, as they are drawn. */
+  drawn: 512 * MB,
+  summary: 16 * MB,
+};
 
 /** Of a normal's two numbers the bits, and how far one may turn to be one that the triangles foretell. */
 const lightOf = { octBits: 10, bendDeg: 0.5 };
@@ -33,10 +49,16 @@ interface Linked {
   sizes: number[];
 }
 
-const through = async (bytes: Bytes, change: CompressionStream | DecompressionStream) =>
-  new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(change)).arrayBuffer());
-const gzip = (bytes: Bytes) => through(bytes, new CompressionStream('gzip'));
-const gunzip = (bytes: Bytes) => through(bytes, new DecompressionStream('gzip'));
+/** The tenth byte of a gzip names the system it was made on: 255 is none that is known, so that two systems
+ * do not give two files for that alone. */
+const ofNoSystem = (gzip: Bytes) => {
+  gzip[9] = 255;
+  return gzip;
+};
+async function gzip(bytes: Bytes) {
+  const packed = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+  return ofNoSystem(new Uint8Array(await new Response(packed).arrayBuffer()));
+}
 
 function joined(list: readonly Uint8Array[]): Bytes {
   const all = new Uint8Array(list.reduce((sum, { length }) => sum + length, 0));
@@ -48,8 +70,8 @@ function joined(list: readonly Uint8Array[]): Bytes {
   return all;
 }
 
-/** The buffers that a layer reads. */
-function buffersOf({ geometries, objects, textures }: PackedLayer) {
+/** Where a layer's numbers lie in its buffers. */
+function refsOf({ geometries, objects, textures }: PackedLayer): BufferRef[] {
   const refs: (BufferRef | undefined)[] = [
     ...geometries.flatMap(({ attributes, index }) => [
       ...Object.values(attributes).map(({ array }) => array),
@@ -62,7 +84,7 @@ function buffersOf({ geometries, objects, textures }: PackedLayer) {
     ]),
     ...textures.flatMap(({ data, mipmaps = [] }) => [data, ...mipmaps.map((level) => level.data)]),
   ];
-  return new Set(refs.flatMap((ref) => (ref ? [ref.buffer] : [])));
+  return refs.filter((ref) => ref !== undefined);
 }
 
 /** The parts of a layer as a file. They stay as they are. An object that `linkable` does not allow, or that
@@ -92,24 +114,33 @@ export async function layerFile(tile: TileId, parts: readonly KeptPart[]): Promi
       list.push({ part: n, geometry, head, sizes: stored.streams.map(({ length }) => length) });
       streams.push(...stored.streams);
     });
-    const read = buffersOf({ ...layer, geometries });
+    const read = new Set(refsOf({ ...layer, geometries }).map(({ buffer }) => buffer));
     const buffers = layer.buffers.map((buffer, i) => (read.has(i) ? buffer : new ArrayBuffer(0)));
     return { ...part, layer: { ...layer, geometries, buffers, sizes } };
   });
   const text = new TextEncoder().encode(JSON.stringify(list));
-  const packed = await packTile(tile, { parts: rest } satisfies BakedLayer);
+  const packed = ofNoSystem(await packTile(tile, { parts: rest } satisfies BakedLayer));
   const head = Uint32Array.of(MAGIC, Number(packForm.linked), packed.length, text.length);
   return joined([new Uint8Array(head.buffer), packed, await gzip(joined([text, ...streams]))]);
 }
 
 function must(holds: boolean, what: string): asserts holds {
-  if (!holds) throw new Error(`not a layer of a street pack: ${what}`);
+  if (!holds) throw new Error(what);
 }
 
 /** The parts of a layer, each with a `layer` that unpack.ts `unpack` draws, as they were given to `layerFile`
  * but for the least step of a place, the bits of a normal, and the numbers of a linked mesh's vertices and
- * triangles. Throws where the bytes are of another form, or not whole. */
+ * triangles. Throws where the bytes are of another form, not whole, or come to more than `ROOM`. */
 export async function readLayer(bytes: Bytes): Promise<BakedLayer> {
+  try {
+    return await layerOf(bytes);
+  } catch (cause) {
+    const why = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`not a layer of a street pack: ${why}`, { cause });
+  }
+}
+
+async function layerOf(bytes: Bytes): Promise<BakedLayer> {
   must(bytes.length >= HEAD, 'too short');
   const [magic, version, size, length] = new Uint32Array(bytes.slice(0, HEAD).buffer);
   must(magic === MAGIC, 'other bytes');
@@ -120,27 +151,68 @@ export async function readLayer(bytes: Bytes): Promise<BakedLayer> {
   const from = HEAD + size!;
   must(from <= bytes.length, 'cut off');
   const [value, all] = await Promise.all([
-    unpackTile<BakedLayer>(bytes.subarray(HEAD, from)),
-    gunzip(bytes.subarray(from)),
+    unpackTile<BakedLayer>(bytes.subarray(HEAD, from), { inflated: ROOM.rest, drawn: ROOM.drawn }),
+    inflated(bytes.subarray(from), ROOM.linked),
   ]);
   must(length! <= all.length, 'cut off');
-  const list = JSON.parse(new TextDecoder().decode(all.subarray(0, length))) as Linked[];
-  let at = length!;
-  for (const { part, geometry, head, sizes } of list) {
+  must(
+    Array.isArray(value.parts) && value.parts.every((part) => !!part?.layer),
+    'without its parts',
+  );
+  const { parts } = value;
+  let room = ROOM.drawn,
+    at = length!;
+  for (const { layer } of parts) for (const { byteLength } of layer.buffers) room -= byteLength;
+  for (const { part, geometry, head, sizes } of listOf(all.subarray(0, length))) {
     const streams = sizes.map((size) => all.subarray(at, (at += size)));
     must(at <= all.length, 'cut off');
-    const layer = value.parts[part]?.layer;
-    must(!!layer?.geometries[geometry], 'a shape of no object');
-    layer.geometries[geometry] = geometryOf(fromLinked({ head, streams }), layer.buffers);
+    const layer = parts[part]?.layer;
+    const shape = layer?.geometries[geometry];
+    must(!!layer && !!shape, 'a shape of no object');
+    must(!shape.attributes.position, 'a shape told twice');
+    const known = layer.buffers.length;
+    layer.geometries[geometry] = geometryOf(fromLinked({ head, streams }, room), layer.buffers);
+    for (const { byteLength } of layer.buffers.slice(known)) room -= byteLength;
   }
   must(at === all.length, 'too long');
-  // What it takes to draw: a linked mesh has fewer vertices, and shorter normals.
-  for (const { layer, about } of value.parts) {
+  for (const { layer, about } of parts) {
+    // One that the list should have told, and did not.
+    must(
+      layer.objects.every(({ geometry }) => !!layer.geometries[geometry]?.attributes.position),
+      'a shape is missing',
+    );
+    for (const { buffer, type, offset, length } of refsOf(layer))
+      must(
+        offset >= 0 && offset + length * widthOf(type) <= (layer.buffers[buffer]?.byteLength ?? -1),
+        'numbers that are missing',
+      );
+    // What it takes to draw: a linked mesh has fewer vertices, and shorter normals.
     const took = layer.buffers.reduce((sum, { byteLength }) => sum + byteLength, 0);
     about.bytes = took;
     if (layer.sizes[about.name]) layer.sizes[about.name]!.bytes = took;
   }
   return value;
+}
+
+/** The bytes of a number in an array, by the name of its constructor. */
+const widthOf = (type: string) => Number(/(8|16|32|64)(Clamped)?Array$/.exec(type)?.[1]) / 8;
+
+/** The list of linked meshes, as far as what reads it builds on it; the rest is for `fromLinked` to hold. */
+function listOf(text: Uint8Array): Linked[] {
+  const list = JSON.parse(new TextDecoder().decode(text)) as (Partial<Linked> | null)[] | null;
+  const isSize = (size: unknown) => Number.isSafeInteger(size) && (size as number) >= 0;
+  must(
+    Array.isArray(list) &&
+      list.every(
+        (one) =>
+          !!one?.head &&
+          typeof one.head === 'object' &&
+          Array.isArray(one.sizes) &&
+          one.sizes.every(isSize),
+      ),
+    'its list',
+  );
+  return list as Linked[];
 }
 
 /** A mesh as a layer has it. Its arrays go to the end of the layer's `buffers`. */
@@ -177,7 +249,7 @@ export const summaryFile = (summary: CutSummary): Promise<Bytes> =>
   gzip(new Uint8Array(summaryBytes(summary)));
 /** Throws where the bytes are of another form, or not whole. */
 export const readSummaryFile = async (bytes: Bytes): Promise<CutSummary> =>
-  readSummary(await gunzip(bytes));
+  readSummary(await inflated(bytes, ROOM.summary));
 
 /** What a page's `PackSource` asks of a file besides its size and its hash (`PackSourceOptions.check`). A
  * summary is looked through because its reader holds only its form: that comes after the hash, and does not
