@@ -412,7 +412,8 @@ export function pastGround(houses: Houses, { ground }: Pick<Summary, 'ground'>):
 }
 
 /** The parts of a block from what is `given` of the other half. None, and false, if a house of its own
- * reaches past the ground that is kept: then the tile is to be built whole. */
+ * reaches past the ground that is kept: then the tile is to be built whole. Likewise where it ends with an
+ * error that costs more than a layer: the summary is a stranger's, and its reader holds its form alone. */
 export function* givenBlock(
   frame: TileFrame,
   given: Summary,
@@ -430,8 +431,13 @@ export function* givenBlock(
     stats.errors.push(`core: ${past} houses reach past the ground of the summary`);
     return false;
   }
-  yield* localWork(bench, houses, given, options);
-  return true;
+  try {
+    yield* localWork(bench, houses, given, options);
+    return true;
+  } catch (error) {
+    bench.failed('core: what is made of the summary', error);
+    return false;
+  }
 }
 
 /** The parts of a block that are of this half, a part at a time as detail.ts `detailParts` yields them: for

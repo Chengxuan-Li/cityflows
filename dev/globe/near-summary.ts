@@ -276,6 +276,9 @@ const isPlace = (p: unknown) => {
 const isBox = (box: unknown): box is Box =>
   Array.isArray(box) && box.length === 4 && box.every(Number.isFinite);
 
+/** What a metre of the import's projection may come to: at 85 degrees of latitude that is 0.09. */
+const isScale = (n: unknown) => Number.isFinite(n) && (n as number) > 0.05 && (n as number) < 2;
+
 /** Heights as a terrain has them, metres above its base. */
 export const metresOf = ({ raw, graded }: Pick<Ground, 'raw' | 'graded'>) => {
   const all = Float64Array.from(raw, (n) => n / 10);
@@ -288,12 +291,17 @@ export const gridOf = ({ cols, rows, cellM, baseM, originM }: Ground) => ({
   ...{ source: 'Mapterhorn (prototype)', heights: '' },
 });
 
+/** The most nodes that a grid may have: five times those of central Tokyo. */
+const MOST_NODES = 2 ** 20;
+/** How large a cell of it may be, metres: they have 10 to 15. What lies on the ground is cut by them. */
+const CELL_M = [1, 100] as const;
 function terrainOf(ground: Ground): Terrain {
   const { cols, rows, cellM, baseM, originM, raw, graded } = ground;
+  must(raw.length <= MOST_NODES, `a ground of ${raw.length} nodes, of ${MOST_NODES} at most`);
   must(isWhole(cols, 2, raw.length) && isWhole(rows, 2, raw.length), 'its grid');
   must(cols * rows === raw.length, 'its ground');
-  must(cellM > 0 && Number.isFinite(cellM) && Number.isFinite(baseM), 'its grid');
-  must(isPlace(originM), 'its grid');
+  must(cellM >= CELL_M[0] && cellM <= CELL_M[1] && Math.abs(baseM) <= MOST_PLACE, 'its grid');
+  must(isPlace(originM) && Math.hypot(originM.x, originM.y) <= MOST_PLACE, 'its grid');
   must(
     graded.at.every((at) => at < raw.length),
     'its ground',
@@ -361,7 +369,7 @@ function headerOf(bytes: Uint8Array): Header {
     texts!.every((text) => typeof text === 'string'),
     'its texts',
   );
-  must(!!geo && geo.scale > 0 && Number.isFinite(geo.scale), 'its frame');
+  must(!!geo && isScale(geo.scale), 'its frame');
   must(isPlace({ x: geo.origin?.lon, y: geo.origin?.lat }), 'its frame');
   must(!!region && [region.own, region.near, region.read].every(isBox), 'its region');
   must(Array.isArray(region.along) && region.along.every(isBox), 'its region');
@@ -371,10 +379,10 @@ function headerOf(bytes: Uint8Array): Header {
 
 /** A fence is made post by post, and none of a site is as long as this, metres. */
 const MOST_FENCE_M = 5000;
+const areListed = (of: object, names: string[]) =>
+  names.every((name) => Array.isArray((of as Record<string, unknown>)[name]));
 /** The plots of a site have what is looked for in one, and lie in a site. */
 function laidOut({ plots, land }: Told) {
-  const areListed = (of: object, names: string[]) =>
-    names.every((name) => Array.isArray((of as Record<string, unknown>)[name]));
   const isPiece = ({ from, to }: { from: Vec2; to: Vec2 }) =>
     isPlace(from) && isPlace(to) && Math.hypot(to.x - from.x, to.y - from.y) <= MOST_FENCE_M;
   for (const { site, layout } of plots) {
@@ -392,12 +400,37 @@ function laidOut({ plots, land }: Told) {
   }
 }
 
+/** An airport has the lists that near-city.ts and near-local.ts go through themselves, and each runway its
+ * line. What else is asked of it costs its layer, if it is not there. */
+function airborne({ airside }: Told) {
+  if (!airside) return;
+  const { nodes, edges, stands, runways } = airside;
+  must(areListed(airside, ['nodes', 'edges', 'stands', 'runways']), 'its airport');
+  must(
+    [nodes, edges, stands].every((list) => list.every((one) => typeof one?.id === 'string')),
+    'its airport',
+  );
+  must(
+    runways.every(
+      (runway) =>
+        Array.isArray(runway?.line) && runway.line.length > 1 && runway.line.every(isPlace),
+    ),
+    'its airport',
+  );
+}
+
 /** What names another thing by its number names one that is there. */
-function linked({ nodes, roads, entrances, walkNodes, walkLinks }: Told) {
+function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told) {
   const isIn = (n: number | undefined, list: readonly unknown[]) =>
     n === undefined || n < list.length;
   must(
     roads.every(({ from, to }) => isIn(from, nodes) && isIn(to, nodes)),
+    'its roads',
+  );
+  // Each is one of those that are mapped, by its name.
+  const mapped = new Set(streets.map(({ id }) => id));
+  must(
+    roads.every(({ id }) => mapped.has(id)),
     'its roads',
   );
   must(
@@ -461,5 +494,6 @@ export function readSummary(bytes: Uint8Array): Summary {
   };
   linked(told);
   laidOut(told);
+  airborne(told);
   return { ...told, terrain };
 }

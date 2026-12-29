@@ -30,8 +30,12 @@ import { boxOf } from './units';
 
 /** Something of the app's of which only what is said here is there. */
 const part = <T>(of: object) => of as unknown as T;
+/** Things by their names. Where a name is looked up that none of them has, there is nothing: not what every
+ * object has. The names of the roads come from the summary, and may be any. */
+const byName = <T>(entries: (readonly [name: string, thing: T])[]): Record<string, T> =>
+  Object.setPrototypeOf(Object.fromEntries(entries), null) as Record<string, T>;
 const listed = <T>(name: string, items: readonly T[]) =>
-  Object.fromEntries(items.map((item, i) => [`${name}${i}`, item]));
+  byName(items.map((item, i) => [`${name}${i}`, item]));
 
 /** The land with the water beside the block as well: for the heights. */
 export function withWaters(
@@ -182,13 +186,13 @@ function sourceOf(summary: Summary, features: ContextFeature[]): CityGeometry {
     ...{ geo, country, airport, places: {} },
     terrain: gridOf(ground),
     context: { features },
-    nodes: Object.fromEntries(
+    nodes: byName(
       streets.map(({ node }, i) => [
         `n${i}`,
         { provenance: { osmIds: node === undefined ? [] : [node] } },
       ]),
     ),
-    roads: Object.fromEntries(
+    roads: byName(
       streets.map(({ id, line, offsetM, widthsM, way }, i) => [
         id,
         {
