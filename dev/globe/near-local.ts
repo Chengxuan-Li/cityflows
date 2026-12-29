@@ -9,7 +9,6 @@
 // importer or the compiler.
 import { DoubleSide, MeshLambertMaterial, type Object3D } from 'three';
 import type { Vec2 } from '../../src/geo/vec2';
-import { allotmentLayouts } from '../../src/render/allotments';
 import { firstVisual, foliageSeason, mixWeights } from '../../src/render/lighting';
 import { treeContext, type placeStreet, type StreetLamp } from '../../src/render/street';
 import { mapPalettes } from '../../src/render/style';
@@ -34,7 +33,7 @@ import { buildWaterPlants, waterPlantSpots } from '../../src/render3d/water-plan
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { housesOf, lampsLeft, type Houses } from './houses';
 import { buildingsWork, decorPart, furnished } from './near-buildings';
-import { cityOf, openedOf, withWaters, type LocalCity } from './near-city';
+import { cityOf, laidOutBy, openedOf, plotsWith, withWaters, type LocalCity } from './near-city';
 import { beaconMeshes, pavingOf, signalMeshes } from './near-copies';
 import {
   benchOf,
@@ -136,9 +135,14 @@ export function* localWork(
     : undefined;
   // A lamp gives way to a tree.
   const needsTrees = wanted('trees') || wanted('greenery') || wanted('decor');
+  const plots = needsTrees
+    ? stage('trees: placement', () => plotsWith(summary, houses.all))
+    : new Map();
   const planted = needsTrees
     ? yield* attemptAll('trees: placement', () =>
-        treesToEdge(city, treeContext(mapped), toTile, toOwn, frame.sideM / 2, inTile),
+        treesToEdge(city, treeContext(mapped), toTile, toOwn, frame.sideM / 2, inTile, (all) =>
+          laidOutBy(plots, all),
+        ),
       )
     : undefined;
   const clearance = needsTrees
@@ -255,7 +259,7 @@ export function* localWork(
     );
     if (pitches) packer.add('greenery', cut(pitches.group), undefined, 'marking');
     const allotments = attempt('greenery: allotments', () =>
-      buildAllotments(allotmentLayouts(mapped).values(), groundAt, (p, radius) => clear(p, radius)),
+      buildAllotments(plots.values(), groundAt, (p, radius) => clear(p, radius)),
     );
     if (allotments) {
       elements.set(allotments.hedges, 'tree');

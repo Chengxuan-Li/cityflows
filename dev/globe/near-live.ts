@@ -5,6 +5,7 @@ import { distance, pointAtDistance } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { CompiledCity, CRoad } from '../../src/network';
 import { crossingEnabled, crossingPlacement } from '../../src/network/crossings';
+import { allotmentLayouts, type AllotmentLayout } from '../../src/render/allotments';
 import { isCliff } from '../../src/render/landforms';
 import { zebraBeacons } from '../../src/render/marking-geometry';
 import type { placeStreet } from '../../src/render/street';
@@ -219,6 +220,21 @@ function profileOf({ reference, stations }: CRoad, heights: Heights['roads'][num
   };
 }
 
+/** The plots as the ground has them, which is drawn without a house; to the centimetre, and without what the
+ * ground alone draws. */
+function plotsOf(source: CityGeometry): Told['plots'] {
+  const land = source.context?.features ?? [];
+  return [...allotmentLayouts(source)].map(([site, layout]) => {
+    const said = JSON.stringify(layout, (name, value: unknown) => {
+      if (OF_THE_GROUND.has(name)) return undefined;
+      return name === 'x' || name === 'y' ? toStep(value as number) : value;
+    });
+    return { site: land.indexOf(site), layout: JSON.parse(said) as AllotmentLayout };
+  });
+}
+/** Of a site or a plot. */
+const OF_THE_GROUND = new Set(['paths', 'beds', 'crops', 'terraces']);
+
 /** The trees of these classes of street go by the middle of a lane (src/render/vegetation.ts), and by that
  * of the road which has the other way of theirs. */
 const planted = new Set(['residential', 'tertiary', 'secondary', 'primary']);
@@ -280,6 +296,7 @@ export function summaryOf(
         ...(node !== undefined && { node }),
       };
     }),
+    plots: plotsOf(source),
     strips: (city.strips ?? []).map(({ polygon }) => rounded(polygon)),
     shut: [...lots, ...stripes].map(rounded),
     entrances: city.connectors.flatMap(({ parking, lane: idx, positionM }) => {

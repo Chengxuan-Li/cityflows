@@ -2,9 +2,17 @@
 // (near-summary.ts): the network, how high it lies, and the land. It has what the generators that
 // near-local.ts calls read of a city, and no more: one that asks for something else finds nothing there, and
 // its stage fails.
-import { cumulativeLengths, pointAtDistance, preparePolygon } from '../../src/geo/polyline';
+import Flatbush from 'flatbush';
+import {
+  cumulativeLengths,
+  pointAtDistance,
+  preparePolygon,
+  prepareRing,
+  ringsOverlap,
+} from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { CompiledCity } from '../../src/network';
+import { allotmentLayouts, type AllotmentLayout } from '../../src/render/allotments';
 import type { CityGeometry } from '../../src/render/types';
 import { liftCanopies } from '../../src/render3d/footbridges';
 import {
@@ -232,6 +240,51 @@ export function cityOf(summary: Summary, features: ContextFeature[]) {
       ),
   };
 }
+export type Plots = ReadonlyMap<ContextFeature, AllotmentLayout>;
+
+/** The plots of the allotments by their sites, as the ground has laid them out. A mapped building stands in
+ * for the shed of its plot, as it does in the app (src/render/allotments.ts); all else stays. */
+export function plotsWith({ plots, land }: Summary, features: readonly ContextFeature[]): Plots {
+  if (!plots.length) return new Map();
+  const buildings = features.flatMap((f) =>
+    f.kind === 'area' && f.class === 'building' ? [prepareRing(f.rings[0]!)] : [],
+  );
+  const index = new Flatbush(Math.max(1, buildings.length));
+  for (const { box } of buildings) index.add(box.minX, box.minY, box.maxX, box.maxY);
+  if (!buildings.length) index.add(Infinity, Infinity, Infinity, Infinity);
+  index.finish();
+  const isBuilt = (ring: Vec2[]) => {
+    const plot = prepareRing(ring);
+    const { minX, minY, maxX, maxY } = plot.box;
+    return index
+      .search(minX, minY, maxX, maxY)
+      .some((i) => buildings[i] && ringsOverlap(plot, buildings[i], 0));
+  };
+  return new Map(
+    plots.map(({ site, layout }) => [
+      land[site]!,
+      {
+        ...layout,
+        plots: layout.plots.map((plot) =>
+          plot.sheds.some(({ kind }) => kind !== 'greenhouse') && isBuilt(plot.ring)
+            ? { ...plot, sheds: plot.sheds.filter(({ kind }) => kind === 'greenhouse') }
+            : plot,
+        ),
+      },
+    ]),
+  );
+}
+
+/** A list of the same features for which the app has these plots. It lays them out for a list when it is
+ * first asked, round the houses, and keeps that: so it is asked while there is nothing in it. */
+export function laidOutBy(plots: Plots, features: readonly ContextFeature[]): ContextFeature[] {
+  const list: ContextFeature[] = [];
+  const layouts = allotmentLayouts({ context: { features: list } } as unknown as CityGeometry);
+  for (const [site, layout] of plots) if (site.kind === 'area') layouts.set(site, layout);
+  list.push(...features);
+  return list;
+}
+
 export type LocalCity = ReturnType<typeof cityOf>;
 
 /** Whether the ground is open at a place: over a railway's cutting, or the ramp of a tunnel. */

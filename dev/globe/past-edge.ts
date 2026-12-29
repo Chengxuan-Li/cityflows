@@ -149,7 +149,7 @@ function closedPastEdge(city: CompiledCity, toOwn: (p: Vec2) => Vec2, half: numb
  * but what stood there the first time, as mapped trees, which do not count. So the last woods are not
  * left short, and those at the edge stand no closer than elsewhere. A mapped tree goes before a street
  * tree, though: one within 8 m of a tree past the edge can be lost by it. `inTile`: which trees are the
- * tile's own, by the caller's rule. */
+ * tile's own, by the caller's rule. `listed`: the list as it is to be planted. */
 export function* treesToEdge(
   city: CompiledCity,
   source: CityGeometry,
@@ -157,12 +157,13 @@ export function* treesToEdge(
   toOwn: (p: Vec2) => Vec2,
   half: number,
   inTile: (p: Vec2) => boolean,
+  listed = (features: ContextFeature[]) => features,
 ) {
   const { context } = source;
   if (!context) return yield* placeTreesParts(city, source);
   const planted = (features: ContextFeature[]) => ({
     ...source,
-    context: { ...context, features },
+    context: { ...context, features: listed(features) },
   });
   const first = yield* placeTreesParts(
     city,

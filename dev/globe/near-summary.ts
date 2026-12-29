@@ -3,6 +3,7 @@
 // BUILDING: it is hosted with the other half, and buildings are of mixed licences. The bytes are plain:
 // whoever stores or sends them packs them, and can say of which release and which code they are.
 import type { AirsideGraph } from '../../src/network/airside';
+import type { AllotmentLayout } from '../../src/render/allotments';
 import type { StreetLamp, AccessSign } from '../../src/render/street';
 import { createTerrain, type Terrain } from '../../src/render3d/terrain';
 import type { Vec2 } from '../../src/geo/vec2';
@@ -190,6 +191,9 @@ const said = record({
   /** The mapped land, without the buildings; and the water beside the block too, by which the heights of its
    * bridges go: whole where the land has only a piece. */
   ...{ land: list(feature), waters: list(feature) },
+  /** How the ground has laid out each site of allotments, which is a feature of the land: the sheds, fences
+   * and plants of the plots stand by the beds that are drawn there. */
+  plots: list(record({ site: whole, layout: json<AllotmentLayout>() })),
   /** Parking along a kerb: a tree may hang over it. */
   strips: list(outline),
   /** Car parks, and the stripes of the crossings: nothing grows there. */
@@ -357,6 +361,29 @@ function headerOf(bytes: Uint8Array): Header {
   return header as Header;
 }
 
+/** A fence is made post by post, and none of a site is as long as this, metres. */
+const MOST_FENCE_M = 5000;
+/** The plots of a site have what is looked for in one, and lie in a site. */
+function laidOut({ plots, land }: Told) {
+  const areListed = (of: object, names: string[]) =>
+    names.every((name) => Array.isArray((of as Record<string, unknown>)[name]));
+  const isPiece = ({ from, to }: { from: Vec2; to: Vec2 }) =>
+    isPlace(from) && isPlace(to) && Math.hypot(to.x - from.x, to.y - from.y) <= MOST_FENCE_M;
+  for (const { site, layout } of plots) {
+    const feature = land[site];
+    must(feature?.kind === 'area' && feature.sub === 'allotments', 'its plots');
+    must(areListed(layout, ['plots', 'fences', 'hedges', 'shrubs', 'trees']), 'its plots');
+    for (const plot of [layout, ...layout.plots]) {
+      must(!!plot && areListed(plot, ['fences', 'hedges', 'shrubs', 'trees']), 'its plots');
+      must([...plot.fences, ...plot.hedges].every(isPiece), 'its plots');
+    }
+    must(
+      layout.plots.every((plot) => areListed(plot, ['ring', 'raised', 'props', 'sheds', 'bushes'])),
+      'its plots',
+    );
+  }
+}
+
 /** What names another thing by its number names one that is there. */
 function linked({ nodes, roads, entrances, walkNodes, walkLinks }: Told) {
   const isIn = (n: number | undefined, list: readonly unknown[]) =>
@@ -425,5 +452,6 @@ export function readSummary(bytes: Uint8Array): Summary {
     ...{ geo, ...(country && { country }), region, rail: rail === true, mappedTracks, ground },
   };
   linked(told);
+  laidOut(told);
   return { ...told, terrain };
 }
