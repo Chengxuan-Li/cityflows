@@ -26,9 +26,11 @@ export interface Basis {
 const keyOf = ({ tile, release, landCover, quartered }: Basis) =>
   [tileKey(tile), release, landCover, quartered].join('|');
 
-/** Bytes in Chromium of a corner of a line, and of a thing that has a line with what else is said of it. */
-const CORNER_BYTES = 48;
-const THING_BYTES = 1000;
+/** Bytes in Chromium of a corner of a line, and of a thing (a road, a crossing's node) with what else is
+ * said of it. Set from what a worker's heap lost as it let go of its city, at eleven places with 9 to 240 MB:
+ * within 5 % of that in towns, 8 % at an airport. */
+const CORNER_BYTES = 75;
+const THING_BYTES = 300;
 /** About how much heap a city takes: reckoned from its lines, since looking at every object of it takes as
  * long as many a stage (0.2 to 0.6 s). */
 function bytesOf({ city, compiled, waters, outlines }: Core) {
@@ -62,7 +64,8 @@ function bytesOf({ city, compiled, waters, outlines }: Core) {
   return corners * CORNER_BYTES + things * THING_BYTES + outlines.byteLength;
 }
 
-/** No more is kept than this, by `bytesOf`. */
+/** No more is kept than this, by `bytesOf`. The most that was found, Osaka's main station, is 240 MB: with it
+ * the page and its workers held 1,860 MB at most, of the 2,600 that they may. */
 const MOST_BYTES = 300e6;
 
 export class KeptCity {
