@@ -224,6 +224,18 @@ function headerOf(bytes: Uint8Array): Header {
   must(typeof header === 'object' && header !== null, 'its header');
   const { geo, region, grid, canopies, walks, cuts, said, refs, columns } = header;
   must([canopies, walks, cuts, said, refs, columns].every(Array.isArray), 'its header');
+  const isName = (ref: unknown) => typeof ref === 'string';
+  const isPair = (pair: unknown): pair is unknown[] => Array.isArray(pair) && isName(pair[0]);
+  must(columns!.every(isPair), 'its columns');
+  must(
+    canopies!.every((one) => isPair(one) && Number.isFinite(one[1])),
+    'its canopies',
+  );
+  must(walks!.every(Number.isFinite), 'its paths');
+  must(
+    refs!.every((ref) => ref === null || isName(ref)),
+    'its land',
+  );
   must(!!geo && geo.scale > 0 && Number.isFinite(geo.scale), 'its frame');
   must(isPlace({ x: geo.origin?.lon, y: geo.origin?.lat }), 'its frame');
   must(!!region && [region.own, region.near, region.read].every(isBox), 'its region');

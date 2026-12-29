@@ -135,6 +135,18 @@ export function* buildingsWork(
   }
 }
 
+/** Whether a block draws a feature: a building that is its own, and of what else makes walls (a city wall)
+ * what has its middle in it, which it draws whole. */
+export const drawsOf =
+  ({ inBlock }: Pick<Bench, 'inBlock'>, houses: Houses) =>
+  (f: ContextFeature) => {
+    if (f.kind === 'area' && f.class === 'building') return houses.drawn.has(f.ref);
+    const { minX, minY, maxX, maxY } = boxOf(
+      f.kind === 'point' ? [f.pos] : f.kind === 'area' ? f.rings[0]! : f.line,
+    );
+    return inBlock({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
+  };
+
 /** The buildings of a block, and where they stand. */
 function* wallsAndRoofs(
   bench: Bench,
@@ -142,19 +154,10 @@ function* wallsAndRoofs(
   summary: Summary,
   features: readonly ContextFeature[],
 ): Generator<DetailPart | undefined> {
-  const { attempt, packing, part, inBlock, centre, extent } = bench;
+  const { attempt, packing, part, centre, extent } = bench;
   const { terrain, canopies, country, geo } = summary;
   const palette = mapPalettes.light;
-  /** The buildings the block draws, and of what else makes walls (a city wall) what has its middle
-   * in it. */
-  const drawnFeatures = (list: readonly ContextFeature[]) =>
-    list.filter((f) => {
-      if (f.kind === 'area' && f.class === 'building') return houses.drawn.has(f.ref);
-      const { minX, minY, maxX, maxY } = boxOf(
-        f.kind === 'point' ? [f.pos] : f.kind === 'area' ? f.rings[0]! : f.line,
-      );
-      return inBlock({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
-    });
+  const isDrawn = drawsOf(bench, houses);
 
   // The model city's near detail (Scene3D.styleExtrasParts), here for the whole block.
   const region = roofRegion(country, geo.origin);
@@ -164,7 +167,7 @@ function* wallsAndRoofs(
     houses.count > 0 &&
     attempt('buildings: walls and roofs on graded ground', () => {
       // As the app's `buildMapContext`, which would work out every footbridge for a few canopies.
-      const drawn = drawnFeatures(features).flatMap((f): ContextFeature[] => {
+      const drawn = features.filter(isDrawn).flatMap((f): ContextFeature[] => {
         if (summary.rail && (f.class === 'rail' || f.class === 'tram')) return [];
         if (f.kind !== 'area' || f.class !== 'building') return [f];
         const minHeightM = canopies.get(f.ref ?? '');
@@ -190,7 +193,7 @@ function* wallsAndRoofs(
       );
       packer.add('buildings', walled, undefined, 'building');
     }
-    const works = drawnFeatures(worksBuildings(features));
+    const works = worksBuildings(features).filter(isDrawn);
     const guessed = attempt('buildings: guessed roofs and accessories', () =>
       guessedRoofs(context.roofs, works, centre, extent, material, region, sun),
     );

@@ -5,12 +5,15 @@ import type { CompiledCity } from '../../src/network';
 import { isCliff } from '../../src/render/landforms';
 import type { CityGeometry } from '../../src/render/types';
 import { liftCanopies } from '../../src/render3d/footbridges';
+import { buildContext } from '../../src/render3d/context';
 import { buildingBase } from '../../src/render3d/footing';
 import { gradedGround, type cityHeights } from '../../src/render3d/heights';
+import { buildStructures } from '../../src/render3d/structures';
 import { createTerrain, terrainHeights, type Terrain } from '../../src/render3d/terrain';
 import type { ContextFeature } from '../../src/schema/city';
 import type { Houses } from './houses';
-import { cliffBox, decorBuilders } from './near-buildings';
+import { cliffBox, decorBuilders, drawsOf } from './near-buildings';
+import type { Bench } from './near-part';
 import { terrainOf, type CutSummary, type Summary } from './near-summary';
 import { boxOf, meets, type Box, type Region } from './units';
 
@@ -139,19 +142,24 @@ function recorder({ grid, groundAt, surfaceAt }: Terrain) {
 }
 
 /** Cuts a summary to what the buildings of its block and their half of the decor read, whatever an edit
- * makes of those: their outlines stay. `limits`: the block's own ground. */
+ * makes of those: their outlines stay. */
 export function cutSummary(
   city: CompiledCity,
   summary: Summary,
   houses: Houses,
-  limits: ReturnType<typeof boxOf>,
+  bench: Pick<Bench, 'limits' | 'inBlock'>,
 ): CutSummary {
-  const drawn = houses.all.filter(({ ref }) => houses.drawn.has(ref));
+  const { limits } = bench;
+  const isDrawn = drawsOf(bench, houses);
   const corners = [
     { x: limits.minX, y: limits.minY },
     { x: limits.maxX, y: limits.maxY },
   ];
-  const window = grown([...corners, ...drawn.flatMap(({ rings }) => rings[0]!)], ROUND_M);
+  // A part of a building may reach out of its outline.
+  const drawn = houses.all
+    .filter(isDrawn)
+    .flatMap((house) => [house, ...(house.parts ?? [])].flatMap(({ rings }) => rings[0]!));
+  const window = grown([...corners, ...drawn], ROUND_M);
   const near = (points: readonly Vec2[]) => meets(boxOf(points), window);
   const land = summary.land.filter((f) => {
     const read = isRead(f);
@@ -162,17 +170,26 @@ export function cutSummary(
   const { terrain } = summary;
   const grid = terrain.grid!;
   const { cols, rows, cellM, baseM, originM } = grid;
-  // Of what stands or runs far off, the ground under it; and under a building that a mast may stand on.
+  // Of what stands or runs far off, the ground that its own makers read; and that under a building which a
+  // mast may stand on.
   const { terrain: listening, read } = recorder(terrain);
   const features = [...land, ...houses.all];
-  for (const make of Object.values(decorBuilders))
+  const listen = (make: () => unknown) => {
     try {
-      make(features, listening, summary.cuts);
+      make();
     } catch {
       // What it read until then is kept. The buildings' half runs the same maker on the same features, with
       // its own stage to say what failed; and should an edit let it get further there, the ground that is
       // missing is an error of that stage (`terrainOf`).
     }
+  };
+  for (const make of Object.values(decorBuilders))
+    listen(() => make(features, listening, summary.cuts));
+  // A mast on a roof has its guys there, and on the ground once an edit lowers the house.
+  listen(() => buildStructures(land, listening));
+  // A city wall or a gate goes as far as it goes past the block that draws it.
+  const walls = land.filter((f) => f.kind === 'line' && isDrawn(f));
+  listen(() => buildContext(walls, listening, false));
   const masts = land.flatMap((f) => (f.kind === 'point' && f.class === 'structure' ? [f.pos] : []));
   for (const { rings } of houses.all) {
     const box = boxOf(rings[0]!);

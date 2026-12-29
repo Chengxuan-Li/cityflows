@@ -268,8 +268,11 @@ export interface Cores {
   given?: ReadonlyMap<number, Summary>;
   /** Gets it cut to what lies round the block, so that it can be stored. None comes of a block that had to
    * do without its streets, or without anything for want of room (`DetailStats.errors` says so): a job from
-   * it would tell nobody what is missing. If it cannot be cut or taken, that is an error of the job, which
-   * goes on without. */
+   * it would tell nobody what is missing. If it cannot be cut, that is an error of the job, which goes on
+   * without. What throws in here is one too, and an error costs the near detail its place in the browser's
+   * store, and after an edit has the whole tile built again: that is for the baker, whose pack is not whole
+   * without its summary. A caller on the page only collects the summary in here, stores it after the job,
+   * and catches its own errors. */
   handOver?(block: number, summary: CutSummary): void;
 }
 
@@ -654,7 +657,7 @@ function* blockParts(
     }
     const own =
       handOver &&
-      times.attempt('core: cut summary', () => cutSummary(city, summary, houses, bench.limits));
+      times.attempt('core: cut summary', () => cutSummary(city, summary, houses, bench));
     if (own) times.attempt('core: hand over summary', () => handOver(own));
     yield* buildingsWork(bench, houses, summary, options);
   });
