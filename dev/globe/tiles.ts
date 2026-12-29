@@ -32,11 +32,12 @@ import {
 import { explain, type Picked } from './explain';
 import { overviewOf, reportOf, type TileReport } from './patch-report';
 import type { PatchSet, TilePatches } from './patches';
+import type { HeldTile } from './tools';
 import { NEAR_WAIT_MS, type Programs } from './programs';
 import { nearEdit, type NearEdit } from './near-rebuild';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
-import { changeOf, readAlike } from './rebuild';
+import { changeOf, readAlike, reasonAnew, recordAnew, type Drawn } from './rebuild';
 import type { Unfit } from './replace';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
@@ -150,8 +151,9 @@ interface Edit {
   layer: Layer;
   /** The last job that was sent for it: an answer of any other is not taken for one. */
   job?: number;
-  /** Buildings, by their places in the view's list. */
+  /** Buildings, by their places in the view's list; and all of its buildings as they are to be. */
   changed?: number[];
+  now?: Drawn[];
   near?: NearEdit;
 }
 
@@ -885,6 +887,7 @@ export class Tiles {
             if (lastChange && layer.picks[at]!.drawn !== pick.drawn) lastChange.buildings++;
             layer.picks[at] = pick;
           }
+          if (edit.now) reasonAnew(layer.picks, edit.now);
           if (replacement) this.layers.putIn(layer, replacement, message.paint);
           else if (dressed) this.keepBuildings(slot, layer, dressed, message);
           if (lastChange) lastChange[replacement ? 'inPlace' : 'layers']++;
@@ -1175,6 +1178,16 @@ export class Tiles {
   private paint(slot: TileSlot, layer: Layer, by?: Ruling) {
     const steps = this.paintSteps(slot, layer, by);
     while (steps && !steps.next().done);
+    if (steps) this.recordAgain(slot, layer, by);
+  }
+
+  /** The record of a zoom-14 tile's own view follows what its buildings tell: they were painted, or stand
+   * as they are under other rules. That of a coarse tile stays as it was built: it has no buildings to
+   * tell. */
+  private recordAgain(slot: TileSlot, layer: Layer, by = this.rulingAt(slot.tile)) {
+    if (!layer.uses || zoomOf(slot.level) < 14) return;
+    const ruling = { sheets: sheetsAt(by.sheets, slot.level), patches: by.patches };
+    layer.uses = recordAnew(this.frameOf(slot), layer.uses, layer.picks, ruling);
   }
 
   /** Goes on painting the tiles that wait for it, for `PAINT_MS` of a frame. */
@@ -1200,6 +1213,7 @@ export class Tiles {
       if (step && !step.done) continue;
       this.inPaint = undefined;
       finished = true;
+      if (step?.done) this.recordAgain(slot, layer);
       if (step?.done && this.lastChange && this.plan.drawn.has(slot.name))
         this.lastChange.buildings += step.value;
     } while (performance.now() < end);
@@ -1240,10 +1254,21 @@ export class Tiles {
         patches = this.patchesAt(tile, level)?.patches;
       const picks = level === 'L1' || level === 'L1-plain' ? layer.picks : undefined;
       const built = { uses: layer.uses, picks };
-      const changed = changeOf(this.frameOf(slot), built, { sheets, patches });
-      if (changed === 'none') this.plan.keep(slot, rules);
-      else if (changed === 'tile') whole.set(slot, picks ? 'outline' : 'coarse');
-      else this.edits.set(slot, { rules, layer, changed });
+      let now: Drawn[] | undefined;
+      const changed = changeOf(
+        this.frameOf(slot),
+        built,
+        { sheets, patches },
+        (seen) => (now = seen),
+      );
+      if (changed === 'none') {
+        this.plan.keep(slot, rules);
+        if (now) {
+          reasonAnew(layer.picks, now);
+          this.recordAgain(slot, layer);
+        }
+      } else if (changed === 'tile') whole.set(slot, picks ? 'outline' : 'coarse');
+      else this.edits.set(slot, { rules, layer, changed, now });
     }
     // The near detail goes with its tile's own view where all of that is built.
     for (const slot of slots) {
@@ -1535,6 +1560,30 @@ export class Tiles {
 
   private rulingAt(tile: TileId): Ruling {
     return { sheets: this.sheets, patches: this.patchesAt(tile)?.patches };
+  }
+
+  /** The rules and patches that the tiles are drawn by, or will be once they are built. */
+  inForce(): { sheets: Sheets; patches?: PatchSet } {
+    return { sheets: this.sheets, ...(this.patches && { patches: this.patches }) };
+  }
+
+  /** The tiles that are held, each with its record and, at zoom 14, its buildings (tools.ts). One that is
+   * held at two levels is told of once, as it is drawn. */
+  held(): HeldTile[] {
+    const tiles = new Map<string, HeldTile>();
+    for (const slot of this.plan.slots.values()) {
+      const { name, tile, level, made } = slot;
+      if (!made || level === 'N') continue;
+      const drawn = this.plan.drawn.has(name),
+        key = tileKey(tile);
+      if (tiles.has(key) && !drawn) continue;
+      tiles.set(key, {
+        ...{ tile, level, drawn, rebuilding: !this.isUpToDate(slot, made) },
+        ...(made.uses && { uses: made.uses }),
+        ...(tile.z === 14 && { picks: made.picks }),
+      });
+    }
+    return [...tiles.values()];
   }
 
   /** Whether a tile shows the rules and patches in force, colours included. */

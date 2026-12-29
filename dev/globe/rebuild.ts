@@ -9,6 +9,7 @@ import type { PlacedPatch } from './patches';
 import {
   onlyPaints,
   outlineVersion,
+  paintedAs,
   patchVersion,
   regionTouches,
   resolve,
@@ -37,7 +38,8 @@ export interface RuleUse {
   inside?: number;
 }
 
-/** What a tile was built by. Plain data, sent and stored with it. */
+/** What a tile was built by. Plain data, sent and stored with it. That of a zoom-14 tile's own view goes on
+ * to say what it is drawn by where rules change that leave its shape alone (`recordAnew`). */
 export interface Uses {
   /** Its buildings by the scope they stand in, and by class (`BuildingFacts.sub`). */
   scopes: Record<string, number>;
@@ -80,6 +82,23 @@ const versionsOf = (patches: readonly PlacedPatch[]) => ({
 const add = (counts: Record<string, number>, name: string, n = 1) =>
   (counts[name] = (counts[name] ?? 0) + n);
 
+/** The rules that gave a building's drawn values, by the reasons for them, with the scope of each and what
+ * it gave. The reasons that name a scope are rules' values. Of the roof of an outbuilding, flat whatever the
+ * rules say, the reason names none. */
+export const wonBy = (why: Resolved['why']) =>
+  Object.values(why).flatMap(({ rule, scope, value }) =>
+    rule && scope ? [{ rule, scope, value }] : [],
+  );
+/** The rules that a building asks, as it is resolved. */
+export const askedBy = (
+  { facts, areaM2, partFloors }: Pick<Asked, 'facts' | 'areaM2' | 'partFloors'>,
+  why: Resolved['why'],
+  sheet: Scope['sheet'],
+) => {
+  const floors = facts.levels !== undefined || why.levels?.source === 'patch';
+  return rulesRead(facts, areaM2, sheet, { floors, partFloors });
+};
+
 /** What buildings asked of the rules: part of a record. `why`: the reasons for how each is drawn. */
 export function recordOf(
   buildings: Iterable<
@@ -89,15 +108,13 @@ export function recordOf(
   const scopes: Uses['scopes'] = {},
     classes: Uses['classes'] = {},
     rules = new Map<string, RuleUse>();
-  for (const { facts, areaM2, partFloors, why, scope } of buildings) {
+  for (const building of buildings) {
+    const { facts, why, scope } = building;
     const { sheet, from, region } = scope;
     add(scopes, region ?? 'world');
     add(classes, facts.sub ?? 'yes');
-    // The reasons that name a scope are rules' values. Of the roof of an outbuilding, flat whatever the
-    // rules say, the reason names none.
-    const won = new Set(Object.values(why).flatMap(({ scope, rule }) => (scope && rule) || []));
-    const floors = facts.levels !== undefined || why.levels?.source === 'patch';
-    for (const rule of rulesRead(facts, areaM2, sheet, { floors, partFloors })) {
+    const won = new Set(wonBy(why).map(({ rule }) => rule));
+    for (const rule of askedBy(building, why, sheet)) {
       const scope = from[rule] ?? 'world',
         key = `${rule} ${scope}`;
       let use = rules.get(key);
@@ -130,6 +147,16 @@ export function usesOf(
     generators,
   };
 }
+
+/** The record of a zoom-14 tile's own view that stays as it was built, or was painted, under other rules
+ * and patches: `picks` say by now what gives each value. It is that of a tile built by those, so what the
+ * page tells of a rule holds, and an edit that is taken back leaves the record that was there. */
+export const recordAnew = (
+  frame: TileFrame,
+  { generators, read }: Uses,
+  picks: Parameters<typeof usesOf>[1],
+  ruling: Ruling,
+): Uses => ({ ...usesOf(frame, picks, ruling, generators), ...(read && { read }) });
 
 /** What a tile's own view was read as (`Uses.read`). */
 export const readAs = (
@@ -208,42 +235,69 @@ export function tilesReached<T extends { name: string; tile: TileId; uses: Uses 
 /** How a building is drawn, and why (`Pick`). */
 export type Drawn = Pick<Picked, 'drawn' | 'why' | 'scope'>;
 
-/** A tile's buildings resolved again, from their facts, in their order. */
-export function drawnBy(
+/** A tile's buildings resolved again, from their facts, in their order, each with the scope it is in. */
+export function resolvedBy(
   frame: TileFrame,
   picks: readonly Asked[],
   { sheets, patches = [] }: Ruling,
-): Drawn[] {
+): { resolved: Resolved; scope: Scope }[] {
   const byRef = new Map<string, PlacedPatch[]>();
   for (const patch of patches) byRef.set(patch.ref, [...(byRef.get(patch.ref) ?? []), patch]);
   const scopeOf = scopesOf(frame, sheets);
   return picks.map((pick) => {
-    const { ref, facts, areaM2, partFloors } = pick;
+    const { ref, facts, areaM2 } = pick;
     const scope = scopeOf(pick);
     // One object's outlines are told apart by a number after its ref (assemble.ts).
     const own = byRef.size ? byRef.get(ref.replace(/#\d+$/, '')) : undefined;
-    const resolved = resolve(facts, ref, areaM2, scope, own);
+    return { resolved: resolve(facts, ref, areaM2, scope, own), scope };
+  });
+}
+
+/** How those are drawn. */
+export const drawnBy = (frame: TileFrame, picks: readonly Asked[], ruling: Ruling): Drawn[] =>
+  resolvedBy(frame, picks, ruling).map(({ resolved, scope }, i) => {
+    const { facts, partFloors } = picks[i]!;
     return {
       drawn: drawnAs(facts, resolved, partFloors ? scope.sheet['storey.height'] : undefined),
       why: resolved.why,
       ...(scope.region && { scope: scope.region }),
     };
   });
-}
 
 /** What new rules and patches make of a tile that is held: nothing of another shape, some of its
  * buildings (their places in `picks`), or all of it. A coarse tile does not tell its buildings: it has no
- * `picks`. */
+ * `picks`. `seen` gets those that were resolved again as they are now. */
 export function changeOf(
   frame: TileFrame,
   { uses, picks }: { uses?: Uses; picks?: readonly (Asked & Pick<Drawn, 'drawn'>)[] },
   ruling: Ruling,
+  seen?: (now: Drawn[]) => void,
 ): 'none' | 'tile' | number[] {
   const reach = uses ? reachOf(uses, frame.tile, ruling) : 'tile';
   if (reach === 'none' || reach === 'paint') return 'none';
   if (reach === 'tile' || !picks) return 'tile';
-  const changed = changedBy(picks, drawnBy(frame, picks, ruling));
+  const now = drawnBy(frame, picks, ruling);
+  seen?.(now);
+  const changed = changedBy(picks, now);
   return changed.length ? changed : 'none';
+}
+
+/** Has the buildings of a tile say why they have the shape they have now, also those that no edit made
+ * anew: another rule or a patch may give the same. Their colours, and the
+ * reasons for those, stay until they are painted (palette.ts `repaintSteps`). */
+export function reasonAnew(picks: Drawn[], now: readonly Drawn[]) {
+  now.forEach(({ drawn, why, scope }, i) => {
+    const pick = picks[i]!;
+    const { roofColour, wallColour, wallMaterial } = pick.why;
+    const paint = {
+      ...(roofColour && { roofColour }),
+      ...(wallColour && { wallColour }),
+      ...(wallMaterial && { wallMaterial }),
+    };
+    Object.assign(pick, paintedAs({ drawn, why }, paint));
+    if (scope) pick.scope = scope;
+    else delete pick.scope;
+  });
 }
 
 /** The places in the list of the buildings that have another shape than they had; with `paint`, also

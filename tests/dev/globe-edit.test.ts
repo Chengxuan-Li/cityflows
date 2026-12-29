@@ -11,6 +11,7 @@ import type { DetailJob, DetailMessage } from '../../dev/globe/job-detail';
 import type { RebuildJob } from '../../dev/globe/job-rebuild';
 import { EXTENT, tileKey, unitToLonLat, type TileId, type Unit } from '../../dev/globe/overture';
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
+import { wonBy } from '../../dev/globe/rebuild';
 import { worldSheet, type Property, type Sheet, type Sheets } from '../../dev/globe/sheets';
 import type { Layer } from '../../dev/globe/tile-layer';
 import type { Slot } from '../../dev/globe/tile-plan';
@@ -101,6 +102,7 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
 });
 const { jobs } = await import('../../dev/globe/jobs');
 const { Tiles } = await import('../../dev/globe/tiles');
+const { agentTools } = await import('../../dev/globe/tools');
 
 type Job = BuildJob | DetailJob | RebuildJob;
 /** The jobs that were sent, with whether they were done. */
@@ -413,6 +415,54 @@ describe('an edit on the page', () => {
     expect(tiles.painting).toBe(false);
   });
 
+  it('leaves the record of a tile that says who gives each value now', async () => {
+    const tiles = await open();
+    const won = (rule: Property) => {
+      const { uses, picks } = slotOf(tiles, 'L1').made!;
+      const count = uses!.rules.find((use) => use.rule === rule)?.won;
+      // The buildings themselves say the same.
+      expect(picks.filter(({ why }) => wonBy(why).some((by) => by.rule === rule))).toHaveLength(
+        count ?? 0,
+      );
+      return count;
+    };
+    expect([won('height.default'), won('wall.colour')]).toEqual([10, 0]);
+    // The patch says what the rule says: nothing is built, and the rule does not win there any more.
+    const patches = flat({ height: worldSheet['height.default'] });
+    tiles.setSheets(tiles.sheets, patches);
+    await settle(tiles);
+    expect(done()).toEqual([]);
+    expect([won('height.default'), won('wall.colour')]).toEqual([9, 0]);
+    // Another building is put in place, and this one is not made anew: its patch wins all the same.
+    const both = patchSet([
+      ...patch(201, 2400, 1716, { height: 12 }).files.map((file) => ({
+        ...file,
+        header: { ...file.header, id: 'b' },
+      })),
+      ...patches.files,
+    ]);
+    tiles.setSheets(tiles.sheets, patchSet([]));
+    await settle(tiles);
+    expect(won('height.default')).toBe(10);
+    tiles.setSheets(tiles.sheets, both);
+    await settle(tiles);
+    expect(did(tiles)).toMatchObject({ inPlace: 1, buildings: 1 });
+    expect(won('height.default')).toBe(8);
+    tiles.setSheets(tiles.sheets, patches);
+    await settle(tiles);
+    // Painted, and not built.
+    const blue = withRule('wall.colour', { '#2255cc': 1 });
+    tiles.setSheets(blue);
+    await settle(tiles);
+    expect([won('height.default'), won('wall.colour')]).toEqual([9, 42]);
+    expect(slotOf(tiles, 'L1').made!.uses).toEqual(
+      slotOf(await open(blue, 'quarter', patches), 'L1').made!.uses,
+    );
+    tiles.setSheets(world, patchSet([]));
+    await settle(tiles);
+    expect(drawn(tiles)).toEqual(drawn(await open()));
+  });
+
   it('that only paints builds the near detail’s buildings, by blocks', async () => {
     const tiles = await open();
     const was = objects(tiles);
@@ -426,8 +476,7 @@ describe('an edit on the page', () => {
     });
     staysBut(tiles, was, [0]);
     const now = drawn(await open(world, 'quarter', patches));
-    // Its record says what it was built by, before the paint.
-    expect({ ...drawn(tiles), uses: 0 }).toEqual({ ...now, uses: 0 });
+    expect(drawn(tiles)).toEqual(now);
   });
 
   it('of the near detail as one block is of its buildings too', async () => {
@@ -925,5 +974,91 @@ describe('a mesh that the GPU has', () => {
     upload(geometry);
     expect(buildings!.frustumCulled).toBe(true);
     expect(geometry.attributes.position!.array).toHaveLength(0);
+  });
+});
+
+/** The triangles that a tile's buildings are drawn by, wherever they are in the buffers: a building that
+ * needs less room than the one before it leaves some of it empty (replace.ts). */
+function trianglesOf({ own }: ReturnType<typeof drawn>) {
+  const { index, position } = own as Record<string, Float32Array | undefined>;
+  const at = (i: number) => position!.slice(i * 3, i * 3 + 3).join();
+  const all: string[] = [];
+  for (let i = 0; i < index!.length; i += 3) {
+    const [a, b, c] = [index![i]!, index![i + 1]!, index![i + 2]!];
+    if (a !== b && b !== c && a !== c) all.push([at(a), at(b), at(c)].join(' '));
+  }
+  return all.sort();
+}
+
+describe('a preview of a proposal', () => {
+  const toolsOf = (tiles: Page) =>
+    agentTools({
+      inForce: () => tiles.inForce(),
+      held: () => tiles.held(),
+      put(sheets, patches) {
+        tiles.clearBefore();
+        tiles.setSheets(sheets, patches);
+      },
+    });
+  const proposed = (tools: ReturnType<typeof toolsOf>, edit: unknown) =>
+    tools.propose(edit, tools.read().readVersion);
+  const rules = (rule: Property, value: unknown) => ({ rules: [{ rule, value }] });
+  const file = (record: number, x: number, y: number, set: PatchValues) => {
+    const { header, patches } = patch(record, x, y, set).files[0]!;
+    return { header: { ...header, id: 'agent' }, patches };
+  };
+
+  it.each([
+    ['a height by a rule', rules('height.default', 17)],
+    ['a colour', rules('wall.colour', { '#2255cc': 1 })],
+    ['a patched height', file(200, 2250, 1716, { height: 17 })],
+    ['a patched colour', file(100, 316, 1712, { wallColour: '#2255cc' })],
+  ])('is drawn as an edit is, and leaves nothing behind: %s', async (_, edit) => {
+    // Rules and a patch that came before it, of which some were only painted.
+    const earlier = withRule('roof.colour', { '#884422': 1 });
+    const tiles = await open();
+    tiles.setSheets(earlier, patch(201, 2400, 1716, { height: 12 }));
+    await settle(tiles);
+    const tools = toolsOf(tiles);
+    const before = structuredClone(drawn(tiles)),
+      where = tools.where('height.default');
+    const preview = tools.preview(proposed(tools, edit));
+    if (preview.status !== 'previewed') throw new Error(JSON.stringify(preview));
+    expect(preview.objects).toBeGreaterThan(0);
+    await settle(tiles);
+    expect(tiles.lastChange!.buildings).toBe(preview.objects);
+    const { sheets, patches } = tiles.inForce();
+    expect(drawn(tiles)).toEqual(drawn(await open(sheets, 'quarter', patches)));
+    expect(drawn(tiles).uses).not.toEqual(before.uses);
+    tools.drop();
+    await settle(tiles);
+    expect(drawn(tiles)).toEqual(before);
+    expect(tools.where('height.default')).toEqual(where);
+  });
+
+  it('of a roof that needs other room draws the very same triangles once it is dropped', async () => {
+    const tiles = await open();
+    const tools = toolsOf(tiles);
+    const before = structuredClone(drawn(tiles));
+    tools.preview(proposed(tools, file(200, 2250, 1716, { height: 17, roofShape: 'pyramidal' })));
+    await settle(tiles);
+    expect(trianglesOf(drawn(tiles))).not.toEqual(trianglesOf(before));
+    tools.drop();
+    await settle(tiles);
+    const now = drawn(tiles);
+    expect(trianglesOf(now)).toEqual(trianglesOf(before));
+    for (const what of ['picks', 'uses', 'near'] as const) expect(now[what]).toEqual(before[what]);
+  });
+
+  it('tells of a tile that is still drawn by the rules before', async () => {
+    const tiles = await open();
+    const tools = toolsOf(tiles);
+    expect(tools.where('height.default')).toMatchObject({ won: 10, rebuilding: 0 });
+    tools.preview(proposed(tools, rules('height.default', 17)));
+    expect(tools.where('height.default')).toMatchObject({ won: 10, rebuilding: 1 });
+    await settle(tiles);
+    const { tiles: found, rebuilding } = tools.where('height.default');
+    expect(rebuilding).toBe(0);
+    expect(found[0]!.sample[0]).toMatchObject({ value: '17 m' });
   });
 });

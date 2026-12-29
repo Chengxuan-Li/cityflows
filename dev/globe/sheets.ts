@@ -13,7 +13,7 @@ import {
   type BuildingFacts,
   type TileId,
 } from './overture';
-import type { PatchValues, PlacedPatch } from './patches';
+import type { PatchFile, PatchValues, PlacedPatch } from './patches';
 import type { Level } from './select';
 
 export const roofChoices = ['flat', 'gabled', 'hipped', 'pyramidal', 'mansard'] as const;
@@ -226,6 +226,16 @@ export const outlineVersion = ({ polygon }: Region) => hashOf(stable(polygon));
 /** The version of patches; of what they say of shapes alone, unless of all. Empty without any. */
 export const patchVersion = (patches: readonly PlacedPatch[], paint = false) =>
   patchKey(paint ? patches.map(stable) : partsOf(patches, false));
+/** The version of all rules and patches: whoever reads them says by it later what was read (tools.ts). It
+ * is a hash of what they say, so an edit that is taken back gives the version from before. */
+export function rulingVersion(
+  sheets: Sheets,
+  files: readonly Pick<PatchFile, 'header' | 'patches'>[] = [],
+) {
+  const all = [sheets, ...files.map(({ header, patches }) => ({ header, patches }))];
+  // Through JSON, which leaves out what is undefined, as a region that was taken away.
+  return hashOf(all.map((one) => stable(JSON.parse(JSON.stringify(one)))).join('|'));
+}
 /** Whether a rule only paints (`paintRules`). */
 export const onlyPaints = (rule: Property) => paints.has(rule);
 
