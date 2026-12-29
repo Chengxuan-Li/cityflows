@@ -57,6 +57,7 @@ export function addLotTurnarounds(city: City, data: OsmData, net: CompiledCity):
     if (source?.shape?.kind !== 'polygon') continue;
     const aisles = new Set(lot.aisles);
     const obstacles = [...(source.exclusions ?? []), ...lot.stalls.map((stall) => stall.corners)];
+    const nearby = boxIndex(obstacles.map(boxOfPoints));
     for (const id of aisles) {
       const road = net.roads[net.index.road.get(id)!]!;
       const end = net.nodes[road.to]!;
@@ -93,7 +94,9 @@ export function addLotTurnarounds(city: City, data: OsmData, net: CompiledCity):
         booleanOpD(type, pad, [polygon], FillRule.EvenOdd, 3).length > 0;
       if (
         overlaps(ClipType.Difference, source.shape.ring) ||
-        obstacles.some((ring) => overlaps(ClipType.Intersection, ring))
+        nearby(boxOfPoints(pad.flat()), 0.01).some((i) =>
+          overlaps(ClipType.Intersection, obstacles[i]!),
+        )
       )
         continue;
       node.turnRules.push({
