@@ -767,7 +767,7 @@ function boxRound(ring: readonly { x: number; y: number }[]) {
 }
 
 /** The boxes of buildings that a level of error `errorM` keeps; a building mapped in parts gives
- * a box a part. */
+ * a box a part. Only tests call it. */
 export const boxesOf = (features: readonly ContextAreaFeature[], errorM: number): Box[] =>
   piecesKept(features, errorM).map(({ box }) => box);
 

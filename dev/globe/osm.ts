@@ -618,7 +618,7 @@ export function tileOsm(
   };
 }
 
-/** The tile's corners as the importer's clip ring: longitude, latitude. */
+/** The tile's corners as the importer's clip ring: longitude, latitude. Only tests call it. */
 export function tileRing(tile: TileId): [number, number][] {
   const nw = unitToLonLat(tile.x * EXTENT, tile.y * EXTENT),
     se = unitToLonLat((tile.x + 1) * EXTENT, (tile.y + 1) * EXTENT);
