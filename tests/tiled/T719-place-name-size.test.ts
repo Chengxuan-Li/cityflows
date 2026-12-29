@@ -9,7 +9,12 @@ import {
   screenEmRules,
   type LabelView,
 } from '../../src/render3d/labels';
-import { PLACE_NAME_KINDS, placeNameCandidates } from '../../src/tiled/place-names';
+import {
+  PLACE_NAME_KINDS,
+  placeNameCandidates,
+  placeNameNear,
+  type PlaceName,
+} from '../../src/tiled/place-names';
 
 // TASK-719: the region's place names keep their em from far, shrink near the camera to a floor by
 // their kind's importance, are never wider than a share of the view, and keep that size on screen
@@ -43,11 +48,14 @@ const zoomOf = (v: LabelView, distance: number) =>
 
 const hbf = { name: 'Frankfurt (Main) Hauptbahnhof', kind: 'station' as const, size: 1 };
 // The city's name 20 km west of the station's, clear of it in every view here.
-const candidatesAt = (pos: [number, number]) =>
-  placeNameCandidates([
+/** The names as the tiled labels give them: candidates with their kinds' near sizes. */
+const candidatesAt = (pos: [number, number]) => {
+  const names: PlaceName[] = [
     { name: 'Frankfurt am Main', kind: 'city', pos: [pos[0] - 20_000, pos[1]], size: 750_000 },
     { ...hbf, pos },
-  ]);
+  ];
+  return placeNameCandidates(names).map((c, i) => ({ ...c, ...placeNameNear(names[i]!.kind) }));
+};
 /** The em on screen each name is placed at, by its text. */
 function placedEms(v: LabelView) {
   const placed = placeLabels3D(candidatesAt([0, 0]), new Map(), () => 0, v, measure);

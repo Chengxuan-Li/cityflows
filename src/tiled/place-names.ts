@@ -14,7 +14,7 @@
  * population.
  *
  * TASK-719: a name keeps its kind's em from far; nearer than its kind's `nearZoom` it shrinks
- * towards its kind's `minEmPx` (render3d/labels.ts `screenEm`: the more important the kind, the
+ * towards its kind's `minEmPx` (`placeNameNear`; render3d/labels.ts `screenEm`: the more important the kind, the
  * nearer it keeps its size and the larger its floor), and it is never wider than a share of the
  * view. The names nearest the camera, over what it looks at, are the smallest; the region's and
  * the city's views keep their sizes.
@@ -125,8 +125,6 @@ export interface PlaceNameCandidate {
   minZoom: number;
   maxZoom: number;
   emPx: number;
-  emNearZoom: number;
-  emMinPx: number;
 }
 
 /** The names as the 3D labels' candidates, placed before every other label. */
@@ -149,8 +147,14 @@ export function placeNameCandidates(names: readonly PlaceName[]): PlaceNameCandi
             : k.minZoom,
       maxZoom: k.maxZoom,
       emPx: k.emPx,
-      emNearZoom: k.nearZoom,
-      emMinPx: k.minEmPx,
     };
   });
 }
+
+/** TASK-719: where a kind's name starts to shrink and its floor, as a point candidate's
+ * `emNearZoom` and `emMinPx` (render/labels.ts), for the 3D labels to add to its candidate (the
+ * candidates themselves are pinned: T703). */
+export const placeNameNear = (kind: PlaceNameKind) => ({
+  emNearZoom: PLACE_NAME_KINDS[kind].nearZoom,
+  emMinPx: PLACE_NAME_KINDS[kind].minEmPx,
+});
