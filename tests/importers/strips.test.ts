@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { expect, test } from 'vitest';
 import { importOsm } from '../../src/importers/osm';
 import { compile } from '../../src/network';
@@ -58,4 +60,18 @@ test.each([
   expect(
     Object.values(imported.city.parking ?? {}).filter((p) => p.kind === 'roadside'),
   ).toHaveLength(0);
+});
+
+// Suginami, Tokyo: the five bays of car park 762570097 open straight onto way 168918382.
+test('no inferred strip in front of bays that cars leave onto the road', () => {
+  const file = readFileSync('fixtures/reference/tokyo-suginami.osm.gz');
+  const imported = importOsm(gunzipSync(file).toString(), {
+    importerVersion: 'test',
+    bbox: [139.642012, 35.696449, 139.642897, 35.69726],
+    context: false,
+    terrain: false,
+  });
+  if (!imported.ok) throw new Error(JSON.stringify(imported.diagnostics));
+  const strips = Object.values(imported.city.parking ?? {}).filter((p) => p.kind === 'roadside');
+  expect(strips).toHaveLength(2);
 });

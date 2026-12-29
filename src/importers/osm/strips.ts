@@ -7,7 +7,7 @@ import {
 } from '../../geo/polyline';
 import Flatbush from 'flatbush';
 import type { Vec2 } from '../../geo/vec2';
-import { compileImportPass, type CompiledCity, type Diagnostic } from '../../network';
+import { compileWithoutWalk, type CompiledCity, type Diagnostic } from '../../network';
 import {
   curbLane,
   pairedRoads,
@@ -260,7 +260,8 @@ export function addStrips(
   // relation 2214067, touching the one-bay `parking=lane` area 681099117) serves no place.
   for (const facility of Object.values(city.parking ?? {}))
     if (facility.placeId !== null && removed.has(facility.placeId)) facility.placeId = null;
-  const result = compileImportPass(city);
+  // A whole one: a kerb keeps clear of the bays that cars leave straight onto the road.
+  const result = compileWithoutWalk(city);
   if (!result.ok) return;
   addMappedAreas(city, data, positions, bounds, result.compiled, diagnostics);
   const ways = new Map(data.way.map((way) => [way.id, way]));
