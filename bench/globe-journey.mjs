@@ -10,7 +10,9 @@
 //
 // Whatever is asked of the page has a time limit. A page whose process is gone (globe-crash.ts), or that
 // gives no answer within the limit, ends its journey: what was measured so far is written with `ended`,
-// the other journeys are flown, and the bench ends with exit code 1.
+// the other journeys are flown, and the bench ends with exit code 1. It does so too where a step did not
+// settle or could not be measured, for an error of a page or its console, and where a near detail was not
+// there when a step was measured (for want of room in the budget too): `summary` counts them.
 //
 // It reads the page through `window.globe` only. A member it needs and does not find is listed under
 // `members.missing`, and what depends on it is null. The keys are always the same and in the same
@@ -19,12 +21,12 @@
 // `definitions` below, which the output repeats.
 import { chromium } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PageProcess, crashIn, inTime, pause, within } from './globe-crash.ts';
-import { nearCounts, nearText } from './globe-near.ts';
+import { PageProcess, crashIn, endBench, inTime, pause, within } from './globe-crash.ts';
+import { listenTo, nearCounts, nearText } from './globe-problems.ts';
 
 const definitions = {
   readyMs: 'navigation start to the first animation frame that finds window.globe',
@@ -46,7 +48,7 @@ const definitions = {
   nearDetail:
     'the tiles that are to have near detail by the settings, the nearest first, and what became of each: done (with a reason: without the layers it names), queued, building, failed (with the reason) or no room; `summary` counts those without a layer as lacking; null when the page does not say',
   errors:
-    "the page's console errors and exceptions since the last step, and what of this step could not be measured. An answer 404 is not among them: an archive says so of a tile it does not hold",
+    "the page's console errors and exceptions since the last step, and what of this step could not be measured. An answer 404 for a height tile is not among them: there is none for the open sea",
   ended:
     'why the journey ended before its last step: crashed (its process is gone; `crash` is what the browser wrote down of it) or no answer; null when it did not',
   factor:
@@ -638,7 +640,11 @@ const browser = await chromium.launch({
   args: flags,
   env: { ...process.env, BREAKPAD_DUMP_LOCATION: crashes },
 });
-const system = await browser.newBrowserCDPSession();
+const system = await inTime(
+  ANSWER_LIMIT_MS,
+  browser.newBrowserCDPSession(),
+  "the browser's session",
+);
 
 /** The page is gone, or gives no answer: the journey cannot go on. */
 class Ended extends Error {}
@@ -693,15 +699,16 @@ async function workersCounted() {
   try {
     const page = await newPage(context);
     const url = `${base}/dev/globe.html?asked-by=worker`;
+    await page.goto(`${base}/dev/globe.html`);
+    await page.waitForFunction(() => window.globe, null, { timeout: 120000 });
+    const worker = page.workers().find((w) => w.url().includes('/dev/globe/worker'));
+    if (!worker) throw new Error('the page has no tile worker');
+    // Only now: a page that loads slowly must not use up the time.
     const seen = page.waitForEvent('requestfinished', {
       predicate: (request) => request.url() === url,
       timeout: 30000,
     });
     const reported = seen.catch(() => undefined);
-    await page.goto(`${base}/dev/globe.html`);
-    await page.waitForFunction(() => window.globe, null, { timeout: 120000 });
-    const worker = page.workers().find((w) => w.url().includes('/dev/globe/worker'));
-    if (!worker) throw new Error('the page has no tile worker');
     const asked = worker.evaluate(
       (url) => fetch(url).then(async (response) => (await response.arrayBuffer()).byteLength),
       url,
@@ -823,12 +830,8 @@ async function fly(name) {
   const attempt = attemptOn(watch);
   const net = network(page);
   let errors = [];
-  page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
-  page.on('console', (message) => {
-    // A tile an archive does not hold answers 404: counted, not an error.
-    if (message.type() === 'error' && !message.text().includes('status of 404'))
-      errors.push(message.text().slice(0, 300));
-  });
+  // Into the list of the step that is under way.
+  listenTo(page, { push: (problem) => errors.push(problem) });
 
   let at = 0;
   try {
@@ -992,12 +995,18 @@ try {
   failed = error;
   console.error(error);
 }
-write();
-await within(10000, browser.close());
-try {
-  rmSync(crashes, { recursive: true, force: true, maxRetries: 5 });
-} catch (error) {
-  console.error(`the browser's reports are left behind: ${error.code}`);
-}
-// At once: a browser that did not close holds node open for ever. Playwright ends its process with node's.
-process.exit(failed || result.journeys.some(({ ended }) => ended) ? 1 : 0);
+/** Whether all was measured, of whole views. */
+const isGood = () => {
+  const { crashed, noAnswer, neverSettled, nearDetail, errors } = result.summary;
+  const { done, ...missing } = nearDetail;
+  const wrong = { crashed, noAnswer, neverSettled, errors, ...missing };
+  const found = Object.entries(wrong).filter(([, count]) => count);
+  if (found.length)
+    console.error(`problems: ${found.map(([what, count]) => `${count} ${what}`).join(', ')}`);
+  return !failed && !found.length;
+};
+await endBench({
+  ...{ save: write, isGood, folders: [crashes] },
+  close: () => browser.close(),
+  exit: (code) => process.exit(code),
+});

@@ -6,12 +6,14 @@
 // A run before the first is left out: the dev server compiles its modules then. With
 // GLOBE_NO_PARALLEL=1 the browser says that it lacks KHR_parallel_shader_compile, as some do. With
 // GLOBE_STORED=1 each run is a second visit: a first one filled the browser's store of tiles, and the
-// compiled programs that it left in the profile are deleted.
+// compiled programs that it left in the profile are deleted. The exit code is 1 if a page or its console
+// had an error, or a tile or near detail was not there at rest; the run that is left out counts too.
 import { chromium } from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { atRest, browserArgs, hideParallel, record } from './globe-frames.mjs';
+import { exitCode, listenTo, pageProblems } from './globe-problems.ts';
 
 const [out, runsText = '3', place = '', query = 'detail=1'] = process.argv.slice(2);
 const [lon, lat, dist = '900', pitch = '38', bearing = '20'] = place.split('|');
@@ -54,15 +56,36 @@ const turning = async () => {
   };
 };
 
-const results = [];
+const results = [],
+  problems = [],
+  browsers = [];
 for (let run = -1; run < Number(runsText); run++) {
   const profile = mkdtempSync(join(tmpdir(), 'globe-warm-'));
-  const launch = () =>
-    chromium.launchPersistentContext(profile, {
+  try {
+    await visits(run, profile);
+  } finally {
+    // Of a run that failed one may still be open.
+    for (const browser of browsers.splice(0)) await browser.close().catch(() => undefined);
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      console.error(`the profile of run ${run + 1} is left behind: ${error.code}`);
+    }
+  }
+}
+writeFileSync(out, JSON.stringify(results, null, 1));
+process.exitCode = exitCode(problems);
+
+async function visits(run, profile) {
+  const launch = async () => {
+    const browser = await chromium.launchPersistentContext(profile, {
       channel: 'chromium',
       viewport: { width: 1600, height: 900 },
       args: browserArgs,
     });
+    browsers.push(browser);
+    return browser;
+  };
   if (process.env.GLOBE_STORED) {
     const first = await launch();
     const page = await first.newPage();
@@ -78,11 +101,7 @@ for (let run = -1; run < Number(runsText); run++) {
   const context = await launch();
   const page = await context.newPage();
   const errors = [];
-  page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
-  page.on('console', (message) => {
-    if (message.type() === 'error' && !message.text().includes('404'))
-      errors.push(message.text().slice(0, 300));
-  });
+  listenTo(page, errors);
   if (process.env.GLOBE_NO_PARALLEL) await page.addInitScript(hideParallel);
   await page.addInitScript(record);
   await page.goto(url);
@@ -107,10 +126,11 @@ for (let run = -1; run < Number(runsText); run++) {
   });
   result.turning = await page.evaluate(turning);
   result.programsAfter = await page.evaluate(() => window.globe.view.renderer.info.programs.length);
+  errors.push(...(await pageProblems(page)));
   result.errors = errors;
+  problems.push(...errors.map((problem) => `run ${run + 1}: ${problem}`));
   await context.close();
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  if (run < 0) continue;
+  if (run < 0) return;
   results.push(result);
   const { firsts, longestFrame, programs, turning: turned } = result;
   const of = (what) => (firsts[what] ? `${firsts[what].ms} ms at ${firsts[what].at}` : 'none');
@@ -123,4 +143,3 @@ for (let run = -1; run < Number(runsText); run++) {
       (errors.length ? `; ERRORS ${errors.join(' | ')}` : ''),
   );
 }
-writeFileSync(out, JSON.stringify(results, null, 1));

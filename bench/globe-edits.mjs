@@ -17,12 +17,14 @@
 // path with that commit's globe-with-server.mjs, in that commit's folder: it asks nothing that has not been
 // there since Task 3C. The file says which commit was measured, and whether the folder had changes beside
 // it: it asks git in the folder it is run in. GLOBE_NOTE in the environment is saved too, and has to say
-// the commit where there is no git.
+// the commit where there is no git. The exit code is 1 if a case failed or did not settle, for an error of
+// the page or its console (a warning is only told), and for a tile or near detail that is not there at rest.
 import { chromium } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeEdits } from './globe-edit-page.mjs';
+import { exitCode, listenTo, pageProblems } from './globe-problems.ts';
 
 const ROOF = { height: 34, roofShape: 'pyramidal', roofColour: '#2255cc' };
 /** Two buildings by a place on the screen: `one=0.29|0.67`, or by `one=osm:way/1|lon|lat`. */
@@ -155,22 +157,19 @@ const problems = [];
 async function open(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   page.setDefaultTimeout(300_000);
-  page.on('pageerror', (error) => problems.push(`page error: ${String(error).slice(0, 300)}`));
-  page.on('console', (message) => {
-    // The browser's own request for an icon is answered 404.
-    if (['error', 'warning'].includes(message.type()) && !message.text().includes('404'))
-      problems.push(`console ${message.type()}: ${message.text().slice(0, 300)}`);
-  });
+  listenTo(page, problems, ['error', 'warning']);
   if (options.parts) await page.addInitScript(watchParts);
   await page.goto(url);
   return page;
 }
-const isThere = (page) =>
-  page.waitForFunction(
+const isThere = async (page) => {
+  await page.waitForFunction(
     () => window.globe?.report().tiles.length && window.globe.idle() && window.globe.settled(),
     null,
     { polling: 250 },
   );
+  problems.push(...(await pageProblems(page)));
+};
 const picture = async (page, file) => {
   await page.waitForTimeout(1200);
   return page.locator('#view').screenshot({ path: join(out, `${name}-${file}.png`) });
@@ -259,6 +258,7 @@ for (let run = 1; run <= options.runs; run++)
         ),
       }));
       Object.assign(result, said, { made: made.at(-1) });
+      problems.push(...(await pageProblems(page)));
       if (options.pictures) {
         if (options.split) {
           await page.evaluate(cut, options.split);
@@ -280,7 +280,7 @@ for (let run = 1; run <= options.runs; run++)
     } catch (error) {
       result.error = String(error).slice(0, 600);
     }
-    result.problems = [...problems];
+    result.problems = [...new Set(problems)];
     results.push(result);
     await browser.close();
     const { lastChange, uses, ...rest } = result;
@@ -290,4 +290,9 @@ for (let run = 1; run <= options.runs; run++)
       JSON.stringify({ measured, options, results }, null, 1),
     );
   }
-process.exitCode = results.some(({ error }) => error) ? 1 : 0;
+process.exitCode = exitCode(
+  results.flatMap(({ case: which, error, problems }) => [
+    ...(error ? [`${which}: ${error}`] : []),
+    ...problems,
+  ]),
+);

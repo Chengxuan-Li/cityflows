@@ -24,11 +24,12 @@
 //   node bench/globe-with-server.mjs node bench/globe-tools.mjs where=height.default compare=edit.json
 // Every run is a new page with the rules it begins with. The version is a hash of what the rules say, so
 // that of one run holds in the next. The exit code is 1 where a call, the browser or the page failed, also
-// for an error in the page's console, and 2 for a call or an option that cannot be read; a proposal that is
-// rejected is an answer.
+// for an error in the page's console or a tile or near detail that is not there at rest (`problems`), and 2
+// for a call or an option that cannot be read; a proposal that is rejected is an answer.
 import { chromium } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { listenTo, pageProblems } from './globe-problems.ts';
 
 const options = { view: '7.8522|47.9959|900|38|20', query: '', read: '', pictures: '' };
 const withEdit = ['propose', 'preview', 'compare'];
@@ -72,12 +73,14 @@ const makeCall = ({ call, rule, file, edit, version }) => {
   const proposal = tools.propose(edit, version || tools.read().readVersion);
   return call === 'propose' || proposal.status !== 'accepted' ? proposal : tools[call](proposal);
 };
-const isThere = (page) =>
-  page.waitForFunction(
+const isThere = async (page) => {
+  await page.waitForFunction(
     () => window.globe?.report().tiles.length && window.globe.idle() && window.globe.settled(),
     null,
     { polling: 250 },
   );
+  problems.push(...(await pageProblems(page)));
+};
 
 /** Only what is drawn now, and not what was before beside it. */
 async function picture(page, name) {
@@ -103,12 +106,7 @@ try {
   });
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   page.setDefaultTimeout(300_000);
-  page.on('pageerror', (e) => problems.push(`page error: ${String(e).slice(0, 300)}`));
-  page.on('console', (message) => {
-    // The browser's own request for an icon is answered 404.
-    if (message.type() === 'error' && !message.text().includes('404'))
-      problems.push(`console error: ${message.text().slice(0, 300)}`);
-  });
+  listenTo(page, problems);
   await page.goto(url);
   await isThere(page);
   if (options.pictures) await picture(page, '0-before');
@@ -127,5 +125,6 @@ try {
 } finally {
   await browser?.close();
 }
-console.log(JSON.stringify({ results, problems, ...(error && { error }) }, null, 1));
+const each = [...new Set(problems)];
+console.log(JSON.stringify({ results, problems: each, ...(error && { error }) }, null, 1));
 process.exitCode = error || problems.length ? 1 : 0;

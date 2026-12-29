@@ -1,10 +1,18 @@
 // Prototype (not for main): how a bench tells that the page's process is gone (bench/globe-crash.ts).
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { PageProcess, crashIn, inTime } from '../../bench/globe-crash';
-import { nearCounts, nearText } from '../../bench/globe-near';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PageProcess, crashIn, endBench, inTime } from '../../bench/globe-crash';
+import {
+  exitCode,
+  listenTo,
+  nearCounts,
+  nearText,
+  problemOf,
+  problemsIn,
+  saysNoTile,
+} from '../../bench/globe-problems';
 
 const page = { id: 7, weight: 500 },
   spare = { id: 8, weight: 20 };
@@ -47,14 +55,14 @@ describe('a step of a bench', () => {
   });
 });
 
-describe('what a bench says of the near detail', () => {
-  const near = [
-    { tile: '14/1/1', state: 'done' },
-    { tile: '14/1/2', state: 'done', reason: 'rail: no such ring' },
-    { tile: '14/1/3', state: 'failed', reason: 'no answer' },
-    { tile: '14/1/4', state: 'no room' },
-  ];
+const near = [
+  { tile: '14/1/1', state: 'done' },
+  { tile: '14/1/2', state: 'done', reason: 'rail: no such ring' },
+  { tile: '14/1/3', state: 'failed', reason: 'no answer' },
+  { tile: '14/1/4', state: 'no room' },
+];
 
+describe('what a bench says of the near detail', () => {
   it('counts one that lacks something apart from those that are whole', () => {
     expect(nearCounts(near)).toEqual({
       ...{ done: 1, lacking: 1, queued: 0, building: 0, failed: 1, 'no room': 1 },
@@ -66,6 +74,105 @@ describe('what a bench says of the near detail', () => {
       '1 of 4, 14/1/2 done, lacks rail: no such ring, 14/1/3 failed (no answer), 14/1/4 no room',
     );
     expect(nearText(undefined)).toBe('unknown');
+  });
+});
+
+describe('what a bench takes for a failure', () => {
+  const said = (text: string, url = '', type = 'error') => ({
+    ...{ type: () => type, text: () => text, location: () => ({ url }) },
+  });
+  const missing = 'Failed to load resource: the server responded with a status of 404 (Not Found)';
+  const heights = 'https://tiles.mapterhorn.com/12/2137/1423.webp';
+
+  it('is a file that does not come, but not a height tile that there is not', () => {
+    expect(problemOf(said(missing, heights))).toBeUndefined();
+    for (const url of [
+      'https://tiles.overturemaps.org/2026-12-16.0/buildings.pmtiles',
+      'https://tiles.mapterhorn.com/planet.pmtiles',
+      'http://localhost:5173/favicon.ico',
+      'http://localhost:5173/dev/globe/worker.ts',
+    ]) {
+      expect(saysNoTile(url)).toBe(false);
+      expect(problemOf(said(missing, url))).toContain(url);
+    }
+    const busy = missing.replace('404', '503');
+    expect(problemOf(said(busy, heights))).toContain('503');
+    // The page's own words, whatever number is in them.
+    expect(problemOf(said('tile 404 failed with a status of 404', heights))).toContain('tile 404');
+  });
+
+  it('is an error of the page or its console; a warning is told, and is none', () => {
+    const heard = new Map<string, (of: never) => void>();
+    const page = { on: (event: string, hear: (of: never) => void) => heard.set(event, hear) };
+    const problems: string[] = [];
+    listenTo(page as never, problems, ['error', 'warning']);
+    const hear = (event: string, of: unknown) => heard.get(event)!(of as never);
+    hear('console', said('just so', '', 'log'));
+    expect(problems).toEqual([]);
+    hear('console', said('slow', '', 'warning'));
+    const lines: string[] = [];
+    const say = (line: string) => lines.push(line);
+    expect(exitCode(problems, say)).toBe(0);
+    hear('pageerror', new Error('no such thing'));
+    hear('pageerror', new Error('no such thing'));
+    expect(exitCode(problems, say)).toBe(1);
+    expect(lines).toEqual([
+      'problem: console warning: slow',
+      'problem: console warning: slow',
+      'problem: page error: Error: no such thing',
+    ]);
+    expect(exitCode([], say)).toBe(0);
+  });
+
+  it('is a tile that failed, and near detail that is not there', () => {
+    const tiles = [
+      { tile: '14/1/1', state: 'complete' },
+      { tile: '14/1/2', state: 'failed', error: 'no answer' },
+    ];
+    expect(problemsIn({ tiles, near })).toEqual([
+      'tile 14/1/2 failed (no answer)',
+      'near detail 14/1/2 done, lacks rail: no such ring',
+      'near detail 14/1/3 failed (no answer)',
+      'near detail 14/1/4 no room',
+    ]);
+    // Not waited for: it may still come.
+    expect(problemsIn({ tiles: [], near }, false)).toHaveLength(2);
+    expect(problemsIn({ tiles: [] })).toEqual(['near detail unknown']);
+    expect(problemsIn({ tiles: [], near: [] })).toEqual([]);
+  });
+});
+
+describe('the end of a bench', () => {
+  /** Ends one, and gives what was done, in order. */
+  const end = async (more: Partial<Parameters<typeof endBench>[0]> = {}) => {
+    const done: string[] = [];
+    const folder = mkdtempSync(join(tmpdir(), 'globe-end-test-'));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await endBench({
+      ...{ save: () => void done.push('saved'), isGood: () => true, folders: [folder] },
+      close: () => Promise.resolve(void done.push('closed')),
+      exit: (code) => void done.push(`exit ${code}`),
+      closeMs: 20,
+      ...more,
+    });
+    errors.mockRestore();
+    expect(existsSync(folder)).toBe(false);
+    return done;
+  };
+
+  it('saves, closes the browser, takes its folders away and ends', async () => {
+    expect(await end()).toEqual(['saved', 'closed', 'exit 0']);
+    expect(await end({ isGood: () => false })).toEqual(['saved', 'closed', 'exit 1']);
+  });
+
+  it('comes also where the browser does not close, or cannot', async () => {
+    expect(await end({ close: () => new Promise(() => {}) })).toEqual(['saved', 'exit 0']);
+    expect(await end({ close: () => Promise.reject(new Error('gone')) })).toContain('exit 0');
+    const thrown = () => {
+      throw new Error('gone');
+    };
+    expect(await end({ close: thrown })).toContain('exit 0');
+    expect(await end({ save: thrown })).toEqual(['closed', 'exit 1']);
   });
 });
 

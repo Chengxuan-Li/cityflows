@@ -6,15 +6,14 @@
 // move: the camera goes 1.5 km in 9 s over the vines and woods at Burkheim; the choices of the trees.
 // trace: a first visit at street level in Freiburg, with what the GPU process did in the longest
 // frames. The first of three visits is left out; what it compiled is then in the driver's store.
+// The exit code is 1 if a page or its console had an error, or a tile or near detail was not there at rest,
+// and 2 for a check that there is not.
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { atRest, browserArgs, record } from './globe-frames.mjs';
+import { exitCode, listenTo, pageProblems } from './globe-problems.ts';
 
 const [out, ...asked] = process.argv.slice(2);
-if (!out) {
-  console.error('usage: node bench/globe-checks.mjs <out-dir> [edit] [look] [move] [trace]');
-  process.exit(2);
-}
 const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
 const freiburg = 'lat=47.9959&lon=7.8522&dist=900&pitch=38&bearing=20&detail=1';
 
@@ -22,12 +21,18 @@ async function open(query, traced) {
   const browser = await chromium.launch({ channel: 'chromium', args: browserArgs });
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   const errors = [];
-  page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
+  listenTo(page, errors);
   await page.addInitScript(record);
   const stop = await traced?.(browser);
   await page.goto(`${base}/dev/globe.html?${query}`);
   await atRest(page);
-  return { browser, page, errors, stop };
+  /** Closes the browser, and gives what went wrong. */
+  const end = async () => {
+    errors.push(...(await pageProblems(page)));
+    await browser.close();
+    return errors;
+  };
+  return { page, end, stop };
 }
 const programs = (page) =>
   page.evaluate(() => {
@@ -46,7 +51,7 @@ const frames = (page, from) =>
 
 const checks = {
   async edit() {
-    const { browser, page, errors } = await open(freiburg);
+    const { page, end } = await open(freiburg);
     const before = await programs(page),
       from = await drawn(page);
     await page.evaluate(() => {
@@ -57,12 +62,11 @@ const checks = {
     await page.waitForTimeout(300);
     await atRest(page);
     const result = { before, after: await programs(page), frames: await frames(page, from) };
-    await browser.close();
-    return { ...result, errors };
+    return { ...result, errors: await end() };
   },
 
   async look() {
-    const { browser, page, errors } = await open(freiburg);
+    const { page, end } = await open(freiburg);
     const result = { before: await programs(page) };
     for (const look of ['plain', 'model']) {
       const from = await drawn(page);
@@ -74,12 +78,11 @@ const checks = {
       await page.waitForTimeout(1500);
       result[look] = { ms, ...(await programs(page)), frames: await frames(page, from) };
     }
-    await browser.close();
-    return { ...result, errors };
+    return { ...result, errors: await end() };
   },
 
   async move() {
-    const { browser, page, errors } = await open(
+    const { page, end } = await open(
       'lat=48.1009&lon=7.5838&dist=900&pitch=30&bearing=270&detail=2',
     );
     const from = await drawn(page);
@@ -108,15 +111,15 @@ const checks = {
     const result = { ...moved, frames: await frames(page, from) };
     await atRest(page);
     result.atRest = await page.evaluate(() => window.globe.report().trees);
-    await browser.close();
-    return { ...result, errors };
+    return { ...result, errors: await end() };
   },
 
   async trace() {
-    const runs = [];
+    const runs = [],
+      errors = [];
     for (let run = 0; run < 3; run++) {
       const events = [];
-      const { browser, page, stop } = await open(
+      const { page, end, stop } = await open(
         'lat=47.9959&lon=7.8522&dist=250&pitch=15&bearing=20&detail=1',
         async (browser) => {
           const cdp = await browser.newBrowserCDPSession();
@@ -142,10 +145,10 @@ const checks = {
       );
       const timed = await page.evaluate(() => window.warm.frames);
       await stop();
-      await browser.close();
+      errors.push(...(await end()));
       if (run) runs.push(summary(events, timed));
     }
-    return { runs };
+    return { runs, errors };
   },
 };
 
@@ -183,10 +186,17 @@ function summary(events, timed) {
     });
 }
 
+if (!out || asked.some((name) => !Object.hasOwn(checks, name))) {
+  console.error('usage: node bench/globe-checks.mjs <out-dir> [edit] [look] [move] [trace]');
+  process.exit(2);
+}
 mkdirSync(out, { recursive: true });
+const problems = [];
 for (const name of asked.length ? asked : Object.keys(checks)) {
   const result = await checks[name]();
   const file = `${out}/${process.env.GLOBE_SHOT_PREFIX ?? ''}${name}.json`;
   writeFileSync(file, JSON.stringify(result, null, 1));
   console.log(`${name}: ${JSON.stringify(result).slice(0, 1500)}`);
+  problems.push(...result.errors.map((problem) => `${name}: ${problem}`));
 }
+process.exitCode = exitCode(problems);
