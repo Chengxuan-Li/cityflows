@@ -237,9 +237,10 @@ export async function patchText(from: Blob | Response): Promise<string> {
   return new Blob(parts).text();
 }
 
-/** Reads a patch file. Throws where the file as a whole is refused: no JSON, or a header that
+/** Reads a patch file. Throws where the file as a whole is refused: too long, no JSON, or a header that
  * lacks its licence or another field. A patch that is not valid is rejected on its own. */
 export function readPatchFile(content: string): PatchFile {
+  if (new Blob([content]).size > PATCH_FILE_BYTES) refuseLength();
   let data: unknown;
   try {
     data = JSON.parse(content);

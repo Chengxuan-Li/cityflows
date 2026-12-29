@@ -8,6 +8,15 @@ import { storeyM } from '../../src/render3d/roofs';
 import { roofBy, type Pick as Picked } from './assemble';
 import { isLaneRule, laneRows, type LaneRule, type LaneStreet } from './lanes';
 import {
+  lackedBy,
+  nearAgainst,
+  nearDetailsOf,
+  type Lack,
+  type Lacked,
+  type NearDetails,
+  type NearState,
+} from './near-lacks';
+import {
   EXTENT,
   lonLatToUnit,
   tileFrame,
@@ -42,7 +51,7 @@ export interface HeldTile {
   /** It does not show the rules and patches in force yet, it or the near detail over it. */
   rebuilding: boolean;
   /** What was to show them failed, and is given up or tried again later: not to be waited for. Where that
-   * is its near detail, it is drawn without one. */
+   * is its near detail, it is drawn without one, or with that of older rules until another try succeeds. */
   failed?: boolean;
   /** Its buildings; none of a coarse tile, which does not tell them. Of these the tools read what the map
    * says. Why each is drawn as it is they work out themselves, since that is of older rules at times. */
@@ -51,9 +60,8 @@ export interface HeldTile {
   uses?: Uses;
   /** The streets of its near detail, if it has one: nothing else is drawn with lanes. */
   streets?: readonly LaneStreet[];
-  /** Its near detail, if it is to have one: built by the rules and patches in force, awaited, or failed.
-   * `errors`: what went wrong in it, each after the name of its layer (detail.ts). */
-  near?: { state: 'built' | 'awaited' | 'failed'; errors: readonly string[] };
+  /** Its near detail, if it is to have one. */
+  near?: NearState;
 }
 
 /** All rules and patches. */
@@ -428,58 +436,6 @@ function talliesOf() {
   };
 }
 
-/** What a near detail is drawn without. */
-export interface Lack {
-  tile: string;
-  /** `all` where there is no near detail, since it failed. */
-  layers: string[];
-  /** The first line of the first error that cost it one of these. */
-  error: string;
-}
-export interface NearDetails {
-  /** Those that are built by the rules told of, and those that are not yet: of these nothing is known. */
-  built: number;
-  awaited: number;
-  /** Those that lack a layer by these rules. */
-  lacking: Lack[];
-  note?: string;
-}
-
-/** The layers that an error of a near detail cost it. The importer's own are of more than one (detail.ts). */
-const layersOf = (error: string) =>
-  error.startsWith('import: streets and rails left out')
-    ? ['streets', 'rail']
-    : error.startsWith('import: car parks left out')
-      ? ['car parks']
-      : [error.split(':')[0]!];
-/** What a tile's near detail lacks beside what it `had` to do without already. */
-function lackOf({ tile, near }: HeldTile, had: readonly string[] = []): Lack[] {
-  if (!near || near.state === 'awaited' || had.includes('all')) return [];
-  const costs = (near.errors.length || near.state === 'built' ? near.errors : ['no reason given'])
-    .map((error) => ({ error, layers: near.state === 'failed' ? ['all'] : layersOf(error) }))
-    .map(({ error, layers }) => ({ error, layers: layers.filter((name) => !had.includes(name)) }))
-    .filter(({ layers }) => layers.length);
-  if (!costs.length) return [];
-  return [
-    {
-      tile: tileKey(tile),
-      layers: [...new Set(costs.flatMap(({ layers }) => layers))],
-      // A stack can follow on the same line.
-      error: costs[0]!.error.split(/\n|\s{2,}at /)[0]!,
-    },
-  ];
-}
-function nearDetailsOf(tiles: readonly HeldTile[]): NearDetails {
-  const count = (state: string) => tiles.filter(({ near }) => near?.state === state).length;
-  const awaited = count('awaited');
-  return {
-    ...{ built: count('built'), awaited, lacking: tiles.flatMap((one) => lackOf(one)) },
-    ...(awaited && {
-      note: 'What those awaited will lack is not known before they are built: ask again once they are drawn.',
-    }),
-  };
-}
-
 // --- Whether an edit can be taken -----------------------------------------------------------------
 
 const problemsOf = (error: z.ZodError, at: (string | number)[] = []): Problem[] =>
@@ -493,13 +449,24 @@ const schemaProblem = (message: string, path?: string): Problem[] => [
 
 type Read = { problems: Problem[] } | { edit: Edit; after: Rules };
 
+/** What a proposal of patches may have: `count` is what `read` tells of a file, which can be proposed as it
+ * was read. */
+const patchKeys = new Set(['header', 'patches', 'select', 'count']);
 function readPatches(given: object, { sheets, patches }: Rules): Read {
-  const { select: said, ...content } = given as { select?: unknown };
+  const { select: said, header, patches: list } = given as Record<string, unknown>;
+  const other = Object.keys(given).find((name) => !patchKeys.has(name));
+  if (other !== undefined)
+    return {
+      problems: schemaProblem(
+        'a patch file has a header, patches and a select: propose rules by themselves',
+        other,
+      ),
+    };
   const select = selectSchema.optional().safeParse(said);
   if (!select.success) return { problems: problemsOf(select.error, ['select']) };
   let file: PatchFile;
   try {
-    file = readPatchFile(JSON.stringify(content));
+    file = readPatchFile(JSON.stringify({ header, patches: list }));
   } catch (error) {
     return { problems: schemaProblem((error as Error).message) };
   }
@@ -721,8 +688,6 @@ const cannotFail =
   'ok says nothing here: a rule changes only what asks it, and without a select that is what was meant. Give a select (refs, classes) for a real check.';
 const onlyNear =
   'ok says only that no near detail lost a layer: a rule changes only what asks it, and without a select that is what was meant. Give a select (refs, classes) to check the objects.';
-const notPreviewed =
-  'What near details lack by this is known only while it is previewed: preview it, and compare again once it is drawn.';
 /** Lanes are drawn in near details alone, and those alone tell their streets. */
 const ofLanes = (tiles: readonly HeldTile[]) =>
   `lanes are drawn, and so told, in near details alone: ${tiles.filter(({ streets }) => streets).length} of the ${tiles.length} zoom-14 tiles held have one. A street whose middle is in a tile without one is not counted, though an edit can redraw it where it crosses into a tile that has one`;
@@ -733,8 +698,7 @@ const setsLanes = (edit: Edit) =>
 export function agentTools(host: ToolsHost) {
   /** The preview that was put last, what it lies over and what was put. `lacked`: the layers that each near
    * detail lacked by the rules below, of those that were built by them. */
-  let shown:
-    { id: string; under: Rules; put: Rules; lacked: ReadonlyMap<string, string[]> } | undefined;
+  let shown: { id: string; under: Rules; put: Rules; lacked: Lacked } | undefined;
 
   /** It is there until anything else is drawn: an edit of the rules ends it. */
   const preview = () => {
@@ -932,13 +896,7 @@ export function agentTools(host: ToolsHost) {
       const here = new Set(now.map(({ ref }) => wholeRef(ref)));
       const last = preview();
       // Known before it is put: if the page fails at that, the preview can be dropped all the same.
-      const lacked =
-        last?.lacked ??
-        new Map(
-          tiles
-            .filter(({ near }) => near && near.state !== 'awaited')
-            .map((one) => [tileKey(one.tile), lackOf(one).flatMap(({ layers }) => layers)]),
-        );
+      const lacked = last?.lacked ?? lackedBy(tiles);
       shown = { id, under: before, put: after, lacked };
       try {
         host.put(after.sheets, after.patches, 'preview');
@@ -972,37 +930,20 @@ export function agentTools(host: ToolsHost) {
       const { by, isSelected } = selectionOf(edit);
       const over = preview(),
         lacked = over?.id === id ? over.lacked : undefined;
-      /** Those built by the proposal of which it is known what they lacked before. */
-      const known = lacked
-        ? tiles.filter(
-            ({ tile, near }) => near && near.state !== 'awaited' && lacked.has(tileKey(tile)),
-          )
-        : [];
-      const lost = known.flatMap((one) => lackOf(one, lacked!.get(tileKey(one.tile))));
-      const nearDetail = nearDetailsOf(tiles);
-      const unsure = nearDetail.lacking.filter(({ tile }) => !lacked?.has(tile)).length;
-      if (!lacked) {
-        const awaited = nearDetail.built + nearDetail.awaited + nearDetail.lacking.length;
-        Object.assign(nearDetail, { built: 0, awaited, lacking: [] });
-        if (awaited) nearDetail.note = notPreviewed;
-      } else if (unsure)
-        nearDetail.note = [
-          ...(nearDetail.note ? [nearDetail.note] : []),
-          `Of ${unsure} of those that lack a layer it is not known whether they had it before the preview, and ok does not say it.`,
-        ].join(' Also: ');
+      const { nearDetail, known } = nearAgainst(tiles, lacked);
       const isByObjects = by !== 'asks';
       const notes = [
-        ...(isByObjects ? [] : [known.length ? onlyNear : cannotFail]),
+        ...(isByObjects ? [] : [known ? onlyNear : cannotFail]),
         ...(setsLanes(edit) ? [ofLanes(tiles)] : []),
       ];
       const objects = compareSets(objectsBy(tiles, before), objectsBy(tiles, after), isSelected);
       return {
         ...{ status: 'compared', id, readVersion, selection: by },
-        canFail: isByObjects || known.length > 0,
+        canFail: isByObjects || known > 0,
         ...(notes.length && { note: notes.join(' Also: ') }),
         ...objects,
-        ok: objects.ok && !lost.length,
-        nearDetail: { ...nearDetail, lost },
+        ok: objects.ok && !nearDetail.lost.length,
+        nearDetail,
       };
     },
 

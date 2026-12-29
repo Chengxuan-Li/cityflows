@@ -880,6 +880,14 @@ describe('what near details lack', () => {
     isPlain(nearDetail);
   });
 
+  it('is not known of a proposal before it is previewed: each is awaited, once', () => {
+    const { tools } = page(built('trees: x'), { state: 'failed', errors: ['no answer'] });
+    const compared = tools.compare(accepted(tools, rule('height.default', 17)));
+    expect(compared).toMatchObject({
+      nearDetail: { built: 0, awaited: 2, lacking: [], lost: [] },
+    });
+  });
+
   it('is held against a proposal only of what was there before', () => {
     const { tools, near } = page(built('trees: x'), undefined);
     const proposal = accepted(tools, rule('height.default', 17));
@@ -902,6 +910,31 @@ describe('what near details lack', () => {
     expect(tools.compare(other)).toMatchObject({ ok: false, nearDetail: { lost: [{}] } });
     near[0] = built('trees: x');
     expect(tools.compare(other)).toMatchObject({ ok: true, canFail: true });
+  });
+});
+
+describe('what is proposed', () => {
+  it('is patches or rules, and refused if it is both', () => {
+    const { tools } = pageOf();
+    const both = { ...patchFile(0, { height: 14 }), ...rule('height.default', 12) };
+    expect(refused(tools, both)).toMatchObject([{ path: 'rules' }]);
+    expect(refused(tools, { ...patchFile(0, { height: 14 }), scope: 'world' })).toMatchObject([
+      { path: 'scope' },
+    ]);
+    // What `read` gives of a file can be proposed as it is.
+    tools.preview(accepted(tools, { ...patchFile(0, { height: 14 }), count: 1 }));
+  });
+
+  it('is no longer than a patch file that is dropped may be', () => {
+    const { tools } = pageOf();
+    const file = patchFile(0, { height: 14 });
+    const [patch] = file.patches;
+    const long = { ...file, patches: [{ ...patch, evidence: 'x'.repeat(4e6) }] };
+    expect(refused(tools, long)).toMatchObject([{ message: expect.stringMatching(/4 MB/) }]);
+    // In bytes, as a file is measured.
+    const wide = { ...file, patches: [{ ...patch, evidence: '\u00e4'.repeat(2.1e6) }] };
+    expect(refused(tools, wide)).toMatchObject([{ message: expect.stringMatching(/4 MB/) }]);
+    accepted(tools, { ...file, patches: [{ ...patch, evidence: 'x'.repeat(3e6) }] });
   });
 });
 
