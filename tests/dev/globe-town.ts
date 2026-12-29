@@ -95,7 +95,7 @@ export function town(tile: TileId) {
     ],
     landUse: [
       feature(3, 'w501', box(2300, 2600, 700, 600), { class: 'park' }, { leisure: 'park' }),
-      feature(...([3, 'w504', box(600, 600, 500, 300), { class: 'allotments' }] as const), {
+      feature(...([3, 'w504', box(600, 600, 300, 180), { class: 'allotments' }] as const), {
         landuse: 'allotments',
       }),
     ],
