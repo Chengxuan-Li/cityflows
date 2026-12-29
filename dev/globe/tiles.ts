@@ -701,6 +701,7 @@ export class Tiles {
         release: settings.release,
         useCache: settings.useCache,
         ...this.nearOptions(tile),
+        keepsCity: true,
         ...(edit?.near && { only: edit.near }),
       };
     if (zoomOf(level) < 14) {

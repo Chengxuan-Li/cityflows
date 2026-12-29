@@ -105,7 +105,6 @@ const { rebuild } = await import('../../dev/globe/job-rebuild');
 const { putInPlace, tableFor } = await import('../../dev/globe/replace');
 const { coarse } = await import('../../dev/globe/job-coarse');
 const { detail } = await import('../../dev/globe/job-detail');
-const { kept } = await import('../../dev/globe/kept');
 const { detailLayers } = await import('../../dev/globe/detail');
 const { unpack } = await import('../../dev/globe/unpack');
 const { takeNews, versions } = await import('../../dev/globe/stored');
@@ -134,8 +133,6 @@ class Notes {
 
 const memory = new MemoryDb();
 beforeEach(async () => {
-  // Each test has a worker of its own.
-  kept.letGo();
   vi.stubGlobal('indexedDB', memory);
   vi.stubGlobal('OffscreenCanvas', Notes);
   vi.stubGlobal('createImageBitmap', async (from: Notes | Blob) => ({
