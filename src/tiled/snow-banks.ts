@@ -295,6 +295,7 @@ export function createKerbBanks() {
     const origin = tile.mesh.position;
     tile.sampler ??= pileSampler(origin.x, origin.z);
     const corners = kerbCorners(position, index);
+    const sampled = tile.next < corners;
     while (tile.next < corners) {
       const to = Math.min(corners, tile.next + 3 * CHUNK);
       tile.sampler.add(kerbLines(position, index, bankShape.minLineM, tile.next, to));
@@ -303,6 +304,8 @@ export function createKerbBanks() {
     }
     stats.buildMs += performance.now() - t0;
     if (tile.next < corners) return false;
+    // Its arrays are made in a frame of their own when the sampling used up this one's time.
+    if (sampled && performance.now() >= untilMs) return false;
     const piles = tile.sampler.piles();
     tile.sampler = null;
     tile.kerbs = null;
