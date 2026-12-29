@@ -9,6 +9,7 @@ import { idsOf } from '../../dev/globe/ids';
 import type { BuildJob } from '../../dev/globe/job-build';
 import type { DetailJob, DetailMessage } from '../../dev/globe/job-detail';
 import type { RebuildJob } from '../../dev/globe/job-rebuild';
+import type { ForgetMessage } from '../../dev/globe/kept';
 import { EXTENT, tileKey, unitToLonLat, type TileId, type Unit } from '../../dev/globe/overture';
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
 import {
@@ -151,6 +152,7 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
   };
 });
 const { jobs } = await import('../../dev/globe/jobs');
+const { kept } = await import('../../dev/globe/kept');
 const { Tiles } = await import('../../dev/globe/tiles');
 const { agentTools } = await import('../../dev/globe/tools');
 
@@ -162,11 +164,14 @@ class Worker {
   onmessage?: (event: { data: unknown }) => void;
   constructor() {
     opened++;
+    // All of them are this thread: a new one keeps nothing, and one page's are not to help another's.
+    kept.letGo();
   }
   terminate() {}
   private line = Promise.resolve();
-  postMessage(job: Job | { type: 'cancel' }) {
+  postMessage(job: Job | ForgetMessage | { type: 'cancel' }) {
     if (job.type === 'cancel') return;
+    if (job.type === 'forget') return void kept.letGo(job.tile);
     const copy = structuredClone(job);
     sent.push(copy);
     this.line = this.line.then(async () => {
@@ -1213,6 +1218,31 @@ describe('a preview of a proposal', () => {
     await settle(tiles);
     expect(seenOf(tiles)).toEqual(before);
     expect(tools.where('height.default')).toEqual(where);
+  });
+
+  it('and its drop begin with the city that the worker keeps, but for lanes', async () => {
+    const tiles = await open();
+    const tools = toolsOf(tiles);
+    const used = () => tiles.report().kept?.used;
+    expect(tiles.report().kept).toMatchObject({ tile: key, used: false });
+    tools.preview(proposed(tools, file(200, 2250, 1716, { height: 17 })));
+    await settle(tiles);
+    expect(used()).toBe(true);
+    tools.drop();
+    await settle(tiles);
+    expect(used()).toBe(true);
+    tiles.setSheets(withRule('lanes.minor.two-way', 2));
+    await settle(tiles);
+    expect(used()).toBe(false);
+    tiles.setSheets(withRule('lanes.minor.two-way', 2), flat({ height: 17 }));
+    await settle(tiles);
+    expect(used()).toBe(true);
+    // The near detail of older rules goes once it is not asked for (`staysOld`), and its city with it.
+    tiles.setDetail(0);
+    tiles.setSheets(withRule('lanes.minor.two-way', 2), flat({ height: 18 }));
+    await settle(tiles);
+    expect(tiles.report().kept).toBeUndefined();
+    expect(kept.bytes).toBe(0);
   });
 
   it('of a roof that needs other room draws the very same triangles once it is dropped', async () => {

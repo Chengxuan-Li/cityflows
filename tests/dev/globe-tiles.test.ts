@@ -55,7 +55,7 @@ const HALF_M = 10;
 /** Answers a `build` job with flat ground and a square roof in the middle of the tile. */
 class FakeWorker {
   /** Set: jobs are taken and not answered: all, or those of one kind. */
-  static hangs: boolean | 'detail' = false;
+  static hangs: boolean | 'detail' | 'build' = false;
   /** The kinds of the jobs that were sent. */
   static jobs: string[] = [];
   /** The jobs of near detail among them. */
@@ -76,6 +76,8 @@ class FakeWorker {
   static late?: (() => void)[];
   /** Those that were made and not ended. */
   static all: FakeWorker[] = [];
+  /** The jobs that this one was given, and the tiles that it was told to forget. */
+  had: string[] = [];
   onmessage?: (event: { data: unknown }) => void;
   onerror?: (event: { message: string }) => void;
   onmessageerror?: () => void;
@@ -92,6 +94,8 @@ class FakeWorker {
     sheets: Sheets;
     whole?: boolean;
   }) {
+    if (job.tile) this.had.push(`${job.type} ${tileKey(job.tile)}`);
+    if (job.type === 'forget') return;
     FakeWorker.jobs.push(job.type);
     if (job.type === 'detail') FakeWorker.near.push(job);
     if (job.whole) FakeWorker.whole.push(job.tile);
@@ -195,7 +199,8 @@ class FakeWorker {
     part('others', 'way/1', 0);
     sendPart('buildings', packer);
     sendPart('decor', new Packer().add('decor', wires()));
-    send({ type: 'detail', id, stats: { ok: true, errors: FakeWorker.lacks, sizes: {} } });
+    const kept = { bytes: 5, used: false };
+    send({ type: 'detail', id, stats: { ok: true, errors: FakeWorker.lacks, sizes: {} }, kept });
   }
 }
 
@@ -917,6 +922,97 @@ describe('what goes wrong with an answer', () => {
     expect(errorsOf(tiles)).toHaveLength(9);
     expect(errorsOf(tiles)[0]).toContain('its worker broke: its code did not load');
     expect(made).toBeLessThanOrEqual(2 + 9 * 4);
+  });
+});
+
+describe('the worker that keeps the city of the near detail', () => {
+  const home = tileKey(tileOfUnit(...lonLatToUnit(...FREIBURG)));
+  /** Those that were given a job, or told to forget. */
+  const who = (what: string) => FakeWorker.all.filter(({ had }) => had.includes(what));
+  const wait = async (tiles: Tiles, times = 10) => {
+    for (let i = 0; i < times; i++) {
+      await vi.advanceTimersByTimeAsync(300);
+      tiles.tick(performance.now());
+    }
+  };
+  /** The place so many tiles to the east. */
+  const east = (n: number): [number, number] => {
+    const [ux, uy] = lonLatToUnit(...FREIBURG);
+    const { lon, lat } = unitToLonLat(ux + n * (WORLD / 2 ** 14), uy);
+    return [lon, lat];
+  };
+
+  it('is told of, and is the last to get other work', async () => {
+    const tiles = await tilesAt(...FREIBURG, { detail: 1, workers: 3 });
+    expect(tiles.report().kept).toEqual({ tile: home, bytes: 5, used: false });
+    const [keeper] = who(`detail ${home}`);
+    for (const worker of FakeWorker.all) worker.had = [];
+    // Two tiles to build beside it, and three workers: it stays free for an edit.
+    FakeWorker.hangs = 'build';
+    const { tile } = tiles.report().tiles.find(({ tile }) => tile !== home)!;
+    const { plan } = tiles as unknown as {
+      plan: { drop(name: string): void; reconsider(): void };
+    };
+    const other = tiles.report().tiles.findLast(({ tile }) => tile !== home)!.tile;
+    for (const key of [tile, other]) plan.drop(`L1 ${key}`);
+    plan.reconsider();
+    await wait(tiles);
+    expect(FakeWorker.all.flatMap(({ had }) => had).sort()).toEqual(
+      [`build ${tile}`, `build ${other}`].sort(),
+    );
+    expect(keeper!.had).toEqual([]);
+  });
+
+  it('is told once the near detail is gone', async () => {
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    const [keeper] = who(`detail ${home}`);
+    expect(who(`forget ${home}`)).toEqual([]);
+    const { plan } = tiles as unknown as { plan: { drop(name: string): void } };
+    plan.drop(`N ${home}`);
+    expect(who(`forget ${home}`)).toEqual([keeper]);
+    expect(tiles.report().kept).toBeUndefined();
+  });
+
+  it('is told once another tile is the near one, though the near detail is still drawn', async () => {
+    const tiles = await tilesAt(...FREIBURG, { detail: 1, far: 2 });
+    const next = tileKey(tileOfUnit(...lonLatToUnit(...east(1))));
+    const [keeper] = who(`detail ${home}`);
+    // The other one's cannot start: its tile does not come.
+    FakeWorker.hangs = true;
+    tiles.see(seen(...east(1), 500));
+    await wait(tiles);
+    expect(who(`forget ${home}`)).toEqual([keeper]);
+    FakeWorker.hangs = false;
+    // One that is seen from above alone stays: the camera may come down again.
+    const again = await tilesAt(...FREIBURG, { select: 'levels', detail: 1 });
+    expect(again.report().kept).toBeDefined();
+    again.see(seen(...FREIBURG, 9000));
+    await settle(again);
+    expect(again.report().near).toEqual([]);
+    expect(again.report().kept?.tile).toBe(home);
+    expect(next).not.toBe(home);
+  });
+
+  it('is told when another worker builds the next one, which is right all the same', async () => {
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    const [keeper] = who(`detail ${home}`);
+    const { plan } = tiles as unknown as {
+      plan: { host: { start(...args: unknown[]): void }; slots: Map<string, unknown> };
+    };
+    const other = FakeWorker.all.find((worker) => worker !== keeper)!;
+    plan.host.start(other, 999, plan.slots.get(`N ${home}`));
+    expect(keeper!.had.at(-1)).toBe(`forget ${home}`);
+    expect(other.had.at(-1)).toBe(`detail ${home}`);
+  });
+
+  it('is not told when it is gone itself', async () => {
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    const [keeper] = who(`detail ${home}`);
+    keeper!.had = [];
+    (tiles as unknown as { renewWorker(worker: unknown): void }).renewWorker(keeper);
+    expect(tiles.report().kept).toBeUndefined();
+    tiles.enter(...FREIBURG);
+    expect(keeper!.had).toEqual([]);
   });
 });
 

@@ -16,6 +16,7 @@ import type { CoarseJob, CoarseStats } from './job-coarse';
 import type { DetailJob, DetailMessage, DetailTimes, PartMessage } from './job-detail';
 import type { RebuildJob, RebuiltMessage, UnlikeMessage } from './job-rebuild';
 import { idsOf, rangeOf, type IdTable } from './ids';
+import { forgetMessage } from './kept';
 import { inTime } from './in-time';
 import type { Eye } from './clumps';
 import {
@@ -285,6 +286,8 @@ export class Tiles {
   readonly parts = new Map<Object3D, Element>();
   private readonly plan: TilePlan<Layer, Worker>;
   private readonly workers: Worker[];
+  /** The worker that has the city of the near detail it built last (kept.ts), or is making it. */
+  private keeper?: { worker: Worker; name: string; tile: TileId; kept?: DetailMessage['kept'] };
   /** The shader programs that whatever joins the scene waits for (`stage`). Set before the first place
    * is entered; without them nothing waits. */
   programs?: Programs;
@@ -389,6 +392,7 @@ export class Tiles {
         if (slot.level === 'N') {
           this.detailAsked.set(slot.name, performance.now());
           this.detailStats.delete(slot.name);
+          this.keeps(worker, slot);
         }
         this.sent.set(slot, this.rulingAt(slot.tile));
         worker.postMessage(this.jobOf(slot, id));
@@ -425,6 +429,7 @@ export class Tiles {
         this.onChange();
       },
       dropped: (name) => {
+        if (this.keeper?.name === name) this.forget();
         this.detailAsked.delete(name);
         this.detailStats.delete(name);
         this.settleChange(name);
@@ -524,6 +529,9 @@ export class Tiles {
       } else this.beforeRoot.remove(layer.group);
     }
     this.matchBefore();
+    // The near tile is another one now. Where none is near, the camera may come down again.
+    const near = [...this.plan.wanted()].filter((name) => name.startsWith('N '));
+    if (this.keeper && near.length && !near.includes(this.keeper.name)) this.forget();
     this.onChange();
   }
 
@@ -575,9 +583,26 @@ export class Tiles {
     if (this.plan.isBusy(worker)) this.plan.broke(worker, this.dead.get(worker)!);
   }
 
+  /** A worker begins a near detail, and keeps its city for the next edit. It is the last to get other
+   * work from now on, so that it is free when the edit comes; if it is not, another worker makes all of
+   * it again, which is right too, and the one before keeps nothing. */
+  private keeps(worker: Worker, { name, tile }: TileSlot) {
+    if (this.keeper && this.keeper.worker !== worker) this.forget();
+    this.keeper = { worker, name, tile };
+    this.workers.splice(this.workers.indexOf(worker), 1);
+    this.workers.push(worker);
+  }
+
+  private forget() {
+    const { worker, tile } = this.keeper!;
+    this.keeper = undefined;
+    worker.postMessage(forgetMessage(tile));
+  }
+
   private renewWorker(stuck: Worker) {
     stuck.onmessage = stuck.onerror = stuck.onmessageerror = null;
     stuck.terminate();
+    if (this.keeper?.worker === stuck) this.keeper = undefined;
     const worker = this.openWorker();
     for (const [id, ask] of this.cacheAsks) {
       if (ask.worker !== stuck) continue;
@@ -1113,7 +1138,8 @@ export class Tiles {
 
   /** The end of a near detail's job. It is complete once all its parts have joined, which come before
    * this in the same line. */
-  private takeDetail(slot: TileSlot, { id, stats }: DetailMessage) {
+  private takeDetail(slot: TileSlot, { id, stats, kept }: DetailMessage) {
+    if (this.keeper?.name === slot.name) this.keeper.kept = kept;
     const edit = this.editOf(slot, id),
       made = this.sent.get(slot);
     // A layer that failed would stay as it was before the edit. What failed then too is no news.
@@ -1813,6 +1839,9 @@ export class Tiles {
       firstViewNearMs: done('firstAt', (t) => t.detail === 'near'),
       completeNearMs: done('completeAt', (t) => t.detail === 'near'),
       completeAllMs: done('completeAt', () => true),
+      /** The near detail whose city a worker keeps, how much that is, and whether its last job began
+       * with what was kept. */
+      kept: this.keeper && { tile: tileKey(this.keeper.tile), ...this.keeper.kept },
       pending: this.pending(),
       /** Tiles whose near detail is still to come. */
       detailPending: this.plan.pending().near,
