@@ -99,6 +99,25 @@ export const labelMetres = {
   minPx: 10,
   fadePx: 13,
 };
+/** TASK-719: a region's place name (a candidate with `emPx`) on screen. Its em is `emPx` from far;
+ * nearer than `emNearZoom` (px a metre at its depth) it shrinks as that ratio to the power
+ * `exponent`, down to `emMinPx`, so the names nearest the camera, which lie over what it looks at,
+ * are the smallest. A name is never wider than `widthShare` of the view (a narrow screen's names are
+ * smaller), and none shows with an em under `minPx`. While the camera moves the names keep the size
+ * on screen this gives them (`glyphsOnGround`), as the labels of a printed map would. */
+export const screenEmRules = { exponent: 0.4, widthShare: 0.4, minPx: 8 };
+
+/** A region's place name's em on screen in pixels at the map scale `zoom` at its depth, before
+ * the width cap. */
+export function screenEm(
+  c: Pick<PointCandidate, 'emPx' | 'emNearZoom' | 'emMinPx'>,
+  zoom: number,
+): number {
+  const em = c.emPx!;
+  if (!c.emNearZoom || zoom <= c.emNearZoom) return em;
+  return Math.max(c.emMinPx ?? 0, em * Math.pow(c.emNearZoom / zoom, screenEmRules.exponent));
+}
+
 /** Glyphs are drawn into the atlas this many times their font size, as signed distance fields
  * reaching `sdfSpread` atlas pixels either side of the outline: the shader cuts the outline and
  * the halo from the distances, sharp at any size on screen. */
@@ -945,10 +964,15 @@ export function placeLabels3D(
         points.set(framedPoint, c.pos);
         const squash = Math.max(0.35, sine);
         const fade = labelRules.pointFade - 1;
+        let em = screenEm(c, zoom);
+        const width = (measure(c.text, c.style).width / labelFonts[c.style].sizePx) * em;
+        const room = screenEmRules.widthShare * view.width;
+        if (width > room) em *= room / width;
+        if (em < screenEmRules.minPx) return null;
         return {
           candidate: framedPoint,
           zoom,
-          scale: c.emPx / labelFonts[c.style].sizePx,
+          scale: em / labelFonts[c.style].sizePx,
           alpha: Math.min(1, (zoom / c.minZoom - 1) / fade, (c.maxZoom / zoom - 1) / fade),
           squash,
         };
@@ -1114,11 +1138,26 @@ export interface GroundGlyph {
  * A street label's glyphs lie on their road points, turned along the road, reading the other way
  * round once the road has turned past upright. A point label lies as placed around its anchor, a
  * place name bent along an arc that bulges away from the reader, and the whole label turns half
- * round about its anchor where it would read upside down. */
-export function glyphsOnGround(placed: Placed3D, view: LabelView): GroundGlyph[] {
-  const { anchor, offsets, mpp } = placed;
+ * round about its anchor where it would read upside down. A region's place name (`emPx`) keeps the
+ * size on screen `screenEm` gives it for the camera now, not the metres it was placed at (TASK-719:
+ * zoomed in, a name placed from far would otherwise lie across the scene until placed again). */
+export function glyphsOnGround(
+  placed: Placed3D,
+  view: LabelView,
+  p: Projector = new Projector(view),
+): GroundGlyph[] {
+  const { anchor, offsets } = placed;
+  let mpp = placed.mpp;
+  const c = placed.label.candidate;
+  if (c.kind !== 'street' && c.emPx !== undefined) {
+    p.project(anchor.x, anchor.y, anchor.h);
+    if (p.depth > p.near) {
+      const zoom = p.focal / p.depth;
+      mpp = screenEm(c, zoom) / screenEm(c, 1 / placed.mpp) / zoom;
+    }
+  }
   if (placed.along)
-    return readingPaths(placed, new Projector(view)).map(({ at, back, ahead }) => ({
+    return readingPaths(placed, p).map(({ at, back, ahead }) => ({
       at,
       angle: Math.atan2(ahead.y - back.y, ahead.x - back.x),
       mpp,
@@ -1994,8 +2033,9 @@ export class Labels3D {
     const anchor = geometry.getAttribute('anchor') as InstancedBufferAttribute,
       box = geometry.getAttribute('box') as InstancedBufferAttribute;
     let last: Placed3D | undefined, poses: GroundGlyph[] | undefined;
+    const p = new Projector(view);
     this.glyphs.forEach(({ placed, i, width, height }, k) => {
-      if (placed !== last) poses = glyphsOnGround((last = placed), view);
+      if (placed !== last) poses = glyphsOnGround((last = placed), view, p);
       const { at, angle, mpp } = poses![i]!;
       anchor.setXYZW(k, at.x, at.h, at.y, angle);
       box.setXYZW(k, 0, 0, width * mpp, height * mpp);
