@@ -1,0 +1,90 @@
+// Prototype (not for main): how a bench tells that the page's process is gone (bench/globe-crash.ts).
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { PageProcess, crashIn, inTime } from '../../bench/globe-crash';
+import { nearCounts, nearText } from '../../bench/globe-near';
+
+const page = { id: 7, weight: 500 },
+  spare = { id: 8, weight: 20 };
+
+describe('the page a bench watches', () => {
+  it('has crashed once its process is gone and it says nothing more', () => {
+    const watch = new PageProcess();
+    expect(watch.see(1000, [page, spare], 900)).toBe(false);
+    expect(watch.see(2000, [spare], 1900)).toBe(false);
+    expect(watch.see(3400, [spare], 1900)).toBe(false);
+    expect(watch.see(3600, [spare], 1900)).toBe(true);
+  });
+
+  it('has not crashed before its first answer, however long the start takes', () => {
+    const watch = new PageProcess();
+    // The blank page's process, then the page's own, slow to begin.
+    expect(watch.see(0, [{ id: 1, weight: 50 }], undefined)).toBe(false);
+    expect(watch.see(500, [{ id: 2, weight: 10 }], undefined)).toBe(false);
+    expect(watch.see(6000, [page], undefined)).toBe(false);
+    expect(watch.see(6500, [page], 6400)).toBe(false);
+  });
+
+  it('has not crashed where it answers from another process', () => {
+    const watch = new PageProcess();
+    watch.see(1000, [page], 900);
+    expect(watch.see(2000, [{ id: 9, weight: 60 }], 1900)).toBe(false);
+    expect(watch.see(9000, [{ id: 9, weight: 60 }], 8900)).toBe(false);
+    expect(watch.see(10000, [], 8900)).toBe(false);
+    expect(watch.see(12000, [], 8900)).toBe(true);
+  });
+});
+
+describe('a step of a bench', () => {
+  it('ends with an error where the browser does not answer, else with its answer', async () => {
+    await expect(inTime(5, new Promise(() => {}), 'a new page')).rejects.toThrow(
+      'a new page: no answer in 5 ms',
+    );
+    await expect(inTime(1000, Promise.resolve(7), 'a new page')).resolves.toBe(7);
+    await expect(inTime(1000, Promise.reject(new Error('gone')), 'x')).rejects.toThrow('gone');
+  });
+});
+
+describe('what a bench says of the near detail', () => {
+  const near = [
+    { tile: '14/1/1', state: 'done' },
+    { tile: '14/1/2', state: 'done', reason: 'rail: no such ring' },
+    { tile: '14/1/3', state: 'failed', reason: 'no answer' },
+    { tile: '14/1/4', state: 'no room' },
+  ];
+
+  it('counts one that lacks something apart from those that are whole', () => {
+    expect(nearCounts(near)).toEqual({
+      ...{ done: 1, lacking: 1, queued: 0, building: 0, failed: 1, 'no room': 1 },
+    });
+  });
+
+  it('names each that is not whole, and why', () => {
+    expect(nearText(near)).toBe(
+      '1 of 4, 14/1/2 done, lacks rail: no such ring, 14/1/3 failed (no answer), 14/1/4 no room',
+    );
+    expect(nearText(undefined)).toBe('unknown');
+  });
+});
+
+describe('the report of a crash', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'globe-crash-test-'));
+  const reports = join(folder, 'Crashpad', 'reports');
+  afterEach(() => rmSync(folder, { recursive: true, force: true }));
+  const write = (name: string, words: string, atMs: number) => {
+    mkdirSync(reports, { recursive: true });
+    const head = Buffer.alloc(16);
+    head.writeUInt32LE(16, 12);
+    writeFileSync(join(reports, name), Buffer.concat([head, Buffer.from(words, 'latin1')]));
+    utimesSync(join(reports, name), atMs / 1000, atMs / 1000);
+  };
+
+  it('is that of this visit, not of one before it', () => {
+    write('a.dmp', 'V8 javascript OOM (first)', 1_000_000);
+    expect(crashIn(folder, 2_000_000)).toBeUndefined();
+    write('b.dmp', 'V8 javascript OOM (second)', 3_000_000);
+    expect(crashIn(folder, 2_000_000)?.v8).toBe('V8 javascript OOM (second)');
+  });
+});

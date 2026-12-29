@@ -92,7 +92,7 @@ import { tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, unitToLonLat, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
 import { treesToEdge } from './past-edge';
-import { cutObject, middleOf, quarterAt } from './quarters';
+import { cutObject, definite, middleOf, quarterAt } from './quarters';
 import {
   boundsRound,
   boxOf,
@@ -754,7 +754,7 @@ function* blockParts(
       vertexColors: true,
     });
     thinPaint(paint);
-    packer.add('streets', cut(mesh(geometry.markings, paint)));
+    packer.add('streets', cut(mesh(definite(geometry.markings), paint)));
     packer.add(
       'streets',
       cut(mesh(geometry.crossings, lambert(markingThemes[cityMarkingTheme(source)].colors.stop))),
@@ -875,7 +875,10 @@ function* blockParts(
       drawnBuildings.length > 0 &&
       attempt('buildings: walls and roofs on graded ground', () => {
         const context = { ...rendered.context, features: [...drawnFeatures(features)] };
-        const made = buildMapContext(city, { ...rendered, context }, heights, true, palette);
+        const drawn = { ...rendered, context };
+        // Else the footpaths, 120 MB at Shinjuku, are computed again, and the first ones kept.
+        copiedFrom(drawn, asMapped(rendered));
+        const made = buildMapContext(city, drawn, heights, true, palette);
         if (made.detailedBuildings.getAttribute('normal'))
           smoothFacadeNormals(made.detailedBuildings);
         return made;

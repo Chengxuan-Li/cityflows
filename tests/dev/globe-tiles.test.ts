@@ -28,6 +28,7 @@ import {
   unitToLonLat,
 } from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
+import { nearLine } from '../../dev/globe/panel';
 import {
   ANCHOR_RANGE_M,
   SceneFrame,
@@ -52,10 +53,14 @@ const HALF_M = 10;
 
 /** Answers a `build` job with flat ground and a square roof in the middle of the tile. */
 class FakeWorker {
-  /** Set: jobs are taken and not answered. */
-  static hangs = false;
+  /** Set: jobs are taken and not answered: all, or those of one kind. */
+  static hangs: boolean | 'detail' = false;
   /** The kinds of the jobs that were sent. */
   static jobs: string[] = [];
+  /** The jobs of near detail among them. */
+  static near: { tile: Tile; quarters?: number[] }[] = [];
+  /** What went wrong in the stages of a near detail that is done. */
+  static lacks: string[] = [];
   /** How many buildings a tile has colours for. */
   static buildings = 1;
   /** Set: how long a tile takes, milliseconds. */
@@ -71,7 +76,8 @@ class FakeWorker {
     sheets: Sheets;
   }) {
     FakeWorker.jobs.push(job.type);
-    if (FakeWorker.hangs) return;
+    if (job.type === 'detail') FakeWorker.near.push(job);
+    if (FakeWorker.hangs === true || FakeWorker.hangs === job.type) return;
     if (job.type === 'detail') return this.detail(job.id);
     if (job.type !== 'build' && job.type !== 'coarse') return;
     const frame = tileFrame(job.tile);
@@ -170,7 +176,7 @@ class FakeWorker {
     part('others', 'way/1', 0);
     sendPart('buildings', packer);
     sendPart('decor', new Packer().add('decor', wires()));
-    send({ type: 'detail', id, stats: { ok: true, errors: [], sizes: {} } });
+    send({ type: 'detail', id, stats: { ok: true, errors: FakeWorker.lacks, sizes: {} } });
   }
 }
 
@@ -308,6 +314,7 @@ function emptyStore() {
 beforeEach(() => {
   FakeWorker.hangs = false;
   FakeWorker.jobs = [];
+  FakeWorker.near = [];
   FakeWorker.late = undefined;
   vi.useFakeTimers();
 });
@@ -1137,6 +1144,78 @@ describe('the wires of a power line', () => {
     const other = new Object3D();
     restoreWires(other);
     expect(other.onBeforeRender).toBe(Object3D.prototype.onBeforeRender);
+  });
+});
+
+describe('the near detail of two tiles', () => {
+  const run = async (tiles: Tiles, seconds: number) => {
+    for (let i = 0; i < seconds * 4; i++) {
+      await vi.advanceTimersByTimeAsync(250);
+      tiles.tick(performance.now());
+    }
+  };
+
+  // One job builds a tile, with all four of its quarters one after the other (detail.ts): so the unit
+  // of which there is one at a time is the tile in both modes.
+  it.each([['tile' as const], ['quarter' as const]])('is one job at a time (%s)', async (block) => {
+    const tiles = await tilesAt(...FREIBURG, { block, workers: 4 });
+    FakeWorker.hangs = 'detail';
+    tiles.setDetail(2);
+    await run(tiles, 10);
+    expect(FakeWorker.near).toHaveLength(1);
+    expect(FakeWorker.near[0]!.quarters?.toSorted()).toEqual(
+      block === 'quarter' ? [0, 1, 2, 3] : undefined,
+    );
+    expect(tiles.report().near.map(({ state }) => state)).toEqual(['building', 'queued']);
+  });
+
+  it('is said to have failed, with the reason, where its worker fell silent twice', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const tiles = await tilesAt(...FREIBURG);
+    FakeWorker.hangs = 'detail';
+    tiles.setDetail(1);
+    await run(tiles, 130);
+    const home = tileKey(tileOfUnit(...lonLatToUnit(...FREIBURG)));
+    const report = tiles.report();
+    const reason = 'stopped: no answer for 60 s';
+    expect(FakeWorker.near).toHaveLength(2);
+    expect(report.near).toEqual([{ tile: home, state: 'failed', reason }]);
+    expect(report.tiles.find(({ tile }) => tile === home)).toMatchObject({
+      detailState: 'failed',
+      detailError: reason,
+    });
+    // The page is at rest, and says what is missing.
+    expect(report.detailPending).toBe(0);
+    expect(nearLine(report)).toBe(`No near detail on ${home}: ${reason}.`);
+    vi.restoreAllMocks();
+  });
+
+  it('is done, and says what it lacks, where a layer could not be made', async () => {
+    FakeWorker.lacks = ['rail: Array buffer allocation failed', 'decor: no such ring'];
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    FakeWorker.lacks = [];
+    const report = tiles.report();
+    const { tile } = report.near[0]!;
+    const reason = 'rail: Array buffer allocation failed; decor: no such ring';
+    expect(report.near).toEqual([{ tile, state: 'done', reason }]);
+    expect(nearLine(report)).toBe(`The near detail of ${tile} lacks ${reason}.`);
+    const near = [...report.near, { tile: '14/1/1', state: 'no room' as const }];
+    expect(nearLine({ near })).toBe(
+      `No near detail on 14/1/1: no room in the memory set aside. The near detail of ${tile} lacks ${reason}.`,
+    );
+  });
+
+  it('is said to have no room, also in the row of its tile', async () => {
+    const tiles = await tilesAt(...FREIBURG, {
+      select: 'levels',
+      detail: 2,
+      budget: { N: 1e3, L1: 300e6, coarse: 120e6 },
+    });
+    const report = tiles.report();
+    expect(report.near.map(({ state }) => state)).toEqual(['done', 'no room']);
+    const { tile } = report.near[1]!;
+    expect(report.tiles.find((row) => row.tile === tile)?.detailState).toBe('no room');
+    expect(nearLine(report)).toBe(`No near detail on ${tile}: no room in the memory set aside.`);
   });
 });
 

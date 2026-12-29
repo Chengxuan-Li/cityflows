@@ -23,6 +23,9 @@
 //     angle=d3d11                       the browser's renderer: d3d11 on Windows, its own choice elsewhere
 //     flags=--a,--b                     more flags of the browser
 //     picture=1                         saves a picture of every visit beside the JSON
+//     to="139.68|35.68;139.70|35.68"    once a tile is drawn the camera moves on to these places, one after
+//                                       the other, at the view's distance; the visit settles after the last
+//     leg=20                            seconds for each of them
 // GLOBE_NOTE in the environment is saved with the results, for example the commit that was measured.
 // The exit code is 1 if a visit failed or none settled.
 //
@@ -37,23 +40,17 @@
 //
 // A page whose process is gone looks like one that is stuck: when V8 runs out of memory the browser
 // tells nobody that the page crashed, and nothing ever answers. So the processes are watched as well,
-// and `crash` says what the browser's own crash report has: the thread, and V8's last words. All
-// threads of a page share one V8 heap of 4 GB, that of the page and of its workers together.
+// (globe-crash.ts) and `crash` says what the browser's own crash report has: the thread, and V8's last
+// words. All threads of a page share one V8 heap of 4 GB, that of the page and of its workers together:
+// `busiest` is the largest sum of theirs in MB, `held` for them and `used` of it. A worker answers only
+// between two stages of its work, so what it takes within one is not seen.
 import { chromium } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem, tmpdir, totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { PageProcess, crashIn, pause, within } from './globe-crash.ts';
 
 const GAP_MS = 500;
 const STALL_MS = 5000;
@@ -77,6 +74,8 @@ const options = {
   angle: WINDOWS ? 'd3d11' : '',
   flags: '',
   picture: 0,
+  to: '',
+  leg: 20,
 };
 const [out, ...args] = process.argv.slice(2);
 const given = args.map((arg) => [
@@ -96,9 +95,11 @@ const [lon, lat, dist = '160', pitch = '38', bearing = '20'] = options.view.spli
 const url = `${base}/dev/globe.html?lat=${lat}&lon=${lon}&dist=${dist}&pitch=${pitch}&bearing=${bearing}&${options.query}`;
 mkdirSync(dirname(out), { recursive: true });
 const beside = (name) => join(dirname(out), `${basename(out, '.json')}-${name}`);
-const pause = (ms) => new Promise((done) => setTimeout(done, ms));
-/** What a promise gives, or nothing if it fails or takes longer: a stuck browser must not stop the bench. */
-const within = (ms, promise) => Promise.race([promise, pause(ms)]).catch(() => undefined);
+/** The places the camera moves on to. */
+const legs = String(options.to)
+  .split(';')
+  .filter(Boolean)
+  .map((place) => place.split('|').map(Number));
 const idsOf = (list) => list.map(({ id }) => id);
 const mb = (bytes) => Math.round(bytes / 1e5) / 10;
 /** The sum of what is known, and nothing (not 0) where nothing is. */
@@ -109,7 +110,7 @@ const sumOf = (values) => {
 
 /** In the page, before its own scripts: how long the calls that can block take, by name, and each of
  * them that took long; the animation frames; the longest tasks; and what joined the scene. */
-function probe([on, draws]) {
+function probe([on, draws, legs, seconds]) {
   const SLOW_MS = 30;
   const watch = (window.freeze = {
     calls: {},
@@ -118,7 +119,35 @@ function probe([on, draws]) {
     tasks: [],
     joined: [],
     lost: [],
+    moving: legs.length > 0,
   });
+  const travel = async ({ tiles, view, centreLonLat }) => {
+    const WORLD = 4096 * 2 ** 14;
+    const unit = (lon, lat) => {
+      const s = Math.sin((lat * Math.PI) / 180);
+      return [
+        ((lon + 180) / 360) * WORLD,
+        (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * WORLD,
+      ];
+    };
+    const { distance, pitch, bearing } = view.pose();
+    const { lon, lat } = centreLonLat();
+    let from = unit(lon, lat);
+    for (const leg of legs) {
+      const to = unit(...leg);
+      const start = performance.now();
+      for (let t = 0; t < 1;) {
+        t = Math.min(1, (performance.now() - start) / (seconds * 1000));
+        const [ux, uy] = [0, 1].map((i) => from[i] + (to[i] - from[i]) * t);
+        // Asked for in each frame: the scene's anchor may move under the camera.
+        const { x, z } = tiles.toScene(ux, uy);
+        view.look(x, z, distance, pitch, bearing);
+        await new Promise((done) => requestAnimationFrame(done));
+      }
+      from = to;
+    }
+    watch.moving = false;
+  };
   document.addEventListener('webglcontextlost', () => watch.lost.push(performance.now()), true);
   new PerformanceObserver((list) => {
     for (const { startTime, duration } of list.getEntries())
@@ -179,6 +208,13 @@ function probe([on, draws]) {
         return result;
       };
     };
+    if (legs.length) {
+      const drawn = setInterval(() => {
+        if (!tiles.report().tiles.some((tile) => tile.drawn)) return;
+        clearInterval(drawn);
+        void travel(window.globe);
+      }, 100);
+    }
     const { details, layers } = tiles;
     timed(details, 'make', (part, _, { name, block, bytes, tile: { z, x, y } }) => ({
       ...{ tile: `N ${z}/${x}/${y}`, name, block, bytes },
@@ -490,9 +526,8 @@ function sample({ at, started, processes, memory, workers, pulse, lost }) {
   };
   const known = new Set();
   const hardFaults = new Map();
+  const page = new PageProcess();
   let gpu,
-    page,
-    goneMs,
     firstPagesIn,
     sampling = true;
   const meet = async (fresh) => {
@@ -511,6 +546,8 @@ function sample({ at, started, processes, memory, workers, pulse, lost }) {
     if (cores && fresh.length) await memory.bound(0, last, idsOf(fresh));
   };
   const once = async () => {
+    // Taken before the list: a process that this answer came from is in it, or is gone since.
+    const { answeredMs } = pulse;
     const list = await processes();
     if (!list) throw new Error('the browser does not tell its processes');
     // Two minutes after its start the browser runs a second GPU process for a moment (`gpuProcesses`):
@@ -518,19 +555,12 @@ function sample({ at, started, processes, memory, workers, pulse, lost }) {
     const gpus = idsOf(list.filter(({ type }) => type === 'GPU'));
     if (gpu !== undefined && gpus.length && !gpus.includes(gpu)) seen.gpuRestarts++;
     if (!gpus.includes(gpu)) gpu = gpus[0] ?? gpu;
-    // The page's process is the largest of its kind. Gone, and no answer after it, it crashed.
-    if (page !== undefined && !idsOf(list).includes(page)) {
-      goneMs ??= at();
-      if (pulse.answeredMs > goneMs) page = goneMs = undefined;
-      else if (at() - goneMs > 1500) lost();
-    }
     await meet(list.filter(({ id }) => !known.has(id)));
     const { processes: held, pagesIn } = await memory.of(idsOf(list));
     firstPagesIn ??= pagesIn;
     const pages = idsOf(list.filter(({ type }) => type === 'renderer'));
-    const sizeOf = (id) => held[id]?.workingSet ?? 0;
-    if (goneMs === undefined && pages.some(sizeOf))
-      page = pages.reduce((a, b) => (sizeOf(b) > sizeOf(a) ? b : a));
+    const sized = pages.map((id) => ({ id, weight: held[id]?.workingSet ?? 0 }));
+    if (page.see(at(), sized, answeredMs)) lost();
     const free = mb(freemem());
     seen.freeMB = Math.min(seen.freeMB, free);
     workers.ask();
@@ -596,7 +626,7 @@ async function heartbeat({ at, cdp, side, processes, gone, pulse }) {
     const start = at();
     const beat = cdp
       .send('Runtime.evaluate', {
-        expression: `(({ freeze, globe }) => ({ now: performance.now(), heap: performance.memory?.usedJSHeapSize ?? 0, joined: freeze?.joined.slice(${kept.joined.length}) ?? [], slow: freeze?.slow.slice(${kept.slow.length}) ?? [], lost: freeze?.lost ?? [], settled: Boolean(globe?.idle() && globe.report().tiles.length && globe.settled()) }))(window)`,
+        expression: `(({ freeze, globe }) => ({ now: performance.now(), heap: performance.memory?.usedJSHeapSize ?? 0, joined: freeze?.joined.slice(${kept.joined.length}) ?? [], slow: freeze?.slow.slice(${kept.slow.length}) ?? [], lost: freeze?.lost ?? [], settled: Boolean(!freeze?.moving && globe?.idle() && globe.report().tiles.length && globe.settled()) }))(window)`,
         returnByValue: true,
       })
       // The time is taken here, where the answer comes in, not after what is asked of others meanwhile.
@@ -688,44 +718,16 @@ function told(gap, { kept, zero }, { timeline }, spent) {
   };
 }
 
-/** What the browser's own report of a crash says: which thread, with which code (0xe0000008 is Chromium's
- * for "out of memory"), and what V8 said last. A minidump: a list of streams, of which 6 is the
- * exception and 24 the threads' names. */
-function crashIn(folder) {
-  const reports = join(folder, 'Crashpad', 'reports');
-  if (!existsSync(reports)) return undefined;
-  const [last] = readdirSync(reports)
-    .filter((name) => name.endsWith('.dmp'))
-    .map((name) => join(reports, name))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-  if (!last) return undefined;
-  const dump = readFileSync(last);
-  const streams = new Map();
-  for (let i = 0; i < dump.readUInt32LE(8); i++) {
-    const at = dump.readUInt32LE(12) + 12 * i;
-    streams.set(dump.readUInt32LE(at), dump.readUInt32LE(at + 8));
-  }
-  const exception = streams.get(6),
-    names = streams.get(24);
-  const id = exception && dump.readUInt32LE(exception);
-  let thread;
-  for (let i = 0; names && i < dump.readUInt32LE(names); i++) {
-    const at = names + 4 + 12 * i;
-    if (dump.readUInt32LE(at) !== id) continue;
-    const text = Number(dump.readBigUInt64LE(at + 4));
-    thread = dump.toString('utf16le', text + 4, text + 4 + dump.readUInt32LE(text));
-  }
-  const words = dump.toString('latin1');
-  return {
-    thread,
-    code: exception && `0x${dump.readUInt32LE(exception + 8).toString(16)}`,
-    v8: /V8 javascript OOM \([^)]*\)/.exec(words)?.[0],
-    collections: [
-      ...new Set(
-        words.match(/Mark-Compact (\(reduce\) )?[\d.]+ \([\d.]+\) -> [^\n]{0,160}requested/g),
-      ),
-    ].slice(-3),
-  };
+/** The largest sum of the page's JS heap and its workers', in MB, by what is held for them and by what is
+ * used; and each heap, `used/held/buffers`, when most was held: the page's first. */
+function busiestOf(timeline) {
+  const rows = timeline.map(([ms, ...rest]) => {
+    const heaps = rest.slice(COLUMNS.indexOf('pageHeap') - 1).filter(Boolean);
+    const sum = (i) => Math.round(sumOf(heaps.map((heap) => Number(heap.split('/')[i]))) ?? 0);
+    return { ms, used: sum(0), held: sum(1), heaps };
+  });
+  const most = rows.toSorted((a, b) => b.held - a.held)[0];
+  return most && { ...most, used: Math.max(...rows.map(({ used }) => used)) };
 }
 
 /** Closes the browser; one whose page is stuck may not close by itself, and is then ended. */
@@ -762,6 +764,9 @@ function reportOf() {
     memory: { ...view.renderer.info.memory },
     programs: view.renderer.info.programs.length,
     factor: report.factor,
+    /** On the page's clock: the tile under the camera drawn, and all tiles complete. */
+    firstViewMs: report.epochMs + report.firstViewCentreMs,
+    completeMs: report.epochMs + report.completeAllMs,
     levels: report.levels,
     store: report.store,
     near: report.tiles
@@ -807,7 +812,10 @@ async function visit(folder, name) {
           `${message.type()}: ${message.text().slice(0, 300)} (${message.location().url.replace(base, '').slice(0, 200)})`,
         );
     });
-    await page.addInitScript(probe, [Boolean(options.probe), Boolean(options.draw)]);
+    await page.addInitScript(probe, [
+      ...[Boolean(options.probe), Boolean(options.draw)],
+      ...[legs, options.leg],
+    ]);
     const cdp = await context.newCDPSession(page);
     // A session of its own: its answers do not wait behind the heartbeat's.
     const side = await context.newCDPSession(page);
@@ -834,7 +842,7 @@ async function visit(folder, name) {
     const started = Date.now();
     const at = () => Date.now() - started;
     /** What the heartbeat tells the sampler: when the page answered last. */
-    const pulse = { answeredMs: 0 };
+    const pulse = { answeredMs: undefined };
     const sampler = sample({ at, started, processes, memory, workers, pulse, lost });
     await page.goto(url, { waitUntil: 'commit' });
     const beating = await heartbeat({ at, cdp, side, processes, gone, pulse });
@@ -877,7 +885,7 @@ async function visit(folder, name) {
       gaveUp: (settledMs === undefined && !crashed) || undefined,
       frozen: frozen || undefined,
       crashed: crashed || undefined,
-      crash: crashed ? crashIn(folder) : undefined,
+      crash: answers ? undefined : crashIn(folder, started),
       beats,
       stalls: toldGaps.filter(({ awayMs }) => awayMs >= STALL_MS).length,
       longestGapMs: Math.max(0, ...toldGaps.map(({ awayMs }) => awayMs)),
@@ -889,6 +897,7 @@ async function visit(folder, name) {
         ...{ heap: mb(heapPeak), processes: peak, workers: workers.peaks() },
         leastFreeOfMachine: Number.isFinite(freeMB) ? freeMB : undefined,
       },
+      busiest: busiestOf(timeline),
       /** `-` where a value could not be had. */
       memory: {
         columns: [...COLUMNS, 'workers...'].join(' '),
@@ -900,6 +909,8 @@ async function visit(folder, name) {
       slow: kept.slow.toSorted((a, b) => b.ms - a.ms).slice(0, 40),
       tasks: seen?.tasks.sort((a, b) => b.ms - a.ms).slice(0, 20),
       joined: kept.joined,
+      /** On the page's clock: the last part of the near detail joined. */
+      nearMs: kept.joined.findLast(({ step }) => step === 'join')?.at,
       end,
       errors,
     };
@@ -943,14 +954,16 @@ for (let run = 1; run <= options.runs; run++) {
     }));
     visits.push(result);
     save();
-    const { settledMs, stalls, longestGapMs, gpuRestarts, failed, frozen, crashed, errors } =
-      result;
+    const { settledMs, stalls, longestGapMs, failed, frozen, crashed, errors, busiest } = result;
     const how = frozen ? 'frozen to the end, ' : crashed ? 'crashed, ' : '';
-    const near = result.end?.near.map(({ tile, detailState }) => `${tile} ${detailState}`);
+    const near = result.end?.near.map(
+      ({ tile, detailState, detailError }) =>
+        `${tile} ${detailState}${detailState === 'done' && detailError ? `, lacks ${detailError}` : ''}`,
+    );
     console.log(
       failed
         ? `${name}: failed: ${failed}`
-        : `${name}: ${how}settled ${settledMs ?? 'never'} ms, ${stalls} stalls, longest gap ${longestGapMs} ms, GPU process restarts ${gpuRestarts}, near detail ${near?.join(', ') || 'unknown'}, ${errors.length} messages`,
+        : `${name}: ${how}settled ${settledMs ?? 'never'} ms, ${stalls} stalls, longest gap ${longestGapMs} ms, heaps ${busiest?.held} MB held and ${busiest?.used} used at most, near detail ${near?.join(', ') || 'unknown'}, ${errors.length} messages`,
     );
   }
   try {

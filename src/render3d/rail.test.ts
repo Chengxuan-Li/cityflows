@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { expect, test } from 'vitest';
 import { Ray, Vector3, type Mesh } from 'three';
 import { buildCity } from '../fixtures/build-city';
@@ -782,4 +783,37 @@ test('close, nearly parallel cuttings at different depths share one floor, strai
   const built = besideCuttings(20, 30, true);
   expect(built.rail.inCutting({ x: -80, y: 10 })).toBe(false);
   expect(built.rail.inCutting({ x: -140, y: 10 })).toBe(true);
+});
+
+/** A hash of every number the structures' meshes and the earthworks hold, and how many there are. */
+const railArrays = ({ group, earthworks }: ReturnType<typeof buildRail>) => {
+  const geometryOf = (name: string) => (group.getObjectByName(name) as Mesh).geometry;
+  const hash = createHash('sha256');
+  const counts = [geometryOf('rail-structures'), geometryOf('rail-tubes'), earthworks].map(
+    (geometry) => {
+      for (const name of ['position', 'color', 'normal']) {
+        const values = geometry?.getAttribute(name)?.array as Float32Array | undefined;
+        if (values)
+          hash
+            .update(name)
+            .update(new Uint8Array(values.buffer, values.byteOffset, values.byteLength));
+      }
+      return geometry?.getAttribute('position').count ?? 0;
+    },
+  );
+  return { counts, hash: hash.digest('hex').slice(0, 16) };
+};
+
+test('the triangles of structures and earthworks are the same to the last bit however they are collected', () => {
+  // A bridge between two embankments, one of them closed by a wall; then a cutting, its slopes, and a
+  // tunnel's mouth and tube, in a hillside and on flat ground.
+  expect([
+    railArrays(parallelBridge([1, 1]).rail),
+    railArrays(portalCity(hill(false)).rail),
+    railArrays(portalCity().rail),
+  ]).toEqual([
+    { counts: [9354, 0, 240], hash: 'c8dd9fd9c7fec432' },
+    { counts: [3090, 2736, 330], hash: '0abc89a8df0338e3' },
+    { counts: [3042, 2736, 228], hash: 'e4baab7025dedc1e' },
+  ]);
 });

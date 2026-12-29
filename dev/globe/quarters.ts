@@ -83,6 +83,47 @@ function remade(
   return made.setIndex(new BufferAttribute(indices, 1));
 }
 
+/** A triangle narrower than this, seen from above, metres, whose corners' heights are this far apart, was
+ * given heights that mean nothing (`definite`). */
+const NARROW_M = 1e-3;
+const APART_M = 5;
+
+/** A geometry (y up) without the triangles that have a corner nowhere; itself if there are none. The paint
+ * of a gore over a triangle whose corners lie on one line is made so (src/render3d/markings.ts
+ * `triangleHeight` divides by its area): NaN, or up to a million metres high where the area is a rounding
+ * error. Seen from above there is nothing of it, but from the side it is a needle into the sky, and it
+ * takes the bounds of the whole mesh with it. */
+export function definite(geometry: BufferGeometry) {
+  const { position } = geometry.attributes;
+  if (!position?.count) return geometry;
+  const list = geometry.index;
+  const count = list?.count ?? position.count;
+  const index: number[] = [];
+  for (let i = 0; i < count; i += 3) {
+    const a = list ? list.getX(i) : i,
+      b = list ? list.getX(i + 1) : i + 1,
+      c = list ? list.getX(i + 2) : i + 2;
+    const [ha, hb, hc] = [position.getY(a), position.getY(b), position.getY(c)];
+    const apart = Math.max(ha, hb, hc) - Math.min(ha, hb, hc);
+    // Also false for NaN.
+    if (!(apart < APART_M)) {
+      const [ax, ay, bx, by, cx, cy] = [a, b, c].flatMap((v) => [
+        position.getX(v),
+        position.getZ(v),
+      ]) as [number, number, number, number, number, number];
+      const longest = Math.max(
+        Math.hypot(bx - ax, by - ay),
+        Math.hypot(cx - bx, cy - by),
+        Math.hypot(ax - cx, ay - cy),
+      );
+      const width = Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) / longest;
+      if (!Number.isFinite(apart) || !(width > NARROW_M)) continue;
+    }
+    index.push(a, b, c);
+  }
+  return index.length === count ? geometry : remade(geometry, index);
+}
+
 /** A geometry (y up) cut at the sides of a box, seen from above. */
 function trianglesIn(geometry: BufferGeometry, limits: Limits) {
   const { position } = geometry.attributes;

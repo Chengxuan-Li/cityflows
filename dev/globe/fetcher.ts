@@ -3,7 +3,7 @@
 // the tiles of a new place are asked for at once, before any worker is free to build them.
 import { FetchSource, PMTiles, type RangeResponse } from 'pmtiles';
 import { tileKey, type TileId } from './overture';
-import type { Fetched, Source } from './queue';
+import { OutOfTime, type Fetched, type Source } from './queue';
 
 /** A tile that was kept: without data the archive has none. */
 export interface Kept {
@@ -43,6 +43,8 @@ interface Held {
   /** Callers that may still give up; without end once one asked without a signal. */
   askers: number;
   done: boolean;
+  /** Has the archive opened again for what is asked of it next. */
+  reopen: () => void;
   /** Bytes over the link. */
   packed: number;
 }
@@ -116,6 +118,9 @@ export class Fetcher {
       this.archives.set(theme, archive);
     }
     const { file, tiles } = archive;
+    const reopen = () => {
+      if (this.archives.get(theme) === archive) this.archives.delete(theme);
+    };
     const abort = new AbortController();
     const answered = () => void this.inFlight--;
     const ask = async () => {
@@ -145,14 +150,14 @@ export class Fetcher {
         if (error.name !== 'AbortError') {
           // The library keeps a header or a directory that failed to load, and gives the same
           // failure for ever: the archive is opened again.
-          if (this.archives.get(theme) === archive) this.archives.delete(theme);
+          reopen();
           if (/^Bad response code: 404/.test(error.message))
             Object.assign(error, { permanent: true });
         }
         throw error;
       },
     );
-    const held: Held = { data, abort, askers: 0, done: false, packed: 0 };
+    const held: Held = { data, abort, askers: 0, done: false, reopen, packed: 0 };
     return held;
   }
 
@@ -161,6 +166,8 @@ export class Fetcher {
     return new Promise<ArrayBuffer | undefined>((resolve, reject) => {
       const giveUp = () => {
         reject(signal.reason as Error);
+        // Its header may be what hangs. The library keeps that request, which has no signal, for ever.
+        if (signal.reason instanceof OutOfTime) held.reopen();
         if (--held.askers > 0 || held.done) return;
         if (this.tiles.get(key) === held) this.tiles.delete(key);
         held.abort.abort();

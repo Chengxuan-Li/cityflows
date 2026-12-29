@@ -246,6 +246,24 @@ export interface PackedLayer {
   refs: string[];
 }
 
+/** The objects of a layer of which a corner, or an instance's place, is NaN or infinite: each by its
+ * layer, its number and its name. Read before the buffers are handed over. */
+export function nowhereIn({ objects, geometries, buffers }: PackedLayer) {
+  const bad = (ref: BufferRef | undefined, what: string) => {
+    if (ref?.type !== 'Float32Array') return [];
+    const values = new Float32Array(buffers[ref.buffer]!, ref.offset, ref.length);
+    let n = 0;
+    for (let i = 0; i < values.length; i++) if (!Number.isFinite(values[i])) n++;
+    return n ? [`${n} of ${values.length} numbers of its ${what}`] : [];
+  };
+  return objects.flatMap(({ layer, name, geometry, instanceMatrix }, i) =>
+    [
+      ...bad(geometries[geometry]!.attributes.position?.array, 'positions'),
+      ...bad(instanceMatrix, 'places'),
+    ].map((what) => `${layer}, object ${i} "${name}": ${what}`),
+  );
+}
+
 const copied = [
   'name',
   'opacity',

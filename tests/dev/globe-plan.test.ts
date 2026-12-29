@@ -2,7 +2,7 @@
 // that are only names: what is asked for, drawn and let go of as the camera moves.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WORLD, lonLatToUnit, tileKey, type TileId } from '../../dev/globe/overture';
-import type { Source } from '../../dev/globe/queue';
+import { FETCH_MS, type Source } from '../../dev/globe/queue';
 import type { Level } from '../../dev/globe/select';
 import {
   STUCK_MS,
@@ -213,29 +213,66 @@ describe('the first rule', () => {
 describe('a job that does not end', () => {
   const stuck = 'N 14/8549/5695';
 
-  it('has its worker replaced, and is not begun again before the rules change', async () => {
+  it('has its worker replaced and is begun once more, then not before the rules change', async () => {
     const { plan, log, workers, rules, settle } = world();
     const first = [...workers];
     plan.see(viewOf(FREIBURG, 900));
     const start = performance.now();
-    await settle((slot) => slot.name === stuck);
-    expect(performance.now() - start).toBeGreaterThan(STUCK_MS);
-    expect(log.failed).toEqual([[stuck, 'stopped: no answer for 60 s']]);
-    expect(workers.filter((worker) => !first.includes(worker))).toHaveLength(1);
+    await settle((slot) => slot.name === stuck, undefined, 8000);
+    expect(performance.now() - start).toBeGreaterThan(2 * STUCK_MS);
+    expect(log.failed).toEqual([
+      [stuck, 'stopped: no answer for 60 s (it is tried once more)'],
+      [stuck, 'stopped: no answer for 60 s'],
+    ]);
+    // The second try may be with the worker that took the place of the first.
+    expect(workers.some((worker) => !first.includes(worker))).toBe(true);
     expect(plan.running()).toBe(0);
+    expect(plan.nearDetail()).toEqual([
+      { tile: '14/8549/5695', state: 'failed', reason: 'stopped: no answer for 60 s' },
+    ]);
     // Not when the camera comes back, nor when the place is entered again.
     plan.see(viewOf([8.6821, 50.1109], 900));
     await settle();
     plan.clear();
     plan.see(viewOf(FREIBURG, 900));
     await settle();
-    expect(log.started.filter((name) => name === stuck)).toHaveLength(1);
+    expect(log.started.filter((name) => name === stuck)).toHaveLength(2);
     expect(plan.failureOf(plan.slots.get(stuck)!)).toMatch(/stopped/);
     rules.version = 'b';
     plan.setRules();
     await settle();
-    expect(log.started.filter((name) => name === stuck)).toHaveLength(2);
+    expect(log.started.filter((name) => name === stuck)).toHaveLength(3);
     expect(log.drawn.has(stuck)).toBe(true);
+    expect(plan.nearDetail()).toEqual([{ tile: '14/8549/5695', state: 'done' }]);
+  });
+
+  it('is there where only the first try hung', async () => {
+    const { plan, log, settle } = world();
+    plan.see(viewOf(FREIBURG, 900));
+    let tries = 0;
+    const hangs = ({ name }: Slot<string>) => {
+      tries = log.started.filter((started) => started === stuck).length;
+      return name === stuck && tries < 2;
+    };
+    // The page never counts it as settled in between.
+    await settle(hangs, () => tries < 1 || expect(plan.pending().near + tries).toBeGreaterThan(1));
+    expect(log.drawn.has(stuck)).toBe(true);
+    expect(log.failed).toHaveLength(1);
+    expect(plan.nearDetail()).toEqual([{ tile: '14/8549/5695', state: 'done' }]);
+  });
+
+  it('is not one whose worker still says something', async () => {
+    const { plan, log, workers, step } = world();
+    const first = [...workers];
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < (5 * STUCK_MS) / 25; i++) {
+      await step(({ name }) => name === stuck);
+      const at = workers.find((worker) => worker.jobs[0]?.slot.name === stuck);
+      if (at && i % 400 === 0) plan.heard(at);
+    }
+    expect(workers).toEqual(first);
+    expect(log.failed).toEqual([]);
+    expect(plan.nearDetail()).toEqual([{ tile: '14/8549/5695', state: 'building' }]);
   });
 
   it('frees a worker whose job was cancelled and never said so', async () => {
@@ -391,10 +428,11 @@ describe('the levels', () => {
     expect(nears).toHaveLength(2);
     const under = nears.map((name) => log.started.indexOf(name.replace('N ', 'L1 ')));
     expect(Math.min(...under)).toBeGreaterThanOrEqual(0);
-    // Nothing is left waiting, and the near details still come before what only stands in.
+    // Nothing is left waiting, and those tiles and the first near detail still come before what only
+    // stands in.
     expect([...plan.slots.values()].filter(({ state }) => state === 'queued')).toEqual([]);
     const over = log.started.findIndex((name) => name.startsWith('L5 '));
-    expect(over).toBeGreaterThan(log.started.indexOf(nears[1]!));
+    expect(over).toBeGreaterThan(Math.max(...under, log.started.indexOf(nears[0]!)));
   });
 
   it('make a tile again, once and when all else is done, that would come out better', async () => {
@@ -480,6 +518,247 @@ describe('a nudge of the camera', () => {
       }
     },
   );
+});
+
+const nears = ({ started }: { started: string[] }) =>
+  started.filter((name) => name.startsWith('N '));
+
+describe('near detail, one at a time', () => {
+  const near = ({ name }: { name: string }) => name.startsWith('N ');
+  /** The coarsest tile stands in for what is out of view: the last there is to do. */
+  const last = nameOf({ tile: { z: 6, x: 33, y: 22 }, level: 'L5' });
+
+  it('holds back nothing of a later turn once the first is being built', async () => {
+    const { plan, log, step, settle } = world({ select: 'levels', detail: 2 }, { N: 40e6 });
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < 400; i++) await step(near);
+    expect(nears(log)).toHaveLength(1);
+    expect(log.started).toContain(last);
+    expect(plan.nearDetail().map(({ state }) => state)).toEqual(['building', 'queued']);
+    await settle();
+    expect(nears(log)).toHaveLength(2);
+    expect(plan.nearDetail().map(({ state }) => state)).toEqual(['done', 'done']);
+  });
+
+  it('waits for one that was cancelled till its worker has stopped, and holds back nothing meanwhile', async () => {
+    const { plan, log, step, settle } = world({ select: 'levels' });
+    plan.see(viewOf(FREIBURG, 900));
+    const { started } = log;
+    for (let i = 0; i < 400; i++) await step(near);
+    expect(nears(log)).toEqual(['N 14/8549/5695']);
+    const before = started.length;
+    // Far enough for another tile, near enough for the same coarse ones.
+    plan.see(viewOf([8.6821, 50.1109], 900));
+    for (let i = 0; i < 400; i++) await step(near);
+    expect(nears(log)).toHaveLength(1);
+    expect(started.slice(before).some((name) => name.startsWith('L5 '))).toBe(true);
+    await settle();
+    expect(nears(log)).toHaveLength(2);
+  });
+
+  it('gives the next its turn where the first waits for a fetch that never ends', async () => {
+    const lost: Source = { theme: 'lost', tile: at(1) };
+    const made = world(
+      { select: 'levels', detail: 2 },
+      { N: 40e6 },
+      {
+        fetch: ({ theme }) =>
+          theme === lost.theme
+            ? new Promise(() => {})
+            : Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 }),
+      },
+    );
+    const { plan, log, workers, step } = made;
+    plan.see(viewOf(FREIBURG, 900));
+    let first: string | undefined;
+    for (let i = 0; i < (2 * FETCH_MS) / 25; i++) {
+      await step(({ name }) => name === (first ??= nears(log)[0]));
+      for (const worker of workers) {
+        const job = worker.jobs[0];
+        if (!job || job.slot.name !== first || job.began) continue;
+        job.began = true;
+        void plan.need(worker, job.id, lost).catch((error: Error) => {
+          worker.jobs.shift();
+          plan.fail(plan.finish(worker, job.id)!, error.message, true);
+          plan.pump();
+        });
+      }
+    }
+    expect(log.failed[0]).toEqual([first, 'no answer for 90 s']);
+    expect(plan.nearDetail().map(({ state }) => state)).toContain('done');
+  });
+
+  /** A source of one tile that never comes: refused at once, or never answered. All else comes. */
+  const lacking = (refused: boolean, detail: number, level: Level, lost: TileId) =>
+    world(
+      { select: 'levels', detail },
+      { N: 40e6 },
+      {
+        sources: (slot) => [
+          { theme: slot.level === level ? 'own' : 'base', tile: slot.tile } satisfies Source,
+        ],
+        fetch: ({ theme, tile }) =>
+          theme !== 'own' || tileKey(tile) !== tileKey(lost)
+            ? Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 })
+            : refused
+              ? Promise.reject(new Error('connection reset'))
+              : new Promise(() => {}),
+      },
+    );
+  const faults = [
+    ['refused', true, 10_000],
+    ['never answered', false, FETCH_MS + 10_000],
+  ] as const;
+
+  it.each(faults)(
+    'holds back nothing while a source of its own is %s',
+    async (_, refused, withinMs) => {
+      const { plan, log, step } = lacking(refused, 1, 'N', at(0));
+      plan.see(viewOf(FREIBURG, 900));
+      for (let i = 0; i < withinMs / 25; i++) await step();
+      expect(log.started).toContain(last);
+      expect(nears(log)).toEqual([]);
+      expect(plan.pending()).toMatchObject({ complete: 0, near: 1 });
+    },
+  );
+
+  it.each(faults)(
+    'holds back nothing once the first is done, where a source of the second is %s',
+    async (_, refused) => {
+      const found = world({ select: 'levels', detail: 2 }, { N: 40e6 });
+      found.plan.see(viewOf(FREIBURG, 900));
+      await found.settle();
+      const [z, x, y] = found.plan.nearDetail()[1]!.tile.split('/').map(Number);
+      const { plan, log, step } = lacking(refused, 2, 'N', { z: z!, x: x!, y: y! });
+      plan.see(viewOf(FREIBURG, 900));
+      // Long before the time limit of a fetch.
+      for (let i = 0; i < 400; i++) await step();
+      expect(plan.nearDetail().map(({ state }) => state)).toEqual(['done', 'queued']);
+      expect(log.started).toContain(last);
+      expect(plan.pending()).toMatchObject({ complete: 0, near: 1 });
+    },
+  );
+
+  it('holds back nothing while a source of the view under it is refused', async () => {
+    const { plan, log, step } = lacking(true, 1, 'L1', at(0));
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < 400; i++) await step();
+    expect(log.started).toContain(last);
+    expect(nears(log)).toEqual([]);
+  });
+});
+
+describe('what is said of the near detail', () => {
+  it('does not count what one that failed would have held', async () => {
+    const { plan, workers, log, step } = world({ select: 'levels', detail: 2 }, { N: 200e6 });
+    const run = async (steps: number) => {
+      for (let i = 0; i < steps; i++) {
+        const isFirst = ({ name }: { name: string }) => name === nears(log)[0];
+        await step(isFirst);
+        for (const worker of workers) {
+          const job = worker.jobs[0];
+          if (!job || !isFirst(job.slot)) continue;
+          worker.jobs.shift();
+          plan.weigh(job.slot, 200e6, 200e6);
+          const slot = plan.finish(worker, job.id);
+          if (slot) plan.fail(slot, 'no such ring');
+          plan.pump();
+        }
+      }
+    };
+    plan.see(viewOf(FREIBURG, 900));
+    await run(400);
+    const states = () => plan.nearDetail().map(({ state }) => state);
+    expect(states().toSorted()).toEqual(['done', 'failed']);
+    // Also after the camera was elsewhere: its size is still known.
+    plan.see(viewOf([8.6821, 50.1109], 900));
+    await run(400);
+    plan.see(viewOf(FREIBURG, 900));
+    await run(400);
+    expect(states().toSorted()).toEqual(['done', 'failed']);
+  });
+
+  it('says what one that is done lacks', async () => {
+    const { plan, log, rules, step, settle } = world({ select: 'levels' });
+    const { complete } = plan;
+    const lacks = vi
+      .spyOn(plan, 'complete')
+      .mockImplementation((slot, made) =>
+        complete.call(plan, slot, made, slot.level === 'N' ? 'rail: no such ring' : undefined),
+      );
+    plan.see(viewOf(FREIBURG, 900));
+    await settle();
+    const tile = '14/8549/5695';
+    expect(plan.nearDetail()).toEqual([{ tile, state: 'done', reason: 'rail: no such ring' }]);
+    // Made again, and whole.
+    lacks.mockRestore();
+    rules.of = { N: 'b' };
+    plan.setRules();
+    for (let i = 0; i < 10; i++) await step();
+    await settle();
+    expect(log.started.filter((name) => name === `N ${tile}`)).toHaveLength(2);
+    expect(plan.nearDetail()).toEqual([{ tile, state: 'done' }]);
+  });
+
+  it('names a tile that is wanted and has no room', async () => {
+    const { plan, settle } = world({ select: 'levels', detail: 2 }, { N: 331e6 });
+    plan.see(viewOf(FREIBURG, 900));
+    await settle();
+    const [first, second] = plan.nearDetail();
+    expect(first).toEqual({ tile: '14/8549/5695', state: 'done' });
+    expect(second).toMatchObject({ state: 'no room' });
+    expect(plan.slots.has(`N ${second!.tile}`)).toBe(false);
+  });
+
+  it('does not build one for which the first left no room', async () => {
+    for (const [bytes, built] of [
+      [331e6, 1],
+      [160e6, 1],
+      [140e6, 2],
+    ] as const) {
+      const { plan, log, settle } = world({ select: 'levels', detail: 2 }, { N: bytes });
+      plan.see(viewOf(FREIBURG, 900));
+      await settle();
+      expect(log.started.filter((name) => name.startsWith('N '))).toHaveLength(built);
+      expect(plan.nearDetail().map(({ state }) => state)).toEqual(
+        built === 2 ? ['done', 'done'] : ['done', 'no room'],
+      );
+    }
+  });
+
+  it('gives the reason of one that failed though there is no room for it now', async () => {
+    const { plan, log, settle, step } = world({ select: 'levels', detail: 2 }, { N: 331e6 });
+    plan.see(viewOf(FREIBURG, 900));
+    // The first to be built hangs both times; the other then takes all the room.
+    let hung: string | undefined;
+    const hangs = ({ name }: Slot<string>) => {
+      hung ??= log.started.find((started) => started.startsWith('N '));
+      return name === hung;
+    };
+    await settle(hangs, undefined, 8000);
+    for (let i = 0; i < 40; i++) await step(hangs);
+    const said = plan.nearDetail().find(({ tile }) => `N ${tile}` === hung);
+    expect(said).toMatchObject({ state: 'failed', reason: 'stopped: no answer for 60 s' });
+  });
+
+  it('says that the tile under it failed', async () => {
+    const { plan, workers, answer } = world({ near: 0, far: 0 });
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < 6000; i++) {
+      await vi.advanceTimersByTimeAsync(25);
+      plan.tick(performance.now());
+      for (const worker of workers) {
+        const job = worker.jobs.shift();
+        const slot = job && plan.finish(worker, job.id);
+        if (slot) plan.fail(slot, 'height tile: 503');
+        if (job) plan.pump();
+      }
+      answer();
+    }
+    expect(plan.nearDetail()).toEqual([
+      { tile: '14/8549/5695', state: 'failed', reason: 'its tile failed: height tile: 503' },
+    ]);
+  });
 });
 
 describe('near detail whose tile fails', () => {
