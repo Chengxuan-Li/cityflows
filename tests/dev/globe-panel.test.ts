@@ -43,6 +43,21 @@ describe('a release that is gone', () => {
   });
 });
 
+describe('tiles that are drawn without what did not come', () => {
+  it('are counted, but for those whose near detail hides it', () => {
+    const html = (tiles: object[]) =>
+      levelsSection(app()).html({ levels: [], factor: 1, tiles } as unknown as Report);
+    const whole = { level: 'L1', tile: '14/1/1' };
+    expect(html([whole])).not.toContain('without');
+    expect(html([whole, { ...whole, short: 2 }, { ...whole, short: 1, level: 'N' }])).toContain(
+      '1 tile is drawn without something that did not come',
+    );
+    expect(html([1, 6].map((short) => ({ ...whole, short })))).toContain(
+      '2 tiles are drawn without',
+    );
+  });
+});
+
 describe('a source that does not answer', () => {
   const since = new Date(2026, 11, 29, 14, 3, 5).getTime();
   const silent = (...themes: string[]) =>

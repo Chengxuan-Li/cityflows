@@ -584,8 +584,31 @@ describe('a tile that is drawn without something that did not come', () => {
     expect(plan.slots.get(L1)).toMatchObject({ state: 'complete', short: undefined });
   });
 
-  it.each(['fails', 'hangs'] as const)('stays as it is after the last try (%s)', async (what) => {
-    const { plan, log, tries, run } = await short({ detail: 0 }, () => what);
+  it('is asked for every two minutes after four tries, and is whole once the source is back', async () => {
+    let isAway = true;
+    const { plan, log, tries, run } = await short({ detail: 0 }, () =>
+      isAway ? 'fails' : 'whole',
+    );
+    let atRest = 0;
+    await run(10 * 60_000, () => {
+      const { first, complete, near } = plan.pending();
+      if (first + complete + near + plan.running() === 0) atRest++;
+      expect(madeOf(plan) ?? 'short 1').toBe('short 1');
+    });
+    const pauses = tries.slice(1).map((at, i) => Math.round((at - tries[i]!) / 1000));
+    expect(pauses.slice(0, 3)).toEqual([4, 8, 16]);
+    expect(pauses.slice(3)).toEqual([120, 120, 120, 120]);
+    // Between them the page is at rest.
+    expect(atRest * 25).toBeGreaterThan(9 * 60_000);
+    expect(log.drawn.has(L1)).toBe(true);
+    isAway = false;
+    await run(130_000);
+    expect(madeOf(plan)).toBe(`whole ${tries.length}`);
+    expect(plan.slots.get(L1)!.short).toBeUndefined();
+  });
+
+  it('stays as it is after four tries where not the network is at fault', async () => {
+    const { plan, log, tries, run } = await short({ detail: 0 }, () => 'hangs');
     await run(15 * 60_000);
     expect(tries).toHaveLength(4);
     expect(madeOf(plan)).toBe('short 1');

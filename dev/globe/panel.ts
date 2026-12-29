@@ -285,6 +285,8 @@ export const levelsSection = (app: PanelApp): Section => ({
     const failed = new Map<string, string[]>();
     for (const { level, tile, error } of tiles)
       if (error) failed.set(error, [...(failed.get(error) ?? []), `${level} ${tile}`]);
+    // Where the near detail is drawn, it hides that.
+    const short = tiles.filter((tile) => tile.short && tile.level !== 'N').length;
     const named = (names: readonly string[]) =>
       `${names.slice(0, FAILED).join(', ')}${names.length > FAILED ? ` and ${names.length - FAILED} more` : ''}`;
     return `<h2>Levels</h2>
@@ -303,6 +305,7 @@ export const levelsSection = (app: PanelApp): Section => ({
         ? `Drawn ${factor.toFixed(1)} times coarser than the rule asks, to stay within the memory set aside.`
         : 'As fine as the rule asks.'
     }</p>
+    ${short ? `<p class="muted">${short === 1 ? '1 tile is' : `${short} tiles are`} drawn without something that did not come over the network, and made again once it does.</p>` : ''}
     ${[...failed].map(([error, names]) => `<p class="muted">${esc(named(names))}: ${esc(error)}</p>`).join('')}`;
   },
   on() {},

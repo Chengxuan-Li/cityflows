@@ -53,8 +53,11 @@ const MOST_GOES = 8;
 /** A tile whose job fails this often is left alone, but for the next. */
 const TRIES = 4;
 /** One that failed so often for the network alone is asked for again this much later, milliseconds, and
- * so on until it comes: half a minute without a network would else leave it out for good. */
+ * so on until it comes: half a minute without a network would else leave it out for good. It is as long
+ * as the longest pause of a source (queue.ts `retryAfter`), so that each such try asks the network. */
 const LATE_MS = 120_000;
+/** Milliseconds from the `n`th failure for the network to the next try. */
+const pauseAfter = (n: number) => (n < TRIES ? retryAfter(n) : LATE_MS);
 /** Frames further apart than this: the page was hidden or the computer slept, and what a worker did
  * meanwhile, or did not, says nothing. */
 const SLEPT_MS = 5000;
@@ -88,7 +91,7 @@ export interface Slot<M> {
   /** Complete, but for these layers, with the reason of each. */
   lacks?: string;
   /** Complete, but for something that did not come and may yet: how often it was tried, and when it is
-   * made again to have it (page clock). It is drawn as it is till then, and for good after its last try. */
+   * made again to have it (page clock; `Infinity`: never). It is drawn as it is till then. */
   short?: { n: number; at: number };
   /** Page clock: asked for, first drawn, complete. */
   asked: number;
@@ -414,7 +417,7 @@ export class TilePlan<M, W> {
   /** Whether a tile is due to be made again for what it lacks. Not while its near detail hides that, which
    * would go with the view it is drawn over; nor while that is being built. */
   private mends({ state, short, tile }: Slot<M>, now: number) {
-    if (state !== 'complete' || !short || short.n >= TRIES || short.at > now) return false;
+    if (state !== 'complete' || !short || short.at > now) return false;
     const near = this.slots.get(nameOf({ tile, level: 'N' }));
     return near?.made === undefined && this.nearBuilding() !== tileKey(tile);
   }
@@ -434,14 +437,15 @@ export class TilePlan<M, W> {
     }
   }
 
-  /** The job that was to mend a tile did not: it stays drawn as it is, and is tried again later, if it has
-   * tries left. False for any other job. */
-  private staysShort(slot: Slot<M>, forGood = false) {
+  /** The job that was to mend a tile did not: it stays drawn as it is, and is tried again later: without
+   * end where it was only `late`, else if it has tries left. False for any other job. */
+  private staysShort(slot: Slot<M>, { late = false, forGood = false } = {}) {
     const { short, made, madeWith, rules, partly } = slot;
     if (!short || made === undefined || madeWith !== rules || partly) return false;
     this.unstage(slot);
-    const n = forGood ? TRIES : short.n + 1;
-    slot.short = { n, at: performance.now() + retryAfter(n) };
+    const n = short.n + 1;
+    const final = forGood || (!late && n >= TRIES);
+    slot.short = { n, at: final ? Infinity : performance.now() + pauseAfter(n) };
     Object.assign(slot, { arrived: true, state: 'complete' });
     this.offering = true;
     return true;
@@ -673,7 +677,7 @@ export class TilePlan<M, W> {
     slot.completeAt = performance.now();
     if (short !== undefined) {
       const n = (slot.short?.n ?? 0) + 1;
-      slot.short = short ? { n, at: performance.now() + retryAfter(n) } : undefined;
+      slot.short = short ? { n, at: performance.now() + pauseAfter(n) } : undefined;
     }
     this.failures.delete(keyOf(slot));
     this.hung.delete(keyOf(slot));
@@ -739,12 +743,11 @@ export class TilePlan<M, W> {
    * facts fail the same way), unless it was only `late`: the network did not bring what it needs.
    * Those are asked for until they come. `forGood`: what it is made of is not there any more. */
   fail(slot: Slot<M>, reason: string, { late = false, forGood = false } = {}) {
-    if (this.staysShort(slot, forGood)) return;
+    if (this.staysShort(slot, { late, forGood })) return;
     const key = keyOf(slot);
     const n = (this.failures.get(key)?.n ?? 0) + 1;
     const final = forGood || (!late && (slot.level === 'N' || n >= TRIES));
-    const pause = n < TRIES ? retryAfter(n) : LATE_MS;
-    const at = final ? Infinity : performance.now() + pause;
+    const at = final ? Infinity : performance.now() + pauseAfter(n);
     this.failures.set(key, { n, at, reason });
     Object.assign(slot, { arrived: false, state: 'failed', sources: undefined });
     this.failedAt(slot);
