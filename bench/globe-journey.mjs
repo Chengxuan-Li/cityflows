@@ -23,7 +23,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PageProcess, crashIn, pause, within } from './globe-crash.ts';
+import { PageProcess, crashIn, inTime, pause, within } from './globe-crash.ts';
+import { nearCounts, nearText } from './globe-near.ts';
 
 const definitions = {
   readyMs: 'navigation start to the first animation frame that finds window.globe',
@@ -43,7 +44,7 @@ const definitions = {
     'of the pixels below the horizon, those no geometry covers, from a plain draw over a key colour. Should be zero',
   nearestUncoveredM: 'ground distance from the camera to the nearest of them',
   nearDetail:
-    'the tiles that are to have near detail by the settings, the nearest first, and what became of each: done, queued, building, failed (with the reason) or no room; null when the page does not say',
+    'the tiles that are to have near detail by the settings, the nearest first, and what became of each: done (with a reason: without the layers it names), queued, building, failed (with the reason) or no room; `summary` counts those without a layer as lacking; null when the page does not say',
   errors:
     "the page's console errors and exceptions since the last step, and what of this step could not be measured. An answer 404 is not among them: an archive says so of a tile it does not hold",
   ended:
@@ -681,12 +682,16 @@ function watchPage() {
   };
 }
 
+const newContext = () =>
+  inTime(ANSWER_LIMIT_MS, browser.newContext({ viewport }), 'a new browser context');
+const newPage = (context) => inTime(ANSWER_LIMIT_MS, context.newPage(), 'a new page');
+
 /** Whether a request made inside one of the page's workers is counted, tried on the page itself.
  * Null, and why, if that could not be tried. */
 async function workersCounted() {
-  const context = await browser.newContext({ viewport });
+  const context = await newContext();
   try {
-    const page = await context.newPage();
+    const page = await newPage(context);
     const url = `${base}/dev/globe.html?asked-by=worker`;
     const seen = page.waitForEvent('requestfinished', {
       predicate: (request) => request.url() === url,
@@ -697,17 +702,18 @@ async function workersCounted() {
     await page.waitForFunction(() => window.globe, null, { timeout: 120000 });
     const worker = page.workers().find((w) => w.url().includes('/dev/globe/worker'));
     if (!worker) throw new Error('the page has no tile worker');
-    const bytes = await worker.evaluate(
+    const asked = worker.evaluate(
       (url) => fetch(url).then(async (response) => (await response.arrayBuffer()).byteLength),
       url,
     );
+    const bytes = await inTime(ANSWER_LIMIT_MS, asked, 'a request of a worker');
     const request = await reported;
     const counted = Boolean(request) && (await request.sizes()).responseBodySize === bytes;
     return { counted, problem: null };
   } catch (error) {
     return { counted: null, problem: String(error).split('\n')[0].slice(0, 300) };
   } finally {
-    await context.close();
+    await within(10000, context.close());
   }
 }
 
@@ -744,15 +750,12 @@ const result = {
 const summary = () => {
   const steps = result.journeys.flatMap((journey) => journey.steps);
   const near = steps.flatMap(({ tiles }) => tiles?.nearDetail ?? []);
-  const count = (state) => near.filter((tile) => tile.state === state).length;
   return {
     steps: steps.length,
     crashed: result.journeys.filter(({ ended }) => ended === 'crashed').length,
     noAnswer: result.journeys.filter(({ ended }) => ended === 'no answer').length,
     neverSettled: steps.filter(({ load }) => load.settledMs === null).length,
-    nearDetail: Object.fromEntries(
-      ['done', 'queued', 'building', 'failed', 'no room'].map((state) => [state, count(state)]),
-    ),
+    nearDetail: nearCounts(near),
     errors: result.journeys.reduce(
       (sum, { steps, errors = [] }) =>
         sum + errors.length + steps.reduce((all, step) => all + step.errors.length, 0),
@@ -809,26 +812,15 @@ const attemptOn =
     }
   };
 
-/** How many near details there are of those that are to be, and each that is not. */
-const nearText = (near) =>
-  near
-    ? [
-        `${near.filter(({ state }) => state === 'done').length} of ${near.length}`,
-        ...near
-          .filter(({ state }) => state !== 'done')
-          .map(({ tile, state, reason }) => `${tile} ${state}${reason ? ` (${reason})` : ''}`),
-      ].join(', ')
-    : 'unknown';
-
 async function fly(name) {
   const steps = journeys[name];
   const journey = { name, url: null, ended: null, endedAt: null, crash: null, steps: [] };
   result.journeys.push(journey);
+  const context = await newContext();
+  const page = await newPage(context);
+  await inTime(ANSWER_LIMIT_MS, page.addInitScript(watchStart), 'a new page');
   const watch = watchPage();
   const attempt = attemptOn(watch);
-  const context = await browser.newContext({ viewport });
-  const page = await context.newPage();
-  await page.addInitScript(watchStart);
   const net = network(page);
   let errors = [];
   page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
@@ -992,11 +984,20 @@ async function fly(name) {
   }
 }
 
+let failed;
 try {
   for (const name of names.length ? names : Object.keys(journeys)) await fly(name);
-} finally {
-  write();
-  await within(10000, browser.close());
-  rmSync(crashes, { recursive: true, force: true, maxRetries: 5 });
+} catch (error) {
+  // Of the browser or the bench itself, not of a page: what was measured is written all the same.
+  failed = error;
+  console.error(error);
 }
-if (result.journeys.some(({ ended }) => ended)) process.exitCode = 1;
+write();
+await within(10000, browser.close());
+try {
+  rmSync(crashes, { recursive: true, force: true, maxRetries: 5 });
+} catch (error) {
+  console.error(`the browser's reports are left behind: ${error.code}`);
+}
+// At once: a browser that did not close holds node open for ever. Playwright ends its process with node's.
+process.exit(failed || result.journeys.some(({ ended }) => ended) ? 1 : 0);
