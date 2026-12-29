@@ -75,6 +75,7 @@ function world(
     draw: (drawn) => (log.drawn = drawn),
     failed: (name, reason) => log.failed.push([name, reason]),
     dropped: () => {},
+    bytesOf: ({ level }) => weighs[level],
     ...facts,
   };
   const plan = new TilePlan<string, FakeWorker>(
@@ -1212,6 +1213,42 @@ describe('near detail that fails', () => {
     }
     expect(log.started.filter((name) => name.startsWith('N '))).toHaveLength(times);
     expect(plan.pending()).toMatchObject({ complete: 0, near: 0 });
+  });
+});
+
+describe('the memory of a near detail whose job failed before any of it joined', () => {
+  const name = 'N 14/8549/5695';
+  /** Its job sends a part of 90 MB and then fails late; `holds` is what the tile has then. */
+  const failing = async (made: ReturnType<typeof world>) => {
+    const { plan, workers, step } = made;
+    const onIt = () => workers.find((worker) => worker.jobs[0]?.slot.name === name);
+    while (!onIt()) await step(({ level }) => level === 'N');
+    const worker = onIt()!;
+    const { id, slot } = worker.jobs.shift()!;
+    const holds = plan.budget.held(name);
+    plan.stage(slot, { geometry: 0, textures: 0, join: () => {} });
+    plan.weigh(slot, holds + 90e6, 90e6);
+    expect(plan.budget.held(name)).toBe(holds + 90e6);
+    plan.fail(plan.finish(worker, id)!, 'cut off', { late: true });
+    return plan.budget.held(name);
+  };
+
+  it('is given back', async () => {
+    const made = world({ near: 0, far: 0 });
+    made.plan.see(viewOf(FREIBURG, 900));
+    expect(await failing(made)).toBe(0);
+  });
+
+  it('is that of the older one where that still stands', async () => {
+    const made = world({ near: 0, far: 0 }, { N: 120e6 });
+    const { plan, rules, settle, log } = made;
+    plan.see(viewOf(FREIBURG, 900));
+    await settle();
+    rules.of = { N: 'b' };
+    plan.setRules();
+    expect(await failing(made)).toBe(120e6);
+    expect(plan.budget.bytesOf(name, 'N')).toBe(120e6);
+    expect(log.drawn.has(name)).toBe(true);
   });
 });
 

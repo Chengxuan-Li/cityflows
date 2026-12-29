@@ -412,6 +412,7 @@ export class Tiles {
         if (old) this.dispose(old);
         this.before.delete(slot.name);
       },
+      bytesOf: (_, layer) => this.details.bytesOf(layer),
       draw: (drawn) => this.draw(drawn),
       failed: (name, reason) => {
         console.error(name.startsWith('N ') ? 'detail' : 'tile', name, reason);

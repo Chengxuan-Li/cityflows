@@ -120,6 +120,8 @@ export interface PlanHost<M, W> {
   renew(worker: W): W;
   /** Lets go of what a tile was made into. */
   discard(slot: Slot<M>, made: M): void;
+  /** What a near detail holds as it is drawn. */
+  bytesOf(slot: Slot<M>, made: M): number;
   /** What is drawn from now on, and nothing else that is held. */
   draw(drawn: ReadonlyMap<string, DrawnSlot<M>>): void;
   /** A job failed or was stopped, for the tile of this name. */
@@ -684,8 +686,13 @@ export class TilePlan<M, W> {
    * and the tile is drawn without it. What is there of an older job alone is whole, and stays while
    * another is to come; if none is (`forGood`), it would hide for ever what the rules say now. */
   private takeBack(slot: Slot<M>, forGood = false) {
-    for (const piece of this.staging.drop(slot.name)) piece.discard?.();
-    if (!slot.partly && !(forGood && slot.madeWith !== slot.rules)) return;
+    this.unstage(slot);
+    if (!slot.partly && !(forGood && slot.madeWith !== slot.rules)) {
+      // What waited to join was counted too.
+      if (slot.made === undefined) this.budget.release(slot.name);
+      else this.weigh(slot, this.host.bytesOf(slot, slot.made));
+      return;
+    }
     if (slot.made !== undefined) this.host.discard(slot, slot.made);
     Object.assign(slot, { made: undefined, madeWith: undefined, partly: false });
     this.budget.release(slot.name);
