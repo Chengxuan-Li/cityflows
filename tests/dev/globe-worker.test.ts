@@ -59,6 +59,19 @@ it('does not say so of facts that cannot be drawn', async () => {
   expect(await run('broken')).toMatchObject({ type: 'error', late: false });
 });
 
+it.each([
+  [{ refused: 'the host is away' }, true],
+  [{ refused: 'the archive is gone', gone: true }, false],
+])('tells a tile that may come later from one that never will (%o)', async (answer, late) => {
+  const id = ++next;
+  const done = scope.onmessage({ data: { type: 'buildings', id, tiles: [{ z: 14, x: 1, y: 1 }] } });
+  await vi.waitFor(() => expect(posted).toHaveLength(1));
+  await scope.onmessage({ data: { type: 'have', id: posted[0]!.id, ...answer } });
+  await done;
+  expect(posted[1]).toMatchObject({ type: 'error', id, late });
+  expect(posted[1]!.message).toContain(answer.refused);
+});
+
 describe('the tiles a worker has decoded', () => {
   const tile = (x: number) => ({ z: 14, x, y: 0 });
   /** Runs a job that reads the buildings of some tiles, and counts how often the page is asked for one. */

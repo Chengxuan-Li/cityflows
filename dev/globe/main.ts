@@ -10,6 +10,7 @@ import { Tiles } from './tiles';
 import { agentTools } from './tools';
 import { View } from './view';
 import { Globe } from './globe';
+import { goneText } from './fetcher';
 import { Flight } from './flight';
 import { Handover } from './handover';
 import { NearMark, keepMark } from './near-mark';
@@ -22,6 +23,7 @@ import {
   changeSection,
   creditOf,
   detailSection,
+  goneSection,
   mb,
   patchesSection,
   placeSection,
@@ -93,6 +95,11 @@ view.scene.add(marker);
 const globe = new Globe(document.querySelector<HTMLElement>('#map')!, settings.release, {
   onRegion: (polygon) => {
     setRegion({ name: 'Drawn region', polygon, sheet: state.sheets.region?.sheet ?? {} });
+    render();
+  },
+  onGone(status) {
+    if (state.goneOnMap) return;
+    state.goneOnMap = goneText(settings.release, status);
     render();
   },
 });
@@ -324,6 +331,7 @@ const app: PanelApp = {
 // The panel, top to bottom.
 const panel = new Panel(document.querySelector<HTMLElement>('#panel')!, [
   placeSection(app),
+  goneSection(app),
   // High up, where it is seen without scrolling.
   previewSection(() => tools.previewed()),
   tilesSection(app),

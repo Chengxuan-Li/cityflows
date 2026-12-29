@@ -126,7 +126,7 @@ export class Unwanted extends Error {
 export interface QueueOptions<T extends TileRequest, W> {
   workers: readonly W[];
   /** Fetches a source. It fails with `permanent: true` on the error where asking again cannot
-   * help (a 404); any other failure is tried again. */
+   * help: the archive is gone. Any other failure is tried again. */
   fetch: (source: Source, signal: AbortSignal) => Promise<Fetched>;
   /** Whether a source is at hand, so that its fetch takes no place in flight. */
   cached?: (source: Source) => boolean;
@@ -136,7 +136,9 @@ export interface QueueOptions<T extends TileRequest, W> {
   cancel: (worker: W, id: number) => void;
   /** Whether a tile whose sources are in can start: near detail waits for the tile it is for. */
   mayStart?: (item: T) => boolean;
-  onError?: (source: Source, error: unknown) => void;
+  /** A tile is given up, since the archive of something it is made of is gone. It is told again each
+   * time the tile is wanted again. */
+  lost?: (item: T, error: Error) => void;
 }
 
 /** A wanted tile's place in the order. */
@@ -225,6 +227,11 @@ export class RequestQueue<T extends TileRequest, W> {
   want(items: readonly T[], view: QueueView) {
     const next = new Map<string, Entry<T>>();
     for (const item of items) {
+      const gone = this.goneOf(item);
+      if (gone) {
+        this.options.lost?.(item, gone);
+        continue;
+      }
       const entry = this.entries.get(item.key) ?? { item, place: placeOf(item, view), asked: [] };
       entry.item = item;
       entry.place = placeOf(item, view);
@@ -265,16 +272,15 @@ export class RequestQueue<T extends TileRequest, W> {
   /** A source for job `id` of a worker: at once if the tile was fetched with it, else fetched with
    * the place of its tile. The buffer is shared, so it must be copied before it is transferred.
    * Fails with `Unwanted` if the job is not wanted, or no longer; and with the fetch's own error
-   * after one failure, or at once while that source waits out a pause: the job goes on without it
-   * or fails, but does not hold its worker until the host answers. */
+   * after one failure, or at once while that source waits out a pause or its archive is gone: the job
+   * goes on without it or fails, but does not hold its worker until the host answers. */
   need(worker: W, id: number, source: Source): Promise<ArrayBuffer | undefined> {
     const running = this.busy.get(worker);
     const entry = running?.entry;
     if (running?.id !== id || !entry) return Promise.reject(new Unwanted());
     const key = sourceKey(source);
     const failure = this.failed.get(key);
-    if (failure && failure.at !== Infinity && failure.at > performance.now())
-      return Promise.reject(failure.error);
+    if (failure && failure.at > performance.now()) return Promise.reject(failure.error);
     if (![...entry.item.sources, ...entry.asked].some((had) => sourceKey(had) === key)) {
       entry.asked.push(source);
       this.relist();
@@ -332,6 +338,15 @@ export class RequestQueue<T extends TileRequest, W> {
     });
   }
 
+  /** Why a tile cannot be made, if the archive of something it is made of is gone. */
+  private goneOf({ sources }: T) {
+    for (const source of sources) {
+      const failure = source.ahead ? undefined : this.failed.get(sourceKey(source));
+      if (failure?.at === Infinity) return failure.error;
+    }
+    return undefined;
+  }
+
   /** Lists what the entries need, in their order, and lets go of what none needs any more. */
   private relist() {
     const loads = new Map<string, Load>();
@@ -342,8 +357,7 @@ export class RequestQueue<T extends TileRequest, W> {
         const load = this.loads.get(key) ?? {
           source,
           priority: 0,
-          // A final failure stands for a source that is empty.
-          state: this.failed.get(key)?.at === Infinity ? 'ready' : 'waiting',
+          state: 'waiting',
           jobs: [],
         };
         load.priority = place.priority;
@@ -421,14 +435,17 @@ export class RequestQueue<T extends TileRequest, W> {
         const at = final ? Infinity : performance.now() + retryAfter(n);
         const reason = error instanceof Error ? error : new Error(String(error));
         this.failed.set(key, { n, at, error: reason });
-        this.options.onError?.(load.source, error);
-        if (final) return this.ready(load, undefined);
         load.state = 'waiting';
         // The jobs that asked for it go on; it is tried again only for tiles that are made of it.
         for (const job of load.jobs.splice(0)) job.reject(reason);
         for (const entry of this.entries.values())
           entry.asked = entry.asked.filter((source) => sourceKey(source) !== key);
+        const lost = [...this.entries.values()].filter(
+          ({ item, job }) => final && job === undefined && this.goneOf(item),
+        );
+        for (const { item } of lost) this.entries.delete(item.key);
         this.relist();
+        for (const { item } of lost) this.options.lost?.(item, reason);
         this.pump();
       },
     );

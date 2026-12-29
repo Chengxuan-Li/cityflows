@@ -11,6 +11,7 @@ import {
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { Protocol } from 'pmtiles';
+import { goneStatus } from './fetcher';
 import { FOV_DEG, mapOfPose, poseOfMap, type GeoPose, type Side } from './handover';
 
 setWorkerUrl(mapWorkerUrl);
@@ -239,7 +240,11 @@ export class Globe implements Side {
   constructor(
     readonly element: HTMLElement,
     release: string,
-    private readonly events: { onRegion: (polygon: [number, number][]) => void },
+    private readonly events: {
+      onRegion: (polygon: [number, number][]) => void;
+      /** The release is not there any more: with the server's status. */
+      onGone?: (status: string) => void;
+    },
   ) {
     this.map = new Map({
       container: element,
@@ -253,6 +258,12 @@ export class Globe implements Side {
     });
     this.map.setVerticalFieldOfView(FOV_DEG);
     this.map.on('idle', () => (this.ready = true));
+    // With a listener the map says nothing of an error itself.
+    this.map.on('error', ({ error }) => {
+      console.error('globe map', error);
+      const status = goneStatus(error);
+      if (status) this.events.onGone?.(status);
+    });
     this.map.on('click', (event) => {
       if (!this.drawing) return;
       this.points.push([event.lngLat.lng, event.lngLat.lat]);

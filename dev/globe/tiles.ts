@@ -709,7 +709,7 @@ export class Tiles {
     if (message.type === 'error') {
       // What was to be a part of it is built whole: that may go well, or fails as it ever did.
       if (isPart) this.buildWhole(slot, 'failed', message.message);
-      else this.plan.fail(slot, message.message, message.late);
+      else this.plan.fail(slot, message.message, message);
     } else if (isPart && !this.editOf(slot, message.id)) {
       // Of a view that is gone, or for an edit that another has taken the place of: a part of what is
       // wanted now is no use, and is not all of it either.
@@ -734,7 +734,10 @@ export class Tiles {
       );
     void this.plan.need(worker, job, { theme, tile }).then(
       (data) => have({ data: data?.slice(0) }),
-      (error: unknown) => have({ refused: String((error as Error)?.message ?? error) }),
+      (error: unknown) => {
+        const { message, permanent } = (error ?? {}) as Partial<Error & { permanent: boolean }>;
+        have({ refused: String(message ?? error), ...(permanent && { gone: true }) });
+      },
     );
   }
 
@@ -1762,6 +1765,8 @@ export class Tiles {
       programs: this.programs?.report(),
       /** What each level holds, and how much coarser than its rule the load makes the view. */
       levels: this.levels(),
+      /** Why the release can be read no more, if so (fetcher.ts). */
+      gone: this.fetcher.gone,
       factor: this.plan.budget.factor,
       /** What was stored, read, missed and refused by the browser's store since the page was opened. */
       store: structuredClone(this.store),

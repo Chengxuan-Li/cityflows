@@ -201,6 +201,7 @@ export class TilePlan<M, W> {
         if (host.start(worker, id, slot)) Object.assign(job, { part: true });
       },
       cancel: (worker, id) => host.cancel(worker, id),
+      lost: ({ slot }, error) => this.fail(slot, error.message, { forGood: true }),
       // The near detail is drawn over its tile, and hides what of it it replaces.
       mayStart: ({ level, tile }) => {
         if (level !== 'N') return true;
@@ -639,11 +640,12 @@ export class TilePlan<M, W> {
   }
 
   /** A job failed: the tile is asked for again after a pause, the near detail not at all (the same
-   * facts fail the same way), unless it was only `late`: the network did not bring what it needs. */
-  fail(slot: Slot<M>, reason: string, late = false) {
+   * facts fail the same way), unless it was only `late`: the network did not bring what it needs.
+   * `forGood`: what it is made of is not there any more. */
+  fail(slot: Slot<M>, reason: string, { late = false, forGood = false } = {}) {
     const key = keyOf(slot);
     const n = (this.failures.get(key)?.n ?? 0) + 1;
-    const final = (slot.level === 'N' && !late) || n >= TRIES;
+    const final = forGood || (slot.level === 'N' && !late) || n >= TRIES;
     const at = final ? Infinity : performance.now() + retryAfter(n);
     this.failures.set(key, { n, at, reason });
     Object.assign(slot, { arrived: false, state: 'failed', sources: undefined });

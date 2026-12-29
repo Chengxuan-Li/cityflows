@@ -308,6 +308,30 @@ describe('a tile that fails', () => {
   });
 });
 
+describe('a tile of an archive that is gone', () => {
+  it('fails for good and at once, and no worker is given it', async () => {
+    const { plan, log, settle } = world(
+      {},
+      {},
+      {
+        fetch: () => Promise.reject(Object.assign(new Error('it is gone'), { permanent: true })),
+      },
+    );
+    plan.see(viewOf(FREIBURG, 900));
+    await settle();
+    expect(log.started).toEqual([]);
+    // The tiles of the rings, and the near detail of one.
+    expect(log.failed).toHaveLength(26);
+    expect(log.failed.every(([, reason]) => reason === 'it is gone')).toBe(true);
+    for (let i = 0; i < 300; i++) {
+      await vi.advanceTimersByTimeAsync(2000);
+      plan.tick(performance.now());
+    }
+    expect(log.failed).toHaveLength(26);
+    expect(plan.pending()).toEqual({ first: 0, complete: 0, near: 0 });
+  });
+});
+
 describe('a change of the rules', () => {
   it('draws the old view of a tile until the new one is there', async () => {
     const { plan, log, rules, settle } = world({ detail: 0 });
@@ -579,7 +603,7 @@ describe('near detail, one at a time', () => {
         job.began = true;
         void plan.need(worker, job.id, lost).catch((error: Error) => {
           worker.jobs.shift();
-          plan.fail(plan.finish(worker, job.id)!, error.message, true);
+          plan.fail(plan.finish(worker, job.id)!, error.message, { late: true });
           plan.pump();
         });
       }
@@ -871,7 +895,7 @@ describe('near detail that fails', () => {
       await step(({ level }) => level === 'N');
       for (const worker of workers) {
         if (worker.jobs[0]?.slot.level !== 'N') continue;
-        plan.fail(plan.finish(worker, worker.jobs.shift()!.id)!, 'no', late);
+        plan.fail(plan.finish(worker, worker.jobs.shift()!.id)!, 'no', { late });
         plan.pump();
       }
     }
@@ -911,7 +935,7 @@ describe('near detail that reads the tiles beside it', () => {
         job.began = true;
         void plan.need(worker, job.id, beside).catch((error: Error) => {
           worker.jobs.shift();
-          plan.fail(plan.finish(worker, job.id)!, error.message, true);
+          plan.fail(plan.finish(worker, job.id)!, error.message, { late: true });
           plan.pump();
         });
       }

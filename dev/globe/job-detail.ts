@@ -14,10 +14,10 @@ import { sweep } from './sweep';
 import { mustHave, nearKeys, skipped, storeTile, storedTile, used } from './stored';
 import {
   NetworkFailure,
-  Refused,
   decodedMs,
   forgetTiles,
   heightAt,
+  isLate,
   loadBase,
   loadBuildings,
   loadHeights,
@@ -161,7 +161,7 @@ async function factsOf(job: DetailJob, start: number, alive: () => void) {
           return { tile: at, ...(await load(job.id, at)) };
         } catch (cause) {
           // One that came and cannot be read is no better the next time.
-          const Failure = cause instanceof Refused ? NetworkFailure : Error;
+          const Failure = isLate(cause) ? NetworkFailure : Error;
           throw new Failure(`facts of ${tileKey(at)}: ${String(cause)}`, { cause });
         }
       }),

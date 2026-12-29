@@ -37,6 +37,8 @@ export interface PanelState {
   refusedPatches: readonly string[];
   /** The tile the last visit was building near detail for when it ended, not in order (near-mark.ts). */
   endedAt?: string;
+  /** Why the globe's map can read the release no more, if so. */
+  goneOnMap?: string;
 }
 
 /** What main.ts lends the sections. */
@@ -143,6 +145,16 @@ export const placeSection = (app: PanelApp): Section => ({
   },
 });
 
+/** That the release is gone from Overture's server: the page is bare then, and not since the world is. */
+export const goneSection = (app: PanelApp): Section => ({
+  id: 'gone',
+  html({ gone = app.state.goneOnMap }) {
+    if (!gone) return '';
+    return `<p class="result"><b>Release ${esc(app.settings.release)} cannot be read any more:</b> ${esc(gone)}. Only what this browser has kept of it is drawn. Overture takes a release off its server some weeks after it came out; open the page with <code>?release=</code> and the name of a newer one.</p>`;
+  },
+  on() {},
+});
+
 /** The shader programs: how many there are, and what did not go as it should (warm.ts `report`). */
 export const programRows = (programs: Report['programs']) => {
   if (!programs) return '';
@@ -222,12 +234,20 @@ const levelNames: Record<string, string> = {
   L5: 'Zoom 6',
 };
 
+/** So many tiles that failed for one reason are named. */
+const FAILED = 3;
+
 /** What each level of the ground holds, and what the load did to it. */
 export const levelsSection = (app: PanelApp): Section => ({
   id: 'levels',
   html({ levels, factor, tiles }) {
     if (app.state.mode !== 'view') return '';
-    const failed = tiles.filter((tile) => tile.error);
+    // One reason may fail them all.
+    const failed = new Map<string, string[]>();
+    for (const { level, tile, error } of tiles)
+      if (error) failed.set(error, [...(failed.get(error) ?? []), `${level} ${tile}`]);
+    const named = (names: readonly string[]) =>
+      `${names.slice(0, FAILED).join(', ')}${names.length > FAILED ? ` and ${names.length - FAILED} more` : ''}`;
     return `<h2>Levels</h2>
     <table class="levels">
       <tr><td></td><td>wanted</td><td>ready</td><td>drawn</td><td></td></tr>
@@ -244,7 +264,7 @@ export const levelsSection = (app: PanelApp): Section => ({
         ? `Drawn ${factor.toFixed(1)} times coarser than the rule asks, to stay within the memory set aside.`
         : 'As fine as the rule asks.'
     }</p>
-    ${failed.map((tile) => `<p class="muted">${tile.level} ${esc(tile.tile)}: ${esc(tile.error)}</p>`).join('')}`;
+    ${[...failed].map(([error, names]) => `<p class="muted">${esc(named(names))}: ${esc(error)}</p>`).join('')}`;
   },
   on() {},
 });

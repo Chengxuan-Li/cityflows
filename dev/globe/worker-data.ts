@@ -59,17 +59,26 @@ export interface HaveMessage {
   id: number;
   data?: ArrayBuffer;
   refused?: string;
+  /** Refused for good: the archive is not there any more. */
+  gone?: boolean;
 }
 
-/** A tile did not come: its fetch failed, or it is no longer wanted. */
-export class Refused extends Error {}
+/** A tile did not come: its fetch failed, or it is no longer wanted; or never will (`gone`). */
+export class Refused extends Error {
+  constructor(
+    why: string,
+    readonly gone = false,
+  ) {
+    super(why);
+  }
+}
 
 /** The main thread's answer to a request. */
-export function answered({ id, data, refused }: HaveMessage) {
+export function answered({ id, data, refused, gone }: HaveMessage) {
   const asked = waiting.get(id);
   waiting.delete(id);
   if (refused === undefined) asked?.resolve(data);
-  else asked?.reject(new Refused(refused));
+  else asked?.reject(new Refused(refused, gone));
 }
 
 /** Milliseconds this worker has spent decoding tiles, and the bytes of those tiles, unpacked. */
@@ -310,6 +319,9 @@ const RASTER_MS = 20_000;
 /** The network gave no answer that can be used: too late, cut off, or a server's error. The same job
  * may well succeed later, so it is worth another try (tile-plan.ts `fail`). */
 export class NetworkFailure extends Error {}
+/** Whether a job failed for the network alone, and may succeed later. */
+export const isLate = (error: unknown) =>
+  error instanceof NetworkFailure || (error instanceof Refused && !error.gone);
 
 /** The bytes of a height tile, or null where there is none. */
 async function fetchRaster(z: number, x: number, y: number) {

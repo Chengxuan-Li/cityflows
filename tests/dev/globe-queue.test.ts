@@ -57,6 +57,7 @@ function rig(options: { workers?: string[]; cached?: (source: Source) => boolean
   const sent: Sent[] = [];
   const started: { worker: string; id: number; key: string }[] = [];
   const cancelled: { worker: string; id: number }[] = [];
+  const lost: string[] = [];
   const queue = new RequestQueue<TileRequest, string>({
     workers: options.workers ?? [],
     cached: options.cached,
@@ -78,9 +79,10 @@ function rig(options: { workers?: string[]; cached?: (source: Source) => boolean
       }),
     start: (worker, id, item) => started.push({ worker, id, key: item.key }),
     cancel: (worker, id) => cancelled.push({ worker, id }),
+    lost: ({ key }, error) => lost.push(`${key}: ${error.message}`),
   });
   const names = () => sent.map((s) => s.name);
-  return { queue, sent, started, cancelled, names };
+  return { queue, sent, started, cancelled, lost, names };
 }
 
 beforeEach(() => void vi.useFakeTimers());
@@ -265,15 +267,42 @@ describe('RequestQueue', () => {
     expect(sent).toHaveLength(5);
   });
 
-  it('takes a 404 as final, and builds the tile without it', async () => {
-    const { queue, sent, started } = rig({ workers: ['a'] });
-    queue.want([ask('L1')], view);
-    await sent[0]!.fail(Object.assign(new Error('404'), { permanent: true }));
-    expect(started).toHaveLength(1);
-    queue.want([], view);
+  const gone = () => Object.assign(new Error('the archive is gone'), { permanent: true });
+
+  it('gives up a tile whose archive is gone, says so, and builds nothing of it', async () => {
+    const { queue, sent, started, lost } = rig({ workers: ['a'] });
+    // Both are made of it.
+    const [one, two] = ['L1', 'L1-plain'].map((level) =>
+      ask(level as Level, centre, { sources: [{ theme: 'buildings', tile: centre }] }),
+    );
+    queue.want([one!, two!], view);
+    await sent[0]!.fail(gone());
+    expect(lost).toEqual([one!, two!].map(({ key }) => `${key}: the archive is gone`));
+    expect(queue.stats().tiles).toBe(0);
+    // Wanted again, whenever that is, it is given up at once, and the host is not asked.
     await vi.advanceTimersByTimeAsync(600000);
-    queue.want([ask('L1')], view);
+    queue.want([one!], view);
+    expect(lost).toHaveLength(3);
     expect(sent).toHaveLength(1);
+    expect(started).toEqual([]);
+  });
+
+  it('refuses a job what is of an archive that is gone, then and later', async () => {
+    const { queue, sent, started } = rig({ workers: ['a'] });
+    const beside = { theme: 'buildings', tile: at(1) };
+    queue.want([ask('N', centre, { sources: [{ ...beside, ahead: true }] })], view);
+    await sent[0]!.fail(gone());
+    // It was fetched ahead only: the job says what comes of it.
+    const { worker, id } = started[0]!;
+    const refused = { permanent: true, message: 'the archive is gone' };
+    await expect(queue.need(worker, id, beside)).rejects.toMatchObject(refused);
+    const asked = expect(queue.need(worker, id, { ...beside, tile: at(2) })).rejects.toMatchObject(
+      refused,
+    );
+    await sent[1]!.fail(gone());
+    await asked;
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(sent).toHaveLength(2);
   });
 
   it('hands a tile to a worker once all its sources are in, the best first', async () => {
@@ -604,7 +633,7 @@ describe('Fetcher', () => {
   const tile: TileId = { z: 0, x: 0, y: 0 };
   let calls: { range: string; signal?: AbortSignal }[];
   /** What the host does with the next requests; served when it runs out. */
-  let faults: ('fail' | 'missing' | 'hang')[];
+  let faults: ('fail' | 404 | 410 | 'hang')[];
 
   beforeEach(() => {
     vi.useRealTimers();
@@ -617,7 +646,7 @@ describe('Fetcher', () => {
       calls.push({ range, signal });
       const fault = faults.shift();
       if (fault === 'fail') return Promise.reject(new TypeError('Failed to fetch'));
-      if (fault === 'missing') return Promise.resolve(new Response('', { status: 404 }));
+      if (typeof fault === 'number') return Promise.resolve(new Response('', { status: fault }));
       if (fault === 'hang')
         return new Promise((_resolve, reject) =>
           signal!.addEventListener('abort', () => reject(signal!.reason as Error)),
@@ -743,13 +772,30 @@ describe('Fetcher', () => {
     expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
   });
 
-  it('marks a 404 as final, and no other failure', async () => {
+  it.each([404, 410] as const)(
+    'takes a %i for an archive that is gone, for good',
+    async (status) => {
+      const fetcher = new Fetcher('2026-12-16.0');
+      faults = [status];
+      const said = `the archive "base" of Overture's release 2026-12-16.0 is gone (${status})`;
+      expect(fetcher.gone).toBeUndefined();
+      const failure = { permanent: true, message: said };
+      await expect(fetcher.get('base', tile)).rejects.toMatchObject(failure);
+      expect(fetcher.gone).toBe(said);
+      // Every other tile of it is refused without a request.
+      const asked = calls.length;
+      await expect(fetcher.get('base', { z: 3, x: 1, y: 1 })).rejects.toMatchObject(failure);
+      expect(calls).toHaveLength(asked);
+      await expect(fetcher.get('buildings', tile)).resolves.toBeDefined();
+    },
+  );
+
+  it('takes no other failure for that', async () => {
     const fetcher = new Fetcher('test');
-    faults = ['missing'];
-    await expect(fetcher.get('base', tile)).rejects.toMatchObject({ permanent: true });
     faults = ['fail'];
-    const failure = await new Fetcher('test').get('base', tile).catch((e: unknown) => e);
+    const failure = await fetcher.get('base', tile).catch((e: unknown) => e);
     expect(failure).not.toHaveProperty('permanent');
+    expect(fetcher.gone).toBeUndefined();
   });
 
   it('gives nothing for a tile the archive does not hold', async () => {

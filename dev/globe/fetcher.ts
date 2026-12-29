@@ -49,6 +49,13 @@ interface Held {
   packed: number;
 }
 
+/** The status that says that an archive is not there any more, if a failure of the library's is one. */
+export const goneStatus = (error: unknown) =>
+  /^Bad response code: (404|410)/.exec(String((error as Error | undefined)?.message))?.[1];
+/** What the page says of it. */
+export const goneText = (release: string, status: string, theme?: string) =>
+  `${theme ? `the archive "${theme}"` : 'an archive'} of Overture's release ${release} is gone (${status})`;
+
 export class Fetcher {
   private readonly archives = new Map<string, { file: Metered; tiles: PMTiles }>();
   private readonly tiles = new Map<string, Held>();
@@ -57,6 +64,10 @@ export class Fetcher {
   /** Requests that are not answered yet. */
   inFlight = 0;
   bytes = 0;
+  /** What to say of the first archive that turned out to be gone: a release is taken off the server some
+   * time after the next one is out. */
+  gone?: string;
+  private readonly goneThemes = new Map<string, Error>();
 
   constructor(
     readonly release: string,
@@ -66,7 +77,7 @@ export class Fetcher {
 
   /** A tile of an archive; nothing where the archive has none. With a signal, the caller can give
    * up: the request itself is aborted once every caller has. A failure that asking again cannot
-   * mend (a 404) carries `permanent: true`. */
+   * mend (the archive is gone) carries `permanent: true`. */
   get(theme: string, tile: TileId, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
     if (signal?.aborted) return Promise.reject(signal.reason as Error);
     const key = `${theme}/${tileKey(tile)}`;
@@ -113,6 +124,8 @@ export class Fetcher {
     const answered = () => void this.inFlight--;
     const ask = async () => {
       abort.signal.throwIfAborted();
+      const gone = this.goneThemes.get(theme);
+      if (gone) throw gone;
       this.requests++;
       this.inFlight++;
       const asked = tiles.getZxy(tile.z, tile.x, tile.y, abort.signal);
@@ -139,14 +152,23 @@ export class Fetcher {
           // The library keeps a header or a directory that failed to load, and gives the same
           // failure for ever: the archive is opened again.
           reopen();
-          if (/^Bad response code: 404/.test(error.message))
-            Object.assign(error, { permanent: true });
+          // It is the archive's file that is asked for: a tile that is not in it is no failure.
+          const status = goneStatus(error);
+          if (status) throw this.lose(theme, status, error);
         }
         throw error;
       },
     );
     const held: Held = { data, abort, askers: 0, done: false, reopen, packed: 0 };
     return held;
+  }
+
+  private lose(theme: string, status: string, cause: Error) {
+    const said = goneText(this.release, status, theme);
+    const error = Object.assign(new Error(said, { cause }), { permanent: true });
+    this.goneThemes.set(theme, error);
+    this.gone ??= said;
+    return error;
   }
 
   private withSignal(key: string, held: Held, signal: AbortSignal) {
