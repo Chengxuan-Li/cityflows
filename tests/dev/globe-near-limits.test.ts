@@ -198,8 +198,37 @@ describe('a summary is none that says too much', () => {
     ],
     [
       'a wall a kilometre wide',
-      (told) => land(told, 1, { kind: 'line', class: 'wall', line: across(5), widthM: 1001 }),
+      (told) => land(told, 1, { kind: 'line', class: 'city_wall', line: across(5), widthM: 1001 }),
       /its land\[\].widthM of 1001 m, of 1000 m at/,
+    ],
+    [
+      'a wall a kilometre high',
+      (told) => land(told, 1, { kind: 'line', class: 'city_wall', line: across(5), heightM: 1001 }),
+      /its land\[\].heightM of 1001 m, of 1000 m at/,
+    ],
+    [
+      'a wall on the hundredth level',
+      (told) => land(told, 1, { kind: 'line', class: 'city_wall', line: across(5), layer: -100 }),
+      /its land\[\].layer of 100, of 20 at/,
+    ],
+    [
+      'a path on the hundredth level',
+      ({ walkLinks }) => (walkLinks[0]!.layer = 100),
+      /its walkLinks\[\].layer of 100, of 20 at/,
+    ],
+    [
+      'a runway that ends far away',
+      ({ airside }) => (airside!.runways[0]!.stationsM[0] = 1e6),
+      /its airside.runways\[\].stationsM\[\] of 1000000 m, of 100000 m at/,
+    ],
+    [
+      'a tower of more arms than a map can say',
+      (told) =>
+        land(told, 1, {
+          ...{ kind: 'point', class: 'power_tower', pos: { x: 0, y: 0 } },
+          sub: 'three-level;'.repeat(22),
+        }),
+      /its land\[\].sub of 264 letters, of 255 letters at/,
     ],
     [
       'an airport of megabytes',
@@ -245,7 +274,7 @@ describe('a summary is none that says too much', () => {
 
   it('nor what has more lines or things in all, though the job that made it reads it', () => {
     const lines = bytesWith((told) =>
-      land(told, 101, { kind: 'line', class: 'wall', line: across(99e3) }),
+      land(told, 101, { kind: 'line', class: 'city_wall', line: across(99e3) }),
     );
     expect(() => readSummary(lines)).toThrow('its land[].rings[] of 99000 m, of 76710 m at most');
     expect(readOwnSummary(lines).past).toContainEqual(
@@ -280,30 +309,10 @@ describe('a summary is none that says too much', () => {
     ]);
   });
 
-  it.each([
-    ['its own job', readOwnSummary],
-    ['a page', readSummary],
-  ])('a width that is a text is none for %s', (_, read) => {
-    const bytes = bytesWith(
-      ({ airside }) => (airside!.runways[0]!.widthM = '1e9' as unknown as number),
-    );
-    expect(() => read(bytes)).toThrow(/^not a summary of a near detail: its airside$/);
-  });
-
-  it('and a taxiway of no width is none for either', () => {
-    const bytes = bytesWith(({ airside }) => {
-      delete (airside!.edges[0] as { widthM?: number }).widthM;
-    });
-    for (const read of [readSummary, readOwnSummary])
-      expect(() => read(bytes)).toThrow(/^not a summary of a near detail: its airport, ground of/);
-  });
-
   it.each<[string, (edge: NonNullable<Summary['airside']>['edges'][number]) => void]>([
     ['its length', (edge) => (edge.lengthM += 1000)],
-    ['no length', (edge) => (edge.lengthM = null as unknown as number)],
     ['where its corners are', (edge) => (edge.cumulative[1]! += 1000)],
     ['where fewer corners are', (edge) => (edge.cumulative = [0] as unknown as Float64Array)],
-    ['no corners', (edge) => delete (edge as { cumulative?: unknown }).cumulative],
   ])('an edge of an airport goes by its line, not by %s', (_, change) => {
     const bytes = bytesWith(({ airside }) => change(airside!.edges.find(({ line }) => line)!));
     for (const read of [readSummary, readOwnSummary])

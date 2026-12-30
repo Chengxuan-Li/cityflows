@@ -11,11 +11,13 @@ import type { Vec2 } from '../../src/geo/vec2';
 import {
   ANY_OTHER,
   MOST_LINES_M,
+  MOST_SIZE,
   MOST_THINGS,
   MOST_WIDTH_M,
   type Most,
   type Within,
 } from './near-limits';
+import type { InJson, Is } from './near-shapes';
 
 export function must(holds: boolean, what: string): asserts holds {
   if (!holds) throw new Error(`not a summary of a near detail: ${what}`);
@@ -206,6 +208,15 @@ export const wide: Field<number> = {
   read(count, from, name) {
     const all = num.read(count, from, name);
     for (const n of all) from.within(`its ${name} of`, Math.abs(n), MOST_WIDTH_M, ' m');
+    return all;
+  },
+};
+/** How many levels something is over the ground, or under it. */
+export const level: Field<number> = {
+  write: num.write,
+  read(count, from, name) {
+    const all = num.read(count, from, name);
+    for (const n of all) from.within(`its ${name} of`, Math.abs(n), MOST_SIZE.layer!);
     return all;
   },
 };
@@ -416,16 +427,14 @@ export function record<S extends Record<string, Field<unknown>>>(shape: S): Fiel
 /** So many things within one another has no value that is sent. */
 const DEEPEST = 16;
 /** How many values what was JSON has in it. Without end if one is a number that a generator would never
- * come to the end of, or a text where such a number goes: it would be reckoned with too. */
+ * come to the end of. What each is to be at all is held by its name (near-shapes.ts). */
 export function valuesIn(value: unknown, name = '', depth = 0): number {
-  if (typeof value === 'number') {
-    return Math.abs(value) <= (/^[xy]$|M$/.test(name) ? MOST_PLACE : MOST) ? 1 : Infinity;
-  }
-  if (typeof value === 'string') return /^[xy]$|M$/.test(name) ? Infinity : 1;
+  if (typeof value === 'number')
+    return Math.abs(value) <= (/^[xy]$/.test(name) ? MOST_PLACE : MOST) ? 1 : Infinity;
   if (typeof value !== 'object' || value === null) return 1;
   if (depth >= DEEPEST) return Infinity;
   let count = 1;
-  if (Array.isArray(value)) for (const item of value) count += valuesIn(item, '', depth + 1);
+  if (Array.isArray(value)) for (const item of value) count += valuesIn(item, name, depth + 1);
   else for (const [key, item] of Object.entries(value)) count += valuesIn(item, key, depth + 1);
   return count;
 }
@@ -433,15 +442,14 @@ const isPlace = (value: unknown): value is Vec2 => {
   const { x, y } = (value ?? {}) as Partial<Vec2>;
   return typeof x === 'number' && typeof y === 'number';
 };
-/** Holds what is said in JSON of how wide a thing is, as `wide` is held. */
-export function holdWidths(of: object, name: string, from: ColumnReader) {
-  for (const [key, value] of Object.entries(of))
-    if (typeof value === 'number' && (key === 'widthM' || key === 'crownM'))
-      from.within(`its ${name}.${key} of`, Math.abs(value), MOST_WIDTH_M, ' m');
-}
-/** Holds the lists and lines of what was JSON, as those of the columns are. A piece of a line is one from a
- * place to a place. */
-function hold(value: unknown, name: string, from: ColumnReader) {
+/** Holds the numbers, lists and lines of what was JSON, as those of the columns are: a number by the last
+ * name that it is under, and so are those of a list. A piece of a line is one from a place to a place. */
+export function hold(value: unknown, name: string, from: ColumnReader, last = '') {
+  if (typeof value === 'number') {
+    const unit = last.endsWith('M') ? ' m' : '';
+    const most = Object.hasOwn(MOST_SIZE, last) ? MOST_SIZE[last] : unit && MOST_PLACE;
+    if (most) from.within(`its ${name} of`, Math.abs(value), most, unit);
+  }
   if (typeof value !== 'object' || value === null) return;
   if (Array.isArray(value)) {
     from.entries(name, [value.length], ANY_OTHER);
@@ -449,18 +457,19 @@ function hold(value: unknown, name: string, from: ColumnReader) {
     for (const item of value as unknown[]) {
       const { from: start, to: end } = (item ?? {}) as { from?: unknown; to?: unknown };
       if (isPlace(start) && isPlace(end)) from.along([start, end], name, ANY_OTHER);
-      hold(item, `${name}[]`, from);
+      hold(item, `${name}[]`, from, last);
     }
     return;
   }
-  holdWidths(value, name, from);
   const isNamed = from.isNamed(name);
   if (isNamed) from.entries(`${name}{}`, [Object.keys(value).length]);
   for (const [key, item] of Object.entries(value))
-    hold(item, isNamed ? `${name}{}` : `${name}.${key}`, from);
+    if (isNamed) hold(item, `${name}{}`, from);
+    else hold(item, `${name}.${key}`, from, key);
 }
-/** A value as JSON, which gives back the same numbers. All of a name have `most` bytes together. */
-export const json = <T extends object>(most: number): Field<T> => ({
+/** A value as JSON, which gives back the same numbers, and is what `is` says. All of a name have `most` bytes
+ * together. */
+export const json = <T extends object>(most: number, is: Is<InJson<T>>): Field<T> => ({
   write(values, to, name) {
     const texts = values.map((value) => new TextEncoder().encode(JSON.stringify(value)));
     to.add(
@@ -483,7 +492,9 @@ export const json = <T extends object>(most: number): Field<T> => ({
     return Array.from(lengths, (length: number) => {
       const value = parsed(all.subarray(at, (at += length)));
       const count = valuesIn(value);
-      must(typeof value === 'object' && value !== null && count < Infinity, `its ${name}`);
+      must(count < Infinity, `its ${name}`);
+      const wrong = is(value);
+      must(wrong === undefined, `its ${name}${wrong}`);
       from.make(count);
       hold(value, name, from);
       return value as T;

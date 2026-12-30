@@ -19,9 +19,10 @@ import type {
 import {
   ColumnReader,
   ColumnWriter,
-  holdWidths,
   flag,
+  hold,
   json,
+  level,
   line,
   list,
   mapId,
@@ -56,6 +57,7 @@ import {
   MOST_JSON,
   MOST_LAND_CORNERS,
   MOST_LAND_M2,
+  MOST_LETTERS,
   MOST_MET,
   MOST_NODES,
   MOST_OF_CLASS,
@@ -63,6 +65,7 @@ import {
   MOST_ROOFED,
   type Within,
 } from './near-limits';
+import { isAbout, isAirport, isAirside, isLayout } from './near-shapes';
 import { boxOf, type Box, type Region } from './units';
 
 // --- What it says ---------------------------------------------------------------------------------
@@ -111,12 +114,12 @@ const street = record({
 /** The paths round the footbridges, and what else is made of a path by the same maker (near-live.ts
  * `pathsRound`). */
 const walkNode = record({
-  ...{ pos: place, layer: num, links: list(whole) },
+  ...{ pos: place, layer: level, links: list(whole) },
   /** Where it is on a bridge: the height of what it stands on, and its own above that. */
   ...{ groundM: maybe(num), liftM: maybe(num) },
 });
 const walkLink = record({
-  ...{ line, lengthM: num, kind: text, layer: num, widthM: wide, generated: flag },
+  ...{ line, lengthM: num, kind: text, layer: level, widthM: wide, generated: flag },
   ...{ from: whole, to: whole },
   /** The road or the junction that it is a pavement of. */
   ...{ road: maybe(whole), node: maybe(whole) },
@@ -128,11 +131,11 @@ const walkLink = record({
 });
 
 const track = record({
-  ...{ line, layer: num, kind: text, service: maybe(text), form: maybe(text) },
+  ...{ line, layer: level, kind: text, service: maybe(text), form: maybe(text) },
   ...{ tunnel: flag, bridge: flag, covered: flag },
 });
 const platform = record({
-  layer: num,
+  layer: level,
   /** Its outline, or the line it is mapped as. */
   ...{ ring: maybe(line), line: maybe(line) },
 });
@@ -209,10 +212,14 @@ const feature: Field<ContextFeature> = {
       const last = known.get(text);
       if (last) return last;
       const about = parsed(text) as Partial<ContextFeature> | undefined;
-      must(!!about && Object.keys(about).length <= MOST_SAID, `its ${name}`);
+      const wrong = isAbout(about);
+      must(!!about && wrong === undefined, `its ${name}${wrong}`);
+      must(Object.keys(about).length <= MOST_SAID, `its ${name}`);
       must(valuesIn(about) < Infinity, `its ${name}`);
-      must(['area', 'line', 'point'].includes(about.kind!), `its ${name}`);
-      must(!('spacingM' in about) || Number(about.spacingM) >= LEAST_APART_M, `its ${name}`);
+      must(!('spacingM' in about) || about.spacingM! >= LEAST_APART_M, `its ${name}.spacingM`);
+      for (const [key, value] of Object.entries(about))
+        if (typeof value === 'string')
+          from.within(`its ${name}.${key} of`, value.length, MOST_LETTERS, ' letters');
       known.set(text, about);
       return about;
     };
@@ -224,7 +231,7 @@ const feature: Field<ContextFeature> = {
       must(!!first?.length && (about.kind === 'area' || rings.length === 1), `its ${name}`);
       must(about.kind !== 'point' || first.length === 1, `its ${name}`);
       counted(about, rings);
-      holdWidths(about, name, from);
+      hold(about, name, from);
       const where =
         about.kind === 'area'
           ? { rings }
@@ -245,7 +252,7 @@ const said = record({
   ...{ land: list(feature), waters: list(feature) },
   /** How the ground has laid out each site of allotments, which is a feature of the land: the sheds, fences
    * and plants of the plots stand by the beds that are drawn there. */
-  plots: list(record({ site: whole, layout: json<AllotmentLayout>(MOST_JSON.plots) })),
+  plots: list(record({ site: whole, layout: json<AllotmentLayout>(MOST_JSON.plots, isLayout) })),
   /** Parking along a kerb: a tree may hang over it. */
   strips: list(outline),
   /** Car parks, and the stripes of the crossings: nothing grows there. */
@@ -255,13 +262,13 @@ const said = record({
   /** The mapped paths, all of them. */
   paths: list(record({ line, kind: text })),
   /** Those that end where paths of another level do: an elevator may stand there. */
-  lifts: list(record({ line, layer: num })),
+  lifts: list(record({ line, layer: level })),
   walkNodes: list(walkNode),
   walkLinks: list(walkLink),
   tracks: list(track),
   platforms: list(platform),
   /** The outlines of the islands that were made for stops of a tram. */
-  islands: list(record({ ring: line, layer: num })),
+  islands: list(record({ ring: line, layer: level })),
   /** What is opened in the ground: for a railway's cutting, and for the ramp of a tunnel. */
   cuttings: list(line),
   trenches: list(line),
@@ -274,8 +281,8 @@ const said = record({
   theme: maybe(named<MarkingThemeId>()),
   supports: list(support),
   heads: list(head),
-  airport: maybe(json<Airport>(MOST_JSON.airport)),
-  airside: maybe(json<AirsideGraph>(MOST_JSON.airport)),
+  airport: maybe(json<Airport>(MOST_JSON.airport, isAirport)),
+  airside: maybe(json<AirsideGraph>(MOST_JSON.airport, isAirside)),
 });
 export type SummaryRoad = ValueOf<typeof road>;
 export type RoadProfile = ValueOf<typeof profile>;
@@ -343,6 +350,7 @@ function terrainOf(ground: Ground, within: Within): Terrain {
   within('its ground, nodes:', raw.length, MOST_NODES);
   must(isWhole(cols, 2, raw.length) && isWhole(rows, 2, raw.length), 'its grid');
   must(cols * rows === raw.length, 'its ground');
+  must([cellM, baseM].every(Number.isFinite), 'its grid');
   must(cellM >= CELL_M[0] && cellM <= CELL_M[1] && Math.abs(baseM) <= MOST_PLACE, 'its grid');
   within('its ground, cells to a kilometre:', 1000 / cellM, MOST_CELLS_A_KM);
   must(isPlace(originM) && Math.hypot(originM.x, originM.y) <= MOST_PLACE, 'its grid');
@@ -402,7 +410,7 @@ export function summaryBytes(summary: Told): Uint8Array {
 function headerOf(bytes: Uint8Array): Header {
   const header = parsed(bytes) as Partial<Header> | null | undefined;
   must(typeof header === 'object' && header !== null, 'its header');
-  const { geo, region, grid, texts, columns, mappedTracks } = header;
+  const { geo, country, region, grid, texts, columns, mappedTracks } = header;
   must([texts, columns].every(Array.isArray), 'its header');
   must(
     columns!.every((column) => Array.isArray(column) && typeof column[0] === 'string'),
@@ -413,6 +421,7 @@ function headerOf(bytes: Uint8Array): Header {
     'its texts',
   );
   must(!!geo && isScale(geo.scale), 'its frame');
+  must(country === undefined || typeof country === 'string', 'its country');
   must(isPlace({ x: geo.origin?.lon, y: geo.origin?.lat }), 'its frame');
   must(!!region && [region.own, region.near, region.read].every(isBox), 'its region');
   must(Array.isArray(region.along) && region.along.every(isBox), 'its region');
@@ -420,24 +429,11 @@ function headerOf(bytes: Uint8Array): Header {
   return header as Header;
 }
 
-const areListed = (of: object, names: string[]) =>
-  names.every((name) => Array.isArray((of as Record<string, unknown>)[name]));
-/** The plots of a site have what is looked for in one, and lie in a site. */
+/** The plots of a site lie in one. */
 function laidOut({ plots, land }: Told) {
-  const isPiece = (piece: { from: Vec2; to: Vec2 } | null) =>
-    isPlace(piece?.from) && isPlace(piece?.to);
-  for (const { site, layout } of plots) {
+  for (const { site } of plots) {
     const feature = land[site];
     must(feature?.kind === 'area' && feature.sub === 'allotments', 'its plots');
-    must(areListed(layout, ['plots', 'fences', 'hedges', 'shrubs', 'trees']), 'its plots');
-    for (const plot of [layout, ...layout.plots]) {
-      must(!!plot && areListed(plot, ['fences', 'hedges', 'shrubs', 'trees']), 'its plots');
-      must([...plot.fences, ...plot.hedges].every(isPiece), 'its plots');
-    }
-    must(
-      layout.plots.every((plot) => areListed(plot, ['ring', 'raised', 'props', 'sheds', 'bushes'])),
-      'its plots',
-    );
   }
 }
 
@@ -447,14 +443,11 @@ const isMeasured = (
   { line, cumulative, lengthM }: AirsideGraph['edges'][number],
   isNear = (a: number, b: number) => Math.abs(a - b) <= 0.01,
 ) => {
-  if (!Array.isArray(line) || line.length < 2 || !line.every(isPlace)) return false;
+  if (line.length < 2) return false;
   const far = cumulativeLengths(line);
-  // It came through JSON as a list.
-  const told = cumulative as unknown;
   return (
-    Array.isArray(told) &&
-    told.length === far.length &&
-    told.every((m, i) => isNear(m as number, far[i]!)) &&
+    cumulative.length === far.length &&
+    cumulative.every((m, i) => isNear(m, far[i]!)) &&
     isNear(lengthM, far.at(-1)!)
   );
 };
@@ -469,33 +462,21 @@ const boxed = (edges: readonly { line: Vec2[]; widthM: number }[]) =>
       }, sum),
     0,
   );
-/** An airport has the lists that near-city.ts and near-local.ts go through themselves, and each runway its
- * line. What else is asked of it costs its layer, if it is not there. */
+/** The runways and edges of an airport go by their lines. What else does not fit in it costs its layer. */
 function airborne({ airport, airside }: Told, within: Within) {
   // A runway's pavement goes along each edge that it names, also along one that it names twice.
   const lengths = new Map(
-    Object.entries(airport?.edges ?? {}).map(([id, edge]) => {
-      const line: unknown = edge?.line;
-      return [id, Array.isArray(line) ? polylineLength(line.filter(isPlace) as Vec2[]) : 0];
-    }),
+    Object.entries(airport?.edges ?? {}).map(([id, { line }]) => [id, polylineLength(line)]),
   );
   let paved = 0;
   for (const runway of Object.values(airport?.runways ?? {}))
-    if (Array.isArray(runway?.edges)) for (const id of runway.edges) paved += lengths.get(id) ?? 0;
+    for (const id of runway.edges) paved += lengths.get(id) ?? 0;
   within('its airport, edges of runways:', paved, limits['airport.edges{}.line']!.allM, ' m');
   if (!airside) return;
-  const { nodes, edges, stands, runways } = airside;
-  must(areListed(airside, ['nodes', 'edges', 'stands', 'runways']), 'its airport');
+  const { edges, runways } = airside;
   must(
-    [nodes, edges, stands].every((list) => list.every((one) => typeof one?.id === 'string')),
-    'its airport',
-  );
-  must(
-    runways.every(
-      (runway) =>
-        Array.isArray(runway?.line) && runway.line.length > 1 && runway.line.every(isPlace),
-    ),
-    'its airport',
+    runways.every(({ line }) => line.length > 1),
+    'its airport: a runway without a line',
   );
   must(
     edges.every((edge) => isMeasured(edge)),

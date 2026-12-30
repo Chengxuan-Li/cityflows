@@ -40,6 +40,16 @@ export const MOST_THINGS = 2 ** 22;
 export const MOST_LINES_M = 1e7;
 /** The widest that anything may be, metres: 16 times the widest runway that was met. */
 export const MOST_WIDTH_M = 1000;
+/** The most of the numbers that are said of a thing in JSON or of the land, by their names; other metres are no
+ * more than those of a place. No maker goes up what it may be given of the land step by step, but a tree keeps
+ * off all that is within its crown. The highest there is has 830 m, and a map has no more than some 10 levels. */
+export const MOST_SIZE: Record<string, number> = {
+  ...{ widthM: MOST_WIDTH_M, depthM: MOST_WIDTH_M, diameterM: MOST_WIDTH_M, crownM: MOST_WIDTH_M },
+  ...{ heightM: 1000, layer: 20 },
+};
+/** The longest that a text may be that is said of the land: OpenStreetMap has none that is longer. What holds
+ * a tower's wires is made arm by arm as it reads there. */
+export const MOST_LETTERS = 255;
 /** The most bytes of what goes as JSON: some 8 times the plots of Stuttgart's 7 sites, and 12 times the
  * airport of Frankfurt. */
 export const MOST_JSON = { plots: 4e6, airport: 2e6 };

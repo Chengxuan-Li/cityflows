@@ -368,13 +368,14 @@ describe('what is no more than well written', () => {
     const made = buildBy((columns) =>
       changeJson(columns, 'airside', (one) => change(one as Holder)),
     );
-    await expect(made).rejects.toThrow('not a summary of a near detail: its airport');
+    await expect(made).rejects.toThrow('not a summary of a near detail: its airside');
   });
 
   it('what costs a layer costs no other', async () => {
     const { ok, errors, parts } = await buildBy((columns) =>
       changeJson(columns, 'airport', (one) => {
-        for (const name of Object.keys(one as Holder)) delete (one as Holder)[name];
+        for (const runway of Object.values((one as Holder).runways as Holder))
+          (runway as Holder).edges = names;
       }),
     );
     expect({ ok, parts }).toEqual({ ok: true, parts: 8 });
@@ -383,11 +384,12 @@ describe('what is no more than well written', () => {
   });
 
   it('and what costs them all is told, not thrown', async () => {
-    const { ok, errors } = await buildBy((columns) =>
-      changeJson(columns, 'plots[].layout', (site) => {
-        (((site as Holder).plots as Holder[])[0]!.ring as Json[])[0] = null;
-      }),
-    );
+    const { ok, errors } = await buildBy((columns) => {
+      // A cutting of no corner.
+      const [corners] = columns['cuttings[]#']!;
+      columns['cuttings[]#']![0] = 0;
+      columns['cuttings[][]'] = columns['cuttings[][]']!.slice(2 * corners!);
+    });
     expect(ok).toBe(false);
     expect(errors).toEqual([expect.stringMatching(/^core: what is made of the summary: /)]);
   });
