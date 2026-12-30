@@ -25,9 +25,9 @@ export const skyLight = () => new HemisphereLight('#e3f4ff', '#cfc6b8', 2.4);
 /** From where to where the haze thickens, metres along the view, for a camera `highM` over the
  * ground and `awayM` from the middle of the view. It is full where the tiles end (footprint.ts); a
  * view straight down has none. */
-export function hazeOf(highM: number, awayM: number) {
+export function hazeOf(highM: number, awayM: number, reachOf = furthestM) {
   const level = Math.sqrt(Math.max(0, 1 - (highM / awayM) ** 2));
-  const reach = Math.max(furthestM(highM), awayM) * level;
+  const reach = Math.max(reachOf(highM), awayM) * level;
   return { near: awayM + 0.3 * reach + 1, far: awayM + reach + 2 };
 }
 
@@ -37,7 +37,7 @@ export function hazeOver(fog: Fog) {
   const material = new ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { haze: { value: new Color(HAZE) }, fog: { value: fog } },
+    uniforms: { haze: { value: new Color(HAZE) }, fog: { value: fog }, whole: { value: 1 } },
     vertexShader: `varying float deep;
       void main() {
         vec4 at = modelViewMatrix * vec4(position, 1.0);
@@ -45,10 +45,11 @@ export function hazeOver(fog: Fog) {
         gl_Position = projectionMatrix * at;
       }`,
     fragmentShader: `uniform vec3 haze;
+      uniform float whole;
       uniform struct { float near, far; } fog;
       varying float deep;
       void main() {
-        gl_FragColor = vec4(haze, smoothstep(fog.near, fog.far, deep));
+        gl_FragColor = vec4(haze, whole * smoothstep(fog.near, fog.far, deep));
         #include <colorspace_fragment>
       }`,
   });

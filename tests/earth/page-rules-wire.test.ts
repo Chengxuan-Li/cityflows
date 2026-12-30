@@ -14,7 +14,7 @@ const panel = vi.hoisted(() => ({
   change: undefined as ((rules: Rules) => void) | undefined,
 }));
 /** The borders, without the network. */
-vi.mock('../../src/earth/tiles', () => ({
+vi.mock('../../src/earth/tiles/remote', () => ({
   countryAt: (lon: number) =>
     Promise.resolve(
       lon > 100 ? { country: 'JP', subdivision: 'JP-13' } : { country: 'DE', subdivision: 'DE-BW' },

@@ -1,4 +1,5 @@
 import type { BuildReply, BuildRequest } from '../contract';
+import { unpack } from '../tiles/packed';
 import { buildTile } from '.';
 
 /** The build worker's side of the contract: jobs in the order they came, one at a time, with a turn
@@ -22,7 +23,7 @@ export function answer(reply: (message: BuildReply, transfer: ArrayBuffer[]) => 
   const run = ({ job, features, rules, options }: Extract<BuildRequest, { type: 'build' }>) => {
     const start = performance.now();
     try {
-      const built = buildTile(features, rules, options);
+      const built = buildTile(unpack(features), rules, options);
       reply({ type: 'built', job, built, ms: performance.now() - start }, built.transfer);
     } catch (error) {
       reply({ type: 'failed', job, error: String(error) }, []);

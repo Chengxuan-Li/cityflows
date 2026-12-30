@@ -1,0 +1,97 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Map as GlMap } from 'maplibre-gl';
+import { farLook } from '../../src/earth/page/far-look';
+import { Region } from '../../src/earth/page/region';
+import { warmPrograms } from '../../src/earth/page/warm-programs';
+import { plain } from '../../src/earth/rules';
+import { rulesFor } from '../../src/earth/rules/regional';
+
+const red = (hex: number) => (hex >> 16) - (hex & 255);
+
+describe('a town from afar', () => {
+  const [freiburg, tokyo] = [
+    rulesFor('DE', 'DE-BW', undefined, { lon: 7.85, lat: 48 }),
+    rulesFor('JP', 'JP-13', undefined, { lon: 139.8, lat: 35.7 }),
+  ];
+  it('has the roofs of its rules, in their shares', () => {
+    for (const rules of [freiburg, tokyo, plain, { ...plain, roofColours: [] }]) {
+      const { houses, large } = farLook(rules);
+      for (const tones of [houses, large])
+        expect(tones.reduce((sum, [, share]) => sum + share, 0)).toBeCloseTo(1);
+    }
+    const shapes = { roofShapes: { flat: 1 }, apartmentRoofShapes: undefined };
+    const flat = [{ colour: '#112233', share: 3 }];
+    expect(farLook({ ...plain, ...shapes, flatRoofColours: flat }).houses).toEqual([[0x112233, 1]]);
+  });
+  it('is red where the roofs are, and grey where they are', () => {
+    expect(red(farLook(freiburg).ground)).toBeGreaterThan(red(farLook(tokyo).ground) + 10);
+  });
+  it('is as high as the rules say', () => {
+    const look = farLook({ ...plain, defaultHeightM: 7, apartmentHeightM: undefined });
+    expect([look.houseM, look.largeM]).toEqual([7, 7]);
+  });
+});
+
+describe('the region under the view', () => {
+  const view = { lon: 7.85, lat: 48, zoom: 9 };
+  it('is asked for once near enough, and again only further on or after a failure', async () => {
+    const countryAt = vi.fn(() => Promise.resolve({ country: 'DE', subdivision: 'DE-BW' }));
+    const onRules = vi.fn();
+    const region = new Region({
+      countryAt,
+      regional: () => Promise.resolve({ rulesFor }),
+      onRules,
+    });
+    region.look({ ...view, zoom: 6 });
+    expect(countryAt).not.toHaveBeenCalled();
+    region.look(view);
+    region.look({ ...view, lon: 7.9 });
+    await vi.waitFor(() => expect(onRules).toHaveBeenCalledTimes(1));
+    expect(countryAt).toHaveBeenCalledTimes(1);
+    // The same region: no news.
+    region.look({ ...view, lon: 8.8 });
+    await vi.waitFor(() => expect(countryAt).toHaveBeenCalledTimes(2));
+    countryAt.mockRejectedValueOnce(new Error('offline'));
+    region.look({ ...view, lon: 9.6 });
+    await vi.waitFor(() => expect(countryAt).toHaveBeenCalledTimes(3));
+    await new Promise((done) => setTimeout(done, 0));
+    region.look({ ...view, lon: 9.6 });
+    expect(countryAt).toHaveBeenCalledTimes(4);
+    expect(onRules).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the map’s shaders', () => {
+  const globe = { name: 'globe', define: '#define GLOBE', prelude: 1 };
+  const flat = { shaderVariantName: 'mercator', shaderDefine: '', shaderPreludeCode: 2 };
+  const ask = { name: 'fill', showOverdrawInspector: false, useTerrain: false, defines: [] };
+  const made = (getProgram: (variant: object) => unknown, projection: object = flat) =>
+    ({
+      painter: { programCache: { getProgram } },
+      style: { projection: { _mercatorProjection: projection } },
+    }) as unknown as GlMap & { painter: { programCache: { getProgram(v: object): unknown } } };
+
+  it('are compiled for the flat map too, each once, after those of the globe', async () => {
+    vi.stubGlobal('window', {});
+    const compiled = vi.fn(() => 'program');
+    const map = made(compiled);
+    const count = warmPrograms(map);
+    const { getProgram } = map.painter.programCache;
+    for (let i = 0; i < 3; i++)
+      expect(getProgram({ ...ask, projectionShaderVariant: globe })).toBe('program');
+    getProgram({ ...ask, name: 'line', projectionShaderVariant: globe });
+    expect(count()).toBe(0);
+    await vi.waitFor(() => expect(count()).toBe(2));
+    const variant = { name: 'mercator', define: '', prelude: 2 };
+    expect(compiled).toHaveBeenCalledWith({ ...ask, projectionShaderVariant: variant });
+    vi.unstubAllGlobals();
+  });
+
+  it('are left alone where maplibre is not as expected', () => {
+    const compiled = vi.fn();
+    const map = made(compiled, {});
+    expect(warmPrograms(map)()).toBe(0);
+    expect(map.painter.programCache.getProgram).toBe(compiled);
+    expect(warmPrograms({} as GlMap)()).toBe(0);
+  });
+});

@@ -7,8 +7,10 @@ import type { ContextAreaFeature } from '../../schema/city';
 import { Countries, type Where } from './country';
 import { filledShapes } from './facts';
 import { Host, Kept, netDefaults, type NetOptions } from './net';
+import type { CoarseId } from '../page/footprint';
 import { OpenFreeMapTiles } from './openfreemap';
 import { OVERTURE_RELEASE, OvertureTiles, type LeftOut } from './overture';
+import type { Polygon } from './shapes';
 
 export { OVERTURE_RELEASE } from './overture';
 export type { LeftOut } from './overture';
@@ -44,6 +46,8 @@ export interface Tiles {
   onSourceChange: (heard: (state: SourceState) => void) => () => void;
   /** The country a place lies in, by Overture's borders; empty where it is not known. */
   countryAt: (lon: number, lat: number, signal?: AbortSignal) => Promise<Where>;
+  /** The built ground of a tile of zoom 13, from OpenFreeMap (openfreemap.ts). */
+  builtGround: (tile: CoarseId, signal?: AbortSignal) => Promise<Polygon[]>;
   stats: () => TilesStats;
 }
 
@@ -188,6 +192,7 @@ export function createTiles(options: TilesOptions = {}): Tiles {
         if (signal?.aborted) throw error;
         return {};
       }),
+    builtGround: (tile, signal) => free.builtGround(tile, signal),
     stats: () => ({
       requests: overtureHost.requests + freeHost.requests,
       bytes: overtureHost.bytes + freeHost.bytes,
@@ -195,7 +200,3 @@ export function createTiles(options: TilesOptions = {}): Tiles {
     }),
   };
 }
-
-/** The session's own. */
-export const { fetchTile, fetchTileFirst, warm, buildingSource, onSourceChange, countryAt, stats } =
-  createTiles();

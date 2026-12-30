@@ -29,8 +29,9 @@ export function middleOf({ lon, lat }: Pick<Camera, 'lon' | 'lat'>): At {
 export const metresPerPixel = ({ lat, zoom }: Pick<Camera, 'lat' | 'zoom'>) =>
   (EQUATOR_M * Math.cos(lat * RAD)) / (512 * 2 ** zoom);
 
-/** The ground in view: a convex outline, in tiles. */
-export function footprint(camera: Camera): At[] {
+/** The ground in view: a convex outline, in tiles. It ends where `reachOf` says, in metres from
+ * the middle for an eye so many metres high. */
+export function footprint(camera: Camera, reachOf: (eyeM: number) => number = furthestM): At[] {
   const middle = middleOf(camera);
   const { sideM } = frameOf(tileAt(camera.lon, camera.lat));
   const perPixel = metresPerPixel(camera);
@@ -38,7 +39,7 @@ export function footprint(camera: Camera): At[] {
   const away = ((0.5 * camera.heightPx) / Math.tan(half)) * perPixel;
   const pitch = camera.pitchDeg * RAD;
   const high = away * Math.cos(pitch);
-  const furthest = furthestM(high);
+  const furthest = reachOf(high);
   const across = (Math.tan(half) * camera.widthPx) / camera.heightPx;
   const [sin, cos] = [Math.sin(camera.bearingDeg * RAD), Math.cos(camera.bearingDeg * RAD)];
   /** The ground an edge of the view meets, by its angle above the middle. */
@@ -101,6 +102,48 @@ export function tilesInView(camera: Camera, margin = 0): TileId[] {
       found.push({ tile, far: Math.hypot(x + 0.5 - middle.x, y + 0.5 - middle.y) });
     }
   // Equal distances keep the order of the rows: the sort is stable.
+  return found.sort((a, b) => a.far - b.far).map(({ tile }) => tile);
+}
+
+/** Tells whether a tile is in a view or `margin` tiles from its edge, whatever the view's zoom. */
+export function seesTile(camera: Camera, margin = 0) {
+  const outline = footprint(camera);
+  const middle = middleOf(camera);
+  return ({ x, y }: TileId) =>
+    meets(outline, x + Math.round((middle.x - x - 0.5) / SIDE) * SIDE, y, margin);
+}
+
+/** A tile of a zoom above `TILE_Z`'s: one of zoom 13 is four of ours. */
+export interface CoarseId {
+  z: number;
+  x: number;
+  y: number;
+}
+export const coarseKey = ({ z, x, y }: CoarseId) => `${z}/${x}/${y}`;
+
+/** What is far off is drawn in blocks, so it may reach further than the buildings, metres. */
+export const furthestBlocksM = (eyeM: number) => Math.min(9000, 1500 + 6 * eyeM);
+
+/** The tiles of zoom `z` that a view shows, nearest the middle first. */
+export function coarseInView(camera: Camera, z: number): CoarseId[] {
+  const scale = 2 ** (TILE_Z - z);
+  const side = SIDE / scale;
+  const small = ({ x, y }: At): At => ({ x: x / scale, y: y / scale });
+  const outline = footprint(camera, furthestBlocksM).map(small);
+  const middle = small(middleOf(camera));
+  const [xs, ys] = [outline.map((p) => p.x), outline.map((p) => p.y)];
+  const found: { tile: CoarseId; far: number }[] = [];
+  for (
+    let y = Math.max(0, Math.floor(Math.min(...ys)));
+    y <= Math.min(side - 1, Math.max(...ys));
+    y++
+  )
+    for (let x = Math.floor(Math.min(...xs)); x <= Math.max(...xs); x++)
+      if (meets(outline, x, y, 0))
+        found.push({
+          tile: { z, x: ((x % side) + side) % side, y },
+          far: Math.hypot(x + 0.5 - middle.x, y + 0.5 - middle.y),
+        });
   return found.sort((a, b) => a.far - b.far).map(({ tile }) => tile);
 }
 

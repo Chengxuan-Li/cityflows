@@ -8,6 +8,7 @@ import type {
   LineLayerSpecification,
   StyleSpecification,
 } from 'maplibre-gl';
+import { between } from '../build/mix';
 import { HAZE, SKY } from './light';
 import { LEVELS } from './tile-levels';
 
@@ -29,6 +30,9 @@ export const farLayers = (slow: boolean) => ({
 });
 /** The first layer of names: the buildings are drawn below it. */
 export const FIRST_NAMES = 'water-names';
+/** Where people live, as one tint: from afar it stands for the town, in the tone of its roofs
+ * (far-look.ts). */
+export const TOWN_GROUND = 'town';
 
 const colours = {
   land: '#eeebe3',
@@ -143,6 +147,17 @@ const borders = (id: string, from: string): LineLayerSpecification => ({
   paint: { 'line-color': colours.border, 'line-width': zoomed(1, 0, 0.4, 8, 1.4) },
 });
 
+/** The tint of the built-up ground by zoom: a town's tone from afar, `0xrrggbb`, until its blocks come
+ * (handover.ts), then the quiet ground between them. As one colour and not as a thin one, so that
+ * areas that lie over each other are not seen. */
+export function townTint(tone?: number): ExpressionSpecification {
+  const quiet = parseInt(colours.town.slice(1), 16);
+  const land = parseInt(colours.land.slice(1), 16);
+  const css = (hex: number) => `#${hex.toString(16).padStart(6, '0')}`;
+  const from = tone === undefined ? quiet : between(land, tone, 0.85);
+  return ['interpolate', ['linear'], ['zoom'], 12.7, css(from), 13.3, css(quiet)];
+}
+
 /** The letters of most names' labels, Latin and its accents. */
 export const LETTERS = ['0-255', '256-511'].map((range) =>
   GLYPHS.replace('{fontstack}', encodeURIComponent(FONT)).replace('{range}', range),
@@ -170,6 +185,17 @@ export function mapStyle(): StyleSpecification {
         'raster-saturation': 0.15,
       },
     },
+    // Under the woods and fields: the bounds of a suburb take in what lies round it.
+    fill(
+      TOWN_GROUND,
+      'landuse',
+      townTint(),
+      classIs(
+        ...['residential', 'suburb', 'quarter', 'neighbourhood'],
+        ...['commercial', 'retail', 'industrial'],
+      ),
+      zoomed(1, 6, 0.5, 8, 0.95),
+    ),
     fill(
       'cover',
       'landcover',
@@ -194,13 +220,6 @@ export function mapStyle(): StyleSpecification {
       ],
       undefined,
       zoomed(1, 6, 0.6, 9, 1),
-    ),
-    fill(
-      'town',
-      'landuse',
-      colours.town,
-      classIs('residential', 'suburb', 'neighbourhood', 'commercial', 'retail', 'industrial'),
-      zoomed(1, 6, 0.4, 10, 0.8),
     ),
     fill(
       'green',

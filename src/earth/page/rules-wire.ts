@@ -3,19 +3,23 @@
 import './rules-wire.css';
 import { tileKey, type Camera, type FetchTile, type Rules, type StreamChange } from '../contract';
 import { mountRulesPanel, type RulesPanel } from '../rules/panel';
-import { countryAt } from '../tiles';
+import { isPacked } from '../tiles/packed';
+import { countryAt } from '../tiles/remote';
 import type { Place } from './address';
 import { AWAY_KM, awayKm } from './arrival';
 import { ChangeCount } from './change-count';
 import { copied } from './copy';
 import { tilesInView } from './footprint';
-import { groundInView, middlesOf, type Middles } from './in-view';
-import { mappedRoofs } from './mapped-roofs';
+import { buildingsOf, groundInView, type Buildings } from './in-view';
 import { PlaceRules } from './place-rules';
 import { sameValues, whose } from './whose';
 
 /** The address follows a dragged slider when it rests: browsers refuse too many changes of it. */
 const REST_MS = 300;
+/** While tiles come the counts are told this often. */
+const TELL_MS = 250;
+/** Whoever comes this near by hand gets the rules of the place. */
+export const RULES_ZOOM = 13;
 /** How long the button says that the link was copied. */
 const COPIED_MS = 2500;
 
@@ -49,6 +53,11 @@ const markup = `
   <div class="side-body" id="side-body">
     <button type="button" class="side-own">Reset to this place's own rules</button>
   </div>`;
+
+const middleAt = ({ middles }: Buildings, i: number) => ({
+  x: middles[2 * i]!,
+  y: middles[2 * i + 1]!,
+});
 
 const buildings = (n: number) => `${n.toLocaleString('en')} building${n === 1 ? '' : 's'}`;
 
@@ -94,16 +103,16 @@ export function wireRules(parts: Parts) {
   }
 
   /** Of each tile: where its buildings are, and which have a mapped roof. */
-  const known = new Map<string, { middles: Middles; mapped: Set<string> }>();
+  const known = new Map<string, Buildings & { at?: Map<string, number> }>();
   function tellMapped() {
     let [buildings, mapped] = [0, 0];
     const inView = groundInView(camera());
     for (const tile of tilesInView(camera())) {
       const of = known.get(tileKey(tile));
-      for (const [ref, middle] of of?.middles ?? []) {
-        if (!inView(tile, middle)) continue;
+      for (let i = 0; i < (of?.refs.length ?? 0); i++) {
+        if (!inView(tile, middleAt(of!, i))) continue;
         buildings++;
-        if (of!.mapped.has(ref)) mapped++;
+        mapped += of!.mapped[i]!;
       }
     }
     part('mapped').textContent = buildings
@@ -114,8 +123,11 @@ export function wireRules(parts: Parts) {
   const counted = () => {
     const inView = groundInView(camera());
     return count.in(tilesInView(camera()), (tile, id) => {
-      const middle = known.get(tileKey(tile))?.middles.get(id);
-      return !middle || inView(tile, middle);
+      const of = known.get(tileKey(tile));
+      if (!of) return true;
+      of.at ??= new Map(of.refs.map((ref, i) => [ref, i]));
+      const i = of.at.get(id);
+      return i === undefined || inView(tile, middleAt(of, i));
     });
   };
   function tellCount() {
@@ -128,6 +140,15 @@ export function wireRules(parts: Parts) {
       : said.counting
         ? `Counting: ${buildings(said.changed)} changed in view so far`
         : `${said.atLeast ? 'At least ' : ''}${buildings(said.changed)} changed in view`;
+  }
+
+  /** Once for all that comes in a moment: it goes through every building in view. */
+  let telling: ReturnType<typeof setTimeout> | undefined;
+  function tellSoon() {
+    telling ??= setTimeout(() => {
+      telling = undefined;
+      tellCount();
+    }, TELL_MS);
   }
 
   let resting: ReturnType<typeof setTimeout> | undefined;
@@ -179,7 +200,7 @@ export function wireRules(parts: Parts) {
   /** The map has come to rest. */
   function moved() {
     const view = camera();
-    if (view.zoom >= view.minZoom && (!chosenAt || isAway(view))) {
+    if (view.zoom >= RULES_ZOOM && (!chosenAt || isAway(view))) {
       if (chosenAt) onLeft();
       // A town that was reached by hand has its region's rules too; the visitor's own stay.
       choose(view, undefined, rules.inAddress);
@@ -196,10 +217,8 @@ export function wireRules(parts: Parts) {
     first(fetchTile: FetchTile): FetchTile {
       return rules.first(async (z, x, y, signal) => {
         const features = await fetchTile(z, x, y, signal);
-        known.set(tileKey(features.tile), {
-          middles: middlesOf(features),
-          mapped: mappedRoofs(features),
-        });
+        const buildings = isPacked(features) ? features.buildings : buildingsOf(features);
+        known.set(tileKey(features.tile), { ...buildings });
         return features;
       });
     },
@@ -207,7 +226,7 @@ export function wireRules(parts: Parts) {
     heard(change: StreamChange) {
       for (const tile of change.dropped) known.delete(tileKey(tile));
       count.heard(change);
-      tellCount();
+      tellSoon();
     },
     /** The address's `r`. */
     inAddress: () => rules.inAddress,
