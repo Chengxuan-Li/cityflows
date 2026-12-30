@@ -3,13 +3,14 @@ import { Map as GlMap, setWorkerUrl, type VectorTileSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { Camera, FetchTile } from '../contract';
-import { current } from '../rules';
+import { plain } from '../rules';
 import { countryAt, fetchTile, onSourceChange, stats } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
 import { createStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
+import { wireRules } from './rules-wire';
 import { bindSearch, remembering } from './search';
 import { atItsCentre } from './town-centre';
 import { TownLayer } from './town-layer';
@@ -66,10 +67,18 @@ const fetchWithCountry: FetchTile = async (z, x, y, signal) => {
   if (features.country || !place?.country) return features;
   return { ...features, country: place.country, subdivision: place.subdivision };
 };
+const rules = wireRules({
+  element: element('rules'),
+  map,
+  camera: () => cameraOf(bound ?? viewOf()),
+  setRules: (next) => stream.setRules(next),
+  keepAddress,
+  link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
+});
 const stream = createStream({
-  fetchTile: fetchWithCountry,
+  fetchTile: rules.first(fetchWithCountry),
   newWorker: () => new Worker(new URL('../build.worker.ts', import.meta.url), { type: 'module' }),
-  rules: current,
+  rules: plain,
   maxBytes: room,
   detailOf: (distanceM) => (small || distanceM > TOWN_REACH_M ? 'light' : 'town'),
 });
@@ -101,6 +110,7 @@ let again: ReturnType<typeof setTimeout> | undefined;
 stream.onChange = (change) => {
   for (const tile of change.dropped) town.remove(tile);
   for (const built of [...change.added, ...change.rebuilt]) town.add(built);
+  rules.heard(change);
   pending = change.pending;
   failures = change.failed.map(({ error }) => error);
   if (failures.length) {
@@ -146,9 +156,11 @@ function tell() {
         : '';
 }
 
+const addressOf = (view: View) => writeAddress({ view, place, rules: rules.inAddress() });
+
 function keepAddress() {
   if (bound) return;
-  const text = writeAddress({ view: viewOf(), place });
+  const text = addressOf(viewOf());
   if (text !== location.hash) history.replaceState(null, '', text);
 }
 
@@ -173,7 +185,7 @@ async function findCountry({ lon, lat }: View, chosen: Place) {
   keepAddress();
 }
 
-function goTo(view: View, chosen?: Place) {
+function goTo(view: View, chosen?: Place, link?: string) {
   place = chosen;
   if (chosen) void findCountry(view, chosen);
   bound = view;
@@ -193,6 +205,8 @@ function goTo(view: View, chosen?: Place) {
   });
   readAhead(view);
   if (view.zoom >= MIN_ZOOM) look();
+  // After the tiles of the place before are given up, and before one of this place is built.
+  rules.choose(view, chosen, link);
   tell();
 }
 
@@ -215,12 +229,14 @@ map.on('move', () => {
 map.on('resize', look);
 map.once('load', () => {
   if (start) times.arrived = performance.now();
+  if (start?.place || start?.rules || opening.zoom >= MIN_ZOOM)
+    rules.choose(opening, start?.place, start?.rules);
   look();
   tell();
 });
 window.addEventListener('hashchange', () => {
   const address = readAddress(location.hash);
-  if (address) goTo(address.view, address.place);
+  if (address) goTo(address.view, address.place, address.rules);
 });
 
 const choose = ({ name, country, subdivision, region, ...at }: Omit<Found, 'admin'>) =>

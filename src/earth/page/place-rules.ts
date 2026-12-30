@@ -1,0 +1,93 @@
+/** Which rules the town is drawn with: the place's own, or what the visitor made of them. No page
+ * here: rules-wire.ts shows it. */
+import type { FetchTile, Rules } from '../contract';
+import { decodeRules, encodeRules, plain } from '../rules';
+import type { rulesFor } from '../rules/regional';
+import type { Place } from './address';
+
+/** Tiles of a place wait this long for the code of its region, ms from the choice. Most of it goes
+ * by while the first tile is fetched and the camera flies. */
+const PATIENCE_MS = 1000;
+
+type Codes = Pick<Place, 'country' | 'subdivision'>;
+
+interface Options {
+  /** The stream's. */
+  setRules(rules: Rules): void;
+  countryAt(lon: number, lat: number): Promise<Codes>;
+  /** The regional sets, a file of their own. */
+  regional(): Promise<{ rulesFor: typeof rulesFor }>;
+  /** `own` or `changed` is another one now. */
+  onNews(): void;
+}
+
+export class PlaceRules {
+  /** The place's own rules, once its country and region are known, or known not to be found. */
+  own?: Rules;
+  /** The visitor's, while they differ from the place's. */
+  changed?: Rules;
+  private choice = 0;
+  /** Until this is done no tile is to be built. */
+  private ready: Promise<void> = Promise.resolve();
+
+  constructor(private readonly options: Options) {}
+
+  /** What the address holds of them: nothing while they are the place's own. */
+  get inAddress(): string | undefined {
+    return this.changed && encodeRules(this.changed);
+  }
+
+  /** A place was chosen; `link` is what `inAddress` gave when the address was written. */
+  choose(at: { lon: number; lat: number }, place?: Place, link?: string) {
+    const mine = ++this.choice;
+    this.own = undefined;
+    this.changed = (link && decodeRules(link)) || undefined;
+    if (this.changed) this.options.setRules(this.changed);
+    const settled = this.settle(mine, at, place);
+    this.ready = this.changed ? Promise.resolve() : settled;
+    this.options.onNews();
+  }
+
+  change(rules: Rules) {
+    this.changed = rules.version === this.own?.version ? undefined : rules;
+    this.options.setRules(this.changed ?? rules);
+    this.options.onNews();
+  }
+
+  /** The same fetch, whose tiles come when the place's rules are set: what is built from them stands
+   * in the right look from the start. */
+  first(fetchTile: FetchTile): FetchTile {
+    return async (z, x, y, signal) => {
+      const features = await fetchTile(z, x, y, signal);
+      for (let waited; waited !== this.ready;) await (waited = this.ready);
+      signal?.throwIfAborted();
+      return features;
+    };
+  }
+
+  /** Done when the rules are set; a region's code that comes later still changes them. */
+  private async settle(mine: number, at: { lon: number; lat: number }, place?: Place) {
+    const { countryAt, regional, setRules, onNews } = this.options;
+    const found: Promise<Codes> = place?.subdivision
+      ? Promise.resolve(place)
+      : countryAt(at.lon, at.lat).catch(() => ({}));
+    const late = new Promise<undefined>((done) => setTimeout(done, PATIENCE_MS));
+    const choose = await regional().then(
+      (sets) => sets.rulesFor,
+      () => () => plain,
+    );
+    const take = (codes: Codes | undefined) => {
+      if (mine !== this.choice) return;
+      const { country, subdivision } = codes?.country ? codes : (place ?? {});
+      const rules = choose(country, subdivision, place?.region, at);
+      if (!this.changed) setRules(rules);
+      if (!codes) return;
+      this.own = rules;
+      if (this.changed?.version === rules.version) this.changed = undefined;
+      onNews();
+    };
+    const codes = await Promise.race([found, late]);
+    take(codes);
+    if (!codes) void found.then(take);
+  }
+}

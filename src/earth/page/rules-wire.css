@@ -1,0 +1,99 @@
+/* The rules at the side of the page (rules-wire.ts); the controls themselves are panel.css's. */
+.over {
+  min-height: 0;
+}
+.side {
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+}
+[data-at='globe'] .side {
+  display: none;
+}
+.side-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--edge);
+}
+.side-head button {
+  flex: 1;
+  white-space: nowrap;
+}
+.side-link,
+.side-own {
+  border: 1px solid var(--field-edge);
+  color: var(--text);
+  background: #ffffff;
+}
+.side-link:hover,
+.side-own:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #ffffff;
+}
+.side-open {
+  display: none;
+}
+.side-count {
+  width: 100%;
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.side-count:empty,
+.side-credit:empty {
+  display: none;
+}
+.side-count[aria-busy='true'] {
+  color: var(--muted);
+  font-weight: 400;
+}
+.side-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+.side-name,
+.side-credit {
+  margin: 0;
+  padding: 0 16px;
+  overflow-wrap: anywhere;
+}
+.side-name {
+  padding-top: 12px;
+  font-weight: 600;
+}
+.side-credit {
+  color: var(--muted);
+  font-size: 12px;
+}
+.side-own {
+  width: calc(100% - 32px);
+  margin: 10px 16px 0;
+  padding: 0 8px;
+}
+
+/* On a phone it is a sheet at the bottom, closed until it is asked for. */
+@media (max-width: 640px) {
+  .over {
+    grid-template: 'bar' auto 'ask' 1fr 'place' auto 'side' auto / minmax(0, 1fr);
+  }
+  .side {
+    width: auto;
+    max-height: 55dvh;
+    margin: 0 -10px -10px;
+  }
+  .side-head {
+    padding: 8px 10px;
+  }
+  .side-open {
+    display: block;
+  }
+  .side:not([data-open]) .side-body {
+    display: none;
+  }
+}
