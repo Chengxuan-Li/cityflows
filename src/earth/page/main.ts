@@ -2,7 +2,8 @@
 import { Map as GlMap, setWorkerUrl, type VectorTileSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import type { Camera, FetchTile, Rules } from '../contract';
+import type { Camera, FetchTile } from '../contract';
+import { current, currentLight } from '../rules';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
@@ -14,16 +15,6 @@ import { TownLayer } from './town-layer';
 
 setWorkerUrl(mapWorkerUrl);
 
-const rules: Rules = {
-  version: 'stand-in',
-  name: 'stand-in',
-  defaultHeightM: 7,
-  roofShape: 'flat',
-  roofPitchDeg: 0,
-  roofColours: ['#b5705a', '#a8624f', '#c08066', '#9d6a5c', '#8f8a86'],
-  wallColours: ['#efe7d8', '#e6dccb', '#f3eee4', '#ddd3c4', '#e9dfd3'],
-};
-
 /** Below this zoom the town is a flat map. */
 const MIN_ZOOM = 13.5;
 /** Above this one a click no longer chooses a place. */
@@ -31,12 +22,11 @@ const CHOOSING_ZOOM = 12.5;
 /** The whole globe. */
 const START: View = { lon: 12, lat: 28, zoom: 1.9, bearing: 0, pitch: 0 };
 
-/** What the tiles may hold, bytes, by what the browser says of the device's memory. */
-function roomFor() {
-  const gigabytes = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
-  const phone = matchMedia('(pointer: coarse)').matches;
-  return (phone || gigabytes < 4 ? 200 : gigabytes < 8 ? 500 : 900) * 2 ** 20;
-}
+const gigabytes = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
+/** A phone, or a machine as small: fewer tiles, and buildings without their small parts. */
+const small = matchMedia('(pointer: coarse)').matches || gigabytes < 4;
+/** What the tiles may hold, bytes. */
+const room = (small ? 200 : gigabytes < 8 ? 500 : 900) * 2 ** 20;
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const said = element('said');
@@ -75,10 +65,9 @@ const fetchWithCountry: FetchTile = async (z, x, y, signal) => {
 };
 const stream = createStream({
   fetchTile: fetchWithCountry,
-  newWorker: () =>
-    new Worker(new URL('./stand-in-build.worker.ts', import.meta.url), { type: 'module' }),
-  rules,
-  maxBytes: roomFor(),
+  newWorker: () => new Worker(new URL('../build.worker.ts', import.meta.url), { type: 'module' }),
+  rules: small ? currentLight : current,
+  maxBytes: room,
 });
 
 /** What the pictures and the timings read (bench/earth-shots.mjs); ms since the page opened. */

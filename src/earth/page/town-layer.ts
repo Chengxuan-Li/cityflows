@@ -15,7 +15,6 @@ import {
   HemisphereLight,
   Matrix4,
   Mesh,
-  MeshLambertMaterial,
   PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
@@ -24,7 +23,6 @@ import {
   Vector3,
   Vector4,
   WebGLRenderer,
-  type Material,
 } from 'three';
 import {
   TILE_Z,
@@ -36,6 +34,7 @@ import {
   type TileMesh,
 } from '../contract';
 import { metresPerPixel } from './footprint';
+import { materialOf } from './materials';
 
 const SIDE = 2 ** TILE_Z;
 /** The scene moves to a tile near the view when its own is this many tiles away. */
@@ -95,7 +94,6 @@ export class TownLayer implements CustomLayerInterface {
   private readonly camera = new PerspectiveCamera();
   private readonly sun = new DirectionalLight('#fff1da', 2.2);
   private readonly ground: Mesh;
-  private readonly materials: Record<string, Material>;
   private readonly tiles = new Map<string, Shown>();
   private origin?: TileId;
   /** What the shadows were last drawn for. */
@@ -106,24 +104,6 @@ export class TownLayer implements CustomLayerInterface {
   private news: string[] = [];
 
   constructor() {
-    const lambert = (colour = '#ffffff') => {
-      const material = new MeshLambertMaterial({ color: colour, vertexColors: true });
-      // The colours come as they are written (`#rrggbb`); light is reckoned in linear ones.
-      material.onBeforeCompile = (shader) => {
-        shader.vertexShader = shader.vertexShader.replace(
-          '#include <color_vertex>',
-          '#include <color_vertex>\n#ifdef USE_COLOR\n vColor.rgb = pow( vColor.rgb, vec3( 2.2 ) );\n#endif',
-        );
-      };
-      return material;
-    };
-    this.materials = {
-      painted: lambert(),
-      walls: new MeshLambertMaterial({ color: '#e6dfd2' }),
-      roofs: new MeshLambertMaterial({ color: '#b98a72' }),
-      glass: new MeshLambertMaterial({ color: '#7f97a6' }),
-      trees: new MeshLambertMaterial({ color: '#7f9c66' }),
-    };
     this.scene.add(new HemisphereLight('#e9f1fb', '#c9bfae', 2.1), this.sun, this.sun.target);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
@@ -209,11 +189,13 @@ export class TownLayer implements CustomLayerInterface {
     group.scale.set(scale, scale, scale);
   }
 
-  private meshOf({ material, positions, normals, colours, index }: TileMesh) {
+  private meshOf({ material, positions, normals, colours, index, attributes = {} }: TileMesh) {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(positions, 3));
     geometry.setAttribute('normal', new BufferAttribute(normals, 3));
     if (colours) geometry.setAttribute('color', new BufferAttribute(colours, 3, true));
+    for (const [name, { array, itemSize, normalized }] of Object.entries(attributes))
+      geometry.setAttribute(name, new BufferAttribute(array, itemSize, normalized));
     geometry.setIndex(new BufferAttribute(index, 1));
     geometry.computeBoundingSphere();
     // Once on the GPU the page needs no second copy.
@@ -223,9 +205,10 @@ export class TownLayer implements CustomLayerInterface {
     for (const attribute of Object.values(geometry.attributes))
       (attribute as BufferAttribute).onUpload(drop);
     geometry.index!.onUpload(drop);
-    const plain = this.materials[material] ?? this.materials.walls!;
-    const mesh = new Mesh(geometry, colours ? this.materials.painted : plain);
-    mesh.castShadow = mesh.receiveShadow = true;
+    const mesh = new Mesh(geometry, materialOf(material, colours !== undefined));
+    mesh.receiveShadow = true;
+    // A pane casts no shadow that its wall does not.
+    mesh.castShadow = material !== 'glass';
     mesh.onBeforeRender = this.asTheMap;
     return mesh;
   }
