@@ -33,8 +33,8 @@ import {
   type TileId,
   type TileMesh,
 } from '../contract';
+import { materialFor } from '../build/materials';
 import { metresPerPixel } from './footprint';
-import { materialOf } from './materials';
 
 const SIDE = 2 ** TILE_Z;
 /** The scene moves to a tile near the view when its own is this many tiles away. */
@@ -206,7 +206,7 @@ export class TownLayer implements CustomLayerInterface {
     for (const attribute of Object.values(geometry.attributes))
       (attribute as BufferAttribute).onUpload(drop);
     geometry.index!.onUpload(drop);
-    const mesh = new Mesh(geometry, materialOf(material, colours !== undefined));
+    const mesh = new Mesh(geometry, materialFor(material));
     mesh.receiveShadow = true;
     // A pane casts no shadow that its wall does not.
     mesh.castShadow = material !== 'glass';
