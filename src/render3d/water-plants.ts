@@ -390,7 +390,7 @@ export function willowGeometry() {
     false,
   )!;
   for (const g of lobes) g.dispose();
-  const parts = [trunk.toNonIndexed(), crown.toNonIndexed()];
+  const parts = [trunk.toNonIndexed(), crown];
   for (const g of parts) g.deleteAttribute('normal');
   const geometry = mergeGeometries(parts, false)!;
   geometry.computeVertexNormals();
