@@ -1,0 +1,223 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  frameOf,
+  tileKey,
+  type BuildReply,
+  type BuildRequest,
+  type Camera,
+  type Rules,
+  type StreamChange,
+  type TileBuilt,
+  type TileFeatures,
+  type TileId,
+} from '../../src/earth/contract';
+import { tilesInView } from '../../src/earth/page/footprint';
+import { RingStream } from '../../src/earth/page/ring-stream';
+
+const rules = (version: string) => ({ version }) as Rules;
+const camera = (more: Partial<Camera> = {}): Camera => ({
+  lon: 7.8522,
+  lat: 47.9959,
+  zoom: 14.4,
+  bearingDeg: 0,
+  pitchDeg: 0,
+  widthPx: 1000,
+  heightPx: 800,
+  minZoom: 13.5,
+  ...more,
+});
+const built = (tile: TileId, version: string): TileBuilt => ({
+  tile,
+  frame: frameOf(tile),
+  rules: version,
+  meshes: [],
+  ids: ['a', 'b'],
+  // `a` is mapped whole: the rules do not change it.
+  drawn: new Uint32Array([1, version.length]),
+  bytes: 100,
+  transfer: [],
+});
+const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A stream with workers that answer when told to. */
+function setUp({ maxBytes = 1e9, workers = 1 } = {}) {
+  const asked: BuildRequest[] = [];
+  const waiting: { reply: (answer: BuildReply) => void; request: BuildRequest }[] = [];
+  let ended = 0;
+  const fetchTile = vi.fn((z: 14, x: number, y: number): Promise<TileFeatures> =>
+    Promise.resolve({
+      tile: { z, x, y },
+      frame: frameOf({ z, x, y }),
+      features: [],
+      source: 'overture',
+      release: 'test',
+    }),
+  );
+  const stream = new RingStream(
+    {
+      fetchTile,
+      newWorker: () => {
+        const worker = {
+          onmessage: undefined as ((event: { data: BuildReply }) => void) | undefined,
+          postMessage(request: BuildRequest) {
+            asked.push(request);
+            if (request.type === 'build')
+              waiting.push({ request, reply: (data) => worker.onmessage?.({ data }) });
+          },
+          terminate: () => void ended++,
+        };
+        return worker as unknown as Worker;
+      },
+      rules: rules('r'),
+      maxBytes,
+    },
+    workers,
+  );
+  const changes: StreamChange[] = [];
+  stream.onChange = (change) => changes.push(change);
+  /** Answers the build that has waited longest. */
+  const answer = async () => {
+    const { request, reply } = waiting.shift()!;
+    if (request.type === 'build')
+      reply({
+        type: 'built',
+        job: request.job,
+        built: built(request.features.tile, request.rules.version),
+        ms: 1,
+      });
+    await turn();
+  };
+  const all = async () => {
+    for (await turn(); waiting.length;) await answer();
+  };
+  const builds = () =>
+    asked.flatMap((request) => (request.type === 'build' ? [tileKey(request.features.tile)] : []));
+  const list = (key: 'added' | 'rebuilt') =>
+    changes.flatMap((change) => change[key].map(({ tile }) => tileKey(tile)));
+  const dropped = () => changes.flatMap((change) => change.dropped.map(tileKey));
+  return {
+    stream,
+    fetchTile,
+    asked,
+    changes,
+    answer,
+    all,
+    builds,
+    list,
+    dropped,
+    waiting,
+    ended: () => ended,
+  };
+}
+
+describe('the ring stream', () => {
+  it('loads the view from the middle outwards, and says when it is full', async () => {
+    const { stream, all, builds, list, changes } = setUp();
+    const order = tilesInView(camera()).map(tileKey);
+    expect(order.length).toBeGreaterThan(4);
+    stream.setView(camera());
+    expect(changes).toEqual([]);
+    await all();
+    expect(builds()).toEqual(order);
+    expect(list('added')).toEqual(order);
+    expect(changes.map(({ pending }) => pending)).toEqual(
+      order.map((_, i) => order.length - i).concat(0),
+    );
+  });
+
+  it('drops what leaves the view, once, and gives its job up', async () => {
+    const { stream, all, asked, list, dropped } = setUp();
+    stream.setView(camera());
+    await all();
+    const before = list('added');
+    stream.setView(camera({ lon: 9 }));
+    await turn();
+    expect(dropped().sort()).toEqual(before.sort());
+    // The one that is being built for the new place is not wanted any more either.
+    stream.setView(camera({ zoom: 5 }));
+    await all();
+    expect(asked.at(-1)?.type).toBe('cancel');
+    expect(list('added')).toHaveLength(before.length);
+    expect(dropped()).toHaveLength(before.length);
+    expect(stream.bytes).toBe(0);
+  });
+
+  it('keeps to the limit of bytes: the nearest tiles stay, and the rest is not asked for again', async () => {
+    const { stream, all, builds, list, dropped } = setUp({ maxBytes: 250 });
+    stream.setView(camera());
+    await all();
+    const order = tilesInView(camera()).map(tileKey);
+    const shown = list('added').filter((key) => !dropped().includes(key));
+    expect(shown).toEqual(order.slice(0, 2));
+    expect(stream.bytes).toBeLessThanOrEqual(250);
+    const count = builds().length;
+    for (let i = 0; i < 3; i++) stream.setView(camera());
+    await all();
+    expect(builds()).toHaveLength(count);
+  });
+
+  it('builds again for new rules from the middle outwards, without fetching', async () => {
+    const { stream, all, builds, fetchTile, list, changes } = setUp();
+    stream.setView(camera());
+    await all();
+    const order = tilesInView(camera()).map(tileKey);
+    const fetched = fetchTile.mock.calls.length;
+    changes.length = 0;
+    stream.setRules(rules('other'));
+    expect(changes).toEqual([]);
+    await all();
+    expect(builds().slice(order.length)).toEqual(order);
+    expect(list('rebuilt')).toEqual(order);
+    expect(list('added')).toEqual([]);
+    expect(fetchTile).toHaveBeenCalledTimes(fetched);
+    const changed = changes.reduce((sum, { buildingsChanged }) => sum + buildingsChanged, 0);
+    expect(changed).toBe(order.length);
+  });
+
+  it('ends with the last rules when they change while it builds', async () => {
+    const { stream, all, answer, changes } = setUp({ workers: 2 });
+    stream.setView(camera());
+    await turn();
+    stream.setRules(rules('two'));
+    await answer();
+    stream.setRules(rules('three3'));
+    await all();
+    const last = new Map<string, string>();
+    for (const { added, rebuilt } of changes)
+      for (const tile of [...added, ...rebuilt]) last.set(tileKey(tile.tile), tile.rules);
+    expect([...last.values()]).toEqual(tilesInView(camera()).map(() => 'three3'));
+  });
+
+  it('reports a tile that fails and tries it again later, not at once', async () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const { stream, all, fetchTile, changes, list } = setUp();
+    fetchTile.mockRejectedValueOnce(new Error('503'));
+    stream.setView(camera());
+    await all();
+    const [first] = tilesInView(camera());
+    expect(changes.flatMap(({ failed }) => failed)).toEqual([{ tile: first, error: '503' }]);
+    expect(changes.at(-1)!.pending).toBe(0);
+    const count = fetchTile.mock.calls.length;
+    stream.setView(camera());
+    await all();
+    expect(fetchTile).toHaveBeenCalledTimes(count);
+    now.mockReturnValue(5000);
+    stream.setView(camera());
+    await all();
+    expect(list('added')).toContain(tileKey(first!));
+    now.mockRestore();
+  });
+
+  it('says nothing after it was ended', async () => {
+    const { stream, all, changes, ended } = setUp({ workers: 2 });
+    stream.setView(camera());
+    await turn();
+    stream.dispose();
+    changes.length = 0;
+    await all();
+    stream.setView(camera());
+    await turn();
+    expect(changes).toEqual([]);
+    expect(ended()).toBe(2);
+  });
+});
