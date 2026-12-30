@@ -148,7 +148,7 @@ export function platformLevel(s: PlatformSlab, p: Vec2) {
 
 // A repeating two-metre patch of staggered paving, pale joints and aggregate.
 // UVs on the coping and the wall run along the actual edge.
-function paving() {
+export function paving() {
   const size = 256,
     data = new Uint8Array(size * size * 4),
     rng = createRandom(741);

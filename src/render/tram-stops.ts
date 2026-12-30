@@ -34,6 +34,7 @@ export interface TramMark extends FurnitureBox {
 }
 export interface TramStopPlacement {
   brand?: RailBrand;
+  bench?:boolean;
   stop: string;
   name: string;
   lines: string[];
@@ -84,6 +85,7 @@ export function placeTramStops(city: CompiledCity, source: CityGeometry): TramSt
         : (stop.platform?.ring ?? []);
     const placement: TramStopPlacement = {
       brand: railBrand(source, 'tram'),
+      bench:stop.bench!==false,
       stop: stop.id,
       name: stop.name,
       lines: stop.lines,
