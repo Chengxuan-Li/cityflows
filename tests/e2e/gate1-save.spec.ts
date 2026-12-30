@@ -44,7 +44,10 @@ test('an edited network survives save and reopen (Gate 1 item 7) @smoke', async 
   await pickCenterNode(page);
   await expect(phase).toHaveValue('25');
 
+  // Play is enabled for the city before too, and the selection is cleared once the opened one is there.
+  const before = await page.evaluateHandle(() => window.cityflows!.city!());
   await page.getByLabel('Open project').setInputFiles((await download.path())!);
+  await page.waitForFunction((city) => window.cityflows!.city!() !== city, before);
   await expect(button(page, 'Play')).toBeEnabled();
   await pickCenterNode(page);
   await expect(phase).toHaveValue('5');
