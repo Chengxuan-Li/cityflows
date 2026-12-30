@@ -4,17 +4,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { full, west } from './globe-pack-fixture';
 import { ColumnReader } from '../../dev/globe/near-columns';
 import { limits } from '../../dev/globe/near-limits';
-import { readSummary, summaryBytes, type Summary } from '../../dev/globe/near-summary';
+import {
+  readOwnSummary,
+  readSummary,
+  summaryBytes,
+  type Summary,
+} from '../../dev/globe/near-summary';
 import type { Vec2 } from '../../src/geo/vec2';
 
 const { summary } = full(west);
-/** The summary of the town, changed, as its bytes are read. */
-function read(change: (told: Summary) => void) {
+/** The bytes of the summary of the town, changed. */
+function bytesWith(change: (told: Summary) => void) {
   const { terrain, ...told } = summary;
   const own = { ...structuredClone(told), terrain };
   change(own);
-  return readSummary(summaryBytes(own));
+  return summaryBytes(own);
 }
+const read = (change: (told: Summary) => void) => readSummary(bytesWith(change));
 const times = <T>(count: number, make: (i: number) => T) =>
   Array.from({ length: count }, (_, i) => make(i));
 /** To and fro, each a little beside the one before. */
@@ -75,12 +81,16 @@ describe('a summary is none that says too much', () => {
     ['taxiways of 100 km', (told) => taxiways(told, 1000, 1e5), /edges\[\].line of 100000 m/],
     ['too many taxiways', (told) => taxiways(told, 3000, 10), /edges of 3000, of 1720 at/],
     ['many taxiways of 5 km', (told) => taxiways(told, 200, 5000), /line: \d+ m, of 482310 m/],
-    ['taxiways of a kilometre across', (told) => taxiways(told, 500, 900, 999), /too much ground/],
+    [
+      'taxiways of a kilometre across',
+      (told) => taxiways(told, 500, 900, 999),
+      /ground of edges: \d+ m2, of \d+ m2 at/,
+    ],
     ['covered footbridges of 98 km', (told) => bridges(told, 90, 98e3), /walkLinks\[\].line of 98/],
     [
       'covered footbridges of 66 km in all',
       (told) => bridges(told, 33, 2000),
-      /its paths: \d+ with a roof or rails, of \d+ m$/,
+      /its paths with a roof or rails: \d+ m, of 64040 m at/,
     ],
     [
       'footbridges of 260 km in all',
@@ -88,7 +98,7 @@ describe('a summary is none that says too much', () => {
         bridges(told, 130, 2000);
         for (const link of told.walkLinks) link.covered = false;
       },
-      /its paths: \d+ with a deck, of \d+ m$/,
+      /its paths with a deck: \d+ m, of 255810 m at/,
     ],
     [
       'paths of 3 km that dip',
@@ -96,7 +106,7 @@ describe('a summary is none that says too much', () => {
         bridges(told, 3, 1000);
         for (const link of told.walkLinks) link.dips = link.lengthM === 1000;
       },
-      /its paths: 3 that dip or climb, of 3000 m$/,
+      /its paths that dip or climb: 3000 m, of 2000 m at/,
     ],
     [
       'paths that all meet at one place',
@@ -104,7 +114,7 @@ describe('a summary is none that says too much', () => {
         const link = walkLinks.findIndex(({ kind }) => kind === 'footway');
         walkNodes[0]!.links = times(45, () => link);
       },
-      /its paths: 45 meet at a place$/,
+      /its paths that meet at one place: 45, of 44 at/,
     ],
     // And what else is gone through pair by pair, or is a block of its own.
     [
@@ -121,7 +131,7 @@ describe('a summary is none that says too much', () => {
         const { roads } = told;
         told.roads = times(100, () => roads).flat();
       },
-      /its roads: 291 at one place$/,
+      /its roads at one place: \d+, of 290 at/,
     ],
     [
       'a runway that names its edge again and again',
@@ -130,12 +140,12 @@ describe('a summary is none that says too much', () => {
         edge!.line = across(4900);
         Object.values(airport!.runways)[0]!.edges = times(99, () => edge!.id);
       },
-      /its airport$/,
+      /its airport, edges of runways: \d+ m, of 482310 m at/,
     ],
     [
       'weirs that are to be joined',
       (told) => land(told, 101, { kind: 'line', class: 'weir', line: across(5) }),
-      /its land\[\]: weir of more than 100$/,
+      /its land\[\], weir: 101, of 100 at/,
     ],
     [
       'power lines of many spans',
@@ -144,7 +154,7 @@ describe('a summary is none that says too much', () => {
           ...{ kind: 'line', class: 'power_line' },
           line: times(3000, (i) => ({ x: i / 10, y: 0 })),
         }),
-      /its land\[\]: corners of power_line of more than 5000$/,
+      /its land\[\], corners of power_line: \d+, of 5000 at/,
     ],
     [
       'a pond of many corners',
@@ -153,7 +163,7 @@ describe('a summary is none that says too much', () => {
           ...{ kind: 'area', class: 'water' },
           rings: [times(4900, (i) => ({ x: i % 2, y: i / 100 }))],
         }),
-      /its land\[\]: corners of water of more than 20000$/,
+      /its land\[\], corners of water: \d+, of 20000 at/,
     ],
     [
       'a wood of many corners',
@@ -162,17 +172,17 @@ describe('a summary is none that says too much', () => {
           ...{ kind: 'area', class: 'green', sub: 'wood' },
           rings: [times(4900, (i) => ({ x: i % 2, y: i / 100 }))],
         }),
-      /its land\[\]: corners of more than 96210$/,
+      /its land\[\], corners: \d+, of 96210 at/,
     ],
     [
       'gates of a city',
       (told) => land(told, 101, { kind: 'line', class: 'city_gate', line: across(5) }),
-      /its land\[\]: city_gate of more than 100$/,
+      /its land\[\], city_gate: 101, of 100 at/,
     ],
     [
       'woods over one another',
       (told) => land(told, 9, { kind: 'area', class: 'green', sub: 'wood', rings: [box(3300)] }),
-      /its land\[\]: square metres of more than \d+$/,
+      /its land\[\], square metres: \d+, of \d+ at/,
     ],
     [
       'aprons over one another',
@@ -182,20 +192,102 @@ describe('a summary is none that says too much', () => {
       /surfaces\[\].rings\[\]: \d+ m, of 208230 m at most/,
     ],
     [
-      'a runway whose width is a text',
-      ({ airside }) => (airside!.runways[0]!.widthM = '1e9' as unknown as number),
-      /its airside$/,
+      'a runway a kilometre wide',
+      ({ airside }) => (airside!.runways[0]!.widthM = 1001),
+      /its airside.runways\[\].widthM of 1001 m, of 1000 m at/,
+    ],
+    [
+      'a wall a kilometre wide',
+      (told) => land(told, 1, { kind: 'line', class: 'wall', line: across(5), widthM: 1001 }),
+      /its land\[\].widthM of 1001 m, of 1000 m at/,
+    ],
+    [
+      'an airport of megabytes',
+      ({ airport }) => (airport!.name = 'x'.repeat(2.1e6)),
+      /its airport of \d+ bytes, of 2000000 bytes at/,
+    ],
+    [
+      'names of megabytes',
+      ({ land }) => (land[0]!.ref = 'x'.repeat(1.1e6)),
+      /its header of \d+ bytes, of 1048576 bytes at/,
+    ],
+    [
+      'a ground of a million nodes',
+      ({ ground }) => {
+        const side = 1025;
+        Object.assign(ground, { cols: side, rows: side, raw: new Int16Array(side ** 2) });
+        ground.graded = { at: new Uint32Array(), heights: new Float64Array() };
+      },
+      /its ground, nodes: 1050625, of 1048576 at/,
+    ],
+    [
+      // As in Longyearbyen, where a tile is a fifth as wide as at the equator.
+      'a ground of small cells',
+      ({ ground }) => (ground.cellM = 3.12),
+      /its ground, cells to a kilometre: 321, of 200 at/,
     ],
     [
       'a street a kilometre wide',
       ({ roads }) => (roads[0]!.widthM = 1001),
-      /its roads\[\].widthM$/,
+      /its roads\[\].widthM of 1001 m, of 1000 m at/,
     ],
   ])('%s', (_, change, why) => {
+    const bytes = bytesWith(change);
     const started = performance.now();
-    expect(() => read(change)).toThrow(why);
-    expect(() => read(change)).toThrow(/^not a summary of a near detail: its /);
+    expect(() => readSummary(bytes)).toThrow(why);
+    expect(() => readSummary(bytes)).toThrow(/^not a summary of a near detail: its .* at most$/);
     expect(performance.now() - started).toBeLessThan(3000);
+    // The job that made it reads all of it, and is told of the same limit.
+    const { summary: own, past } = readOwnSummary(bytes);
+    expect(past).toContainEqual(expect.stringMatching(why));
+    expect(Buffer.compare(summaryBytes(own), bytes)).toBe(0);
+  });
+
+  it('nor what has more lines or things in all, though the job that made it reads it', () => {
+    const lines = bytesWith((told) =>
+      land(told, 101, { kind: 'line', class: 'wall', line: across(99e3) }),
+    );
+    expect(() => readSummary(lines)).toThrow('its land[].rings[] of 99000 m, of 76710 m at most');
+    expect(readOwnSummary(lines).past).toContainEqual(
+      expect.stringMatching(/^its lines: \d+ m, of 10000000 m at most$/),
+    );
+    const things = bytesWith(
+      ({ airport }) => ((airport as { more?: unknown }).more = new Array(2 ** 22).fill(0)),
+    );
+    expect(() => readSummary(things)).toThrow('its airport of ');
+    expect(readOwnSummary(things).past).toContainEqual(
+      expect.stringMatching(/^its things: \d+, of 4194304 at most$/),
+    );
+  });
+
+  it('and one within all limits has nothing to say of them', () => {
+    const { summary: own, past } = readOwnSummary(bytesWith(() => undefined));
+    expect(past).toEqual([]);
+    expect(summaryBytes(own)).toEqual(summaryBytes(summary));
+  });
+
+  it('each limit is told once, by the most there is', () => {
+    const { past } = readOwnSummary(
+      bytesWith((told) => {
+        told.roads[0]!.widthM = 2000;
+        told.roads[1]!.widthM = 3000;
+        land(told, 150, { kind: 'line', class: 'weir', line: across(5) });
+      }),
+    );
+    expect(past).toEqual([
+      'its roads[].widthM of 3000 m, of 1000 m at most',
+      'its land[], weir: 150, of 100 at most',
+    ]);
+  });
+
+  it.each([
+    ['its own job', readOwnSummary],
+    ['a page', readSummary],
+  ])('a width that is a text is none for %s', (_, read) => {
+    const bytes = bytesWith(
+      ({ airside }) => (airside!.runways[0]!.widthM = '1e9' as unknown as number),
+    );
+    expect(() => read(bytes)).toThrow(/^not a summary of a near detail: its airside$/);
   });
 
   it.each<[string, (edge: NonNullable<Summary['airside']>['edges'][number]) => void]>([
@@ -205,8 +297,9 @@ describe('a summary is none that says too much', () => {
     ['where fewer corners are', (edge) => (edge.cumulative = [0] as unknown as Float64Array)],
     ['no corners', (edge) => delete (edge as { cumulative?: unknown }).cumulative],
   ])('an edge of an airport goes by its line, not by %s', (_, change) => {
-    const made = () => read(({ airside }) => change(airside!.edges.find(({ line }) => line)!));
-    expect(made).toThrow('its airport: an edge that is not as long as its line');
+    const bytes = bytesWith(({ airside }) => change(airside!.edges.find(({ line }) => line)!));
+    for (const read of [readSummary, readOwnSummary])
+      expect(() => read(bytes)).toThrow('its airport: an edge that is not as long as its line');
   });
 
   it('but as much as there may be is read', () => {

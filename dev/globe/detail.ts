@@ -72,7 +72,7 @@ import {
   type PartPlace,
   type Timer,
 } from './near-part';
-import { readSummary, summaryBytes, type Summary } from './near-summary';
+import { readOwnSummary, summaryBytes, type Summary } from './near-summary';
 import { EXTENT, unitToLonLat, type TileFrame } from './overture';
 import { definite } from './quarters';
 import { boundsRound, factsOfUnit } from './seams';
@@ -592,9 +592,14 @@ function* blockParts(
   const place = placeOf(frame, core.city.geo!);
   const bench = benchOf(frame, quarter, place, stats, times);
   const houses = housesOf(frame, core.region.read, place, buildings, beside, quarter);
+  // Its own, so not held to the limits for those of a host: it only says what is past one.
+  const readOwn = (bytes: Uint8Array) => {
+    const { summary, past } = bench.stage(READ, () => readOwnSummary(bytes));
+    if (past.length) stats.past = [...new Set([...(stats.past ?? []), ...past])];
+    return summary;
+  };
   if (core.left?.cells === options.cells && isLocal(options)) {
-    const { left } = core;
-    const summary = bench.stage(READ, () => readSummary(left.summary));
+    const summary = readOwn(core.left.summary);
     yield* localWork(bench, houses, summary, options);
     return true;
   }
@@ -602,7 +607,7 @@ function* blockParts(
   const { region } = core;
   const told = bench.attempt('core: what the local half needs', () => {
     const summary = summaryBytes(summaryOf(streets, region));
-    return { summary, read: bench.stage(READ, () => readSummary(summary)) };
+    return { summary, read: readOwn(summary) };
   });
   yield;
   if (!told) {

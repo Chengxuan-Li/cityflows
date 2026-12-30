@@ -37,6 +37,9 @@ export interface DetailStats {
    * each time, and the near detail is as whole as it can be if all of them do. Counted where they are
    * made, since two errors can read alike and only one of them last. */
   lasting?: number;
+  /** What its own summary has past a limit for those of a host (near-limits.ts), each once: which list, how much,
+   * and the limit. No error: it is built whole, but it can have no street pack. */
+  past?: string[];
   /** Milliseconds a stage, named `layer: what`. Of quarters, the sum. No stage counts what another
    * one within it does, and what is in none is `core: the rest`, so together they are all the work. */
   stages: Record<string, number>;

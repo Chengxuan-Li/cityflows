@@ -1,6 +1,6 @@
 // Prototype (not for main): lines to the centimetre in the bytes of a summary (dev/globe/near-columns.ts).
 import { expect, it } from 'vitest';
-import { ColumnReader, ColumnWriter, outline } from '../../dev/globe/near-columns';
+import { ColumnReader, ColumnWriter, outline, refused } from '../../dev/globe/near-columns';
 import { rounded, stepped } from '../../dev/globe/near-live';
 
 const lines = [
@@ -21,9 +21,8 @@ const lines = [
 const given = (values: typeof lines) => {
   const to = new ColumnWriter();
   outline.write(values, to, 'a');
-  const from = new ColumnReader(to.bytes(), to.told, to.texts, {
-    a: { all: 100, one: 10, longM: 1e5, allM: 1e6 },
-  });
+  const limits = { a: { all: 100, one: 10, longM: 1e5, allM: 1e6 } };
+  const from = new ColumnReader(to.bytes(), to.told, to.texts, limits, refused);
   const read = outline.read(values.length, from, 'a');
   from.end();
   return { read, told: to.told };

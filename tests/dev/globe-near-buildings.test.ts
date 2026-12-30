@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import ts from 'typescript';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { town } from './globe-town';
 import { assembleBuildings } from '../../dev/globe/assemble';
 import { packTile } from '../../dev/globe/cache';
@@ -22,8 +22,21 @@ import { furnished } from '../../dev/globe/near-buildings';
 import { cityOf } from '../../dev/globe/near-city';
 import { localLayers, localParts, localSeconds } from '../../dev/globe/near-local';
 import { placeOf } from '../../dev/globe/near-part';
-import { readSummary, summaryBytes, type Summary } from '../../dev/globe/near-summary';
-import { EXTENT, tileFrame, type RawFeature, type Unit } from '../../dev/globe/overture';
+import { limits } from '../../dev/globe/near-limits';
+import {
+  readOwnSummary,
+  readSummary,
+  summaryBytes,
+  type Summary,
+} from '../../dev/globe/near-summary';
+import { checkFile, readSummaryFile, summaryFile } from '../../dev/globe/pack-file';
+import {
+  EXTENT,
+  lonLatToUnit,
+  tileFrame,
+  type RawFeature,
+  type Unit,
+} from '../../dev/globe/overture';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { polylineLength } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
@@ -554,6 +567,82 @@ describe('from a summary', () => {
     expect(handed).toEqual(['stopped']);
   });
 
+  describe('that is past a limit for those of a host', () => {
+    const { all, one } = limits.roads!;
+    const { allM } = limits['tracks[].line']!;
+    beforeEach(() => {
+      Object.assign(limits.roads!, { all: 1, one: 1 });
+      limits['tracks[].line']!.allM = 1;
+    });
+    afterEach(() => {
+      Object.assign(limits.roads!, { all, one });
+      limits['tracks[].line']!.allM = allM;
+    });
+    const roads = summaries.get(0)!.roads.length;
+    const past = [
+      `its roads of ${roads}, of 1 at most`,
+      `its roads: ${roads}, of 1 at most`,
+      expect.stringMatching(/^its tracks\[\]\.line: \d+ m, of 1 m at most$/) as string,
+    ];
+
+    it('the job that made it builds all the same, and says so once', async () => {
+      const again = build(detailLayers);
+      expect(again.stats).toMatchObject({ ok: true, errors: [], past });
+      expect(await bytesOf(again.parts)).toBe(await bytesOf(parts));
+      // As it says of no other.
+      expect(whole().stats.past).toEqual(past);
+      Object.assign(limits.roads!, { all, one });
+      limits['tracks[].line']!.allM = allM;
+      expect(whole().stats).not.toHaveProperty('past');
+    });
+
+    it('in quarters too, each with all its layers', async () => {
+      const quarters = build(detailLayers, houses, [1, 0]);
+      expect(quarters.stats).toMatchObject({ ok: true, errors: [] });
+      expect(new Set(quarters.stats.past).size).toBe(quarters.stats.past!.length);
+      Object.assign(limits.roads!, { all, one });
+      limits['tracks[].line']!.allM = allM;
+      const without = build(detailLayers, houses, [1, 0]);
+      expect(await bytesOf(quarters.parts)).toBe(await bytesOf(without.parts));
+    });
+
+    it('an edit works from what is kept of it', async () => {
+      const cores = new Map<number, Core>();
+      build(detailLayers, houses, undefined, { keep: (block, core) => cores.set(block, core) });
+      expect(cores.get(0)!.left).toBeDefined();
+      Object.assign(calls, { imports: 0, compiles: 0 });
+      const edited = build(local, raised(), undefined, { kept: cores });
+      expect(calls).toEqual({ imports: 0, compiles: 0 });
+      expect(edited.stats).toMatchObject({ ok: true, errors: [], past });
+      const anew = build(detailLayers, raised());
+      expect(await bytesOf(edited.parts)).toBe(await bytesOf(localOf(anew.parts)));
+    });
+
+    it('as in the far north, where the cells of the ground are small', () => {
+      Object.assign(limits.roads!, { all, one });
+      limits['tracks[].line']!.allM = allM;
+      // Longyearbyen.
+      const [x, y] = lonLatToUnit(15.63, 78.22).map((unit) => Math.floor(unit / EXTENT));
+      const north = { z: 14, x: x!, y: y! };
+      const made = town(north);
+      const { features } = assembleBuildings(tileFrame(north), made.own, [], world);
+      const { stats, parts } = buildDetail(
+        ...([tileFrame(north), made.facts, features, heightAt] as const),
+        { layers: detailLayers, cells: 160, landCover: false, crowns: 'kit' },
+      );
+      expect(stats).toMatchObject({ ok: true, errors: [] });
+      expect(stats.past).toEqual(['its ground, cells to a kilometre: 321, of 200 at most']);
+      expect(parts.map(({ name }) => name)).toContain('buildings');
+    });
+
+    it('and from a host it is none', async () => {
+      const file = await summaryFile(summaries.get(0)!);
+      const why = `not a summary of a near detail: its roads of ${roads}, of 1 at most`;
+      await expect(readSummaryFile(file)).rejects.toThrow(why);
+      await expect(checkFile('summary', file)).rejects.toThrow(why);
+    });
+  });
+
   it('that cannot be taken is an error, and the near detail is made all the same', async () => {
     const { parts: made, stats } = build(detailLayers, houses, undefined, {
       handOver: () => {
@@ -717,7 +806,10 @@ describe('from a summary', () => {
       ['ground read nowhere', (header) => delete header.region.read],
     ])('%s', (_, change) => {
       const started = process.memoryUsage().rss;
-      expect(() => readSummary(damaged(change))).toThrow(/^not a summary of a near detail: /);
+      const bytes = damaged(change);
+      // Whoever reads them: what the job itself made is held to its form as well.
+      for (const read of [readSummary, readOwnSummary])
+        expect(() => read(bytes)).toThrow(/^not a summary of a near detail: /);
       expect(process.memoryUsage().rss - started).toBeLessThan(200e6);
     });
 

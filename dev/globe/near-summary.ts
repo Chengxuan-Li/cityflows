@@ -19,6 +19,7 @@ import type {
 import {
   ColumnReader,
   ColumnWriter,
+  holdWidths,
   flag,
   json,
   line,
@@ -27,12 +28,14 @@ import {
   maybe,
   MOST_PLACE,
   must,
+  noted,
   num,
   numbers,
   outline,
   parsed,
   place,
   record,
+  refused,
   text,
   valuesIn,
   whole,
@@ -46,14 +49,19 @@ import {
   limits,
   MOST_AIRSIDE_M2,
   MOST_BENT,
+  MOST_CELLS_A_KM,
   MOST_CORNERS_OF_CLASS,
   MOST_DECKS,
+  MOST_HEADER,
+  MOST_JSON,
   MOST_LAND_CORNERS,
   MOST_LAND_M2,
   MOST_MET,
+  MOST_NODES,
   MOST_OF_CLASS,
   MOST_ROADS_AT,
   MOST_ROOFED,
+  type Within,
 } from './near-limits';
 import { boxOf, type Box, type Region } from './units';
 
@@ -156,12 +164,10 @@ const isOf = (some: object, name: unknown): name is string =>
   typeof name === 'string' && Object.hasOwn(some, name);
 /** Holds features, one after the other, against how many of a class there may be, and all of them against how
  * many corners they may have and how much ground they may cover. */
-function counting(name: string) {
+function counting(name: string, within: Within) {
   const had: Record<string, number> = {};
-  const add = (what: string, n: number, most: number) => {
-    had[what] = (had[what] ?? 0) + n;
-    must(had[what] <= most, `its ${name}: ${what} of more than ${most}`);
-  };
+  const add = (what: string, n: number, most: number) =>
+    within(`its ${name}, ${what}:`, (had[what] = (had[what] ?? 0) + n), most);
   return ({ kind, class: of, sub }: Partial<ContextFeature>, rings: readonly Vec2[][]) => {
     const few = [of, sub].find((name) => isOf(MOST_OF_CLASS, name));
     if (few) add(few, 1, MOST_OF_CLASS[few]!);
@@ -210,7 +216,7 @@ const feature: Field<ContextFeature> = {
       known.set(text, about);
       return about;
     };
-    const counted = counting(name);
+    const counted = counting(name, from.within);
     return plain.read(count, from, name).map(({ about: text, ref, rings }) => {
       const about = aboutOf(text);
       const [first] = rings;
@@ -218,6 +224,7 @@ const feature: Field<ContextFeature> = {
       must(!!first?.length && (about.kind === 'area' || rings.length === 1), `its ${name}`);
       must(about.kind !== 'point' || first.length === 1, `its ${name}`);
       counted(about, rings);
+      holdWidths(about, name, from);
       const where =
         about.kind === 'area'
           ? { rings }
@@ -228,10 +235,6 @@ const feature: Field<ContextFeature> = {
     });
   },
 };
-
-/** The most bytes of what goes as JSON: some 8 times the plots of Stuttgart's 7 sites, and 12 times the
- * airport of Frankfurt. */
-const MOST_JSON = { plots: 4e6, airport: 2e6 };
 
 const said = record({
   nodes: list(node),
@@ -333,16 +336,15 @@ export const gridOf = ({ cols, rows, cellM, baseM, originM }: Ground) => ({
   ...{ source: 'Mapterhorn (prototype)', heights: '' },
 });
 
-/** The most nodes that a grid may have: five times those of central Tokyo. */
-const MOST_NODES = 2 ** 20;
-/** How large a cell of it may be, metres: they have 10 to 15. What lies on the ground is cut by them. */
-const CELL_M = [5, 100] as const;
-function terrainOf(ground: Ground): Terrain {
+/** How large a cell of it can be at all, metres: at 85 degrees of latitude they have 1.3. */
+const CELL_M = [1, 100] as const;
+function terrainOf(ground: Ground, within: Within): Terrain {
   const { cols, rows, cellM, baseM, originM, raw } = ground;
-  must(raw.length <= MOST_NODES, `a ground of ${raw.length} nodes, of ${MOST_NODES} at most`);
+  within('its ground, nodes:', raw.length, MOST_NODES);
   must(isWhole(cols, 2, raw.length) && isWhole(rows, 2, raw.length), 'its grid');
   must(cols * rows === raw.length, 'its ground');
   must(cellM >= CELL_M[0] && cellM <= CELL_M[1] && Math.abs(baseM) <= MOST_PLACE, 'its grid');
+  within('its ground, cells to a kilometre:', 1000 / cellM, MOST_CELLS_A_KM);
   must(isPlace(originM) && Math.hypot(originM.x, originM.y) <= MOST_PLACE, 'its grid');
   return createTerrain(gridOf(ground), [], metresOf(ground));
 }
@@ -358,8 +360,6 @@ function terrainOf(ground: Ground): Terrain {
 
 // FORM (near-form.ts) is raised by hand with any change of what follows, or of `said`.
 const MAGIC = 0x5241454e;
-/** The bytes that a header may have: 6.5 times those of the largest that was met. */
-const MOST_HEADER = 2 ** 20;
 
 interface Header extends Pick<Told, 'geo' | 'country' | 'region' | 'rail' | 'mappedTracks'> {
   grid: Omit<Ground, 'raw' | 'graded'>;
@@ -471,7 +471,7 @@ const boxed = (edges: readonly { line: Vec2[]; widthM: number }[]) =>
   );
 /** An airport has the lists that near-city.ts and near-local.ts go through themselves, and each runway its
  * line. What else is asked of it costs its layer, if it is not there. */
-function airborne({ airport, airside }: Told) {
+function airborne({ airport, airside }: Told, within: Within) {
   // A runway's pavement goes along each edge that it names, also along one that it names twice.
   const lengths = new Map(
     Object.entries(airport?.edges ?? {}).map(([id, edge]) => {
@@ -482,7 +482,7 @@ function airborne({ airport, airside }: Told) {
   let paved = 0;
   for (const runway of Object.values(airport?.runways ?? {}))
     if (Array.isArray(runway?.edges)) for (const id of runway.edges) paved += lengths.get(id) ?? 0;
-  must(paved <= limits['airport.edges{}.line']!.allM, 'its airport');
+  within('its airport, edges of runways:', paved, limits['airport.edges{}.line']!.allM, ' m');
   if (!airside) return;
   const { nodes, edges, stands, runways } = airside;
   must(areListed(airside, ['nodes', 'edges', 'stands', 'runways']), 'its airport');
@@ -501,12 +501,12 @@ function airborne({ airport, airside }: Told) {
     edges.every((edge) => isMeasured(edge)),
     'its airport: an edge that is not as long as its line',
   );
-  must(boxed(edges) <= MOST_AIRSIDE_M2, 'its airport: edges over too much ground');
+  within('its airport, ground of edges:', boxed(edges), MOST_AIRSIDE_M2, ' m2');
 }
 
 /** What names another thing by its number names one that is there. And what is said to be so long is no
  * longer than its line. */
-function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told) {
+function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told, within: Within) {
   const isIn = (n: number | undefined, list: readonly unknown[]) =>
     n === undefined || n < list.length;
   must(
@@ -539,7 +539,7 @@ function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told
     );
     for (const cell of cells) {
       const count = (at.get(cell) ?? 0) + 1;
-      must(count <= MOST_ROADS_AT.roads, `its roads: ${count} at one place`);
+      within('its roads at one place:', count, MOST_ROADS_AT.roads);
       at.set(cell, count);
     }
   }
@@ -571,7 +571,8 @@ function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told
   for (const { links } of walkNodes) {
     const met = links.filter((link) => isDrawn(walkLinks[link]!)).length;
     pairs += met ** 2;
-    must(met <= MOST_MET.one && pairs <= MOST_MET.pairs, `its paths: ${met} meet at a place`);
+    within('its paths that meet at one place:', met, MOST_MET.one);
+    within('its paths that meet, pairs:', pairs, MOST_MET.pairs);
   }
   // These are made piece by piece (src/render3d/footbridges.ts).
   const isDeck = ({ layer, from, to }: WalkLink) =>
@@ -584,25 +585,37 @@ function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told
   ] as const) {
     const some = walkLinks.filter(is);
     const metres = some.reduce((sum, { line }) => sum + polylineLength(line), 0);
-    must(
-      some.length <= most.links && metres <= most.metres,
-      `its paths: ${some.length} ${what}, of ${metres.toFixed(0)} m`,
-    );
+    within(`its paths ${what}:`, some.length, most.links);
+    within(`its paths ${what}:`, metres, most.metres, ' m');
   }
 }
 
-/** The same summary. Throws on bytes that are of another form, not whole, or that contradict themselves: each
- * count is held against what there is before room is made for it. */
-export function readSummary(bytes: Uint8Array): Summary {
+/** The same summary, of bytes that come from a host. Throws on such that are of another form, not whole, or that
+ * contradict themselves: each count is held against what there is before room is made for it. And on such as say
+ * more than near-limits.ts allows. */
+export const readSummary = (bytes: Uint8Array): Summary => summaryOfBytes(bytes, refused);
+/** The same of bytes that this very job has made, or an earlier one on the page for an edit. It asks the same of
+ * them, but for the limits: `past` says what is past which, and nothing is left out for that. */
+export function readOwnSummary(bytes: Uint8Array): { summary: Summary; past: string[] } {
+  const { within, past } = noted();
+  return { summary: summaryOfBytes(bytes, within), past: past() };
+}
+function summaryOfBytes(bytes: Uint8Array, within: Within): Summary {
   must(bytes.length >= 16, 'too short');
   const [magic, form, size] = new Uint32Array(bytes.slice(0, 16).buffer);
   must(magic === MAGIC, 'other bytes');
   must(form === FORM, `form ${form}, and this code reads ${FORM}`);
-  must(size! <= MOST_HEADER, `its header is of ${size} bytes`);
+  within('its header of', size!, MOST_HEADER, ' bytes');
   const start = 16 + padded(size!);
   must(start <= bytes.length, 'cut off');
   const header = headerOf(bytes.subarray(16, 16 + size!));
-  const from = new ColumnReader(bytes.subarray(start), header.columns, header.texts, limits);
+  const from = new ColumnReader(
+    bytes.subarray(start),
+    header.columns,
+    header.texts,
+    limits,
+    within,
+  );
   const raw = from.take('raw', 'i16'),
     heights = from.take('graded', 'f64');
   must(
@@ -622,15 +635,15 @@ export function readSummary(bytes: Uint8Array): Summary {
     ...{ cols, rows, cellM, baseM, originM },
     ...{ raw, graded: { at, heights } },
   };
-  const terrain = terrainOf(ground);
+  const terrain = terrainOf(ground, within);
   const [rest] = said.read(1, from, '');
   from.end();
   const told: Told = {
     ...rest!,
     ...{ geo, ...(country && { country }), region, rail: rail === true, mappedTracks, ground },
   };
-  linked(told);
+  linked(told, within);
   laidOut(told);
-  airborne(told);
+  airborne(told, within);
   return { ...told, terrain };
 }

@@ -1,11 +1,19 @@
-// Prototype (not for main): how much a summary (near-summary.ts) may have of each thing. The makers of the
-// page's half go along lines post by post and light by light, and through some lists pair by pair: a summary
-// of a megabyte can say more than a browser has memory for, in one stage. So the reader holds every list and
-// every line by its name before anything is built, and one without a limit here is an error of ours.
+// Prototype (not for main): how much a summary (near-summary.ts) that comes from a host may have of each
+// thing. The makers of the page's half go along lines post by post and light by light, and through some lists
+// pair by pair: a summary of a megabyte can say more than a browser has memory for, in one stage. So the reader
+// holds every list and every line by its name before anything is built, and one without a limit here is an
+// error of ours.
+//
+// A summary that a job has made itself is read whole all the same, and what is past a limit is only noted: the
+// nine tiles are not the world, and a tile with more than is allowed here is slow to build, as it always was,
+// but is not to lose its buildings and trees for that.
 //
 // `met` has the most of the nine tiles that were measured (Freiburg, Tokyo twice, Zurich, Stuttgart, Phoenix,
 // Frankfurt's airport, a wood, open land), and ten times that is allowed. What those have none or few of has
 // what is allowed itself, by `most`.
+
+/** Holds a number against the most that it may be, and says what it is of. */
+export type Within = (what: string, n: number, most: number, unit?: string) => void;
 
 export interface Most {
   /** Entries of all lists of the name together, and of one. A line's are its corners. */
@@ -23,6 +31,25 @@ const met = (all: number, one = all, longM = Infinity, allM = Infinity) =>
   most(TIMES * all, TIMES * one, TIMES * longM, TIMES * allM);
 /** What a maker holds against all others of its kind, or of its place: four times the most that was met. */
 const pairs = (all: number, one = all) => most(4 * all, 4 * one);
+
+/** The most lists, records, places, and values in JSON or of a feature that are made of a summary: 3.7 times
+ * those of central Tokyo, which has the most of the tiles that were built. They come to up to 370 MB that are
+ * held, and to 0.9 GB while they are read. */
+export const MOST_THINGS = 2 ** 22;
+/** The longest that all lines of a summary may be together, metres: 4.4 times what central Tokyo has. */
+export const MOST_LINES_M = 1e7;
+/** The widest that anything may be, metres: 16 times the widest runway that was met. */
+export const MOST_WIDTH_M = 1000;
+/** The most bytes of what goes as JSON: some 8 times the plots of Stuttgart's 7 sites, and 12 times the
+ * airport of Frankfurt. */
+export const MOST_JSON = { plots: 4e6, airport: 2e6 };
+/** The bytes that a header may have: 6.5 times those of the largest that was met. */
+export const MOST_HEADER = 2 ** 20;
+/** The most nodes that a grid may have: five times those of central Tokyo. */
+export const MOST_NODES = 2 ** 20;
+/** How small a cell of it may be, by how many go to a kilometre: they are 10 to 15 m wide, and under 5 m only
+ * past 71 degrees of latitude. What lies on the ground is cut by them. */
+export const MOST_CELLS_A_KM = 200;
 
 /** By the names of the columns: a list by its own, and a line by that of its list of places. */
 export const limits: Record<string, Most> = {

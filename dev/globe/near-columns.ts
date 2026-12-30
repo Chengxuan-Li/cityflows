@@ -8,10 +8,34 @@
 // empty list has none but its length), so the objects are counted, and are no more than `MOST_THINGS`. Texts
 // are looked up by their number.
 import type { Vec2 } from '../../src/geo/vec2';
-import { ANY_OTHER, type Most } from './near-limits';
+import {
+  ANY_OTHER,
+  MOST_LINES_M,
+  MOST_THINGS,
+  MOST_WIDTH_M,
+  type Most,
+  type Within,
+} from './near-limits';
 
 export function must(holds: boolean, what: string): asserts holds {
   if (!holds) throw new Error(`not a summary of a near detail: ${what}`);
+}
+const pastLimit = (what: string, n: number, most: number, unit: string) =>
+  `${what} ${Math.ceil(n)}${unit}, of ${most}${unit} at most`;
+/** For the bytes of a host: what is past a limit is no summary. */
+export const refused: Within = (what, n, most, unit = '') => {
+  if (n > most) must(false, pastLimit(what, n, most, unit));
+};
+/** For those that this very job made: `past` says what is past which limit, each once, by the most of it. */
+export function noted() {
+  const found = new Map<string, { n: number; say: (n: number) => string }>();
+  const within: Within = (what, n, most, unit = '') => {
+    if (n <= most) return;
+    const key = `${what} ${most}${unit}`;
+    const before = found.get(key)?.n ?? 0;
+    if (n > before) found.set(key, { n, say: (n) => pastLimit(what, n, most, unit) });
+  };
+  return { within, past: () => [...found.values()].map(({ n, say }) => say(n)) };
 }
 
 const kinds = {
@@ -29,15 +53,6 @@ const padded = (n: number) => Math.ceil(n / 8) * 8;
 export const MOST_PLACE = 1e5;
 /** The most that a number may be: the ids of OpenStreetMap have some 1e10. */
 const MOST = 2 ** 53;
-/** The most lists, records, places, and values in JSON or of a feature that are made of a summary: 3.7 times
- * those of central Tokyo, which has the most of the tiles that were built. They come to up to 370 MB that are
- * held, and to 0.9 GB while they are read. */
-const MOST_THINGS = 2 ** 22;
-/** The longest that all lines of a summary may be together, metres: 4.4 times what central Tokyo has. How long
- * each may be, near-limits.ts says. */
-const MOST_LINES_M = 1e7;
-/** The widest that anything may be, metres: 16 times the widest runway that was met. */
-const MOST_WIDTH_M = 1000;
 
 export class ColumnWriter {
   private readonly columns = new Map<string, Numbers>();
@@ -84,6 +99,8 @@ export class ColumnReader {
     told: readonly Column[],
     private readonly texts: readonly string[],
     private readonly limits: Record<string, Most>,
+    /** What is done with what is past them. */
+    readonly within: Within,
   ) {
     let at = 0;
     for (const [name, kind, length] of told) {
@@ -109,7 +126,7 @@ export class ColumnReader {
   /** To be asked before so many things more are made. */
   make(count: number) {
     this.things += count;
-    must(this.things <= MOST_THINGS, `more than ${MOST_THINGS} things`);
+    this.within('its things:', this.things, MOST_THINGS);
   }
   private hadOf(name: string) {
     const had = this.had.get(name) ?? { entries: 0, metres: 0 };
@@ -131,10 +148,10 @@ export class ColumnReader {
     const { all, one } = this.mostOf(name, other);
     const had = this.hadOf(name);
     for (const length of lengths) {
-      must(length <= one, `its ${name} of ${length}, of ${one} at most`);
+      this.within(`its ${name} of`, length, one);
       had.entries += length;
     }
-    must(had.entries <= all, `its ${name}: ${had.entries}, of ${all} at most`);
+    this.within(`its ${name}:`, had.entries, all);
   }
   /** Holds a line against how long it may be, and with all others of its name: a maker that goes along it
    * step by step is to come to its end, and to have room for what it sets there. */
@@ -143,12 +160,12 @@ export class ColumnReader {
     let m = 0;
     for (let i = 1; i < points.length; i++)
       m += Math.hypot(points[i]!.x - points[i - 1]!.x, points[i]!.y - points[i - 1]!.y);
-    must(m <= longM, `its ${name} of ${m.toFixed(0)} m, of ${longM} m at most`);
+    this.within(`its ${name} of`, m, longM, ' m');
     const had = this.hadOf(name);
     had.metres += m;
-    must(had.metres <= allM, `its ${name}: ${had.metres.toFixed(0)} m, of ${allM} m at most`);
+    this.within(`its ${name}:`, had.metres, allM, ' m');
     this.metres += m;
-    must(this.metres <= MOST_LINES_M, `lines of more than ${MOST_LINES_M} m`);
+    this.within('its lines:', this.metres, MOST_LINES_M, ' m');
   }
   text(n: number) {
     must(n < this.texts.length, 'a text it does not have');
@@ -182,7 +199,14 @@ const number = (most: number): Field<number> => ({
 /** Metres, a level, or an angle. */
 export const num = number(MOST_PLACE);
 /** Metres across something. */
-export const wide = number(MOST_WIDTH_M);
+export const wide: Field<number> = {
+  write: num.write,
+  read(count, from, name) {
+    const all = num.read(count, from, name);
+    for (const n of all) from.within(`its ${name} of`, Math.abs(n), MOST_WIDTH_M, ' m');
+    return all;
+  },
+};
 /** An id of OpenStreetMap. */
 export const mapId = number(MOST);
 /** A whole number from nothing on. */
@@ -393,12 +417,7 @@ const DEEPEST = 16;
  * come to the end of, or a text where such a number goes: it would be reckoned with too. */
 export function valuesIn(value: unknown, name = '', depth = 0): number {
   if (typeof value === 'number') {
-    const most = /^widthM$|^crownM$/.test(name)
-      ? MOST_WIDTH_M
-      : /^[xy]$|M$/.test(name)
-        ? MOST_PLACE
-        : MOST;
-    return Math.abs(value) <= most ? 1 : Infinity;
+    return Math.abs(value) <= (/^[xy]$|M$/.test(name) ? MOST_PLACE : MOST) ? 1 : Infinity;
   }
   if (typeof value === 'string') return /^[xy]$|M$/.test(name) ? Infinity : 1;
   if (typeof value !== 'object' || value === null) return 1;
@@ -412,6 +431,12 @@ const isPlace = (value: unknown): value is Vec2 => {
   const { x, y } = (value ?? {}) as Partial<Vec2>;
   return typeof x === 'number' && typeof y === 'number';
 };
+/** Holds what is said in JSON of how wide a thing is, as `wide` is held. */
+export function holdWidths(of: object, name: string, from: ColumnReader) {
+  for (const [key, value] of Object.entries(of))
+    if (typeof value === 'number' && (key === 'widthM' || key === 'crownM'))
+      from.within(`its ${name}.${key} of`, Math.abs(value), MOST_WIDTH_M, ' m');
+}
 /** Holds the lists and lines of what was JSON, as those of the columns are. A piece of a line is one from a
  * place to a place. */
 function hold(value: unknown, name: string, from: ColumnReader) {
@@ -426,6 +451,7 @@ function hold(value: unknown, name: string, from: ColumnReader) {
     }
     return;
   }
+  holdWidths(value, name, from);
   const isNamed = from.isNamed(name);
   if (isNamed) from.entries(`${name}{}`, [Object.keys(value).length]);
   for (const [key, item] of Object.entries(value))
@@ -450,7 +476,7 @@ export const json = <T extends object>(most: number): Field<T> => ({
   read(count, from, name) {
     const lengths = from.take(`${name}#`, 'u32', count);
     const all = from.take(name, 'u8', sumOf(lengths));
-    must(all.length <= most, `its ${name} of ${all.length} bytes, of ${most} at most`);
+    from.within(`its ${name} of`, all.length, most, ' bytes');
     let at = 0;
     return Array.from(lengths, (length: number) => {
       const value = parsed(all.subarray(at, (at += length)));
