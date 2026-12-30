@@ -7,7 +7,7 @@ const RAD = Math.PI / 180;
 export const FOV_DEG = 36.87;
 /** The furthest ground drawn from the middle of the view, metres: towards the horizon a tilted
  * view covers without end. Near the ground the first rows of houses hide what is behind them. */
-const furthestM = (eyeM: number) => Math.min(4500, 1500 + 6 * eyeM);
+export const furthestM = (eyeM: number) => Math.min(4500, 1500 + 6 * eyeM);
 const EQUATOR_M = 2 * Math.PI * 6378137;
 
 /** A point in tiles from the grid's corner: x east, y south. */

@@ -8,6 +8,7 @@ import type {
   LineLayerSpecification,
   StyleSpecification,
 } from 'maplibre-gl';
+import { HAZE, SKY } from './light';
 import { LEVELS } from './tile-levels';
 
 const HOST = 'https://tiles.openfreemap.org';
@@ -38,7 +39,7 @@ const colours = {
   sand: '#f0e6c8',
   rock: '#e0dcd4',
   ice: '#f7fafb',
-  water: '#a9cbdc',
+  water: '#a0c7d8',
   road: '#ffffff',
   edge: '#d5cfc3',
   major: '#fbf3df',
@@ -271,9 +272,9 @@ export function mapStyle(): StyleSpecification {
     version: 8,
     projection: { type: 'globe' },
     sky: {
-      'sky-color': '#9fc3e0',
-      'horizon-color': '#e9eff2',
-      'fog-color': '#e9eff2',
+      'sky-color': SKY,
+      'horizon-color': HAZE,
+      'fog-color': HAZE,
       'sky-horizon-blend': 0.7,
       'horizon-fog-blend': 0.6,
       'fog-ground-blend': 0.85,

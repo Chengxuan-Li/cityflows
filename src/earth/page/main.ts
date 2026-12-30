@@ -20,6 +20,7 @@ import { search, searchCredits, type Found } from './place-service';
 import { keepOwn, withOwn } from './own-place';
 import { coordinates, label } from './place-words';
 import { wireRules } from './rules-wire';
+import { turnGlobe, type Turning } from './idle-turn';
 import { bindSearch, remembering } from './search';
 import { LEVELS, sparing } from './tile-levels';
 import { atItsCentre } from './town-centre';
@@ -46,6 +47,10 @@ const said = element('said');
 
 const start = withOwn(location.hash, readAddress(location.hash));
 let place = start?.place;
+/** Whether the visitor did anything before the globe was there. */
+let touched = false;
+for (const name of ['pointerdown', 'keydown', 'wheel'])
+  window.addEventListener(name, () => (touched = true), { once: true });
 const opening = start?.view ?? START;
 
 const map = new GlMap({
@@ -259,13 +264,16 @@ wireInvitations({
 
 wireDrop(map);
 
+/** The globe's own slow turn, before the visitor does anything. */
+let idleTurn: Turning | undefined;
+
 function putAddress(view: View) {
   const text = addressOf(view);
   if (text !== location.hash) history.replaceState(null, '', text);
   keepOwn(location.hash, place);
 }
 function keepAddress() {
-  if (!bound) putAddress(viewOf());
+  if (!bound && !idleTurn?.on) putAddress(viewOf());
 }
 // On the way the place that was chosen is what counts.
 watchLoss(map, () => putAddress(bound ?? viewOf()));
@@ -337,6 +345,7 @@ let turning = false;
 function goTo(view: View, chosen?: Place, link?: string) {
   // Else the end of the flight before would be taken for this one's.
   turning = true;
+  idleTurn?.stop();
   map.stop();
   turning = false;
   place = chosen;
@@ -392,6 +401,10 @@ map.on('render', () => {
   if (map.isMoving() && !bound && map.getZoom() >= MIN_ZOOM)
     guard.frame(performance.now(), compare.report().state === 'on');
   else guard.still();
+});
+map.once('idle', () => {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!start && !bound && !touched && !still) idleTurn = turnGlobe(map);
 });
 map.once('load', () => {
   // A tile's streets are drawn when the letters of its names are there. The globe needs none of
@@ -461,6 +474,11 @@ bindSearch(
     },
   },
 );
+for (const button of document.querySelectorAll<HTMLButtonElement>('[data-try]'))
+  button.addEventListener('click', () => {
+    element<HTMLInputElement>('words').value = button.dataset.try!;
+    element<HTMLFormElement>('search').requestSubmit();
+  });
 map.on('mousedown', () => (choices.open = false));
 map.on('touchstart', () => (choices.open = false));
 

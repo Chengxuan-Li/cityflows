@@ -187,6 +187,24 @@ button:hover {
   margin: 10px 0 0;
   color: #c9d6e8;
 }
+.tries {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  color: #c9d6e8;
+}
+.tries button {
+  min-height: 36px;
+  padding: 0 12px;
+  color: var(--accent);
+  background: var(--panel);
+}
+.tries button:hover {
+  color: var(--accent-pressed);
+  background: #ffffff;
+}
 .said:empty {
   display: none;
 }
@@ -233,8 +251,10 @@ button:hover {
 /* Over a town the search box steps back into the corner. */
 [data-land] h1,
 [data-land] .hint,
+[data-land] .tries,
 [data-at='town'] h1,
-[data-at='town'] .hint {
+[data-at='town'] .hint,
+[data-at='town'] .tries {
   display: none;
 }
 [data-at='town'] .ask {
@@ -286,6 +306,17 @@ button:hover {
   /* Above the globe, which fills the width. */
   [data-at='globe'] .ask {
     align-self: start;
+  }
+  /* The globe is bright behind them: they bring the night along. */
+  h1,
+  .tries {
+    width: fit-content;
+    padding: 8px 10px;
+    background: rgb(10 22 42 / 78%);
+  }
+  h1 {
+    margin-bottom: 10px;
+    font-size: 26px;
   }
   .hint {
     width: fit-content;
