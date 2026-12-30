@@ -1,6 +1,6 @@
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { buildTile } from '../../src/earth/build';
-import { changedBetween, type TileFeatures } from '../../src/earth/contract';
+import { changedBetween, type Rules, type TileFeatures } from '../../src/earth/contract';
 import { current, named, plain } from '../../src/earth/rules';
 import { explainBuilding } from '../../src/earth/rules/explain';
 import type { ContextAreaFeature } from '../../src/schema/city';
@@ -40,4 +40,54 @@ it('agrees with what is drawn: a rule it does not name changes nothing', () => {
   // One wall in twenty is drawn as glass, whatever its colour.
   expect(changed).toBeLessThanOrEqual(ruled.length);
   expect(changed).toBeGreaterThan(ruled.length * 0.9);
+});
+
+describe('a roof whose shape was filled in', () => {
+  const square = (x: number, w = 10) => [
+    [
+      { x, y: 0 },
+      { x: x + w, y: 0 },
+      { x: x + w, y: 12 },
+      { x, y: 12 },
+      { x, y: 0 },
+    ],
+  ];
+  const flat = named({ ...plain, roofShapes: { flat: 1 }, apartmentRoofShapes: undefined });
+  const gabled = named({ ...plain, roofShapes: { gabled: 1 }, apartmentRoofShapes: undefined });
+  /** An outline with one part that says no more of its roof than a colour. */
+  const building = (roof?: ContextAreaFeature['roof']): ContextAreaFeature => ({
+    ...{ kind: 'area', class: 'building', ref: 'o', heightM: 6, rings: square(0), roof },
+    parts: [{ ref: 'p', heightM: 6, rings: square(0), roof: { shape: 'flat', colour: '#334455' } }],
+  });
+  const shapeOf = (b: ContextAreaFeature, rules: Rules, roofShapeUnmapped: string[]) =>
+    explainBuilding(b, rules, { country: 'DE', frame: tile.frame, roofShapeUnmapped }).roofShape;
+
+  it('in a part, is the mapped one of the building, whatever the rules say', () => {
+    for (const rules of [flat, gabled, current])
+      expect(shapeOf(building({ shape: 'hipped' }), rules, ['p'])).toEqual({
+        ...{ value: 'hipped', from: 'mapped' },
+      });
+  });
+
+  it('is the rules’ where nothing is mapped, and never called mapped', () => {
+    const outline = building({ shape: 'flat', colour: '#334455' });
+    for (const [b, open] of [
+      [building(), ['p']],
+      [outline, ['o', 'p']],
+      [{ ...outline, parts: undefined }, ['o']],
+    ] as const) {
+      expect(shapeOf(b, gabled, [...open])).toEqual({ value: 'gabled', from: 'rule' });
+      expect(shapeOf(b, flat, [...open])).toEqual({ value: 'flat', from: 'rule' });
+      expect(shapeOf(b, current, [...open]).from).toBe('generator');
+    }
+  });
+
+  it('leaves a mapped part alone, whatever its outline lacks', () => {
+    const b = building({ shape: 'flat', colour: '#334455' });
+    b.parts![0]!.roof = { shape: 'pyramidal' };
+    expect(shapeOf(b, flat, ['o'])).toEqual({ value: 'pyramidal', from: 'mapped' });
+    // Mapped as flat, and so not listed.
+    b.parts![0]!.roof = { shape: 'flat' };
+    expect(shapeOf(b, gabled, ['o'])).toEqual({ value: 'flat', from: 'mapped' });
+  });
 });
