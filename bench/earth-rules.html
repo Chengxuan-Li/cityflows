@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Building rules on Freiburg</title>
+    <link rel="stylesheet" href="/src/earth/page/page.css" />
+    <style>
+      body {
+        display: block;
+        background: #dfe8f0;
+      }
+      canvas {
+        position: fixed;
+        inset: 0;
+      }
+      #panel {
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: min(320px, 100%);
+        max-height: 100%;
+        overflow: auto;
+        background: var(--panel);
+      }
+      #time {
+        position: absolute;
+        left: 10px;
+        bottom: 10px;
+        margin: 0;
+        padding: 6px 10px;
+        background: var(--panel);
+      }
+      @media (max-width: 640px) {
+        #panel {
+          top: auto;
+          bottom: 0;
+          max-height: 55%;
+        }
+        #time {
+          top: 10px;
+          bottom: auto;
+        }
+      }
+      [data-bare] :is(#panel, #time) {
+        display: none;
+      }
+    </style>
+    <script type="module" src="./earth-rules-page.ts"></script>
+  </head>
+  <body>
+    <aside id="panel" aria-label="Building rules"></aside>
+    <p id="time" role="status">Loading</p>
+  </body>
+</html>

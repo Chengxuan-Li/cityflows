@@ -1,0 +1,82 @@
+/** How many buildings in view a change of the rules drew otherwise.
+ *
+ * It is reckoned here from the tiles themselves, not from the stream's `buildingsChanged`: that
+ * sums each step of a dragged slider by itself and counts tiles kept just out of view, and the
+ * stream's `pending` does not count the tiles that are being built again. */
+import { tileKey, type StreamChange, type TileBuilt, type TileId } from '../contract';
+
+type Drawn = Pick<TileBuilt, 'ids' | 'drawn' | 'rules' | 'detail'>;
+
+interface Shown {
+  now: Drawn;
+  /** As it was before the change. */
+  before: Drawn;
+  changed: number;
+  /** The rules it could not be built with. */
+  failed?: string;
+}
+
+const levelOf = ({ detail = 'town' }: Drawn) => detail;
+
+/** The buildings of both that look otherwise. Those that only one has came with a fuller answer of
+ * the tile, not with the rules. */
+function changedIn(before: Drawn, after: Drawn) {
+  const was = new Map(before.ids.map((id, i) => [id, before.drawn[i]]));
+  return after.ids.filter((id, i) => was.has(id) && was.get(id) !== after.drawn[i]).length;
+}
+
+export class ChangeCount {
+  private readonly tiles = new Map<string, Shown>();
+  /** The version of the rules the tiles are to be built with; none before the first change. */
+  private wanted?: string;
+
+  /** A change begins: what stands now is what it is compared with. */
+  begin() {
+    for (const tile of this.tiles.values()) Object.assign(tile, { before: tile.now, changed: 0 });
+  }
+
+  /** The rules of the change so far. */
+  want(version: string) {
+    this.wanted = version;
+  }
+
+  /** Forgets the change. */
+  clear() {
+    this.wanted = undefined;
+  }
+
+  heard({ added, rebuilt, dropped, failed }: StreamChange) {
+    for (const tile of dropped) this.tiles.delete(tileKey(tile));
+    for (const built of [...added, ...rebuilt]) this.show(built);
+    for (const { tile } of failed) {
+      const shown = this.tiles.get(tileKey(tile));
+      if (shown) shown.failed = this.wanted;
+    }
+  }
+
+  /** The buildings changed in these tiles, and whether some are still to be built again. */
+  in(view: TileId[]): { changed: number; counting: boolean } | undefined {
+    if (this.wanted === undefined) return;
+    const shown = view.flatMap((tile) => this.tiles.get(tileKey(tile)) ?? []);
+    return {
+      changed: shown.reduce((sum, { changed }) => sum + changed, 0),
+      counting: shown.some(
+        ({ now, failed }) => now.rules !== this.wanted && failed !== this.wanted,
+      ),
+    };
+  }
+
+  private show({ tile, ids, drawn, rules, detail }: TileBuilt) {
+    const key = tileKey(tile);
+    const now: Drawn = { ids, drawn, rules, detail };
+    const shown = this.tiles.get(key);
+    if (!shown) {
+      this.tiles.set(key, { now, before: now, changed: 0 });
+      return;
+    }
+    // Another level draws every building otherwise: it is compared from here on.
+    if (shown.now.rules === rules || levelOf(shown.before) !== levelOf(now)) shown.before = now;
+    else shown.changed = changedIn(shown.before, now);
+    shown.now = now;
+  }
+}
