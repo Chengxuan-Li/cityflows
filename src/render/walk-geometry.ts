@@ -56,18 +56,24 @@ function joinWedge(q: Vec2, p: Vec2, r: Vec2, radius: number): Vec2[] | undefine
 /** One paving footprint for both renderers, with building holes and same-grade asphalt removed. */
 const walkShapes = new WeakMap<
   CompiledCity,
-  { features: unknown; links: CompiledCity['walk']['links']; shapes: WalkShape[] }
+  { features: unknown; links: CompiledCity['walk']['links']; shapes: WalkShape[]; kept?: true }
 >();
 
 /** TASK-198: computed once per city for both views (the 3D build would repeat the 2D one). */
 export function walkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape[] {
   const features = source?.context?.features;
   const cached = walkShapes.get(city);
-  if (cached && cached.features === features && cached.links === city.walk.links)
+  if (cached && (cached.kept || cached.features === features) && cached.links === city.walk.links)
     return cached.shapes;
   const shapes = buildWalkGeometry(city, source);
   walkShapes.set(city, { features, links: city.walk.links, shapes });
   return shapes;
+}
+
+/** Keeps the shapes a worker computed for the same city (src/earth), whatever copy of its source they
+ * are asked with, so that they are not computed again. */
+export function keepWalkGeometry(city: CompiledCity, shapes: WalkShape[]) {
+  walkShapes.set(city, { features: undefined, links: city.walk.links, shapes, kept: true });
 }
 
 function buildWalkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape[] {

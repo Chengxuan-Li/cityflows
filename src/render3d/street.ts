@@ -25,6 +25,7 @@ import {
 } from '../render/street';
 import { lampColors } from '../render/lighting';
 import { roadSurfaceAt, type cityHeights } from './heights';
+import { finish } from './steps';
 
 // Bound both final 3D edges against each replacement chord; keep every gap run separate.
 function curbStations(a: number[][], b: number[][]) {
@@ -65,7 +66,10 @@ function curbStations(a: number[][], b: number[][]) {
 }
 
 /** A 20cm strip with a 12cm top and vertical faces, sampled along the shared broken edge. */
-export function buildCurbs(
+export const buildCurbs = (...args: Parameters<typeof curbParts>) => finish(curbParts(...args));
+
+/** `buildCurbs`, a little at a time (steps.ts). */
+function* curbParts(
   curbs: readonly Curb[],
   city: CompiledCity,
   heights: ReturnType<typeof cityHeights>,
@@ -74,6 +78,7 @@ export function buildCurbs(
   // square grew by copying into blocks of up to 30 MB, which a tab near its heap's end may not have.
   const positions = new Floats();
   for (const curb of curbs) {
+    yield;
     const half = curb.halfWidthM ?? 0.1;
     const a = parallelOffset(curb.points, -half),
       b = parallelOffset(curb.points, half);
@@ -224,7 +229,11 @@ function signTexture(rules: readonly SignRule[], theme: ReturnType<typeof placeS
   return texture;
 }
 
-export function buildStreet(
+export const buildStreet = (...args: Parameters<typeof streetParts>) =>
+  finish(streetParts(...args));
+
+/** `buildStreet`, a little at a time (steps.ts). */
+export function* streetParts(
   street: ReturnType<typeof placeStreet>,
   city: CompiledCity,
   heights: ReturnType<typeof cityHeights>,
@@ -321,7 +330,7 @@ export function buildStreet(
     signs.add(faces);
   }
   const curbs = new Mesh(
-    buildCurbs(street.curbs, city, heights),
+    yield* curbParts(street.curbs, city, heights),
     new MeshLambertMaterial({ color: 0xc9c9bb }),
   );
   group.add(lamps, signs, curbs);

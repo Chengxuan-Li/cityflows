@@ -89,11 +89,23 @@ const box = (points: Vec2[]) =>
 
 /** Both views consume the same triangles, clipped clear of same-grade roads except trams. */
 export function railGeometry(city: CompiledCity, source?: CityGeometry): RailShape[] {
+  const parts = railGeometryParts(city, source);
+  for (;;) {
+    const { done, value } = parts.next();
+    if (done) return value;
+  }
+}
+
+/** `railGeometry`, a track at a time. */
+export function* railGeometryParts(
+  city: CompiledCity,
+  source?: CityGeometry,
+): Generator<undefined, RailShape[]> {
   if (!city.rail) return [];
   const places = source?.places;
   const cached = railShapes.get(city);
   if (cached && cached.rail === city.rail && cached.places === places) return cached.shapes;
-  const shapes = buildRailGeometry(city, city.rail, places);
+  const shapes = yield* buildRailGeometry(city, city.rail, places);
   railShapes.set(city, { rail: city.rail, places, shapes });
   return shapes;
 }
@@ -103,11 +115,11 @@ const railShapes = new WeakMap<
   { rail: CompiledCity['rail']; places: CityGeometry['places'] | undefined; shapes: RailShape[] }
 >();
 
-function buildRailGeometry(
+function* buildRailGeometry(
   city: CompiledCity,
   rail: NonNullable<CompiledCity['rail']>,
   places: CityGeometry['places'] | undefined,
-): RailShape[] {
+): Generator<undefined, RailShape[]> {
   const { roadGrades, nodeGrades } = cityGrades(city);
   const obstacles = [
     ...city.roads.map((r) => ({ ring: positive(r.surface), layer: roadGrades[r.idx]! })),
@@ -287,6 +299,7 @@ function buildRailGeometry(
     );
   }
   for (const t of rail.tracks) {
+    yield;
     const grade = heights.grades[t.idx]!;
     const alpha = grade === 'tunnel' || grade === 'covered' ? 0.4 : 1;
     // Tunnel and covered track also show a dashed outline above the ground's roads and beds.

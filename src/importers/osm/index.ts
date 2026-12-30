@@ -36,7 +36,7 @@ import {
   markRoundaboutEntries,
 } from './controls';
 import { drivableClass } from './filter';
-import { parseOsm } from './parse';
+import { parseOsm, type OsmData } from './parse';
 import { addOsmGarages, addParkingEntranceConnectors, compileDroppingParking } from './parking';
 import {
   addGateways,
@@ -102,14 +102,27 @@ const traceImport =
 
 export function importOsm(xml: string, options: ImportOptions): ImportResult {
   const mark = traceImport();
+  const data = parseOsm(xml);
+  if (typeof data === 'string')
+    return {
+      ok: false,
+      diagnostics: [{ severity: 'error', code: 'osm_parse_error', message: data, refs: [] }],
+    };
+  mark('parse');
+  return importOsmData(data, options, mark);
+}
+
+/** The import of data already parsed: its entities sorted by id, as `parseOsm` leaves them. */
+export function importOsmData(
+  data: OsmData,
+  options: ImportOptions,
+  mark = traceImport(),
+): ImportResult {
   const diagnostics: Diagnostic[] = [];
   const fail = (code: string, message: string, refs: string[] = []): ImportResult => ({
     ok: false,
     diagnostics: [...diagnostics, { severity: 'error', code, message, refs }],
   });
-  const data = parseOsm(xml);
-  if (typeof data === 'string') return fail('osm_parse_error', data);
-  mark('parse');
   const sourceNodes = new Map(data.node.map((node) => [node.id, node]));
   // Extracts clipped by osmium, osmconvert and similar tools keep references to nodes outside
   // the file, and mappers leave one-node ways. Keep each way's longest run of present nodes
@@ -601,6 +614,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     return fail('osm_invalid_city', `${issue.path.join('.')}: ${issue.message}`);
   }
   mark('validation');
+  if (options.finalCompile === false) return { ok: true, city, diagnostics };
   const final = compileDroppingParking(city, diagnostics);
   geo.source.inferredCount = [
     ...Object.values(city.nodes),

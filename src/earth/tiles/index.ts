@@ -7,7 +7,10 @@ import type { ContextAreaFeature } from '../../schema/city';
 import { Countries, type Where } from './country';
 import { filledShapes } from './facts';
 import { Host, Kept, netDefaults, type NetOptions } from './net';
-import { OpenFreeMapTiles } from './openfreemap';
+import type { CoarseId } from '../page/footprint';
+import { Towns } from './coarse';
+import { LandCover } from './cover';
+import { OpenFreeMapTiles, type Built } from './openfreemap';
 import { OVERTURE_RELEASE, OvertureTiles, type LeftOut } from './overture';
 
 export { OVERTURE_RELEASE } from './overture';
@@ -44,15 +47,27 @@ export interface Tiles {
   onSourceChange: (heard: (state: SourceState) => void) => () => void;
   /** The country a place lies in, by Overture's borders; empty where it is not known. */
   countryAt: (lon: number, lat: number, signal?: AbortSignal) => Promise<Where>;
+  /** What is built on in a tile of zoom 12 to 14, from the archive of towns (coarse.ts), else from
+   * OpenFreeMap (openfreemap.ts), which has none of zoom 12: undefined. */
+  builtGround: (tile: CoarseId, signal?: AbortSignal) => Promise<Built[] | undefined>;
+  /** The land cover of a tile, as a vector tile of that one layer (cover.ts); none where the archive
+   * knows the towns. */
+  landCover: (tile: CoarseId, signal?: AbortSignal) => Promise<ArrayBuffer>;
+  /** A tile of the archive of towns; empty where it has none. */
+  townGround: (tile: CoarseId, signal?: AbortSignal) => Promise<ArrayBuffer>;
   stats: () => TilesStats;
 }
 
 export interface TilesOptions extends Partial<NetOptions> {
   release?: string;
+  /** The archive of towns; none if empty. */
+  towns?: string;
   /** Leave out the woods, which cost a request to OpenFreeMap for each tile (default: with them). */
   woods?: boolean;
 }
 
+/** From this zoom on OpenFreeMap's tiles hold buildings. */
+const FREE_FROM = 13;
 /** Tiles kept as they were given. */
 const KEPT = 32;
 /** So many tiles one after the other that cannot be read end the use of Overture, though its
@@ -74,6 +89,9 @@ export function createTiles(options: TilesOptions = {}): Tiles {
     freeHost = new Host(net);
   const overture = new OvertureTiles(overtureHost, options.release ?? OVERTURE_RELEASE),
     countries = new Countries(overtureHost, overture.release),
+    cover = new LandCover(overtureHost, overture.release),
+    townsHost = new Host(net),
+    towns = new Towns(townsHost, options.towns),
     free = new OpenFreeMapTiles(freeHost);
   const kept = new Kept<TileFeatures>(KEPT);
   const listeners = new Set<(state: SourceState) => void>();
@@ -188,14 +206,18 @@ export function createTiles(options: TilesOptions = {}): Tiles {
         if (signal?.aborted) throw error;
         return {};
       }),
+    builtGround: async (tile, signal) =>
+      (tile.z < TILE_Z ? await towns.blocks(tile, signal) : undefined) ??
+      (tile.z < FREE_FROM ? undefined : free.builtGround(tile, signal)),
+    landCover: async (tile, signal) =>
+      (await towns.read(tile, signal)) ? new ArrayBuffer(0) : cover.read(tile, signal),
+    // Who asks takes it away.
+    townGround: async (tile, signal) =>
+      ((await towns.read(tile, signal)) ?? new Uint8Array()).slice().buffer,
     stats: () => ({
-      requests: overtureHost.requests + freeHost.requests,
-      bytes: overtureHost.bytes + freeHost.bytes,
+      requests: overtureHost.requests + freeHost.requests + townsHost.requests,
+      bytes: overtureHost.bytes + freeHost.bytes + townsHost.bytes,
       leftOut: { ...overture.leftOut },
     }),
   };
 }
-
-/** The session's own. */
-export const { fetchTile, fetchTileFirst, warm, buildingSource, onSourceChange, countryAt, stats } =
-  createTiles();

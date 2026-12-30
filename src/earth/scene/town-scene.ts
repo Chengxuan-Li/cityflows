@@ -1,0 +1,302 @@
+/** The app's own scene (src/render3d) over the preview's map: a canvas that shows a piece, and the town
+ * round it in the same look, from where the map's camera is. The map stays what the visitor moves. */
+import type { Map as GlMap } from 'maplibre-gl';
+import { createGeoReference, type GeoReference } from '../../geo/projection';
+import { labelLayersOf } from '../../render/labels';
+import { firstVisual, type VisualSettings } from '../../render/lighting';
+import { paintedCity } from '../../render/road-paint';
+import { mapPalettes } from '../../render/style';
+import { defaultLayers } from '../../render/types';
+import { keepWalkGeometry } from '../../render/walk-geometry';
+import { Scene3D } from '../../render3d/scene';
+import { keepRippleBytes } from '../../render3d/water-ripples';
+import type { View } from '../page/address';
+import type { BuiltPiece } from './wire';
+import { Around } from './around';
+import { sourceOf } from './meshes';
+import { extentOf } from './piece';
+import { sceneView } from './view';
+
+/** Daylight in the Model city look: the hour stands still. */
+const daylight: VisualSettings = {
+  ...firstVisual,
+  mode: 'fixed',
+  time: '10:00',
+  shadowSoft: false,
+};
+/** What the page allows on this device. */
+export interface SceneLimits {
+  /** The side of the shadows' picture: 128 MB on the graphics card at 4096, 32 at 2048. */
+  shadowPx: VisualSettings['shadowResolution'];
+  shadows(): boolean;
+}
+/** What a frame may spend on building the scene, ms. */
+const SLICE_MS = 12;
+const LONG_MS = 100;
+/** A draw that leaves room for more in the next one, ms. */
+const LIGHT_MS = 25;
+/** The scene draws stops and stations as signs without a name, to be asked: nobody can ask here. */
+const LABELS = labelLayersOf({ ...defaultLayers, stopNames: false, stationNames: false });
+const NO_LABELS = { ...LABELS, roadNames: false, placeNames: false };
+
+const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+
+export interface SceneTimes {
+  /** From the first part to the last, ms. */
+  buildMs: number;
+  /** The steps that held the page long, and of which part, ms. */
+  long: [part: string, ms: number][];
+  /** What each part held the page for in all and how long it took with its waits, ms. */
+  parts: Record<string, [held: number, took: number]>;
+}
+
+export class TownScene {
+  readonly canvas = document.createElement('canvas');
+  private readonly scene: Scene3D;
+  readonly around: Around;
+  /** The frame of what stands in it. */
+  private geo: GeoReference | undefined;
+  private frame = 0;
+  private shown = false;
+  /** Holds a full piece. */
+  private full = false;
+  /** Ends when the scene is free to be built in: two builds would mix. */
+  private turn: Promise<unknown> = Promise.resolve();
+  /** A view to draw in place of the visitor's. */
+  private instead: View | undefined;
+
+  /** `before`: the canvases lie over this element. */
+  constructor(
+    before: Element,
+    private readonly map: GlMap,
+    private readonly viewOf: () => View,
+    private readonly limits: SceneLimits,
+    /** The graphics card gave the scene up. */
+    lost: (why: string) => void,
+  ) {
+    this.canvas.className = 'scene';
+    before.append(this.canvas);
+    this.scene = new Scene3D(this.canvas);
+    this.scene.trainsRun = false;
+    this.scene.extrasFollow = false;
+    this.scene.byPart = true;
+    this.around = new Around(this.scene.outside, (grid, rect) =>
+      this.scene.setBuiltDensity(grid, rect),
+    );
+    map.on('render', this.drawn);
+    map.on('moveend', this.keepClear);
+    this.lost = () => lost('The graphics card gave the scene up');
+    this.canvas.addEventListener('webglcontextlost', this.lost);
+  }
+  private readonly lost: () => void;
+  private readonly drawn = () => {
+    if (this.shown) this.draw();
+  };
+
+  get origin() {
+    return this.geo?.origin;
+  }
+
+  /** Frees all it holds, its place on the graphics card too. */
+  destroy() {
+    this.gone = true;
+    this.hide();
+    this.map.off('render', this.drawn);
+    this.map.off('moveend', this.keepClear);
+    this.canvas.removeEventListener('webglcontextlost', this.lost);
+    this.around.destroy();
+    this.scene.destroy();
+    this.canvas.remove();
+  }
+  private gone = false;
+
+  /** Only the plain town, round a place; a full piece that stands is cleared away. */
+  async plain(at: { lon: number; lat: number }) {
+    await this.turn;
+    if (this.gone) return;
+    if (this.full) {
+      this.scene.clearCity();
+      this.scene.setLabels(NO_LABELS);
+      this.full = false;
+    }
+    this.light(createGeoReference(at));
+    this.around.setGround(this.geo!);
+  }
+
+  /** Readies the plain town for its first frame, off the page's thread as far as the browser can. */
+  prepare = () => this.scene.compileAhead();
+
+  /** Builds a piece and draws it, hidden, from some views, so that its programs are there for the pieces
+   * that come. */
+  async warm(piece: BuiltPiece, views: readonly View[], current: () => boolean) {
+    if (piece.ripples) keepRippleBytes(piece.ripples);
+    this.instead = views[0];
+    try {
+      await this.build(piece, current);
+      for (const view of views) {
+        if (!current()) return;
+        this.instead = view;
+        this.draw();
+        await nextFrame();
+      }
+    } finally {
+      this.instead = undefined;
+      this.scene.shelveCity();
+      this.full = false;
+    }
+  }
+
+  /** The light within what the page allows now. */
+  relight() {
+    if (!this.geo) return;
+    const { shadowPx: shadowResolution, shadows } = this.limits;
+    const visual = { ...daylight, shadowResolution, shadows: shadows() };
+    this.scene.setVisual(visual, 0, this.geo.origin);
+  }
+
+  private light(geo: GeoReference) {
+    this.geo = geo;
+    this.scene.setMapPalette(mapPalettes.light);
+    this.relight();
+    this.scene.setSurroundings(true, true);
+    this.scene.setTiles(false);
+    this.scene.setCallouts(false);
+  }
+
+  /** Builds a piece in slices, and draws it once before it says that it is there. Ends early when
+   * `current` no longer holds; a `patient` one rests while the visitor moves the map. */
+  build(
+    piece: BuiltPiece,
+    current: () => boolean,
+    patient = false,
+  ): Promise<SceneTimes | undefined> {
+    const mine = this.turn.then(() =>
+      current() && !this.gone
+        ? this.buildNow(piece, () => current() && !this.gone, patient)
+        : undefined,
+    );
+    this.turn = mine.catch(() => {});
+    return mine;
+  }
+
+  private async buildNow(piece: BuiltPiece, current: () => boolean, patient: boolean) {
+    const { scene } = this;
+    const { city, compiled, rules } = piece;
+    const geo = city.geo!;
+    this.hide();
+    this.full = true;
+    this.light(geo);
+    this.look();
+    scene.standsWithin = extentOf(city);
+    const source = sourceOf(city, rules);
+    const painted = paintedCity(compiled);
+    const { links } = painted.walk;
+    keepWalkGeometry(
+      painted,
+      piece.walks.map((shape) => ({ ...shape, link: links[shape.link]! })),
+    );
+    const start = performance.now();
+    const long: SceneTimes['long'] = [];
+    let part = '';
+    const spent: SceneTimes['parts'] = {};
+    let began = start;
+    const end = () => {
+      const now = performance.now();
+      (spent[part] ??= [0, 0])[1] += now - began;
+      began = now;
+    };
+    const held = <T>(work: () => T) => {
+      const at = performance.now();
+      const done = work();
+      const took = performance.now() - at;
+      (spent[part] ??= [0, 0])[0] += took;
+      if (took > LONG_MS) long.push([part, Math.round(took)]);
+      return done;
+    };
+    const parts = scene.buildCity(compiled, source, false, true, piece.made);
+    for (let done = false; !done;) {
+      const until = performance.now() + SLICE_MS;
+      do {
+        const next = held(() => parts.next());
+        done = !!next.done;
+        if (!next.done && next.value) {
+          end();
+          part = next.value;
+        }
+      } while (!done && performance.now() < until);
+      do await nextFrame();
+      while (patient && this.map.isMoving() && current());
+      if (!current()) return;
+    }
+    scene.setLabels(LABELS);
+    scene.setBoundary(false);
+    scene.setPlaces(false);
+    scene.setPedestrians(false);
+    this.around.setGround(geo, extentOf(city));
+    const buildMs = performance.now() - start;
+    end();
+    part = 'style';
+    await scene.whenStyled();
+    end();
+    part = 'first draws';
+    const meshes = scene.firstDraws();
+    meshes.next();
+    for (const step of this.around.oneByOne()) {
+      held(() => this.draw());
+      await nextFrame();
+      void step;
+    }
+    // More of them a frame while they are light.
+    for (let done = false, many = 1; !done;) {
+      for (let i = 0; i < many && !done; i++) done = !!meshes.next().done;
+      const at = performance.now();
+      held(() => this.draw());
+      many = performance.now() - at < LIGHT_MS ? 2 * many : 1;
+      await nextFrame();
+    }
+    end();
+    return current() ? { buildMs, long, parts: spent } : undefined;
+  }
+
+  private look() {
+    const view = sceneView(this.geo!, this.instead ?? this.viewOf());
+    this.scene.setView(view.centre, view.zoom, view.pitch, view.bearing);
+  }
+
+  draw() {
+    if (!this.geo) return;
+    this.look();
+    this.scene.render(0, 0, false);
+  }
+
+  /** No name goes under what the page lays over the town. */
+  private readonly keepClear = () => {
+    const boxes = [...document.querySelectorAll('.bar, #choices, #place, .scene-news, .credits')]
+      .map((element) => element.getBoundingClientRect())
+      .filter(({ width }) => width)
+      .map(({ left, top, right, bottom }) => [left, top, right, bottom]);
+    this.scene.setCovered(boxes);
+  };
+
+  /** Shows it over whatever is shown. */
+  show() {
+    if (this.shown || !this.geo) return;
+    this.shown = true;
+    this.keepClear();
+    this.canvas.parentElement!.append(this.canvas);
+    // The canvas was moved: its fade starts from what it is now.
+    void this.canvas.offsetWidth;
+    this.canvas.dataset.shown = '';
+    const go = () => {
+      if (!this.shown) return;
+      if (!this.map.isMoving()) this.draw();
+      this.frame = requestAnimationFrame(go);
+    };
+    go();
+  }
+  hide() {
+    this.shown = false;
+    cancelAnimationFrame(this.frame);
+    delete this.canvas.dataset.shown;
+  }
+}

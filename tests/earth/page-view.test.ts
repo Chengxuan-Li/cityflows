@@ -1,4 +1,5 @@
-import { levelInFlight } from '../../src/earth/page/tile-levels';
+import type { Map as GlMap } from 'maplibre-gl';
+import { levelInFlight, nearOnly } from '../../src/earth/page/tile-levels';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { frameOf, tileAt, tileKey, type Camera } from '../../src/earth/contract';
@@ -134,6 +135,21 @@ describe('the speed of a flight', () => {
     expect(steps[99]).toBeLessThan(0.001);
     expect(steps[60]).toBeCloseTo(steps[20]!, 9);
     expect(Math.max(...steps)).toBeLessThan(0.0125);
+  });
+});
+
+describe('the ground cover in a flight', () => {
+  it('comes for the middle of the view only, and for all of it at rest', () => {
+    const source = { calculateTileZoom: () => 11 as number };
+    const map = { setSourceTileLodParams: () => {}, getSource: () => source };
+    let flight = true;
+    nearOnly(map as unknown as GlMap, 'cover', () => flight);
+    const asked = source.calculateTileZoom as (...view: number[]) => number;
+    // The zoom of the middle, the distance on the ground, the height, and the distance to the middle.
+    expect(asked(12, 1, 5, 10, 60)).toBe(11);
+    expect(asked(12, 8, 5, 10, 60)).toBe(0);
+    flight = false;
+    expect(asked(12, 8, 5, 10, 60)).toBe(11);
   });
 });
 
