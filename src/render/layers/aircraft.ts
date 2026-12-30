@@ -236,14 +236,14 @@ export class Aircraft2D {
       tug!.visible = pushing;
       if (pushing) {
         const at = place(pose);
-        const { noseX } = fixedWingGearStations(type.lengthM);
+        const { noseX } = fixedWingGearStations(type);
         const nose = at({ x: noseX, y: 0 });
         const tugAt = place({
           ...pose,
           ...nose,
           heading: pose.heading + (pose.visual?.steering ?? 0),
         });
-        const drawbar = pushbackDrawbarM(type.lengthM);
+        const drawbar = pushbackDrawbarM(type);
         tug!.clear();
         tug!.poly([nose, tugAt({ x: drawbar, y: 0 })], false).stroke({
           width: 0.22,
