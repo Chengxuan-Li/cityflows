@@ -43,6 +43,7 @@
 }
 .fix header {
   position: sticky;
+  z-index: 1;
   top: 0;
   display: flex;
   align-items: center;
@@ -132,6 +133,12 @@
 .fix p {
   margin: 0 0 8px;
   overflow-wrap: anywhere;
+}
+.fix-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 .fix-count {
   font-weight: 600;
