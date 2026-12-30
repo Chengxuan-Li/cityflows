@@ -41,6 +41,10 @@ interface Parts extends BarParts {
   viewOf(): View;
   /** The rules of the address or of the visitor; none while they are the place's own. */
   rules(): Rules | undefined;
+  /** A phone, or a graphics card that showed itself too slow: it gets the plain town alone. */
+  weak(): boolean;
+  /** There is memory for a piece larger than the first. */
+  roomy: boolean;
   /** The app's scene cannot be had: the page's own drawing of the town is to stand in. */
   giveUp(): void;
 }
@@ -66,11 +70,10 @@ interface Marks {
 const spare = (navigator.hardwareConcurrency || 4) - 3;
 /** On a machine of few cores the piece waits for the plain town, which is what is seen first. */
 const few = spare < 2;
-/** There the piece does not grow either. */
-const sides = few ? PIECE_SIDES_M.slice(0, 1) : PIECE_SIDES_M;
 
 export function openAppView(parts: Parts) {
-  const { map, viewOf, rules, giveUp } = parts;
+  const { map, viewOf, rules, giveUp, weak } = parts;
+  const sides = few || !parts.roomy ? PIECE_SIDES_M.slice(0, 1) : PIECE_SIDES_M;
   document.body.dataset.scene = 'app';
   const holder = document.createElement('div');
   holder.id = 'scenes';
@@ -79,7 +82,7 @@ export function openAppView(parts: Parts) {
   const bar = wireBar(parts);
 
   let outskirts: Outskirts | undefined;
-  /** The one shown, or about to be, and the one a piece is built in. */
+  /** The one shown, or about to be, and the one a piece is built in, if there is to be one. */
   let front: TownScene | undefined, back: TownScene | undefined;
   let worker: Worker | undefined;
   /** The worker builds a piece now, and tells who waits for it that it will not come. */
@@ -90,6 +93,7 @@ export function openAppView(parts: Parts) {
   let at: { lon: number; lat: number } | undefined;
   let ruled = '';
   let last = 0;
+  let building = false;
   /** The view a flight ends at. */
   let bound: View | undefined;
   /** The tiles without which the plain town is not shown. */
@@ -164,7 +168,7 @@ export function openAppView(parts: Parts) {
     outskirts = new Outskirts(Math.max(1, Math.min(4, spare)));
     outskirts.onChange = settle;
     front = new TownScene(holder, map, viewOf);
-    back = new TownScene(holder, map, viewOf);
+    if (!weak()) back = new TownScene(holder, map, viewOf);
   })();
   scenes.catch((error: unknown) => {
     marks.error = String(error);
@@ -217,7 +221,7 @@ export function openAppView(parts: Parts) {
   /** Shows the scene that was built, in place of the one before, which is cleared once it is faded. */
   function turnOver() {
     const gone = front!;
-    [front, back] = [back, front];
+    [front, back] = [back!, gone];
     // The plain town may not stand yet: the full piece is there first, with what there is round it.
     standing = true;
     showing();
@@ -244,17 +248,19 @@ export function openAppView(parts: Parts) {
       outskirts!.use(front!.around);
     }
     surround();
+    building = true;
     try {
       if (few && !standing) await new Promise<void>((resolve) => (stood = resolve));
       if (!current()) return;
       // Where a full piece stands, the visitor went on from it: the next is one of the large ones at once.
-      for (const sideM of full && !few ? sides.slice(1) : sides) {
+      for (const sideM of full && sides.length > 1 ? sides.slice(1) : sides) {
+        if (!back || weak()) return;
         if (!full) bar.say('The streets get their details');
         const piece = await pieceOf({ id, ...at, sideM, ...(wanted && { rules: wanted }) });
         await faded;
         if (!current()) return;
-        outskirts!.use(back!.around);
-        const times = await back!.build(piece, current, full > 0);
+        outskirts!.use(back.around);
+        const times = await back.build(piece, current, full > 0);
         if (!times) return;
         marks.scene = times;
         (marks.sides ??= {})[sideM] = Math.round(performance.now());
@@ -268,7 +274,10 @@ export function openAppView(parts: Parts) {
       marks.error = String(error);
       console.warn('scene', error);
     } finally {
-      if (current()) bar.say('');
+      if (current()) {
+        building = false;
+        bar.say('');
+      }
     }
   }
 
@@ -280,8 +289,9 @@ export function openAppView(parts: Parts) {
     if (!idle()) return;
     const piece = await pieceOf({ id: 0, ...SPECIMEN_AT, specimen: true });
     const { made, frame } = piece.plain!;
-    for (const scene of [front!, back!]) {
+    for (const scene of [front, back]) {
       if (!idle()) return;
+      if (!scene) continue;
       scene.around.add('specimen', { made, frame });
       await scene.warm(piece, WARM_VIEWS, idle);
       scene.around.remove('specimen');
@@ -307,6 +317,7 @@ export function openAppView(parts: Parts) {
       }
       if (view.zoom >= LEAST_ZOOM) return void ask(view);
       last++;
+      building = false;
       at = undefined;
       bar.say('');
     },
@@ -324,6 +335,8 @@ export function openAppView(parts: Parts) {
       else surround();
       showing();
     },
+    /** A piece is on its way or grows: frames are slow for that. */
+    building: () => building,
     warm: () => void warm().catch((error: unknown) => last || console.warn('scene', error)),
     report: () => ({ ...marks, at, standing, warmed, outskirts: outskirts?.report() }),
   };

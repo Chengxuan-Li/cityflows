@@ -345,6 +345,8 @@ if (inApp)
       ...{ map, viewOf, link: linkNow },
       rules: () => (rules.inAddress() ? rules.shown() : undefined),
       placeName: () => place?.name ?? coordinates(bound ?? viewOf()),
+      weak: () => small || !guard.load.shadows,
+      roomy: gigabytes >= 8,
       toGlobe: () => goTo({ ...START, ...middleOf(viewOf()), zoom: firstZoom() }),
       giveUp: () => {
         appDraws = false;
@@ -491,7 +493,7 @@ map.on('move', () => {
 map.on('resize', look);
 map.on('render', () => {
   // What the last step took away shows in the frames once the lighter tiles are there.
-  if (stream.building) guard.rest(performance.now());
+  if (stream.building || app?.building()) guard.rest(performance.now());
   if (map.isMoving() && !bound && map.getZoom() >= MIN_ZOOM)
     guard.frame(performance.now(), compare.report().state === 'on');
   else guard.still();

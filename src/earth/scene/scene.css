@@ -101,3 +101,38 @@
     display: none;
   }
 }
+/* In a narrow window the bar has three rows: the name, the search box, the buttons. */
+@media (max-width: 900px) {
+  [data-scene='app'][data-at='town'] {
+    .over {
+      grid-template-rows: 134px 1fr auto;
+    }
+    .bar {
+      flex-wrap: wrap;
+      align-content: space-between;
+      padding: 9px 12px;
+    }
+    .ask {
+      top: 45px;
+      right: 12px;
+      left: 12px;
+      width: auto;
+    }
+    .tools {
+      flex-basis: 100%;
+      gap: 4px;
+      margin: 0;
+    }
+    .tool {
+      padding: 0 6px;
+      font-size: 12px;
+      line-height: 1.2;
+    }
+    .tool.primary {
+      margin-left: auto;
+    }
+    .scene-news {
+      top: 146px;
+    }
+  }
+}
