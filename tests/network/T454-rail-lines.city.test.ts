@@ -18,7 +18,8 @@ const cities: Record<string, [derived: string, lines?: string]> = {
   'boston-logan': ['ddf677be/b115a377'],
   freiburg: ['bf158e53/427b4cee', '7c8aa200/427b4cee'],
   heathrow: ['f4ec4b66/786bcc6d'],
-  'london-city-airport': ['70839f0a/f142339d'],
+  // Car exits found with the city's own gateways: London City's import allocates four ids more, so its rail ids and the generated trains' offsets move.
+  'london-city-airport': ['f53679e6/f1b07dee'],
   luebeck: ['f45221d6/6e6d25f8'],
   munich: ['0d505d0f/6f7324ad'],
   philadelphia: ['f49a8097/390ffd98'],

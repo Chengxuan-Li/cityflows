@@ -603,10 +603,15 @@ export function placeConnector(
   parking = false,
   departureOnly = false,
   /** TASK-447: a way in only, the level of the car park's ground, and how far from its outline
-   * (or point) a car park's way may lie. */
-  { arrivalOnly = false, layer = 0, reachM = PARKING_SNAP_LIMIT_M } = {},
+   * (or point) a car park's way may lie. `access`: the ways in and out of the lanes, where
+   * `compiled` cannot give them itself. */
+  {
+    arrivalOnly = false,
+    layer = 0,
+    reachM = PARKING_SNAP_LIMIT_M,
+    access = parkingEgress(compiled, 30),
+  } = {},
 ) {
-  const access = parkingEgress(compiled, 30);
   const bays = compiled.lanes.map((): number[] => []);
   for (const space of compiled.parkingSpaces ?? [])
     if (compiled.parking[space.parking]!.kind === 'roadside')
@@ -837,6 +842,8 @@ export function connectCarExits(
   const exits = parkingEgress(compiled, 30);
   // Reuse the finished car graph and the parking compiler, without compiling the walk graph
   // or vehicle geometry again. Lots appended by mapped-strip fallback add no vehicle roads.
+  // Its places keep the connector numbers of `compiled`, which its own connectors do not have, so
+  // the ways out through the gateways are read from `compiled` (`exits`), never from this layout.
   const layout: CompiledCity = {
     ...compiled,
     lanes: compiled.lanes.map((lane) => ({ ...lane, connectors: [] })),
@@ -882,6 +889,7 @@ export function connectCarExits(
       layout,
       mapped,
       departureOnly,
+      { access: exits },
     ));
     const candidate = snap(point, footprints, false, entry.id);
     if (!candidate) return false;

@@ -226,7 +226,8 @@ const baselines = {
   // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
   // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
   // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (4 Sindelfingen nodes) on 497's side room and 503's bays.
-  'sindelfingen-a81': '04aa6ac8447356ac10db94bc3768be3386f684fb32ca9d287586d2a335e2e2a7',
+  // Car exits found with the city's own gateways: lot pk:1477's ways move from r:1553 to r:499, where cars can leave.
+  'sindelfingen-a81': 'eb2b7f1be5a785d9cca2589b4e11b424d669f1a2b98036485e2920b8ced86ea5',
 };
 const lampCounts = {
   grid: [0, 0],
