@@ -34,7 +34,7 @@ import {
 } from '../src/render3d/train-variants';
 
 /** The rail models by themselves (TASK-740), for judging and screenshots:
- * `?variant=ice&cars=8&pitch=25&view=front|side|top|rear|quarter|close|medium|distant|platform&brand=generic&night=1&far=1&selected=1&line=S8&to=Wiesbaden`. The camera
+ * `?variant=ice&cars=8&pitch=25&view=front|side|top|rear|quarter|close|medium|distant|buffers|platform&brand=generic&night=1&far=1&selected=1&line=S8&to=Wiesbaden`. The camera
  * orbits. `window.railModelsReady` is set after the first frame. */
 const query = new URLSearchParams(location.search);
 const id = (query.get('variant') ?? 'sbahn') as TrainVariantId;
@@ -129,13 +129,22 @@ if (!query.has('far')) scene.add(gear);
 
 const canvas = document.querySelector('canvas')!;
 const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
-const camera = new PerspectiveCamera(view === 'close' ? 52 : 32, 1, 0.1, 2000);
+const camera = new PerspectiveCamera(
+  view === 'close' || view === 'buffers' ? 52 : 32,
+  1,
+  0.1,
+  2000,
+);
 const total = cars * pitch;
 const tip = variant.formation.first === 'loco' ? -4.9 : -0.35;
 // Measured from the leading end, two metres above the rail.
 const atDistance = (m: number, x: number, y: number, z: number) =>
   new Vector3(x, y, z).setLength(m).add(new Vector3(tip, 2, 0));
+const last = new Matrix4();
+body.getMatrixAt(cars - 1, last);
+const rearTip = last.elements[12]! - car[4 * (cars - 1)]!;
 const poses: Record<string, [Vector3, Vector3]> = {
+  buffers: [new Vector3(rearTip - 4.4, 1.6, 2.4), new Vector3(rearTip + 0.28, 1.96, 0)],
   close: [atDistance(5, 3.65, 0.25, 3.4), new Vector3(tip - 1.15, 2.08, 0)],
   platform: [new Vector3(tip - 7, 1.8, 6.45), new Vector3(tip - 6, 1.94, 0)],
   medium: [atDistance(30, 12, 3.2, 27), new Vector3(-10, 1.98, 0)],

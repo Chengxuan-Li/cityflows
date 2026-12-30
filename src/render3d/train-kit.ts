@@ -327,7 +327,7 @@ export function bodyGeometry(v: TrainVariant) {
       part,
       (p) => new Vector3(p.x, c, 0),
     );
-    const hardware = (geometry: BoxGeometry, id: number) => {
+    const hardware = (geometry: BufferGeometry, id: number) => {
       const p = geometry.getAttribute('position'),
         n = geometry.getAttribute('normal');
       const first = mesh.part.length;
@@ -350,16 +350,14 @@ export function bodyGeometry(v: TrainVariant) {
       const { halfSpacingM, reachM } = v.nose.buffers;
       const bufferPart = anchor > 0 ? bodyParts.frontBuffers : bodyParts.rearBuffers;
       for (const side of [-1, 1])
-        for (const [from, to, height, width] of [
-          [-0.12, reachM - 0.1, 0.21, 0.21],
-          [reachM - 0.1, reachM, 0.34, 0.47],
+        for (const [from, to, radius] of [
+          [-0.12, reachM - 0.075, 0.105],
+          [reachM - 0.075, reachM, 0.225],
         ] as const)
           hardware(
-            new BoxGeometry(to - from, height, width).translate(
-              (anchor * (from + to)) / 2,
-              c,
-              side * halfSpacingM,
-            ),
+            new CylinderGeometry(radius, radius, to - from, 20)
+              .rotateZ(Math.PI / 2)
+              .translate((anchor * (from + to)) / 2, c, side * halfSpacingM),
             bufferPart,
           );
     }
@@ -763,7 +761,7 @@ export function bodyMaterial(
               ? `
           bool loco = uLivery[int(mod(aCar.y,4.0)+0.5)].w < 0.5;
           if(aDesign > 0.5 && loco != (aDesign > 1.5)) shown=false;
-          ${v.locoHeightM ? `if(loco) transformed.y = 1.2 + (position.y-1.2)*${(v.locoHeightM - 1.2) / (v.heightM - 1.2)};` : ''}
+          ${v.locoHeightM ? `if(loco && part<7) transformed.y = 1.2 + (position.y-1.2)*${(v.locoHeightM - 1.2) / (v.heightM - 1.2)};` : ''}
           `
               : ''
           }
