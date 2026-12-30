@@ -2,6 +2,10 @@ import { hashText } from '../../geo/seed';
 import { roofOrder } from '../../render3d/building-look';
 import type { Rules } from '../contract';
 
+export { validateRules, limits, type Validated } from './validate';
+export { encodeRules, decodeRules } from './link';
+export { agentPrompt } from './agent';
+
 /** What a set of rules draws, without who made it. */
 export type RuleValues = Pick<
   Rules,
