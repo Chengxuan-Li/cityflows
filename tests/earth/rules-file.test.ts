@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   agentPrompt,
@@ -9,6 +10,8 @@ import {
   plain,
   validateRules,
 } from '../../src/earth/rules';
+import { digestOf } from '../../src/earth/rules/digest';
+import { isRegional } from '../../src/earth/rules/origin';
 import { rulesFor } from '../../src/earth/rules/regional';
 import type { Rules } from '../../src/earth/contract';
 
@@ -132,6 +135,19 @@ describe('rules from outside never pass for ours', () => {
       expect(rules.name).not.toBe(ours.name);
     }
     expect(decodeRules(forged)).not.toHaveProperty('source');
+  });
+
+  it('a set is told by its values, not by the version that rules claim', () => {
+    expect(isRegional(ours)).toBe(true);
+    expect(isRegional({ ...loud, version: ours.version })).toBe(false);
+    // SHA-256 as Node reckons it, about each length at which a block fills up.
+    for (const text of [
+      '',
+      'abc',
+      'é→😀',
+      ...[55, 56, 63, 64, 119, 1000].map((n) => 'x'.repeat(n)),
+    ])
+      expect(digestOf(text)).toBe(createHash('sha256').update(text).digest('hex'));
   });
 
   it('a link never drops an author', () => {

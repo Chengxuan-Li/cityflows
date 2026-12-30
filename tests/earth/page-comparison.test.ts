@@ -30,7 +30,7 @@ const told = (change: Partial<StreamChange>): StreamChange => ({
   ...change,
 });
 
-function setUp() {
+function setUp({ ahead = false } = {}) {
   const town = { clipTo: vi.fn<Side['clipTo']>() };
   const sides: { shown: Set<string>; clip?: number[]; open: boolean; rules: Rules }[] = [];
   const streams: (Stream & { disposed: boolean })[] = [];
@@ -56,6 +56,7 @@ function setUp() {
       streams.push(stream);
       return stream;
     },
+    ahead,
     onNews: () => {},
   });
   /** The town on screen stands, at `town`; and the second one's loader reports. */
@@ -78,18 +79,16 @@ describe('comparing before and after', () => {
     expect([comparison.possible, comparison.state, streams.length]).toEqual([true, 'off', 0]);
   });
 
-  it('shows the town before once all its tiles stand at the level of those on screen', () => {
+  it('shows the town before once all its tiles stand', () => {
     const { comparison, town, sides, streams, report } = setUp();
     comparison.setRules(own, changed);
     comparison.toggle();
     expect(sides[0]!.rules).toBe(own);
     expect(streams[0]!.setView).toHaveBeenCalledWith(camera);
-    report({ added: tiles.map((tile) => built(tile, 'light')) });
+    report({ added: tiles.slice(1).map((tile) => built(tile, 'town')), pending: 1 });
     expect([comparison.state, sides[0]!.clip]).toEqual(['preparing', [0, 0]]);
-    report({ rebuilt: tiles.slice(1).map((tile) => built(tile, 'town')) });
-    expect(comparison.state).toBe('preparing');
     expect(town.clipTo).not.toHaveBeenCalled();
-    report({ rebuilt: [built(tiles[0]!, 'town')] });
+    report({ added: [built(tiles[0]!, 'town')] });
     expect([comparison.state, sides[0]!.clip]).toEqual(['on', [0, 0.5]]);
     expect(town.clipTo).toHaveBeenLastCalledWith(0.5, 1);
     expect(sides[0]!.shown.size).toBe(tiles.length);
@@ -116,14 +115,51 @@ describe('comparing before and after', () => {
     const { comparison, report } = setUp();
     comparison.setRules(own, changed);
     comparison.toggle();
-    const [bad, ...good] = tiles;
-    report({
-      added: good.map((tile) => built(tile, 'light')),
-      failed: [{ tile: bad!, error: 'no' }],
-    });
+    report({ added: tiles.slice(1).map((tile) => built(tile, 'town')), pending: 1 });
     expect(comparison.state).toBe('preparing');
     vi.advanceTimersByTime(10_000);
     expect(comparison.state).toBe('on');
+  });
+
+  it('is built ahead, unseen, when the town on screen is done and at rest', () => {
+    const { comparison, sides, streams, report } = setUp({ ahead: true });
+    const drawn = ({ version }: Rules) =>
+      comparison.heard(
+        told({ rebuilt: tiles.map((tile) => ({ ...built(tile, 'town'), rules: version })) }),
+      );
+    comparison.setRules(own, changed);
+    vi.advanceTimersByTime(5000);
+    expect(streams.length).toBe(0);
+    drawn(changed);
+    vi.advanceTimersByTime(400);
+    // Another step of the slider.
+    const next = named({ ...changed, roofPitchDeg: 40 });
+    comparison.setRules(own, next);
+    vi.advanceTimersByTime(5000);
+    expect(streams.length).toBe(0);
+    drawn(next);
+    vi.advanceTimersByTime(500);
+    expect(streams.length).toBe(1);
+    report({ added: tiles.map((tile) => built(tile, 'town')) });
+    expect([comparison.state, sides[0]!.clip]).toEqual(['off', [0, 0]]);
+    comparison.toggle();
+    expect([comparison.state, sides[0]!.clip, streams.length]).toEqual(['on', [0, 0.5], 1]);
+    // Closed, it is given up and not built again by itself.
+    comparison.toggle();
+    drawn(next);
+    vi.advanceTimersByTime(5000);
+    expect([streams.length, streams[0]!.disposed]).toEqual([1, true]);
+  });
+
+  it('gives up what it built ahead when the rules are the place’s own again', () => {
+    const { comparison, sides, streams } = setUp({ ahead: true });
+    comparison.setRules(own, changed);
+    comparison.heard(
+      told({ added: tiles.map((tile) => ({ ...built(tile, 'town'), rules: changed.version })) }),
+    );
+    vi.advanceTimersByTime(500);
+    comparison.setRules(own);
+    expect([streams[0]!.disposed, sides[0]!.open]).toEqual([true, false]);
   });
 
   it('goes on under further changes, and ends with the button, a reset or another place', () => {

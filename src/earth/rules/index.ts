@@ -20,11 +20,11 @@ export type RuleValues = Pick<
   | 'wallColours'
 >;
 
-/** A name for the values of a set of rules: equal values, equal version, whatever the set is called. */
-export function versionOf(rules: RuleValues): string {
+/** The values in one text: the same for two sets that draw the same. */
+export function valuesOf(rules: RuleValues): string {
   const colours = (list: Rules['wallColours'] | undefined) =>
     list?.map(({ colour, share }) => [colour.toLowerCase(), share]) ?? null;
-  const text = JSON.stringify([
+  return JSON.stringify([
     rules.defaultHeightM,
     rules.apartmentHeightM ?? rules.defaultHeightM,
     ...[rules.roofShapes, rules.apartmentRoofShapes ?? rules.roofShapes].map((shares) =>
@@ -33,7 +33,13 @@ export function versionOf(rules: RuleValues): string {
     rules.roofPitchDeg,
     ...[rules.roofColours, rules.flatRoofColours, rules.wallColours].map(colours),
   ]);
-  return [hashText(text), hashText(`${text}#`)]
+}
+
+/** A name for the values of a set of rules: equal values, equal version, whatever the set is called.
+ * It tells sets apart; it does not prove that one is ours (origin.ts `isRegional`). */
+export function versionOf(rules: RuleValues): string {
+  const text = valuesOf(rules);
+  return [hashText(text), hashText(`#${text}`)]
     .map((n) => n.toString(36).padStart(7, '0'))
     .join('');
 }

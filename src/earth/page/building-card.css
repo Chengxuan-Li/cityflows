@@ -1,0 +1,111 @@
+/* What is known of a clicked building (building-card.ts). */
+.card {
+  grid-area: ask;
+  align-self: end;
+  justify-self: start;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, 100%);
+  /* The search box stays free. */
+  max-height: calc(100% - 58px);
+  background: var(--panel);
+  pointer-events: auto;
+}
+[data-at='globe'] .card {
+  display: none;
+}
+.card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 14px;
+  border-bottom: 1px solid var(--edge);
+}
+.card h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.card .card-close {
+  width: 44px;
+  padding: 0;
+  color: var(--text);
+  font-size: 22px;
+  background: none;
+}
+.card .card-close:hover {
+  color: var(--accent);
+}
+.card-body {
+  min-height: 0;
+  padding: 10px 14px 12px;
+  overflow-y: auto;
+}
+.card dl {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 5px 10px;
+  margin: 0 0 8px;
+}
+.card dt {
+  color: var(--muted);
+}
+.card dd {
+  margin: 0;
+}
+.card-from {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.card-from:first-child {
+  line-height: 20px;
+}
+.card-colour {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  border: 1px solid var(--field-edge);
+  vertical-align: -2px;
+}
+.card p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.card a {
+  color: var(--accent);
+}
+.card .card-side {
+  margin: 0 0 6px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.card .card-end {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--edge);
+  color: var(--text);
+}
+@media (max-width: 640px) {
+  /* It takes the place's room, and gives way to the open sheet. */
+  .over:has(.card:not([hidden])) .place,
+  .over:has(.side[data-open]) .card {
+    display: none;
+  }
+  .card {
+    width: 100%;
+    max-height: min(100% - 58px, 40dvh);
+  }
+  .card dl {
+    gap: 2px 10px;
+  }
+  .card-from:not(:first-child) {
+    display: inline;
+    margin-left: 6px;
+  }
+}
