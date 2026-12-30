@@ -1,5 +1,6 @@
 import Flatbush from 'flatbush';
 import { earcut } from 'pixi.js';
+import { bedWidthM } from './deck-sizes';
 import {
   areaD,
   booleanOpD,
@@ -22,7 +23,6 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import { railHeights } from '../network/rail';
-import type { RailTrack } from '../schema/rail';
 import { cityGrades } from './grades';
 import { platformRing } from './station-furniture';
 import { style } from './style';
@@ -59,18 +59,7 @@ export interface RailShape {
 }
 /** TASK-132: bridge decks, and the dashed outline and portal marks of tunnel and covered track. */
 const structureStyle = { deck: 0xd8d5cb, edge: 0x7d817b, tunnelEdge: 0x6d716b, portal: 0x5d615c };
-export const bedWidthM = (t: {
-  kind: RailTrack['kind'];
-  service?: string;
-  form?: RailTrack['form'];
-}) =>
-  t.kind === 'tram'
-    ? t.form === 'embedded' || !t.form
-      ? 2.2
-      : style.tram.bedWidthM
-    : t.service
-      ? 2.1
-      : 2.7;
+export { bedWidthM };
 /** TASK-232: the widest gap between embedded track's street paving and a road beside it that the
  * paving fills (the importer's `alongsideM`, the reach of a one-lane street's band). */
 export const pavingGapM = 2.5;

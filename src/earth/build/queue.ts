@@ -19,10 +19,10 @@ export function answer(reply: (message: BuildReply, transfer: ArrayBuffer[]) => 
       next();
     }, 0);
   };
-  const run = ({ job, features, rules }: Extract<BuildRequest, { type: 'build' }>) => {
+  const run = ({ job, features, rules, options }: Extract<BuildRequest, { type: 'build' }>) => {
     const start = performance.now();
     try {
-      const built = buildTile(features, rules);
+      const built = buildTile(features, rules, options);
       reply({ type: 'built', job, built, ms: performance.now() - start }, built.transfer);
     } catch (error) {
       reply({ type: 'failed', job, error: String(error) }, []);

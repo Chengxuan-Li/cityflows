@@ -3,66 +3,16 @@ import { buildTile } from '../../src/earth/build';
 import { answer } from '../../src/earth/build/queue';
 import {
   changedBetween,
-  frameOf,
   type BuildReply,
   type TileBuilt,
   type TileFeatures,
 } from '../../src/earth/contract';
-import { current, currentFull, currentLight } from '../../src/earth/rules';
+import { current } from '../../src/earth/rules';
 import { buildContext } from '../../src/render3d/context';
 import { guessedRoofs } from '../../src/render3d/guessed-roofs';
-import type { ContextAreaFeature, ContextFeature } from '../../src/schema/city';
 import { MeshBasicMaterial, type Mesh } from 'three';
+import { building, street, tile } from './made-up';
 
-const ring = (x: number, y: number, w: number, d: number) => [
-  { x, y },
-  { x: x + w, y },
-  { x: x + w, y: y + d },
-  { x, y: y + d },
-  { x, y },
-];
-const building = (
-  ref: string,
-  x: number,
-  y: number,
-  w: number,
-  d: number,
-  more: Partial<ContextAreaFeature> = {},
-): ContextAreaFeature => ({
-  kind: 'area',
-  class: 'building',
-  ref,
-  rings: [ring(x, y, w, d)],
-  ...more,
-});
-
-const street = [
-  building('a', 0, 0, 12, 10),
-  building('b', 12, 0, 11, 10, { heightM: 14, levels: 4 }),
-  building('c', 40, 0, 14, 9, { roof: { shape: 'hipped', heightM: 4 }, heightM: 12 }),
-  building('d', 70, 0, 40, 30, {
-    rings: [ring(70, 0, 40, 30), ring(80, 10, 20, 10)],
-    levels: 5,
-    sub: 'office',
-  }),
-  building('e', 0, 60, 60, 40, { sub: 'retail' }),
-  building('f', 120, 0, 20, 20, {
-    parts: [
-      { rings: [ring(120, 0, 20, 10)], heightM: 9 },
-      { rings: [ring(120, 10, 20, 10)], heightM: 24, roof: { shape: 'pyramidal', heightM: 6 } },
-    ],
-  }),
-  building('g', -900, -900, 13, 11, { levels: 2 }),
-  building('h', 0, 200, 16, 40, { sub: 'church', heightM: 15 }),
-  building('i', 100, 200, 30, 14, { sub: 'apartments', levels: 6 }),
-];
-const tile = (features: ContextFeature[]): TileFeatures => {
-  const id = { z: 14, x: 8549, y: 5695 } as const;
-  return {
-    ...{ tile: id, frame: frameOf(id), features, country: 'DE' },
-    ...{ source: 'overture', release: 'made-up' },
-  };
-};
 const mesh = (built: TileBuilt, material: string) =>
   built.meshes.find((m) => m.material === material)!;
 
@@ -76,8 +26,9 @@ describe('buildTile', () => {
   });
 
   it('gives sound meshes, each triangle with its building', () => {
-    for (const rules of [current, currentLight, currentFull]) {
-      const built = buildTile(tile(street), rules);
+    for (const detail of ['light', 'town', 'full'] as const) {
+      const built = buildTile(tile(street), current, { detail });
+      expect(built.detail).toBe(detail);
       expect(built.meshes.map((m) => m.material)).toEqual(['walls', 'roofs', 'glass']);
       const seen = new Set<number>();
       for (const { positions, normals, colours, index, owner } of built.meshes) {
@@ -112,7 +63,7 @@ describe('buildTile', () => {
   });
 
   it('draws the walls and roofs that the app draws', () => {
-    const built = buildTile(tile(street), currentFull);
+    const built = buildTile(tile(street), current, { detail: 'full' });
     const context = buildContext(street, undefined, undefined, undefined, undefined, false, 'tile');
     const roofs = guessedRoofs(
       ...([
@@ -143,10 +94,10 @@ describe('buildTile', () => {
   });
 
   it('shows the mapped roof, the parts and the courtyard', () => {
-    const top = (id: string, rules = current) => {
-      const built = buildTile(tile(street), rules);
-      const { positions, index, owner } = mesh(built, 'roofs');
-      const at = built.ids.indexOf(id);
+    const light = buildTile(tile(street), current, { detail: 'light' });
+    const top = (id: string) => {
+      const { positions, index, owner } = mesh(light, 'roofs');
+      const at = light.ids.indexOf(id);
       let max = 0;
       owner!.forEach((o, t) => {
         if (o === at)
@@ -154,11 +105,10 @@ describe('buildTile', () => {
       });
       return max;
     };
-    expect(top('c', currentLight)).toBeCloseTo(12, 1);
-    expect(top('f', currentLight)).toBeCloseTo(24, 1);
+    expect(top('c')).toBeCloseTo(12, 1);
+    expect(top('f')).toBeCloseTo(24, 1);
     // No roof over the courtyard of `d`, apart from what may lean over its edge.
-    const built = buildTile(tile(street), currentLight);
-    const { positions } = mesh(built, 'roofs');
+    const { positions } = mesh(light, 'roofs');
     for (let i = 0; i < positions.length; i += 3)
       expect(
         positions[i]! > 81 &&
