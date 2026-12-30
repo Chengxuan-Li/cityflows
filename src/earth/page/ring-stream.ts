@@ -9,6 +9,7 @@ import {
   type Camera,
   type CreateStream,
   type Detail,
+  type FetchTile,
   type Rules,
   type Stream,
   type StreamChange,
@@ -24,13 +25,23 @@ const KEPT_MARGIN = 0.5;
 /** A loaded tile keeps its level until it is this far past the limit, metres: a camera on the
  * limit does not have it built to and fro. */
 const LEVEL_MARGIN_M = 200;
-/** Tiles fetched at once. */
+/** Tiles fetched at once. The first goes alone: on a slow link others beside it only delay the
+ * first buildings. */
 const FETCHES = 4;
+/** What a tile is first built at where levels are asked for: a quarter of the work, so that
+ * something stands soon. Its own level follows when all tiles in view are shown. */
+const FIRST_LEVEL: Detail = 'light';
 /** After a failure a tile is left alone this long, and each time twice as long. */
 const REST_MS = 4000;
 
 /** The rank of a tile kept though it is out of the view: after all others. */
 const ASIDE = 1e9;
+
+export interface RingOptions extends StreamOptions {
+  /** A quick answer that may lack some of a tile's buildings (`partial`): shown until the full one
+   * is there. */
+  fetchTileFirst?: FetchTile;
+}
 
 interface Entry {
   tile: TileId;
@@ -40,16 +51,21 @@ interface Entry {
   detail: Detail;
   fetching?: AbortController;
   features?: TileFeatures;
+  /** Whether the quick answer was asked for, and how often what is known of the tile changed. */
+  quick?: boolean;
+  answer: number;
   /** The job that builds it now, and which `setRules` that job was given. */
-  job?: { worker: PoolWorker; id: number; rules: number; detail: Detail };
+  job?: { worker: PoolWorker; id: number } & Made;
   /** What is shown of it: enough to count changes, not the meshes, which the page holds. */
-  shown?: Pick<TileBuilt, 'ids' | 'drawn' | 'bytes'> & {
-    rules: number;
-    /** The level it holds, and the one that was asked for: a build that does not heed the level is
-     * not asked again and again. */
-    detail: Detail;
-    asked: Detail;
-  };
+  shown?: Pick<TileBuilt, 'ids' | 'drawn' | 'bytes' | 'detail'> & Made;
+}
+
+/** What a build was made from: the count of the rules and of the tile's answers, and the level that
+ * was asked for (the build may not heed it, and is not asked again and again). */
+interface Made {
+  rules: number;
+  answer: number;
+  asked: Detail;
 }
 
 interface PoolWorker {
@@ -88,10 +104,12 @@ export class RingStream implements Stream {
   private over = false;
 
   constructor(
-    private readonly options: StreamOptions,
+    private readonly options: RingOptions,
     private readonly workers = poolSize(),
   ) {
     this.rules = options.rules;
+    // Its script is loaded with the page, not once the first tile is there.
+    this.addWorker();
   }
 
   setView(camera: Camera) {
@@ -111,9 +129,8 @@ export class RingStream implements Stream {
     }
     wanted.forEach(({ tile, detail }, rank) => {
       const key = tileKey(tile);
-      const rest = this.resting.get(key);
-      if (this.entries.has(key) || (rest && rest.until > performance.now())) return;
-      this.entries.set(key, { tile, rank, detail });
+      if (this.entries.has(key) || this.rests(tile)) return;
+      this.entries.set(key, { tile, rank, detail, answer: 0 });
     });
     this.work();
     this.tell();
@@ -153,10 +170,10 @@ export class RingStream implements Stream {
     const { detailOf } = this.options;
     if (!detailOf) return 'town';
     const far = distanceTo(tile, camera);
-    const shown = this.entries.get(tileKey(tile))?.shown?.asked;
-    return shown &&
-      [-LEVEL_MARGIN_M, LEVEL_MARGIN_M].some((more) => detailOf(Math.max(0, far + more)) === shown)
-      ? shown
+    const had = this.entries.get(tileKey(tile))?.detail;
+    return had &&
+      [-LEVEL_MARGIN_M, LEVEL_MARGIN_M].some((more) => detailOf(Math.max(0, far + more)) === had)
+      ? had
       : detailOf(far);
   }
 
@@ -202,56 +219,90 @@ export class RingStream implements Stream {
     entry.job = undefined;
   }
 
-  /** Starts what can be started: the nearest tiles first, new ones and those out of date alike. */
+  /** Starts what can be started, the nearest tiles first: those not shown yet, those of earlier
+   * rules, and when every tile in view is shown those of another level or of a first answer. */
   private work() {
     const inOrder = [...this.entries.values()].sort((a, b) => a.rank - b.rank);
     let fetching = inOrder.filter((entry) => entry.fetching).length;
-    for (const entry of inOrder) {
-      if (entry.features) {
-        const { shown, detail } = entry;
-        const fits = shown?.rules === this.rulesCount && shown.asked === detail;
-        if (!entry.job && !fits) this.build(entry);
-      } else if (!entry.fetching && fetching < FETCHES) {
+    const atOnce = inOrder.some(({ features }) => features) ? FETCHES : 1;
+    // The full answers wait until every tile has its first one.
+    const lacking = inOrder.filter(({ features }) => !features);
+    const wanting = lacking.length ? lacking : inOrder.filter(({ features }) => features!.partial);
+    for (const entry of wanting)
+      if (!entry.fetching && fetching < atOnce && !this.rests(entry.tile)) {
         fetching++;
         void this.fetch(entry);
       }
+    const ready = inOrder.filter(({ features, job }) => features && !job);
+    for (const entry of ready)
+      if (!entry.shown) this.build(entry, this.options.detailOf ? FIRST_LEVEL : entry.detail);
+    for (const entry of ready)
+      if (entry.shown && entry.shown.rules !== this.rulesCount) this.build(entry, entry.detail);
+    if (inOrder.some(({ rank, shown }) => rank < ASIDE && !shown)) return;
+    for (const entry of ready) {
+      // One build does for the level and for the full answer, if that is still to come.
+      const soon = entry.features!.partial && !this.rests(entry.tile);
+      if (!entry.job && !soon && !this.isCurrent(entry)) this.build(entry, entry.detail);
     }
+  }
+
+  /** Whether it failed a moment ago. */
+  private rests(tile: TileId) {
+    return (this.resting.get(tileKey(tile))?.until ?? 0) > performance.now();
+  }
+
+  private isCurrent({ shown, detail, answer }: Entry) {
+    return shown!.asked === detail && shown!.answer === answer;
   }
 
   private async fetch(entry: Entry) {
     const { z, x, y } = entry.tile;
     const stop = (entry.fetching = new AbortController());
+    const { fetchTile, fetchTileFirst } = this.options;
+    const quick = !entry.quick && fetchTileFirst;
+    entry.quick = true;
     try {
-      const features = await this.options.fetchTile(z, x, y, stop.signal);
+      const features = await (quick || fetchTile)(z, x, y, stop.signal);
       if (stop.signal.aborted) return;
+      // The first answer's buildings are all in the full one: as many are the same ones.
+      const before = entry.features;
+      const same =
+        before?.features.length === features.features.length &&
+        before.country === features.country &&
+        before.subdivision === features.subdivision;
+      if (!same) entry.answer++;
       entry.features = features;
     } catch (error) {
       if (stop.signal.aborted) return;
-      this.fail(entry, error instanceof Error ? error.message : String(error));
+      // Without a quick answer the full one is asked for.
+      if (!quick) this.fail(entry, 'fetch', error instanceof Error ? error.message : String(error));
     }
     entry.fetching = undefined;
     this.work();
     this.tell();
   }
 
-  private build(entry: Entry) {
+  private build(entry: Entry, asked: Detail) {
     const free = this.freeWorker();
     if (!free) return;
     const id = ++this.jobs;
     free.job = id;
-    entry.job = { worker: free, id, rules: this.rulesCount, detail: entry.detail };
+    entry.job = { worker: free, id, rules: this.rulesCount, answer: entry.answer, asked };
     free.worker.postMessage({
       type: 'build',
       job: id,
       features: entry.features!,
       rules: this.rules,
-      options: { detail: entry.detail },
+      options: { detail: asked },
     } satisfies BuildRequest);
   }
 
   private freeWorker(): PoolWorker | undefined {
     const free = this.pool.find(({ job }) => job === undefined);
-    if (free || this.pool.length >= this.workers) return free;
+    return free || this.pool.length >= this.workers ? free : this.addWorker();
+  }
+
+  private addWorker() {
     const made: PoolWorker = { worker: this.options.newWorker() };
     made.worker.onmessage = ({ data }: MessageEvent<BuildReply>) => this.answered(made, data);
     // A worker that cannot run at all says so here, without a job's number.
@@ -277,41 +328,42 @@ export class RingStream implements Stream {
       const job = entry.job!;
       entry.job = undefined;
       if (reply.type === 'built') this.show(entry, reply.built, job);
-      else this.fail(entry, reply.error);
+      else this.fail(entry, 'build', reply.error);
     }
     this.work();
     this.tell();
   }
 
-  private show(
-    entry: Entry,
-    built: TileBuilt,
-    { rules, detail: asked }: { rules: number; detail: Detail },
-  ) {
-    const { ids, drawn, bytes, detail = 'town' } = built;
+  private show(entry: Entry, built: TileBuilt, { rules, answer, asked }: Made) {
+    const { ids, drawn, bytes, detail } = built;
     const key = tileKey(entry.tile);
     if (entry.shown) {
-      // Another level draws every building otherwise: that is no change of the rules'.
-      if (entry.shown.detail === detail)
+      // Another level draws every building otherwise, and a full answer has more of them: those are
+      // no changes of the rules'.
+      if (entry.shown.detail === detail && entry.shown.answer === answer)
         this.change.buildingsChanged += changedBetween(entry.shown, built);
       const same = (one: TileBuilt) => tileKey(one.tile) === key;
       const added = this.change.added.findIndex(same);
       if (added >= 0) this.change.added[added] = built;
       else this.change.rebuilt = [...this.change.rebuilt.filter((one) => !same(one)), built];
     } else this.change.added.push(built);
-    entry.shown = { ids, drawn, bytes, rules, detail, asked };
+    entry.shown = { ids, drawn, bytes, detail, rules, answer, asked };
     this.sizes.set(key + asked, bytes);
-    this.resting.delete(key);
+    if (!entry.features?.partial) this.resting.delete(key);
     this.shed();
   }
 
-  private fail(entry: Entry, error: string) {
+  private fail(entry: Entry, reason: 'fetch' | 'build', error: string) {
     const key = tileKey(entry.tile);
     const times = (this.resting.get(key)?.times ?? 0) + 1;
     this.resting.set(key, { until: performance.now() + REST_MS * 2 ** (times - 1), times });
     this.change.failed.push({ tile: entry.tile, error });
-    // A tile that is shown stays as it is; its rules are not tried again.
-    if (entry.shown) Object.assign(entry.shown, { rules: this.rulesCount, asked: entry.detail });
+    // A tile that has a first answer keeps it, and its full one is asked for after the rest.
+    if (reason === 'fetch' && entry.features) return;
+    // A tile that is shown stays as it is; its build is not tried again.
+    const { rulesCount: rules } = this;
+    const { answer, detail: asked } = entry;
+    if (entry.shown) Object.assign(entry.shown, { rules, answer, asked });
     else this.entries.delete(key);
   }
 
@@ -336,4 +388,5 @@ export class RingStream implements Stream {
   }
 }
 
-export const createStream: CreateStream = (options) => new RingStream(options);
+export const createStream = ((options: RingOptions) =>
+  new RingStream(options)) satisfies CreateStream;
