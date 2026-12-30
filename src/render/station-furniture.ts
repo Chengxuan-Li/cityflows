@@ -471,7 +471,15 @@ export function furnitureCounts(furniture: StationFurniture) {
 }
 
 export const displayRowCount = 3;
+export interface BoardService {
+  line: string;
+  destination: string;
+  via?: string;
+  timeS: number;
+  note: string;
+}
 export interface DepartureDisplay {
+  services?: BoardService[];
   header: string;
   /** Fixed-width rows: line, direction of travel, minutes to departure. */
   rows: string[];
@@ -495,17 +503,12 @@ export function departureDisplay(
   platform: string,
   timeS: number,
   source?: DisplaySource,
+  detailed = false,
 ): DepartureDisplay {
   const ref = rail.platforms.find((p) => p.id === platform)?.ref;
   const runs = Array.isArray(source) ? (source as readonly TrainStatus[]) : undefined;
-  const departures = platformDepartures(
-    rail,
-    source ? statefulRailTimetable(rail, railTimetable(rail)) : table,
-    platform,
-    timeS,
-    displayRowCount,
-    runs,
-  );
+  const active = source ? statefulRailTimetable(rail, railTimetable(rail)) : table;
+  const departures = platformDepartures(rail, active, platform, timeS, displayRowCount, runs);
   const rows = departures.map((d) => {
     // North is -y in the local frame.
     const bearing = Math.atan2(Math.cos(d.heading), -Math.sin(d.heading));
@@ -516,5 +519,31 @@ export function departureDisplay(
   });
   while (rows.length < displayRowCount) rows.push('');
   const header = ref ? `Platform ${ref.replaceAll(';', '/')}` : 'Departures';
-  return { header: source === 'planned' ? `${header} · planned` : header, rows };
+  const result: DepartureDisplay = {
+    header: source === 'planned' ? `${header} · planned` : header,
+    rows,
+  };
+  if (detailed)
+    result.services = departures.map((d, i) => {
+      const route = active.routes[d.route]!;
+      const next = route.stops.slice(route.stops.findIndex((s) => s.platform === platform) + 1);
+      const late = Math.floor((d.lateS ?? 0) / 60);
+      return {
+        line: d.kind === 'sbahn' ? 'S' : d.kind === 'tram' ? 'Tram' : 'RE',
+        destination: route.destination || next.at(-1)?.name || rows[i]!.slice(7, 10).trim(),
+        via: next
+          .slice(0, -1)
+          .map((s) => s.name)
+          .join(' · '),
+        timeS: d.departureS,
+        note: late
+          ? '+' + late
+          : d.arrivalS <= timeS
+            ? 'now'
+            : source === 'planned'
+              ? 'planned'
+              : '',
+      };
+    });
+  return result;
 }

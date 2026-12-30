@@ -21,7 +21,7 @@ import { tramStopColors } from '../render/layers/tram-stops';
 import type { FurnitureBox } from '../render/station-furniture';
 import { tramStopCounts, tramStopSize, type TramStopPlacement } from '../render/tram-stops';
 import type { cityHeights } from './heights';
-import { canvasTexture, documentCanvas, fitText, hex, type CreateCanvas } from './stations';
+import { canvasTexture, documentCanvas, hex, type CreateCanvas } from './stations';
 
 const dims = {
   /** Posts are thinner than the panels they carry, so they never show through a face. */
@@ -53,8 +53,8 @@ function boardTexture(create: CreateCanvas, name: string) {
   ctx.fillStyle = hex(0xf7f4e8);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  fitText(ctx, name, 'bold {}px Arimo, Arial, sans-serif', 150, 920);
-  ctx.fillText(name, 512, 144);
+  ctx.font = 'bold 150px Arimo';
+  ctx.fillText(name, 512, 144, 920);
   return canvasTexture(canvas);
 }
 
@@ -67,8 +67,8 @@ function displayTexture(create: CreateCanvas, name: string, lines: readonly stri
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = hex(tramStopColors.screenInk);
-  fitText(ctx, name, 'bold {}px monospace', 64, 540);
-  ctx.fillText(name, 300, 110);
+  ctx.font = 'bold 64px Arimo';
+  ctx.fillText(name, 300, 110, 540);
   const chip = 112,
     gap = 20,
     shown = lines.slice(0, 4);
@@ -80,7 +80,7 @@ function displayTexture(create: CreateCanvas, name: string, lines: readonly stri
     ctx.roundRect(x, 210, chip, 100, 22);
     ctx.fill();
     ctx.fillStyle = hex(0xf7f4e8);
-    fitText(ctx, line, 'bold {}px Arimo, Arial, sans-serif', 60, chip - 16);
+    ctx.font = 'bold 60px Arimo';
     ctx.fillText(line, x + chip / 2, 262);
   });
   return canvasTexture(canvas);

@@ -132,7 +132,21 @@ const stops = placeTramStops(cc, city);
 if (brand !== 'db' && brand !== 'vgf' && brand !== 'generic') throw Error('Unknown station brand');
 for (const p of [...furniture.platforms, ...furniture.entrances]) p.brand = brand;
 for (const stop of stops) stop.brand = brand === 'generic' ? 'generic' : 'vgf';
-const stations = new Stations3D(furniture, graph, trainTimetable(graph), heights);
+const timetable = trainTimetable(graph);
+const stations = new Stations3D(
+  furniture,
+  graph,
+  {
+    ...timetable,
+    routes: timetable.routes.map((route, i) => ({
+      ...route,
+      destination: ['Flughafen', 'Hauptbahnhof', 'Messe', 'Südbahnhof'][i % 4],
+    })),
+  },
+  heights,
+);
+for (const p of furniture.platforms)
+  p.stops = ['Flughafen', 'Stadtwald', 'Westpark', 'Messe', 'Hauptbahnhof'];
 const tram = new TramStops3D(stops, heights);
 stations.update(seconds);
 scene.add(stations.group, tram.group);
@@ -146,7 +160,7 @@ const poses: Record<string, number[]> = {
   '30': [24, 10, 18, 0, 2, 0],
   '150': [48, 92, 111, 0, 0, -5],
   top: [0, 130, 2, 0, 0, -6],
-  '5': [display.x + 1, 3.4, 5, display.x, 3.5, 0],
+  '5': [display.x + 1, 4.1, 5, display.x, 4.32, 0],
   board: [20, 3.2, 5, 19, 3.2, 0],
   edge: [101, 2.4, 6, 90, 1, 3.4],
   curve: [90, 14, -10, 55, 1, -20],
