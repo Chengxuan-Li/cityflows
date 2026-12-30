@@ -1,6 +1,7 @@
 import { roofOrder } from '../../render3d/building-look';
 import type { RuleColour, Rules } from '../contract';
-import { named } from './index';
+import { current, named, plain } from './index';
+import { asVisitors } from './origin';
 
 /** The limits of a rules file: what a town can look like, with room for play. */
 export const limits = {
@@ -18,7 +19,7 @@ export type Validated = { ok: true; rules: Rules } | { ok: false; errors: string
 const texts = ['name', 'author', 'source', 'licence', 'credit'] as const;
 const fields = new Set<string>([
   ...['version', ...texts, 'defaultHeightM', 'apartmentHeightM', 'roofShapes', 'roofPitchDeg'],
-  ...['roofColours', 'flatRoofColours', 'wallColours'],
+  ...['apartmentRoofShapes', 'roofColours', 'flatRoofColours', 'wallColours'],
 ]);
 const isObject = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -27,8 +28,16 @@ const unseen = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 /** Reads a rules file: the text of one, or its parsed content. Only known fields within `limits` get
  * through, copied one by one into a new object: nothing in the file is run, kept or followed. A field
- * that is left out keeps the generator's own look; the version is reckoned anew. */
+ * that is left out keeps the generator's own look; the version is reckoned anew. What comes out is
+ * the visitor's own: a `credit` in the file is passed over, and the name of one of our sets is marked
+ * as a visitor's. */
 export function validateRules(json: unknown): Validated {
+  const read = readRules(json);
+  return read.ok ? { ok: true, rules: asVisitors(read.rules, [current, plain]) } : read;
+}
+
+/** The same without a look at whose rules they are. */
+export function readRules(json: unknown): Validated {
   const errors: string[] = [];
   let given = json;
   if (typeof json === 'string') {
@@ -75,10 +84,11 @@ export function validateRules(json: unknown): Validated {
       return part === undefined ? [] : [{ colour: colour.toLowerCase(), share: part }];
     });
   };
-  const shapes: Rules['roofShapes'] = {};
-  if (has('roofShapes')) {
-    const shares = file.roofShapes;
-    if (!isObject(shares)) errors.push('"roofShapes" must give a share to each roof shape.');
+  const shapes = (key: string): Rules['roofShapes'] => {
+    const taken: Rules['roofShapes'] = {};
+    if (!has(key)) return taken;
+    const shares = file[key];
+    if (!isObject(shares)) errors.push(`"${key}" must give a share to each roof shape.`);
     else
       for (const key of Object.keys(shares).slice(0, 50)) {
         const shape = roofOrder.find((name) => name === key);
@@ -86,10 +96,11 @@ export function validateRules(json: unknown): Validated {
           errors.push(`"${key.slice(0, 40)}" is not a roof shape. Use ${roofOrder.join(', ')}.`);
           continue;
         }
-        const share = number(`roofShapes ${shape}`, shares[shape], limits.share);
-        if (share) shapes[shape] = share;
+        const share = number(`${key} ${shape}`, shares[shape], limits.share);
+        if (share) taken[shape] = share;
       }
-  }
+    return taken;
+  };
 
   const heightM = has('defaultHeightM')
     ? number('defaultHeightM', file.defaultHeightM, limits.heightM)
@@ -104,7 +115,8 @@ export function validateRules(json: unknown): Validated {
     name: 'Unnamed rules',
     defaultHeightM: heightM ?? 10,
     ...(blockM !== undefined && { apartmentHeightM: blockM }),
-    roofShapes: shapes,
+    roofShapes: shapes('roofShapes'),
+    ...(has('apartmentRoofShapes') && { apartmentRoofShapes: shapes('apartmentRoofShapes') }),
     roofPitchDeg: pitch ?? 0,
     roofColours: colours('roofColours'),
     wallColours: colours('wallColours'),

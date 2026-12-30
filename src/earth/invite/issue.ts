@@ -23,11 +23,11 @@ const inert = (text: string) => `\`${text.replace(/\s+/g, ' ').replaceAll('`', "
 /** The rules as a file: the known fields alone, a colour to a line. */
 export function rulesFile(rules: Rules): string {
   const { name, author, source, licence, credit } = rules;
-  const { defaultHeightM, apartmentHeightM, roofShapes, roofPitchDeg } = rules;
+  const { defaultHeightM, apartmentHeightM, roofShapes, apartmentRoofShapes, roofPitchDeg } = rules;
   const { roofColours, flatRoofColours, wallColours } = rules;
   const file = {
     ...{ name, author, source, licence, credit },
-    ...{ defaultHeightM, apartmentHeightM, roofShapes, roofPitchDeg },
+    ...{ defaultHeightM, apartmentHeightM, roofShapes, apartmentRoofShapes, roofPitchDeg },
     ...{ roofColours, flatRoofColours, wallColours },
   };
   return JSON.stringify(file, null, 2).replace(

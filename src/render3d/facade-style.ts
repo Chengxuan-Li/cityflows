@@ -2,6 +2,7 @@ import { stream } from '../geo/seed';
 import { Color } from 'three';
 import type { Vec2 } from '../geo/vec2';
 import type { City, RoofShape } from '../schema';
+import { isBlock, outlineM2 } from '../render/building-height';
 import { hasShapes, ruledKind, ruledShape, ruledWall, type BuildingLook } from './building-look';
 import type { RoofRegion } from './roof-finish';
 import type { ThemeFacade } from './themes';
@@ -767,20 +768,25 @@ export interface BuildingVerdict {
 }
 export function buildingVerdict(
   outline: Outline,
-  piece: Pick<Area, 'material'> & { roof?: Area['roof'] },
+  piece: Pick<Area, 'material'> & Partial<Pick<Area, 'roof' | 'sub' | 'rings'>>,
   region: RoofRegion,
   look?: BuildingLook,
 ): BuildingVerdict {
   const age = ageOf(outline, piece, region);
   let flats = apartmentStyleOf(outline, age);
   // A new block's facade stands under a flat roof: not where the rules give it another.
+  const block =
+    !!look &&
+    (piece.rings
+      ? isBlock(piece.sub, outlineM2(piece.rings))
+      : isBlock(outline.sub, outline.areaM2));
   if (
     flats &&
     look &&
-    hasShapes(look) &&
+    hasShapes(look, block) &&
     ruledKind(outline.sub) &&
     !mappedRoofShape(piece.roof) &&
-    ruledShape(look, outline.seed) !== 'flat'
+    ruledShape(look, outline.seed, block) !== 'flat'
   )
     flats = undefined;
   const roof: RoofCall = mappedRoofShape(piece.roof)

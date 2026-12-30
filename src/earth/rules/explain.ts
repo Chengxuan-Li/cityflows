@@ -1,4 +1,4 @@
-import { mappedHeightM, ruleHeightM } from '../../render/building-height';
+import { isBlock, mappedHeightM, outlineM2, ruleHeightM } from '../../render/building-height';
 import {
   hasShapes,
   lookOf,
@@ -30,18 +30,12 @@ export interface Explained {
   roofPitchDeg: Said<number>;
   roofColour: Said<string>;
   wallColour: Said<string>;
-  /** The rules it was drawn by. */
+  /** The rules it was drawn by: their name, and the library's credit where they are or were made from
+   * a regional set here. Rules from a file or a link have no credit (origin.ts). */
   rules: Pick<Rules, 'name' | 'credit'>;
 }
 
 const hex = (colour: number) => `#${colour.toString(16).padStart(6, '0')}`;
-const area = ([ring = []]: RoofSource['piece']['rings']) =>
-  Math.abs(
-    ring.reduce((sum, a, i) => {
-      const b = ring[(i + 1) % ring.length]!;
-      return sum + a.x * b.y - b.x * a.y;
-    }, 0),
-  );
 
 /** What is drawn of a building under `rules`, and why. It has the generator draw this one building,
  * and asks the same functions that it asks. Of a building in parts, its largest part. */
@@ -60,7 +54,7 @@ export function explainBuilding(
   );
   detailedBuildings.dispose();
   const source = (roofs as RoofSource[]).reduce<RoofSource | undefined>(
-    (best, s) => (best && area(best.piece.rings) >= area(s.piece.rings) ? best : s),
+    (best, s) => (best && outlineM2(best.piece.rings) >= outlineM2(s.piece.rings) ? best : s),
     undefined,
   );
   const own = { from: 'generator' } as const;
@@ -85,7 +79,9 @@ export function explainBuilding(
   guess?.built.roof.dispose();
   guess?.built.infill.dispose();
   const shape = mapped ?? guess?.built.shape ?? 'flat';
-  const byRule = !mapped && hasShapes(look) && ruledShape(look!, buildingSeed(piece)) === shape;
+  const block = isBlock(piece.sub, outlineM2(piece.rings));
+  const byRule =
+    !mapped && hasShapes(look, block) && ruledShape(look!, buildingSeed(piece), block) === shape;
   if (mapped) said.roofShape = { value: mapped, from: 'mapped' };
   else if (byRule && ruledKind(piece.sub)) said.roofShape = { value: shape, from: 'rule' };
   if ((piece.roof?.heightM ?? 0) > 0) said.roofPitchDeg = { from: 'mapped' };
