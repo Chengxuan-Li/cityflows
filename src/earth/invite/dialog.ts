@@ -3,6 +3,7 @@
 import './invite.css';
 import type { Rules } from '../contract';
 import type { Place } from '../page/address';
+import { nameToTell, placeWords } from '../page/place-words';
 import type { Whose } from '../page/whose';
 import { agentPrompt } from '../rules';
 import { readAnswer } from './answer';
@@ -29,8 +30,6 @@ interface Parts {
   rules: PageRules;
   /** The place, if one was chosen by name. */
   place(): Place | undefined;
-  /** The words for it, with its region and country. */
-  label(place: Place): string;
   /** The middle of the view. */
   at(): { lon: number; lat: number };
   /** The address as it would be now, whole. */
@@ -98,7 +97,7 @@ async function copy(box: HTMLTextAreaElement, button: HTMLButtonElement) {
   }, 2500);
 }
 
-export function wireInvitations({ panel, rules, place, label, at, link }: Parts) {
+export function wireInvitations({ panel, rules, place, at, link }: Parts) {
   const invitations = document.createElement('div');
   invitations.className = 'invites';
   invitations.innerHTML = foot;
@@ -128,14 +127,8 @@ export function wireInvitations({ panel, rules, place, label, at, link }: Parts)
     const now = rules.shown();
     if (!now) return;
     const chosen = place();
-    const { lat, lon } = at();
     opened = chosen?.name;
-    prompt.value = agentPrompt(
-      chosen
-        ? label(chosen)
-        : `the place at latitude ${lat.toFixed(3)}, longitude ${lon.toFixed(3)}`,
-      now,
-    );
+    prompt.value = agentPrompt(placeWords(chosen, at()), now);
     paste.value = '';
     part('refusal').replaceChildren();
     setDone(false);
@@ -193,7 +186,7 @@ export function wireInvitations({ panel, rules, place, label, at, link }: Parts)
     const issue = rulesIssue({ place: chosen, at: at(), rules: now, link: link() });
     const propose = part<HTMLAnchorElement>('propose');
     propose.href = issue.url;
-    propose.textContent = `Propose these rules for ${chosen?.name ?? 'this place'}`;
+    propose.textContent = `Propose these rules for ${nameToTell(chosen) ?? 'this place'}`;
     part('long').hidden = !issue.paste;
     if (body.value !== (issue.paste ?? '')) body.value = issue.paste ?? '';
   }

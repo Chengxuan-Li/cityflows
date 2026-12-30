@@ -109,10 +109,10 @@ describe('the issue that proposes rules', () => {
     const lines = bodyOf(rules, bad).split('\n');
     const credit = lines.find((line) => line.startsWith('Your name'))!;
     expect(credit).toMatch(/^[^`]*`[^`]+`$/);
-    expect(lines[0]).toMatch(/^Place: `[^`]+`$/);
+    expect(lines[0]).toBe('Place: not named');
     // Only our own fence opens and closes a block.
     expect(lines.filter((line) => /^\s*```/.test(line))).toEqual(['```json', '```']);
-    expect(lines.filter((line) => line.includes('<')).length).toBe(5);
+    expect(lines.filter((line) => line.includes('<')).length).toBe(4);
   });
 
   it('is told as the page tells it: what the file says of itself is its claim', () => {

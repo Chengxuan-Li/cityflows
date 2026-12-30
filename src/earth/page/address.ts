@@ -1,5 +1,6 @@
 /** The page's address: the view and the place it shows, after the `#`, so that a reload or a link
  * opens the same view: `#at=47.99590,7.85220,15.60,-20,60&name=Freiburg&in=DE&region=...`. */
+import { cleanName, coordinates } from './place-words';
 
 /** Where the map looks: degrees, the map's zoom, bearing and pitch. */
 export interface View {
@@ -13,6 +14,8 @@ export interface View {
 /** The place the visitor chose. */
 export interface Place {
   name: string;
+  /** It came with an address: its texts may be anyone's, and stay on the page (place-words.ts). */
+  fromLink?: true;
   /** ISO 3166-1 alpha-2, upper case. */
   country?: string;
   /** The country's subdivision, ISO 3166-2 (`DE-BW`), where the search service knows it. */
@@ -40,7 +43,7 @@ const limits = [
 ] as const;
 
 /** Reads the part of an address after `#`; undefined when it holds no view that can be shown. What
- * it holds was typed or sent by anyone: numbers are checked and texts cut to a line. */
+ * it holds was typed or sent by anyone: numbers are checked, and a text that is no name is left out. */
 export function readAddress(hash: string): Address | undefined {
   const fields = new URLSearchParams(hash.replace(/^#/, ''));
   const text = fields.get('at')?.split(',') ?? [];
@@ -49,15 +52,14 @@ export function readAddress(hash: string): Address | undefined {
   if (!limits.every(([least, most], i) => at[i]! >= least && at[i]! <= most)) return;
   const [lat, lon, zoom, bearing, pitch] = at as [number, number, number, number, number];
   const view = { lat, lon, zoom, bearing, pitch };
-  const line = (key: string) => fields.get(key)?.replace(/\s+/g, ' ').trim().slice(0, 80);
   const rules = fields.get('r') || undefined;
-  const name = line('name');
+  const name = fields.get('name')?.trim();
   if (!name) return { view, rules };
-  const place: Place = { name };
+  const place: Place = { name: cleanName(name) ?? coordinates(view), fromLink: true };
   const code = /^([A-Z]{2})(-[A-Z0-9]{1,3})?$/.exec(fields.get('in') ?? '');
   if (code) place.country = code[1];
   if (code?.[2]) place.subdivision = code[0];
-  const region = line('region');
+  const region = cleanName(fields.get('region') ?? undefined);
   if (region) place.region = region;
   return { view, place, rules };
 }
