@@ -41,14 +41,16 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     // Light scattered by the cumulus whitens the blue between them a little.
     blue: 0.85,
     clearness: 0.55,
-    // Scattered (3 to 4 oktas) fair-weather cumulus. Their base is the lifting condensation level,
-    // about 125 m per kelvin of dew-point spread: 8 K gives 1 km. Humilis to mediocris are a few
-    // hundred metres to about a kilometre deep.
-    clouds: { genus: 'cumulus', cover: 3.5 / 8, baseM: 1_000, thicknessM: 700 },
+    // Scattered (3 to 4 oktas) cumulus. Their base is the lifting condensation level, about 125 m
+    // per kelvin of dew-point spread: 8 K gives 1 km. The layer is as deep as the tallest grow: most
+    // are humilis to mediocris, a few hundred metres to about a kilometre deep, and a few build into
+    // congestus some 2.5 km deep (clouds.ts's tallness).
+    clouds: { genus: 'cumulus', cover: 3.5 / 8, baseM: 1_000, thicknessM: 2_500 },
     aloft: [
-      // Patches of altocumulus in the middle étage, a few hundred metres thick; and cirrus near
-      // the top of the troposphere (some 11 km in the mid-latitudes), a kilometre or so deep.
-      { genus: 'altocumulus', cover: 2 / 8, baseM: 3_800, thicknessM: 300 },
+      // Patches of altocumulus in the middle étage, above the tallest cumulus, a few hundred
+      // metres thick; and cirrus near the top of the troposphere (some 11 km in the
+      // mid-latitudes), a kilometre or so deep.
+      { genus: 'altocumulus', cover: 2 / 8, baseM: 5_000, thicknessM: 300 },
       { genus: 'cirrus', cover: 2 / 8, baseM: 8_500, thicknessM: 1_200 },
     ],
     // Beaufort 3, a gentle breeze.
@@ -62,8 +64,8 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     blue: 0,
     clearness: 0.25,
     // Stratocumulus, 8 oktas: a low cloud, its base mostly 600 to 1,500 m, its layer a few
-    // hundred metres deep.
-    clouds: { genus: 'stratocumulus', cover: 1, baseM: 700, thicknessM: 400 },
+    // hundred metres deep, its turrets up to 800 m.
+    clouds: { genus: 'stratocumulus', cover: 1, baseM: 700, thicknessM: 800 },
     // A broken altocumulus layer above the deck, seen from above it.
     aloft: [{ genus: 'altocumulus', cover: 5 / 8, baseM: 3_200, thicknessM: 500 }],
     windMs: 4,
