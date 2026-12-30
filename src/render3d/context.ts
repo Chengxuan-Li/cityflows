@@ -24,6 +24,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeVertexNormals, Floats, mergeVertices } from './buffers';
+import type { BuildingLook } from './building-look';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import { parallelOffset, pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -672,6 +673,8 @@ export interface RoofSource {
   verdict?: BuildingVerdict;
   /** TASK-570: its design theme (themes/index.ts), where the city draws themes. */
   theme?: BuildingTheme;
+  /** The rules it is drawn by where the map says nothing. */
+  look?: BuildingLook;
 }
 
 /** What a stretch of a merged mesh was made from: `count` vertices (instances, in an instanced mesh)
@@ -720,6 +723,8 @@ export function buildContext(
   themed = false,
   /** Whether `buildings`, the plain blocks, are made too; off, that mesh is empty. */
   blocks = true,
+  /** The rules for what the map does not say (building-look.ts); absent, the generators' own. */
+  look?: BuildingLook,
 ) {
   const start = performance.now();
   // The buildings of weirs, dams and lock gates take the works look (water-barriers.ts).
@@ -887,7 +892,7 @@ export function buildContext(
         // verdict the walls and the guessed roof share; a penthouse's roof terrace.
         const verdict = facadeTheme
           ? themedVerdict(buildingVerdict(outline, piece, region))
-          : buildingVerdict(outline, piece, region);
+          : buildingVerdict(outline, piece, region, look);
         const terrace =
           piece === feature &&
           roof.shape === 'flat' &&
@@ -899,7 +904,15 @@ export function buildContext(
                 kind,
                 terrace
                   ? terraceFinish(piece.rings[0]!, seed)
-                  : roofFinish(piece, roof.shape, region, seed, verdict.age, theme?.theme.roof),
+                  : roofFinish(
+                      piece,
+                      roof.shape,
+                      region,
+                      seed,
+                      verdict.age,
+                      theme?.theme.roof,
+                      look,
+                    ),
               );
         const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, finish)];
         const walls: BufferGeometry[] = [];
@@ -914,6 +927,7 @@ export function buildContext(
           fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
           verdict,
           facadeTheme,
+          look,
         );
         if (canopy) roof.infill.dispose();
         else
@@ -955,6 +969,7 @@ export function buildContext(
           kind,
           verdict,
           ...(theme && { theme: theme.id }),
+          ...(look && { look }),
         });
         roofStats.shapes[roof.shape] = (roofStats.shapes[roof.shape] ?? 0) + 1;
         if (roof.fallbackReason)

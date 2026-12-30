@@ -132,7 +132,7 @@ function ownBuildings(
 ): ContextAreaFeature[] {
   const mPerUnit = metresPerUnit(tile),
     least = LEAST_M2 / mPerUnit ** 2;
-  const found: { polygon: Polygon; look: Look }[] = [];
+  const found: { polygon: Polygon; look: Look; looks: string }[] = [];
   const near: Placed[] = [],
     known = new Set<string>();
   for (const { dx, dy, read } of reads)
@@ -144,7 +144,7 @@ function ownBuildings(
         box.maxX < EXTENT - reach &&
         box.maxY < EXTENT - reach;
       if (alone) {
-        if (!dx && !dy) found.push({ polygon: polygons[0]!, look });
+        if (!dx && !dy) found.push({ polygon: polygons[0]!, look, looks: outline.looks });
         continue;
       }
       const placed = shiftBox(box, dx, dy);
@@ -160,9 +160,13 @@ function ownBuildings(
   const grouped = new Set<Placed>();
   const cuts = near.filter(({ cut }) => cut);
   const add = (group: Placed[]) => {
-    const whole = group.find(({ cut }) => !cut);
-    for (const polygon of whole ? shift(whole.polygons, whole.dx, whole.dy) : joinPieces(group))
-      if (isOwn(boxOf(polygon))) found.push({ polygon, look: group[0]!.look });
+    const wholes = group.filter(({ cut }) => !cut);
+    const polygons = wholes.length
+      ? wholes.flatMap((whole) => shift(whole.polygons, whole.dx, whole.dy))
+      : joinPieces(group);
+    for (const polygon of polygons)
+      if (isOwn(boxOf(polygon)))
+        found.push({ polygon, look: group[0]!.look, looks: group[0]!.looks });
   };
   for (const first of cuts) {
     if (grouped.has(first)) continue;
@@ -183,10 +187,10 @@ function ownBuildings(
   const names = new Map<string, number>();
   return found
     .filter(({ polygon }) => areaOf(polygon) > least)
-    .map(({ polygon, look }): ContextAreaFeature => {
-      // Named by its place on the Earth: the same in whichever order tiles come.
+    .map(({ polygon, look, looks }): ContextAreaFeature => {
+      // Named by its place on the Earth and its look: the same in whichever order tiles come.
       const box = boxOf(polygon);
-      const name = `openfreemap:building/${tile.x * EXTENT + box.minX}-${tile.y * EXTENT + box.minY}-${box.maxX - box.minX}x${box.maxY - box.minY}`;
+      const name = `openfreemap:building/${tile.x * EXTENT + box.minX}-${tile.y * EXTENT + box.minY}-${box.maxX - box.minX}x${box.maxY - box.minY}@${looks.replaceAll(' ', ',')}`;
       const nth = names.get(name) ?? 0;
       names.set(name, nth + 1);
       return {
@@ -239,6 +243,13 @@ export class OpenFreeMapTiles {
         ),
       signal,
     );
+  }
+
+  /** Those of the buildings a tile owns that its own data hold whole, as `read` gives them. */
+  async readFirst(tile: TileId, signal?: AbortSignal): Promise<ContextAreaFeature[]> {
+    const read = await this.at(tile, 0, 0, signal);
+    const whole = read.outlines().filter(({ cut }) => !cut);
+    return ownBuildings(tile, [{ dx: 0, dy: 0, read: { ...read, outlines: () => whole } }]);
   }
 
   /** The buildings a tile owns, whole. */

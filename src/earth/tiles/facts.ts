@@ -94,6 +94,13 @@ function sourcesOf(props: Props): BuildingPart['sources'] {
   return Object.keys(sources).length ? sources : undefined;
 }
 
+/** Roofs whose shape was filled in: the schema wants one with the rest. */
+const filled = new WeakSet<NonNullable<BuildingPart['roof']>>();
+/** Whether a roof's shape, of a building or of one of its parts, is `flat` only because none is
+ * mapped (`TileFeatures.roofShapeUnmapped`). */
+export const hasFilledShape = (building: BuildingPart & { parts?: BuildingPart[] }) =>
+  [building, ...(building.parts ?? [])].some(({ roof }) => roof && filled.has(roof));
+
 export const isUnderground = (props: Props) => props.is_underground === true;
 
 /** A building or a part, but for its outline: all that Overture says of it. */
@@ -119,6 +126,10 @@ export function factsOf(props: Props, rings: Vec2[][], ref: string): BuildingPar
     ...((orientation === 'along' || orientation === 'across') && { orientation }),
     ...(directionDeg !== undefined && { directionDeg }),
   } satisfies Partial<BuildingPart['roof']>;
+  // `flat` where no shape is mapped, as the app's importer has it.
+  const roof: BuildingPart['roof'] =
+    shape || Object.keys(details).length ? { shape: shape ?? 'flat', ...details } : undefined;
+  if (roof && !shape) filled.add(roof);
   const sources = sourcesOf(props);
   return {
     rings,
@@ -127,11 +138,7 @@ export function factsOf(props: Props, rings: Vec2[][], ref: string): BuildingPar
     ...(heightM && { heightM }),
     ...(levels && { levels }),
     ...(minHeightM && { minHeightM }),
-    // The schema wants a shape with the rest: `flat` where none is mapped, as the app's importer
-    // has it (`mappedRoofShape`, src/render3d/facade-style.ts, reads it so).
-    ...((shape || Object.keys(details).length > 0) && {
-      roof: { shape: shape ?? 'flat', ...details },
-    }),
+    ...(roof && { roof }),
     ...(colour && { colour }),
     ...(material && { material }),
     ...(sources && { sources }),
