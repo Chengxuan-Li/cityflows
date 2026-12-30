@@ -70,7 +70,7 @@ const stream = createStream({
   workers: Number(args.get('workers') ?? 4),
   margin: 0,
 });
-let arrived = 0;
+
 stream.onChange = (c) => changes.push({ t: performance.now(), c });
 
 const t0 = performance.now();
@@ -79,7 +79,7 @@ if (flightS > 0) {
   stream.prepare(camera);
   await new Promise((r) => setTimeout(r, flightS * 1000));
 }
-arrived = performance.now();
+const arrived = performance.now();
 stream.prepare(null);
 stream.setView(camera);
 
