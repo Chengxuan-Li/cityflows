@@ -1457,6 +1457,9 @@ export class Labels3D {
     heights: ReturnType<typeof cityHeights>,
   ): Generator<undefined, void> {
     if (city !== this.city || source !== this.source) {
+      // The names below are the new city's from the first pause on: a build dropped at one must not
+      // leave them standing as the old city's, should that city be given again.
+      this.city = this.source = undefined;
       this.candidates = textKinds(labelCandidates(city, source));
       this.shown = this.layers ? shownCandidates(this.candidates, this.layers) : this.candidates;
       yield;
