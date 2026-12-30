@@ -1,47 +1,19 @@
+/** Colours as the Model city's building shader (src/render3d/style-looks.ts `modelBuilding`) finds
+ * them, for a page whose materials take a colour a vertex: mixed and dimmed as there (mix.ts). */
 import { latticeUnit, mix32 } from '../../geo/seed';
 import { outlineM2 } from '../../render/building-height';
 import { buildingSeed } from '../../render/lighting';
 import { facadeKinds, type RoofSource } from '../../render3d/context';
 import { styleBits } from '../../render3d/facade-style';
 import { finishes } from '../../render3d/roof-finish';
+import { between, dimmed, hexOf, linear } from './mix';
 
-/** Colours as the Model city's building shader (src/render3d/style-looks.ts `modelBuilding`) finds
- * them, for a page whose materials take a colour a vertex. sRGB in and out, `0xrrggbb`; mixed and
- * dimmed in linear light, as there. */
-const linear = Float64Array.from({ length: 256 }, (_, i) => {
-  const c = i / 255;
-  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-});
-const encode = (c: number) =>
-  Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.min(1, c) ** (1 / 2.4) - 0.055));
-
-export const hexOf = (r: number, g: number, b: number) =>
-  (encode(r) << 16) | (encode(g) << 8) | encode(b);
-
-export const dimmed = (hex: number, by: number) =>
-  hexOf(linear[hex >> 16]! * by, linear[(hex >> 8) & 255]! * by, linear[hex & 255]! * by);
-
-export const between = (a: number, b: number, t: number) => {
-  const mix = (shift: number) => {
-    const from = linear[(a >> shift) & 255]!;
-    return from + (linear[(b >> shift) & 255]! - from) * t;
-  };
-  return hexOf(mix(16), mix(8), mix(0));
-};
+export { between, dimmed, hexOf, mean } from './mix';
 
 /** Sixteen steps from one colour to another: a town's panes ask for them by the hundred thousand. */
 export function ramp(a: number, b: number) {
   const steps = Array.from({ length: 16 }, (_, i) => between(a, b, i / 15));
   return (t: number) => steps[Math.max(0, Math.min(15, Math.round(t * 15)))]!;
-}
-
-/** The mean of colours, each with its share. */
-export function mean(...parts: readonly (readonly [colour: number, share: number])[]) {
-  const total = parts.reduce((sum, [, share]) => sum + share, 0);
-  const of = (shift: number) =>
-    parts.reduce((sum, [colour, share]) => sum + linear[(colour >> shift) & 255]! * share, 0) /
-    total;
-  return hexOf(of(16), of(8), of(0));
 }
 
 // What the shader draws of a whole building from sines, `sh` and `fh`, comes from the app's integer

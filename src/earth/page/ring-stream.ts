@@ -17,10 +17,21 @@ import {
   type TileFeatures,
   type TileId,
 } from '../contract';
-import { distanceTo, tilesInView } from './footprint';
+import { countOf } from '../tiles/packed';
+import { distanceTo, seesTile, tilesInView } from './footprint';
 
 /** A tile stays until it is this far out of the view, in tiles: a small turn drops nothing. */
 const KEPT_MARGIN = 0.5;
+/** Where the page hides what is not to be seen (`stays`), tiles stay this far, below the view's least
+ * zoom too, down to this one: who comes back finds the town standing. They hold this part of the
+ * limit at most. */
+const STAY = { margin: 1.5, zoom: 11, part: 0.6 };
+/** A camera that will have zoomed this much in a moment is on its way: what it passes gets no
+ * second build. */
+const PASSING_ZOOM = 0.15;
+/** And on a fast way in only so many tiles, those nearest to where it goes, are built: a build takes
+ * seconds, and the others would have left the view before they stand. */
+const PASSING_TILES = 2;
 /** A loaded tile keeps its level until it is this far past the limit, metres: a camera on the
  * limit does not have it built to and fro. */
 const LEVEL_MARGIN_M = 200;
@@ -66,6 +77,8 @@ interface Made {
 interface PoolWorker {
   worker: Worker;
   job?: number;
+  /** It was given a job that was given up since, and may be busy with it still. */
+  late?: boolean;
 }
 
 /** The workers to build in: some of the machine's threads, the page keeps the rest. */
@@ -85,6 +98,8 @@ const nothing = (): StreamChange => ({
 interface RingOptions extends StreamOptions {
   /** While it says so, tiles stay at the level they are first built at. `setView` asks again. */
   hold?: () => boolean;
+  /** Tiles out of the view, or seen from too far, are kept for a while: the page hides them. */
+  stays?: boolean;
 }
 
 export class RingStream implements Stream {
@@ -103,6 +118,8 @@ export class RingStream implements Stream {
   private telling = false;
   private lastPending = 0;
   private camera?: Camera;
+  private passing = false;
+  private closing = false;
   private over = false;
 
   constructor(
@@ -114,20 +131,24 @@ export class RingStream implements Stream {
     this.addWorker();
   }
 
-  setView(camera: Camera) {
+  /** `soon` is where the camera will be in a moment (ahead.ts): the tiles that will be in view then
+   * are fetched and built, and none that will have left it. */
+  setView(camera: Camera, soon = camera) {
     if (this.over) return;
-    this.camera = camera;
+    this.camera = soon;
+    this.passing = Math.abs(soon.zoom - camera.zoom) > PASSING_ZOOM;
+    this.closing = this.passing && soon.zoom > camera.zoom;
     const wanted = this.within(
-      tilesInView(camera).map((tile) => ({ tile, detail: this.detailFor(tile, camera) })),
+      tilesInView(soon).map((tile) => ({ tile, detail: this.detailFor(tile, soon) })),
     );
-    const near = new Set(tilesInView(camera, KEPT_MARGIN).map(tileKey));
+    const stays = this.toKeep(camera, soon);
     const ranks = new Map(
       wanted.map(({ tile, detail }, rank) => [tileKey(tile), { rank, detail }]),
     );
     for (const [key, entry] of this.entries) {
       const now = ranks.get(key);
       if (now) Object.assign(entry, now);
-      else if (entry.shown && near.has(key) && this.fits()) entry.rank = ASIDE;
+      else if (stays.has(key)) entry.rank = ASIDE;
       else this.drop(key, entry);
     }
     wanted.forEach(({ tile, detail }, rank) => {
@@ -188,8 +209,41 @@ export class RingStream implements Stream {
     return this.pool.some(({ job }) => job !== undefined);
   }
 
-  private fits() {
-    return this.bytes <= this.options.maxBytes;
+  /** Of the tiles there are, those that stay though the view does not ask for them. */
+  private toKeep(camera: Camera, soon: Camera) {
+    const seen = new Set(tilesInView(camera).map(tileKey));
+    const keep = new Set<string>();
+    // A build that runs cannot be stopped: while its tile is in view it is worth showing.
+    for (const [key, { job }] of this.entries) if (job && seen.has(key)) keep.add(key);
+    const { stays, maxBytes } = this.options;
+    // Nor is it lost for a camera that stops short of the town: it has it when it goes on.
+    if (
+      stays &&
+      camera.zoom < camera.minZoom &&
+      camera.zoom >= STAY.zoom &&
+      soon.zoom >= camera.zoom
+    ) {
+      const sees = seesTile(camera, STAY.margin);
+      for (const [key, { job, tile }] of this.entries) if (job && sees(tile)) keep.add(key);
+    }
+    if (!stays) {
+      if (this.bytes > maxBytes) return keep;
+      const near = new Set(tilesInView(camera, KEPT_MARGIN).map(tileKey));
+      for (const [key, { shown }] of this.entries) if (shown && near.has(key)) keep.add(key);
+      return keep;
+    }
+    if (Math.max(camera.zoom, soon.zoom) < STAY.zoom) return keep;
+    const views = [camera, soon].map((view) => seesTile(view, STAY.margin));
+    const near = [...this.entries]
+      .filter(([, { shown, tile }]) => shown && views.some((sees) => sees(tile)))
+      .map(([key, { tile, shown }]) => ({
+        ...{ key, bytes: shown!.bytes, far: distanceTo(tile, camera) },
+        most: maxBytes * (seen.has(key) ? 1 : STAY.part),
+      }))
+      .sort((a, b) => b.most - a.most || a.far - b.far);
+    let sum = 0;
+    for (const { key, bytes, most } of near) if ((sum += bytes) <= most) keep.add(key);
+    return keep;
   }
 
   /** The level of a tile from here. */
@@ -242,14 +296,16 @@ export class RingStream implements Stream {
   private cancel(entry: Entry) {
     const { worker, id } = entry.job!;
     worker.worker.postMessage({ type: 'cancel', job: id } satisfies BuildRequest);
-    if (worker.job === id) worker.job = undefined;
+    if (worker.job === id) Object.assign(worker, { job: undefined, late: true });
     entry.job = undefined;
   }
 
   /** Starts what can be started, the nearest tiles first: those not shown yet, those of earlier
    * rules, and when every tile in view is shown those of another level or of a first answer. */
   private work() {
-    const inOrder = [...this.entries.values()].sort((a, b) => a.rank - b.rank);
+    const inOrder = [...this.entries.values()]
+      .filter(({ rank }) => rank < ASIDE)
+      .sort((a, b) => a.rank - b.rank);
     let fetching = inOrder.filter((entry) => entry.fetching).length;
     const oneCame = inOrder.some(({ features }) => features) || this.resting.size > 0;
     const atOnce = oneCame ? FETCHES : 1;
@@ -264,13 +320,14 @@ export class RingStream implements Stream {
     const ready = inOrder.filter(({ features, job }) => features && !job);
     const { detailOf, hold } = this.options;
     for (const entry of ready)
-      if (!entry.shown) this.build(entry, detailOf ? FIRST_LEVEL : entry.detail);
+      if (!entry.shown && !(this.closing && entry.rank >= PASSING_TILES))
+        this.build(entry, detailOf ? FIRST_LEVEL : entry.detail);
     // At the level they are shown at, so that what the rules changed can be counted.
     for (const entry of ready)
       if (entry.shown && entry.shown.rules !== this.rulesCount)
         this.build(entry, entry.shown.asked);
-    if (hold?.()) return;
-    if (inOrder.some(({ rank, shown }) => rank < ASIDE && !shown)) return;
+    if (hold?.() || this.passing) return;
+    if (inOrder.some(({ shown }) => !shown)) return;
     for (const entry of ready) {
       // One build does for the level and for the full answer, if that is still to come.
       const soon = entry.features!.partial && !this.rests(entry.tile);
@@ -299,7 +356,8 @@ export class RingStream implements Stream {
       // The first answer's buildings are all in the full one: as many are the same ones.
       const before = entry.features;
       const same =
-        before?.features.length === features.features.length &&
+        before !== undefined &&
+        countOf(before) === countOf(features) &&
         before.country === features.country &&
         before.subdivision === features.subdivision;
       if (!same) entry.answer++;
@@ -332,8 +390,10 @@ export class RingStream implements Stream {
   }
 
   private freeWorker(): PoolWorker | undefined {
-    const free = this.pool.find(({ job }) => job === undefined);
-    return free || this.pool.length >= this.workers ? free : this.addWorker();
+    const free = this.pool.filter(({ job }) => job === undefined);
+    // One that is late takes the job after the other: it waits there, and may be given up again.
+    const idle = free.find(({ late }) => !late);
+    return idle ?? (this.pool.length < this.workers ? this.addWorker() : free[0]);
   }
 
   private addWorker() {
@@ -359,6 +419,8 @@ export class RingStream implements Stream {
   private answered(from: PoolWorker, reply: BuildReply) {
     if (this.over) return;
     if (from.job === reply.job) from.job = undefined;
+    // It does its jobs in turn: whatever it answers, no other is before the one it has now.
+    from.late = false;
     const entry = [...this.entries.values()].find(({ job }) => job?.id === reply.job);
     if (entry) {
       // Rules that changed meanwhile: what came is shown, being newer than what is there, and
