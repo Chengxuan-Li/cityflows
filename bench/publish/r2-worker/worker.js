@@ -180,7 +180,7 @@ function findEntry(entries, id) {
 }
 
 /** A tile's id in a PMTiles archive (z, then the Hilbert curve). */
-export function tileIdOf(z, x, y) {
+function tileIdOf(z, x, y) {
   let id = ((1 << z) * (1 << z) - 1) / 3;
   let n = z - 1;
   let tx = x;
