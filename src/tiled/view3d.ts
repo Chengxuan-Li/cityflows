@@ -374,7 +374,7 @@ export interface View3dStats {
    * shown (not in the scene, or held back by its square's coarse level; a failed one counts as
    * done), and the packs in view not yet open (release.ts `viewPacks`). Both 0: the view is
    * complete. */
-  view: { pending: number; packs: number; tiles: number };
+  view: { pending: number; packs: number; tiles: number; waiting: string[] };
 }
 
 export interface Frame3d {
@@ -1585,9 +1585,9 @@ export function createView3d(
   let wantedLayers = new Set<string>();
   /** TASK-726: the wanted tiles in the camera's view at the last `want`. */
   let wantedInView: string[] = [];
-  /** TASK-726: the view's own tiles not yet shown (stats().view). */
+  /** TASK-726: the view's own tiles not yet shown (stats().view; `waiting`, a few of them). */
   function viewState() {
-    const pending = wantedInView.filter((key) => {
+    const waiting = wantedInView.filter((key) => {
       if (loader.failed(key)) return false;
       const tile = inScene.get(key);
       if (!tile?.ready) return true;
@@ -1599,8 +1599,13 @@ export function createView3d(
           ? layerSquareOf.get(key)
           : nearSquareOf.get(key);
       return !detailShownIn(sq);
-    }).length;
-    return { pending, packs: source?.viewPacks() ?? 0, tiles: wantedInView.length };
+    });
+    return {
+      pending: waiting.length,
+      packs: source?.viewPacks() ?? 0,
+      tiles: wantedInView.length,
+      waiting: waiting.slice(0, 8),
+    };
   }
   /** TASK-726: the extensions' files let go (`EXTRAS_WAIT_MS`), and the wants in a row the view
    * was complete; the first frame's time. */
@@ -1854,11 +1859,12 @@ export function createView3d(
       list.splice(0, list.length, ...list.filter(([k]) => keep(k)));
     for (const list of [layerNear, layerGround, layerFar])
       for (const [key] of list) wantedLayers.add(key);
+    // (A layer drawn at every level ranks as in view wherever it is: in the view only where it is.)
     wantedInView = [
       ...near.filter(inView),
       ...farKeys.filter(inView),
       ...[layerNear, layerGround, layerFar].flatMap((list) =>
-        list.filter(([, seen]) => seen).map(([k]) => k),
+        list.filter(([k, seen]) => seen && (!everyLevel(k) || inView(k))).map(([k]) => k),
       ),
     ];
     // One order for every request (release.ts `priorityOf`): nearest the camera first, each
