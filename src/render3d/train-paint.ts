@@ -232,7 +232,12 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
       return;
     }
     #ifdef TRAIN_COMMUTER
-      if(y>3.55 && az<.128 && y<3.72) {c=vec3(.64);if(head) glow=vec3(2.);return;}
+      float upper=length(vec2(z,y-3.655));
+      if(upper<.089) {
+        c=upper<.055?vec3(.83,.84,.78):rubber;
+        if(head && upper<.055) glow=vec3(2.);
+        return;
+      }
       if(y>1.71 && y<1.96 && az<.99) c=vec3(.08,.094,.111);
     #endif
 
