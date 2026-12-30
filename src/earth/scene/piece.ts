@@ -12,24 +12,22 @@ import { ruledBuildings } from '../rules/apply';
 import { drivesLeft } from './driving-side';
 import { overTheEdge, type Extent } from './open-water';
 import { PIECE_M } from './piece-size';
-import { EARTH_M, EXTENT, lonLatToUnit, unitToLonLat, WORLD, type Box } from './streets/facts';
+import { EARTH_M, lonLatToUnit, unitToLonLat, WORLD, type Box, type Unit } from './streets/facts';
+import { madeId } from './streets/osm';
 
-/** The ground of a piece round a place: its box in units (streets/facts.ts), and the metres to one. */
+/** The ground of a piece round a place: its box in units (streets/facts.ts), and the metres to one. At
+ * 180 degrees it ends: the importer takes no box over that line. */
 export function groundOf({ lon, lat }: { lon: number; lat: number }, sideM = PIECE_M) {
   const mPerUnit = (EARTH_M / WORLD) * Math.cos((lat * Math.PI) / 180);
   const [x, y] = lonLatToUnit(lon, lat);
   const half = sideM / 2 / mPerUnit;
-  const box: Box = { minX: x - half, minY: y - half, maxX: x + half, maxY: y + half };
+  const [minX, maxX] = [Math.max(0, x - half), Math.min(WORLD, x + half)];
+  const box: Box = { minX, minY: y - half, maxX, maxY: y + half };
   return { box, mPerUnit };
 }
 
-/** The tiles of zoom 14 whose buildings stand on a box. */
-export function tilesOn({ minX, minY, maxX, maxY }: Box) {
-  const tiles: { x: number; y: number }[] = [];
-  for (let y = Math.floor(minY / EXTENT); y * EXTENT < maxY; y++)
-    for (let x = Math.floor(minX / EXTENT); x * EXTENT < maxX; x++) tiles.push({ x, y });
-  return tiles;
-}
+/** The ground has no street: the app has no city there. */
+export class NoStreets extends Error {}
 
 export interface PieceInput {
   box: Box;
@@ -70,24 +68,57 @@ const withoutService = (data: OsmData): OsmData => ({
  * a bank (water.ts `SHORE_MAX_M`). */
 const WATER_OVER_M = 60;
 
-/** A street's corner this near the edge of a piece, metres, is moved out over it. */
+/** No street has a corner this near the edge of a piece, metres, nor goes through it for less. */
 const EDGE_M = 1;
-/** The streets with no corner on the edge of the box or just inside it. The importer cuts a street at the
- * edge, and stops on the piece of a few centimetres that is left of one that ends there. */
+/** The streets so that the importer's cut at the edge of the box leaves nothing of a few centimetres, on
+ * which it stops: a corner on the edge or just inside is moved out over it, and a street that only
+ * crosses a corner of the box is parted there. What then lies in the box is `EDGE_M` long at least. */
 export function clearOfEdge(data: OsmData, box: Box, mPerUnit: number): OsmData {
   const reach = EDGE_M / mPerUnit;
   const corners = new Set(data.way.flatMap(({ tag, nd }) => (tag.highway ? nd : [])));
   const out = (at: number, min: number, max: number) =>
     Math.abs(at - min) < reach ? min - reach : Math.abs(at - max) < reach ? max + reach : at;
-  return {
-    ...data,
-    node: data.node.map((node) => {
-      if (!corners.has(node.id)) return node;
-      const [x, y] = lonLatToUnit(node.lon, node.lat);
-      const [toX, toY] = [out(x, box.minX, box.maxX), out(y, box.minY, box.maxY)];
-      return toX === x && toY === y ? node : { ...node, ...unitToLonLat(toX, toY) };
-    }),
+  const places = new Map<number, Unit>();
+  const node = data.node.map((one) => {
+    if (!corners.has(one.id)) return one;
+    const [x, y] = lonLatToUnit(one.lon, one.lat);
+    const to: Unit = [out(x, box.minX, box.maxX), out(y, box.minY, box.maxY)];
+    places.set(one.id, to);
+    return to[0] === x && to[1] === y ? one : { ...one, ...unitToLonLat(...to) };
+  });
+  const grazes = (a: number, b: number) => {
+    const [from, to] = [places.get(a), places.get(b)];
+    const length = from && to ? insideOf(from, to, box) : 0;
+    return length > 0 && length < reach;
   };
+  const way = data.way.flatMap((one) => {
+    if (!one.tag.highway) return [one];
+    const cuts = one.nd.flatMap((id, i) => (i && grazes(one.nd[i - 1]!, id) ? [i] : []));
+    if (!cuts.length) return [one];
+    return [0, ...cuts]
+      .map((from, i) => ({ from, nd: one.nd.slice(from, cuts[i]) }))
+      .filter(({ nd }) => nd.length > 1)
+      .map(({ from, nd }) => ({ ...one, id: from ? madeId(`${one.id}:${from}`) : one.id, nd }));
+  });
+  return { ...data, node, way };
+}
+/** How much of the straight line between two places lies in the box. */
+function insideOf([ax, ay]: Unit, [bx, by]: Unit, { minX, minY, maxX, maxY }: Box) {
+  let enter = 0,
+    leave = 1;
+  for (const [at, along, min, max] of [
+    [ax, bx - ax, minX, maxX],
+    [ay, by - ay, minY, maxY],
+  ] as const) {
+    if (!along) {
+      if (at < min || at > max) return 0;
+      continue;
+    }
+    const [one, other] = [(min - at) / along, (max - at) / along];
+    enter = Math.max(enter, Math.min(one, other));
+    leave = Math.min(leave, Math.max(one, other));
+  }
+  return Math.max(0, leave - enter) * Math.hypot(bx - ax, by - ay);
 }
 
 export function pieceOf(
@@ -122,7 +153,10 @@ export function pieceOf(
   for (const [left, data] of tries) {
     try {
       const imported = importOsmData(typeof data === 'function' ? data() : data, options);
-      if (!imported.ok) throw new Error(imported.diagnostics.at(-1)?.message);
+      if (!imported.ok) {
+        const last = imported.diagnostics.at(-1);
+        throw new (last?.code === 'osm_no_drivable_ways' ? NoStreets : Error)(last?.message);
+      }
       told('import');
       const city = imported.city;
       if (country) city.country = country.toLowerCase();

@@ -90,7 +90,7 @@ const widthOf = (tag: OsmData['way'][number]['tag'], kind: string) => {
   const mapped = Number(tag.width);
   const [own] = streets[kind]!;
   if (mapped >= 2 && mapped <= 30) return mapped;
-  return tag.oneway === 'yes' && !['motorway', 'trunk'].includes(kind) ? Math.min(own, 6) : own;
+  return tag.oneway && !['motorway', 'trunk'].includes(kind) ? Math.min(own, 6) : own;
 };
 
 /** Flat bands along lines, as loose triangles; the bends and ends are round. */

@@ -76,6 +76,46 @@ describe('Overture’s streets as the importer reads them', () => {
     const { way } = osmOf(facts({ segments }), box, 0.6);
     expect(way[0]!.nd.filter((id) => way[1]!.nd.includes(id))).toEqual([]);
   });
+  /** A street from west to east with a rule of access for its first half and one for the rest. */
+  const halves = (first: object, second: object, more: object = {}) => {
+    const street = line('s', [[100, 500], [900, 500]], []); // prettier-ignore
+    Object.assign(street.props, {
+      connectors: JSON.stringify([
+        { connector_id: 'west', at: 0 },
+        { connector_id: 'east', at: 1 },
+      ]),
+      access_restrictions: JSON.stringify([
+        { ...{ access_type: 'denied', between: [0, 0.5] }, when: { ...first, ...more } },
+        { ...{ access_type: 'denied', between: [0.5, 1] }, when: { ...second, ...more } },
+      ]),
+    });
+    const connectors = [connector('west', [100, 500]), connector('east', [900, 500])];
+    return osmOf(facts({ segments: [street], connectors }), box, 0.6);
+  };
+  it('cuts a street where its rules of access change', () => {
+    const { way } = halves({ heading: 'backward' }, { heading: 'forward' });
+    expect(way.map(({ tag }) => tag.oneway).sort()).toEqual(['-1', 'yes']);
+    expect(way[0]!.nd.filter((id) => way[1]!.nd.includes(id))).toHaveLength(1);
+  });
+  it('does not cut it for a rule of some hours or of large vehicles', () => {
+    const { way } = halves({ heading: 'backward' }, { heading: 'forward' }, { during: 'Mo-Fr' });
+    expect(way.map(({ tag }) => tag.oneway)).toEqual([undefined]);
+  });
+  it('is two-way where nothing says which half of a street is seen', () => {
+    const street = line('s', [[100, 500], [900, 500]], []); // prettier-ignore
+    street.props.access_restrictions = JSON.stringify(
+      ['backward', 'forward'].map((heading, i) => ({
+        ...{ access_type: 'denied', when: { heading }, between: [i / 2, (i + 1) / 2] },
+      })),
+    );
+    const { way } = osmOf(facts({ segments: [street] }), box, 0.6);
+    expect(way.map(({ tag }) => tag.oneway)).toEqual([undefined]);
+  });
+  it('reads a tile whose rule has a place that is none', () => {
+    const street = line('s', [[100, 500], [900, 500]], []); // prettier-ignore
+    street.props.road_flags = JSON.stringify([{ values: ['is_bridge'], between: 0.5 }]);
+    expect(osmOf(facts({ segments: [street] }), box, 0.6).way).toHaveLength(1);
+  });
   it('leaves out what does not reach the box', () => {
     const away = { minX: 2000, minY: 2000, maxX: 3000, maxY: 3000 };
     expect(osmOf(facts({ segments }), away, 0.6).way).toEqual([]);

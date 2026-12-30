@@ -66,7 +66,8 @@ export type PieceReply =
   | { type: 'part'; of: 'network' | 'walk'; key: string; value: unknown }
   | { type: 'walks'; walks: WireWalks }
   | ({ type: 'built'; id: number } & WirePiece)
-  | { type: 'failed'; id: number; error: string };
+  /** `bare`: there is no street, and so no piece. */
+  | { type: 'failed'; id: number; error: string; bare: boolean };
 
 /** The shapes' rings as numbers: loose points take the page long to read. */
 interface WireWalks {

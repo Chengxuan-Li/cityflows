@@ -1,8 +1,7 @@
 /** Reads the streets and the land of a piece of ground from Overture's published archives. */
-import { TILE_Z } from '../../contract';
 import { Host, netDefaults } from '../../tiles/net';
 import { Archive, archiveUrl } from '../../tiles/overture';
-import { decodeLayer, EXTENT, parentsOf, readTile, type Box, type TileId } from './facts';
+import { decodeLayer, parentsOf, readTile, tilesOn, type Box, type TileId } from './facts';
 import { joinLand, joinStreets } from './join';
 import type { Facts } from './osm';
 
@@ -13,18 +12,10 @@ const base = new Archive(host, archiveUrl('base'));
 /** The headers and directories, before a place is known. Never rejects. */
 export const warmStreets = () => Promise.allSettled([streets.warm(), base.warm()]);
 
-/** The tiles of zoom 14 that a box touches. */
-function tilesOf({ minX, minY, maxX, maxY }: Box): TileId[] {
-  const tiles: TileId[] = [];
-  for (let y = Math.floor(minY / EXTENT); y * EXTENT < maxY; y++)
-    for (let x = Math.floor(minX / EXTENT); x * EXTENT < maxX; x++) tiles.push({ z: TILE_Z, x, y });
-  return tiles;
-}
-
 /** What the archives say of the ground in a box of units, each street and area once and whole as far
  * as the tiles there hold it. */
 export async function readFacts(box: Box, signal?: AbortSignal): Promise<Facts> {
-  const tiles = tilesOf(box);
+  const tiles = tilesOn(box);
   const read = (archive: Archive, list: TileId[]) =>
     Promise.all(
       list.map(async (tile) => {
@@ -52,5 +43,3 @@ export async function readFacts(box: Box, signal?: AbortSignal): Promise<Facts> 
     infrastructure: layer('infrastructure'),
   };
 }
-
-export const streetStats = () => ({ requests: host.requests, bytes: host.bytes });

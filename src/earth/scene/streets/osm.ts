@@ -9,6 +9,7 @@ import {
   type Box,
   accessAt,
   bboxOf,
+  changingOn,
   flagsAt,
   geometrySource,
   isLink,
@@ -35,7 +36,8 @@ export interface Facts {
   infrastructure: RawFeature[];
 }
 
-/** A whole number from a string, the same in every session, above every OSM id. */
+/** A whole number from a string, the same in every session, above every OSM id: the published hash
+ * cyrb53 (bryc, public domain). */
 export function madeId(text: string) {
   let h1 = 0xdeadbeef,
     h2 = 0x41c6ce57;
@@ -284,11 +286,9 @@ export function osmOf(facts: Facts, { minX, minY, maxX, maxY }: Box, mPerUnit: n
     });
     const source = osmSource(segment.props);
     const sources = listOf(segment.props.sources);
-    const breaks = [
-      ...listOf<Scoped>(segment.props.road_flags),
-      ...listOf<Scoped>(segment.props.rail_flags),
-      ...listOf<Scoped>(segment.props.level_rules),
-    ].flatMap((rule) => rule.between ?? []);
+    const breaks = changingOn(segment.props).flatMap(({ between: at }) =>
+      Array.isArray(at) ? at : [],
+    );
     segment.geometry.forEach((line, part) => {
       const points = line.filter((p, i) => i === 0 || keyOf(p) !== keyOf(line[i - 1]!));
       if (points.length < 2) return;
@@ -302,7 +302,7 @@ export function osmOf(facts: Facts, { minX, minY, maxX, maxY }: Box, mPerUnit: n
       const anchors = breaks.length ? anchorsOn(points, along, listed) : [];
       const placed = anchors.length > 1;
       const atOf = (s: number) => (placed ? between(anchors, 's', 'at', s) : undefined);
-      // Cut where a flag or a level starts or ends.
+      // Cut where a flag, a level or a rule of access starts or ends.
       const cuts: number[] = [];
       if (placed)
         for (const at of breaks) {

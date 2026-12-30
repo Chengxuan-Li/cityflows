@@ -68,7 +68,9 @@ class FakeWorker {
   }
   private answer(request: Request) {
     if (!this.plain) {
-      if (pieces === 'fail') this.onmessage?.({ data: { type: 'failed', error: 'offline' } });
+      if (pieces === 'bare')
+        this.onmessage?.({ data: { type: 'failed', error: 'no streets', bare: true } });
+      else if (pieces === 'fail') this.onmessage?.({ data: { type: 'failed', error: 'offline' } });
       else if (pieces === 'die') this.onerror?.({ message: 'no script' });
       else if (pieces === 'build') this.onmessage?.({ data: { type: 'built', ms: {} } });
       return;
@@ -84,7 +86,7 @@ class FakeWorker {
   }
 }
 let tiles: 'build' | 'fail' | 'die';
-let pieces: 'build' | 'fail' | 'die' | 'wait';
+let pieces: 'build' | 'bare' | 'fail' | 'die' | 'wait';
 const running = (plain: boolean) =>
   FakeWorker.all.filter((worker) => worker.plain === plain && !worker.ended);
 const pieceRequests = () =>
@@ -254,6 +256,16 @@ describe('the town in the app’s scene', () => {
     await land(CADIZ);
     expect(FakeScene.builds).toBe(1);
     expect(news.at(-1)).toBe('');
+  });
+
+  it('says nothing where there is no street to give details to', async () => {
+    pieces = 'bare';
+    const { app, land } = await open();
+    await land(FREIBURG);
+    expect(pieceRequests()).toHaveLength(1);
+    expect(app.building()).toBe(false);
+    expect(news.at(-1)).toBe('');
+    expect(shown()).toBe(1);
   });
 
   it('builds nothing more once the visitor is back on the globe', async () => {

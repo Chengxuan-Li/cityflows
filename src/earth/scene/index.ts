@@ -255,13 +255,14 @@ export function openAppView(parts: Parts) {
     givenUp(new Error('given up'));
   }
 
-  /** The piece of a request, from the worker that is kept for the next one. */
-  function pieceOf(request: PieceRequest): Promise<BuiltPiece> {
+  /** The piece of a request, from the worker that is kept for the next one; none where there is no
+   * street. */
+  function pieceOf(request: PieceRequest): Promise<BuiltPiece | undefined> {
     endPiece();
     worker ??= new Worker(new URL('./city.worker.ts', import.meta.url), { type: 'module' });
     busy = true;
     const mine = worker;
-    return new Promise<BuiltPiece>((resolve, reject) => {
+    return new Promise<BuiltPiece | undefined>((resolve, reject) => {
       givenUp = reject;
       const done = () => {
         if (worker === mine) busy = false;
@@ -271,7 +272,7 @@ export function openAppView(parts: Parts) {
       mine.onmessage = ({ data }: MessageEvent<PieceReply>) => {
         if (data.type === 'failed') {
           done();
-          return reject(new Error(data.error));
+          return data.bare ? resolve(undefined) : reject(new Error(data.error));
         }
         const piece = receive(data);
         if (!piece) return;
@@ -351,6 +352,10 @@ export function openAppView(parts: Parts) {
         const piece = await tried(() => pieceOf(request), current);
         await faded;
         if (!current()) return;
+        if (!piece) {
+          await leaveBehind();
+          return;
+        }
         outskirts!.use(back.around);
         const times = await back.build(piece, current, full > 0);
         if (!times) return;
@@ -366,17 +371,20 @@ export function openAppView(parts: Parts) {
       marks.error = String(error);
       console.warn('scene', error);
       quiet = 'The streets stay plain here: their details could not be loaded.';
-      // The piece before is left behind: its ground ends a few kilometres off.
-      if (full && metres(front!.origin, at) > STAY_M) {
-        await front!.plain(at);
-        full = 0;
-      }
+      await leaveBehind();
     } finally {
       if (current()) {
         building = false;
         bar.say(none() ? '' : quiet);
       }
     }
+  }
+  /** The plain town has its place where the visitor is now, not by a piece whose ground ends a few
+   * kilometres off. */
+  async function leaveBehind() {
+    if (!full || !at || metres(front!.origin, at) <= STAY_M) return;
+    await front!.plain(at);
+    full = 0;
   }
   async function tried<T>(work: () => Promise<T>, current: () => boolean): Promise<T> {
     for (let i = 1; ; i++)
@@ -416,12 +424,12 @@ export function openAppView(parts: Parts) {
     const idle = () => !last;
     if (!idle()) return;
     const piece = await pieceOf({ id: 0, ...SPECIMEN_AT, specimen: true });
-    const { made, frame } = piece.plain!;
+    const { made, frame } = piece!.plain!;
     for (const scene of [front, back]) {
       if (!idle()) return;
       if (!scene) continue;
       scene.around.add('specimen', { made, frame });
-      await scene.warm(piece, WARM_VIEWS, idle);
+      await scene.warm(piece!, WARM_VIEWS, idle);
       scene.around.remove('specimen');
     }
     await front!.plain(SPECIMEN_AT);

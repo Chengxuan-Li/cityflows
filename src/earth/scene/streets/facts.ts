@@ -25,6 +25,14 @@ export const EXTENT = 4096;
 export const WORLD = EXTENT * 2 ** 14;
 export const EARTH_M = 2 * Math.PI * 6378137;
 
+/** The tiles of zoom 14 that a box touches. */
+export function tilesOn({ minX, minY, maxX, maxY }: Box): TileId[] {
+  const tiles: TileId[] = [];
+  for (let y = Math.floor(minY / EXTENT); y * EXTENT < maxY; y++)
+    for (let x = Math.floor(minX / EXTENT); x * EXTENT < maxX; x++) tiles.push({ z: 14, x, y });
+  return tiles;
+}
+
 export type Unit = [number, number];
 export type Props = Record<string, string | number | boolean>;
 
@@ -158,9 +166,9 @@ export interface Scoped {
 /** Whether such a rule holds at a place along the segment; `at` undefined: the place is unknown, and it
  * holds if it covers most of the segment. */
 export function holdsAt({ between }: Scoped, at: number | undefined) {
-  if (!between) return true;
+  if (!Array.isArray(between)) return true;
   const [a, b] = between;
-  return at === undefined ? b - a >= 0.5 : at >= a - 1e-6 && at <= b + 1e-6;
+  return at === undefined ? b - a > 0.5 : at >= a - 1e-6 && at <= b + 1e-6;
 }
 /** A property's rules that hold at a place along the segment. */
 export const rulesAt = <T extends Scoped>(value: unknown, at: number | undefined) =>
@@ -188,13 +196,22 @@ interface AccessRule extends Scoped {
     during?: string;
   };
 }
-/** What the rules of access say of a street at a place along it, as OSM's tags. A rule for some hours, or
- * for vehicles over a limit, closes the street to nobody else, nor one way of it: it is passed over. */
+/** Whether it says something of the street for all and always, as OSM's tags do: a rule for some hours, or
+ * for vehicles over a limit, closes the street to nobody else, nor one way of it. */
+const isPlain = ({ when }: AccessRule) => !when?.vehicle && !when?.during;
+/** The rules of a street that change along it, access among them. */
+export const changingOn = (props: Props): Scoped[] => [
+  ...[props.road_flags, props.rail_flags, props.level_rules].flatMap((rules) =>
+    listOf<Scoped>(rules),
+  ),
+  ...listOf<AccessRule>(props.access_restrictions).filter(isPlain),
+];
+/** What the rules of access say of a street at a place along it, as OSM's tags. */
 export function accessAt(props: Props, at: number | undefined) {
   const tags: { access?: string; oneway?: string; motor_vehicle?: string } = {};
-  for (const { access_type: type, when } of rulesAt<AccessRule>(props.access_restrictions, at)) {
-    const { heading, mode, recognized, using, vehicle, during } = when ?? {};
-    if (vehicle || during) continue;
+  const all = rulesAt<AccessRule>(props.access_restrictions, at).filter(isPlain);
+  for (const { access_type: type, when } of all) {
+    const { heading, mode, recognized, using } = when ?? {};
     if (type !== 'denied') {
       if (recognized?.includes('as_private') && !mode) tags.access = 'private';
     } else if (!mode && !using && !recognized) {

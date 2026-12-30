@@ -4,7 +4,8 @@ import { rippleBytes } from '../../render3d/water-ripples';
 import { rulesFor } from '../rules/regional';
 import { createTiles } from '../tiles';
 import { meshesOf } from './meshes';
-import { groundOf, pieceOf, tilesOn } from './piece';
+import { groundOf, NoStreets, pieceOf } from './piece';
+import { tilesOn } from './streets/facts';
 import { plainTile } from './plain';
 import { SPECIMEN_AT, SPECIMEN_M, specimenHouses, specimenStreets } from './specimen';
 import { osmOf } from './streets/osm';
@@ -79,6 +80,7 @@ scope.onmessage = ({ data }) => {
   const work = data.specimen ? Promise.resolve(data.id).then(specimen) : build(data);
   work.catch((error: unknown) => {
     const text = error instanceof Error ? (error.stack ?? error.message) : String(error);
-    scope.postMessage({ type: 'failed', id: data.id, error: text });
+    const bare = error instanceof NoStreets;
+    scope.postMessage({ type: 'failed', id: data.id, error: text, bare });
   });
 };

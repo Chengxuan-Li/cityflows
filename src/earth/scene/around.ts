@@ -208,7 +208,9 @@ export class Around implements Drawing {
   private place({ frame, group, made, buildings, trees }: Shown) {
     const { geo, ground } = this;
     if (!geo) return;
-    const at = lonLatToLocal(geo, frame);
+    // A town at 180 degrees has tiles on both sides of that line.
+    const turns = Math.round((geo.origin.lon - frame.lon) / 360);
+    const at = lonLatToLocal(geo, { ...frame, lon: frame.lon + 360 * turns });
     // Both frames are Mercator, each true to scale at its own latitude.
     const k = Math.cos((geo.origin.lat * Math.PI) / 180) / Math.cos((frame.lat * Math.PI) / 180);
     group.position.set(at.x, 0, at.y);
@@ -227,6 +229,8 @@ export class Around implements Drawing {
       const end = stretches[i]! + stretches[i + 1]!;
       for (let j = stretches[i]!; j < end; j++) index[n++] = j;
     }
+    // Three.js frees no index but the one a geometry has as it is disposed; the rest is loaded again.
+    if (buildings.geometry.index) buildings.geometry.dispose();
     buildings.geometry.setIndex(
       n === total ? null : new BufferAttribute(n ? index.slice(0, n) : new Uint32Array(3), 1),
     );
