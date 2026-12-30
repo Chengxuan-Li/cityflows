@@ -83,6 +83,7 @@ function makeCut(ctx: LayerBuildContext, t: Transit): Cut {
   if (t.crossings) addParts(near, t.crossings, 'other', 'x');
   const keyOf = (p: Vec2) => near.keyOf(p.x, p.y);
   if (t.stations) {
+    const slabs = new Map(t.stations.slabs?.map((s) => [s.platform, s]));
     for (const p of t.stations.platforms) {
       const boxes: FurnitureBox[] = [
         ...p.boards,
@@ -91,13 +92,26 @@ function makeCut(ctx: LayerBuildContext, t: Transit): Cut {
         ...p.bins,
         ...(p.display ? [p.display] : []),
       ];
-      const at = middle(boxes);
+      const slab = slabs.get(p.platform);
+      const at = middle(boxes) ?? middle(slab?.rings.flat() ?? []);
       if (!at) continue;
       const extra = near.get(keyOf(at)).extra;
       extra.stations ??= { furniture: { platforms: [], entrances: [] }, boards: {} };
       extra.stations.furniture.platforms.push(p);
+      if (slab) {
+        (extra.stations.furniture.slabs ??= []).push(slab);
+        slabs.delete(p.platform);
+      }
       const board = t.boards[p.platform];
       if (board) extra.stations.boards[p.platform] = board;
+    }
+    // Orphan platforms and narrow line platforms may have no furniture at all.
+    for (const slab of slabs.values()) {
+      const at = middle(slab.rings.flat());
+      if (!at) continue;
+      const extra = near.get(keyOf(at)).extra;
+      extra.stations ??= { furniture: { platforms: [], entrances: [] }, boards: {} };
+      (extra.stations.furniture.slabs ??= []).push(slab);
     }
     for (const e of t.stations.entrances) {
       const extra = near.get(keyOf(e)).extra;

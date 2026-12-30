@@ -9,6 +9,7 @@ import { focusAround, type Focus } from '../../../render/focus';
 import { buildAirside } from '../../../render3d/geometry';
 import { buildMarkingsSteps } from '../../../render3d/markings';
 import { LevelCrossings3D } from '../../../render3d/level-crossings';
+import { platformSlabs } from '../../../render3d/platforms';
 import { buildRailSteps } from '../../../render3d/rail';
 import { finish } from '../../../render3d/steps';
 import { TrackDetail3D } from '../../../render3d/track-detail';
@@ -52,13 +53,23 @@ function build(ctx: LayerBuildContext) {
   let crossings: Group | undefined;
   if (city.rail) {
     stations = placeStationFurniture(city, source);
+    stations.slabs = platformSlabs(city.rail, rail.heights!, rise!);
+    const frankfurt = /frankfurt|rhein-main|rhine-main/i.test(ctx.place);
+    if (frankfurt) {
+      for (const p of [...stations.platforms, ...stations.entrances])
+        p.brand = p.metro && !p.sbahn ? 'vgf' : 'db';
+    }
     const table = trainTimetable(city.rail);
     boards = Object.fromEntries(
       stations.platforms
         .filter((p) => p.display)
-        .map((p) => [p.platform, departureDisplay(city.rail!, table, p.platform, BOARD_TIME_S)]),
+        .map((p) => [
+          p.platform,
+          departureDisplay(city.rail!, table, p.platform, BOARD_TIME_S, undefined, true),
+        ]),
     );
     tramStops = placeTramStops(city, source);
+    if (frankfurt) for (const stop of tramStops) stop.brand = 'vgf';
     // The crossings at rest (aspect 0: open, lamps dark): the tiled view runs no trains.
     const levelCrossings = new LevelCrossings3D(city.rail.facilities ?? [], heights, city.rail);
     levelCrossings.setSnapshot();
