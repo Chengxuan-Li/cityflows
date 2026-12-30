@@ -23,10 +23,15 @@ const daylight: VisualSettings = {
   mode: 'fixed',
   time: '10:00',
   shadowSoft: false,
-  shadowResolution: 4096,
   // The haze is full where the town round the piece ends (page/footprint.ts `furthestM`).
   fogDistance: 0.7,
 };
+/** What the page allows on this device. */
+export interface SceneLimits {
+  /** The side of the shadows' picture: 128 MB on the graphics card at 4096, 32 at 2048. */
+  shadowPx: VisualSettings['shadowResolution'];
+  shadows(): boolean;
+}
 /** What a frame may spend on building the scene, ms. */
 const SLICE_MS = 12;
 const LONG_MS = 100;
@@ -67,6 +72,9 @@ export class TownScene {
     before: Element,
     private readonly map: GlMap,
     private readonly viewOf: () => View,
+    private readonly limits: SceneLimits,
+    /** The graphics card gave the scene up. */
+    lost: (why: string) => void,
   ) {
     this.canvas.className = 'scene';
     before.append(this.canvas);
@@ -77,15 +85,37 @@ export class TownScene {
     this.around = new Around(this.scene.outside, (grid, rect) =>
       this.scene.setBuiltDensity(grid, rect),
     );
-    map.on('render', () => {
-      if (this.shown) this.draw();
-    });
-    map.on('moveend', () => this.keepClear());
+    map.on('render', this.drawn);
+    map.on('moveend', this.keepClear);
+    this.lost = () => lost('The graphics card gave the scene up');
+    this.canvas.addEventListener('webglcontextlost', this.lost);
   }
+  private readonly lost: () => void;
+  private readonly drawn = () => {
+    if (this.shown) this.draw();
+  };
+
+  get origin() {
+    return this.geo?.origin;
+  }
+
+  /** Frees all it holds, its place on the graphics card too. */
+  destroy() {
+    this.gone = true;
+    this.hide();
+    this.map.off('render', this.drawn);
+    this.map.off('moveend', this.keepClear);
+    this.canvas.removeEventListener('webglcontextlost', this.lost);
+    this.around.destroy();
+    this.scene.destroy();
+    this.canvas.remove();
+  }
+  private gone = false;
 
   /** Only the plain town, round a place; a full piece that stands is cleared away. */
   async plain(at: { lon: number; lat: number }) {
     await this.turn;
+    if (this.gone) return;
     if (this.full) {
       this.scene.clearCity();
       this.scene.setLabels(NO_LABELS);
@@ -117,10 +147,18 @@ export class TownScene {
     }
   }
 
+  /** The light within what the page allows now. */
+  relight() {
+    if (!this.geo) return;
+    const { shadowPx: shadowResolution, shadows } = this.limits;
+    const visual = { ...daylight, shadowResolution, shadows: shadows() };
+    this.scene.setVisual(visual, 0, this.geo.origin);
+  }
+
   private light(geo: GeoReference) {
     this.geo = geo;
     this.scene.setMapPalette(mapPalettes.light);
-    this.scene.setVisual(daylight, 0, geo.origin);
+    this.relight();
     this.scene.setSurroundings(true, true);
     this.scene.setTiles(false);
     this.scene.setCallouts(false);
@@ -134,7 +172,9 @@ export class TownScene {
     patient = false,
   ): Promise<SceneTimes | undefined> {
     const mine = this.turn.then(() =>
-      current() ? this.buildNow(piece, current, patient) : undefined,
+      current() && !this.gone
+        ? this.buildNow(piece, () => current() && !this.gone, patient)
+        : undefined,
     );
     this.turn = mine.catch(() => {});
     return mine;
@@ -232,13 +272,13 @@ export class TownScene {
   }
 
   /** No name goes under what the page lays over the town. */
-  private keepClear() {
+  private readonly keepClear = () => {
     const boxes = [...document.querySelectorAll('.bar, #choices, #place, .scene-news, .credits')]
       .map((element) => element.getBoundingClientRect())
       .filter(({ width }) => width)
       .map(({ left, top, right, bottom }) => [left, top, right, bottom]);
     this.scene.setCovered(boxes);
-  }
+  };
 
   /** Shows it over whatever is shown. */
   show() {

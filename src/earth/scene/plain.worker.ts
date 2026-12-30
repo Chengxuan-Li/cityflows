@@ -11,6 +11,8 @@ export interface PlainRequest {
   tile: TileId;
   /** Absent: those of the place's region. */
   rules?: Rules;
+  /** Where the visitor's place is, for a tile that does not say it. */
+  place?: { country?: string; subdivision?: string; region?: string };
 }
 export type PlainReply =
   | {
@@ -32,7 +34,12 @@ const scope = self as unknown as {
 const tiles = createTiles({ woods: false });
 void warmStreets();
 
-async function build({ tile, rules }: PlainRequest) {
+const regionOf = ({ country, subdivision }: NonNullable<PlainRequest['place']> = {}) => ({
+  ...(country && { country }),
+  ...(subdivision && { subdivision }),
+});
+
+async function build({ tile, rules, place }: PlainRequest) {
   const { x, y } = tile;
   const box = {
     minX: x * EXTENT,
@@ -41,14 +48,23 @@ async function build({ tile, rules }: PlainRequest) {
     maxY: (y + 1) * EXTENT,
   };
   const asked = performance.now();
-  const [facts, features] = await Promise.all([readFacts(box), tiles.fetchTile(TILE_Z, x, y)]);
+  const [facts, read] = await Promise.all([readFacts(box), tiles.fetchTile(TILE_Z, x, y)]);
   const start = performance.now();
+  // As the page's own drawing (page/main.ts `withCountry`).
+  const features = read.country ? read : { ...read, ...regionOf(place) };
   const { lon, lat } = features.frame;
   const metres = (EARTH_M / WORLD) * Math.cos((lat * Math.PI) / 180);
   const made = plainTile(
     features,
     osmOf(facts, box, metres),
-    rules ?? rulesFor(features.country, features.subdivision, undefined, { lon, lat }),
+    rules ??
+      rulesFor(
+        features.country,
+        features.subdivision,
+        // The region's name is the visitor's place's: another country's tile has another.
+        features.country === place?.country ? place?.region : undefined,
+        { lon, lat },
+      ),
   );
   scope.postMessage(
     {

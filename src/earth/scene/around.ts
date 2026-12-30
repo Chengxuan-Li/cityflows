@@ -183,6 +183,16 @@ export class Around implements Drawing {
     yield;
   }
 
+  destroy() {
+    for (const key of [...this.tiles.keys()]) this.remove(key);
+    this.into.clear();
+    this.plain.geometry.dispose();
+    (this.plain.material as Material).dispose();
+    for (const part of [...Object.values(this.materials), ...this.crowns, ...this.leaves])
+      part.dispose();
+    this.grid.dispose();
+  }
+
   remove(key: string) {
     const shown = this.tiles.get(key);
     if (!shown) return;

@@ -4,8 +4,10 @@ import { tileKey, type Rules, type TileId } from '../contract';
 import type { PlainTile } from './plain';
 import type { PlainReply, PlainRequest } from './plain.worker';
 
-/** The meshes of the tiles may hold so much, bytes; the least wanted are dropped first. */
-const MAX_BYTES = 600e6;
+/** A tile that fails is asked for so often in all, then again only as the visitor comes back to it. */
+const TRIES = 2;
+/** The nearest tiles stand whatever they hold: without them there is no town. */
+const LEAST = 4;
 
 export interface Standing {
   made: PlainTile;
@@ -17,7 +19,7 @@ export interface Drawing {
 }
 
 interface PoolWorker {
-  worker: Worker;
+  worker?: Worker;
   busy?: string;
 }
 
@@ -27,32 +29,75 @@ export class Outskirts {
    * that failed. */
   readonly built: [read: number, build: number, placed: number, at: number][] = [];
   readonly failed = new Map<string, string>();
+  /** Why no tile will ever come: the workers' script cannot run here. */
+  broken: string | undefined;
   /** Told as a tile stands or has failed. */
   onChange: (() => void) | undefined;
   private readonly pool: PoolWorker[] = [];
   private readonly drawings = new Set<Drawing>();
+  private readonly tries = new Map<string, number>();
   private wanted: TileId[] = [];
   private rules: Rules | undefined;
+  private place: PlainRequest['place'];
+  /** Workers that ended one after the other, with no answer between. */
+  private ended = 0;
+  /** The wanted tiles fill the room there is. */
+  private crowded = false;
 
-  constructor(workers: number) {
+  constructor(
+    workers: number,
+    /** What the tiles' meshes may hold, bytes; the least wanted are dropped first. */
+    private readonly room: () => number,
+  ) {
     // Their script is loaded with the page, not once the first tile is wanted.
-    for (let i = 0; i < workers; i++) this.pool.push(this.start());
+    for (let i = 0; i < workers; i++) this.start((this.pool[i] = {}));
   }
 
   /** The tiles to have, the most wanted first, under the visitor's rules or else each under its
    * region's. A tile built under other rules stands until the new one is there. */
-  want(tiles: TileId[], rules?: Rules) {
-    if (rules?.version !== this.rules?.version) this.failed.clear();
+  want(tiles: TileId[], rules?: Rules, place?: PlainRequest['place']) {
+    const keys = new Set(tiles.map(tileKey));
+    const other = rules?.version !== this.rules?.version;
+    for (const key of this.tries.keys())
+      if (other || !keys.has(key)) {
+        this.tries.delete(key);
+        this.failed.delete(key);
+      }
+    const before = this.wanted.map(tileKey);
+    if (other || before.length !== keys.size || !before.every((key) => keys.has(key)))
+      this.crowded = false;
     this.wanted = tiles;
     this.rules = rules;
+    this.place = place;
     this.next();
+  }
+
+  /** Asks again for those that failed. */
+  retry() {
+    this.tries.clear();
+    this.failed.clear();
+    this.next();
+  }
+
+  /** Lets everything go, what is being built too. */
+  clear() {
+    this.wanted = [];
+    this.tries.clear();
+    this.failed.clear();
+    for (const slot of this.pool) if (slot.busy) this.start(slot);
+    for (const key of [...this.tiles.keys()]) this.drop(key);
+  }
+  close() {
+    this.onChange = undefined;
+    this.clear();
+    for (const slot of this.pool.splice(0)) slot.worker?.terminate();
   }
 
   /** Whether a tile stands under the rules of now, or will not. */
   settled(tile: TileId) {
-    const key = tileKey(tile);
-    return this.isNow(key) || this.failed.has(key);
+    return this.stands(tile) || this.failed.has(tileKey(tile));
   }
+  stands = (tile: TileId) => this.tiles.get(tileKey(tile))?.version === (this.rules?.version ?? '');
 
   /** Draws the tiles there are and that come. */
   use(drawing: Drawing) {
@@ -64,62 +109,85 @@ export class Outskirts {
     if (this.drawings.delete(drawing)) for (const key of this.tiles.keys()) drawing.remove(key);
   }
 
+  get bytes() {
+    return [...this.tiles.values()].reduce((sum, { made }) => sum + made.bytes, 0);
+  }
+
   report = () => ({
     tiles: this.tiles.size,
     wanted: this.wanted.length,
     failed: Object.fromEntries(this.failed),
-    MB: Math.round([...this.tiles.values()].reduce((sum, { made }) => sum + made.bytes, 0) / 1e6),
+    MB: Math.round(this.bytes / 1e6),
     ms: this.built,
   });
 
-  private isNow = (key: string) => this.tiles.get(key)?.version === (this.rules?.version ?? '');
-
   private next() {
+    if (this.broken) return;
     const order = new Map(this.wanted.map((tile, i) => [tileKey(tile), i]));
-    const kept = [...this.tiles].sort(
-      ([a], [b]) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity),
-    );
+    const rank = (key: string) => order.get(key) ?? Infinity;
+    const room = this.room();
     let bytes = 0;
-    for (const [key, { made }] of kept) {
+    for (const [key, { made }] of [...this.tiles].sort(([a], [b]) => rank(a) - rank(b))) {
       bytes += made.bytes;
-      if (bytes > MAX_BYTES) this.drop(key);
+      if (bytes <= room || rank(key) < LEAST) continue;
+      this.drop(key);
+      // Those not there yet are further off still.
+      this.crowded ||= order.has(key);
     }
-    // Those not there yet are further off still than the one that passed the limit.
-    if (bytes > MAX_BYTES) return;
-    for (const tile of this.wanted) {
+    for (const [i, tile] of this.wanted.entries()) {
+      if (this.crowded && i >= LEAST) return;
       const key = tileKey(tile);
       if (this.settled(tile) || this.pool.some(({ busy }) => busy === key)) continue;
       const free = this.pool.find(({ busy }) => !busy);
       if (!free) return;
       free.busy = key;
-      const request: PlainRequest = { tile, ...(this.rules && { rules: this.rules }) };
-      free.worker.postMessage(request);
+      const { rules, place } = this;
+      const request: PlainRequest = { tile, ...(rules && { rules }), ...(place && { place }) };
+      free.worker!.postMessage(request);
     }
   }
 
-  private start() {
+  /** Gives a place in the pool a new worker. */
+  private start(slot: PoolWorker) {
+    slot.worker?.terminate();
+    delete slot.busy;
     const worker = new Worker(new URL('./plain.worker.ts', import.meta.url), { type: 'module' });
-    const mine: PoolWorker = { worker };
-    const done = () => {
-      delete mine.busy;
-      this.next();
-      this.onChange?.();
-    };
+    slot.worker = worker;
+    const mine = () => slot.worker === worker;
     worker.addEventListener('message', ({ data }: MessageEvent<PlainReply>) => {
-      if (data.type === 'failed') this.failed.set(tileKey(data.tile), data.error);
+      if (!mine()) return;
+      this.ended = 0;
+      const key = slot.busy;
+      delete slot.busy;
+      if (data.type === 'failed') this.fail(key, data.error);
       else {
         const start = performance.now();
         this.show(data);
         const now = performance.now();
         this.built.push([...data.ms, Math.round(now - start), Math.round(now)]);
       }
-      done();
+      this.next();
+      this.onChange?.();
     });
-    worker.addEventListener('error', ({ message }) => {
-      if (mine.busy) this.failed.set(mine.busy, message);
-      done();
-    });
-    return mine;
+    // One that cannot run says so here, often before it has a tile, and never answers again.
+    const end = (why: string) => {
+      if (!mine()) return;
+      this.fail(slot.busy, why);
+      // Each has had a second one.
+      if (++this.ended >= 2 * this.pool.length) this.broken = why;
+      else this.start(slot);
+      this.next();
+      this.onChange?.();
+    };
+    worker.addEventListener('error', ({ message }) => end(message || 'A worker failed'));
+    worker.addEventListener('messageerror', () => end('An answer could not be read'));
+  }
+
+  private fail(key: string | undefined, why: string) {
+    if (!key) return;
+    const tries = (this.tries.get(key) ?? 0) + 1;
+    this.tries.set(key, tries);
+    if (tries >= TRIES) this.failed.set(key, why);
   }
 
   private show({ made, frame, version }: Extract<PlainReply, { type: 'built' }>) {

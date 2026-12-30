@@ -28,6 +28,7 @@ import { bindSearch, remembering } from './search';
 import { LEVELS, sparing } from './tile-levels';
 import { atItsCentre } from './town-centre';
 import { TownLayer } from './town-layer';
+import { WhoDraws } from './who-draws';
 import type { AppView } from '../scene';
 
 setWorkerUrl(mapWorkerUrl);
@@ -46,6 +47,9 @@ const small =
 /** What the tiles may hold, bytes. */
 const room = (small ? 200 : gigabytes < 8 ? 500 : 900) * 2 ** 20;
 
+/** The side of the shadows' picture: the large one is 128 MB on the graphics card, the small one 32. */
+const shadowPx = small || gigabytes < 8 ? 2048 : 4096;
+
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const said = element('said');
 
@@ -53,6 +57,15 @@ const start = withOwn(location.hash, readAddress(location.hash));
 let place = start?.place;
 /** The switch of the address: the town opens in the app's own scene (../scene). */
 const inApp = wantsScene(location.hash);
+/** The town in the app's scene, or this page's own. */
+const draws = new WhoDraws<AppView, Camera>(
+  inApp,
+  (camera) => stream.setView(camera),
+  () => {
+    look();
+    tell();
+  },
+);
 /** Whether the visitor did anything before the globe was there. */
 let touched = false;
 for (const name of ['pointerdown', 'keydown', 'wheel'])
@@ -89,8 +102,10 @@ retryMap(map);
 /** What a weak graphics card is spared. */
 const guard = new LoadGuard(({ keep }) => {
   rememberStep(guard.step);
-  if (keep < 1) spared = Math.min(spared, town.report().bytes) * keep;
+  const held = draws.byApp ? (draws.app?.bytes ?? 0) : town.report().bytes;
+  if (keep < 1) spared = Math.min(spared, held) * keep;
   look();
+  draws.app?.lighter();
   map.triggerRepaint();
 }, rememberedStep());
 /** What the guard leaves for the tiles, bytes. */
@@ -172,8 +187,7 @@ const compare = wireCompare({
   camera: () => cameraOf(bound ?? viewOf()),
   ahead: () => !small && gigabytes >= 8 && guard.load.beforeInFull,
   onNews: () => card.show(),
-  // The large one is 128 MB on the graphics card, the small one 32.
-  shadowPx: small || gigabytes < 8 ? 2048 : 4096,
+  shadowPx,
   shadows: () => guard.load.beforeInFull && guard.load.shadows,
   // Tiles are read once for both: this one asks for the full answers, which are kept.
   stream: (own, hold) =>
@@ -216,13 +230,10 @@ const cameraOf = (view: View): Camera => ({
   heightPx: map.getContainer().clientHeight,
   minZoom: MIN_ZOOM,
 });
-/** The app's scene draws the town: this page's own buildings are not loaded. */
-let appDraws = inApp;
 const look = () => {
-  if (appDraws) return;
   const camera = cameraOf(bound ?? viewOf());
-  stream.setView(camera);
-  compare.setView(camera);
+  draws.see(camera);
+  if (!draws.byApp) compare.setView(camera);
 };
 
 let again: ReturnType<typeof setTimeout> | undefined;
@@ -267,7 +278,9 @@ function tell() {
   document.body.toggleAttribute('data-land', hasGrown(firstGlobe, discNow()));
   element('place').hidden = !near;
   element('place-name').textContent = place?.name ?? coordinates(bound ?? viewOf());
-  const { givenUp, nextMs } = stream.failing;
+  const { givenUp, nextMs } = draws.byApp
+    ? { givenUp: !!draws.app?.failing(), nextMs: undefined }
+    : stream.failing;
   element('place-state').textContent = bound
     ? 'On the way'
     : nextMs !== undefined
@@ -316,7 +329,9 @@ map.once('style.load', () => {
   turning = false;
   moveAside();
 });
-element('retry').addEventListener('click', () => stream.retry());
+element('retry').addEventListener('click', () =>
+  draws.byApp ? draws.app?.retry() : stream.retry(),
+);
 
 const addressOf = (view: View) =>
   writeAddress({
@@ -338,25 +353,28 @@ wireInvitations({
 
 wireDrop(map);
 
-let app: AppView | undefined;
-if (inApp)
-  void import('../scene').then(({ openAppView }) => {
-    app = openAppView({
+if (inApp) {
+  const script = async () => {
+    const { openAppView } = await import('../scene');
+    return openAppView({
       ...{ map, viewOf, link: linkNow },
       rules: () => (rules.inAddress() ? rules.shown() : undefined),
-      placeName: () => place?.name ?? coordinates(bound ?? viewOf()),
       weak: () => small || !guard.load.shadows,
       roomy: gigabytes >= 8,
+      room: () => Math.min(room, spared),
+      look: { shadowPx, shadows: () => guard.load.shadows },
+      place: () => (rules.isAway(bound ?? viewOf()) ? undefined : place),
+      onNews: tell,
       toGlobe: () => goTo({ ...START, ...middleOf(viewOf()), zoom: firstZoom() }),
-      giveUp: () => {
-        appDraws = false;
-        look();
-      },
+      giveUp: () => draws.own(),
     });
-    if (bound) app.goingTo(bound);
-    else if (start && times.arrived) app.rested(true);
-    if (!start && !bound) app.warm();
+  };
+  void draws.open(script).then((app) => {
+    if (bound) app?.goingTo(bound);
+    else if (start && times.arrived) app?.rested(true);
+    if (!start && !bound) app?.warm();
   });
+}
 
 /** The globe's own slow turn, before the visitor does anything. */
 let idleTurn: Turning | undefined;
@@ -409,7 +427,8 @@ async function readAhead(view: View) {
     );
   const { under, round, above } = tilesOnTheWay(view, map.getZoom());
   const { z, x, y } = tileAt(view.lon, view.lat);
-  const buildings = view.zoom >= MIN_ZOOM ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
+  const buildings =
+    view.zoom >= MIN_ZOOM && !draws.byApp ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
   slowIs(false);
   const late = setTimeout(() => slowIs(true), SLOW_LINK_MS);
   await Promise.all([read(under, 'high'), buildings]);
@@ -464,7 +483,7 @@ function goTo(view: View, chosen?: Place, link?: string) {
     essential: !matchMedia('(prefers-reduced-motion: reduce)').matches,
   });
   void readAhead(view);
-  app?.goingTo(view);
+  draws.app?.goingTo(view);
   tell();
 }
 
@@ -480,7 +499,7 @@ map.on('moveend', () => {
   }
   look();
   rules.moved();
-  app?.rested(landed);
+  draws.app?.rested(landed);
   keepAddress();
   tell();
 });
@@ -493,7 +512,7 @@ map.on('move', () => {
 map.on('resize', look);
 map.on('render', () => {
   // What the last step took away shows in the frames once the lighter tiles are there.
-  if (stream.building || app?.building()) guard.rest(performance.now());
+  if (stream.building || draws.app?.building()) guard.rest(performance.now());
   if (map.isMoving() && !bound && map.getZoom() >= MIN_ZOOM)
     guard.frame(performance.now(), compare.report().state === 'on');
   else guard.still();
@@ -510,7 +529,7 @@ map.once('load', () => {
   if (start?.place || start?.rules || opening.zoom >= MIN_ZOOM)
     rules.choose(opening, start?.place, start?.rules);
   look();
-  if (start) app?.rested(true);
+  if (start) draws.app?.rested(true);
   tell();
 });
 window.addEventListener('hashchange', () => {
@@ -544,7 +563,7 @@ function pick(places: Found[], at: number) {
   choices.hidden = places.length < 2;
   choices.open = false;
   // Most towns stay in the tile the search names: its buildings are asked for at once.
-  stream.setView(cameraOf(arrivalAt(places[at]!)));
+  draws.see(cameraOf(arrivalAt(places[at]!)));
   rules.choose(arrivalAt(places[at]!), places[at]);
   void atItsCentre(places[at]!, tilesUrl()).then((found) => {
     if (mine === choosing) choose(found);
@@ -627,6 +646,6 @@ window.earth = {
     place,
     times: { ...times },
     net: stats(),
-    ...(app && { app: app.report() }),
+    ...(draws.app && { app: draws.app.report() }),
   }),
 };

@@ -18,6 +18,8 @@ export interface PieceRequest {
   sideM?: number;
   /** The rules to build with; absent, those of the place's region. */
   rules?: Rules;
+  /** Where the visitor's place is, where the page knows it. */
+  place?: { country?: string; subdivision?: string; region?: string };
   /** A few made-up houses in place of what stands there, to have every kind of mesh once. */
   specimen?: boolean;
 }

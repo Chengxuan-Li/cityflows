@@ -19,7 +19,7 @@ const scope = self as unknown as {
 const tiles = createTiles({ woods: false });
 void warmStreets();
 
-async function build({ id, lon, lat, sideM, rules: given }: PieceRequest) {
+async function build({ id, lon, lat, sideM, rules: given, place }: PieceRequest) {
   const ms: Record<string, number> = {};
   let at = performance.now();
   const lap = (step: string) => {
@@ -42,11 +42,15 @@ async function build({ id, lon, lat, sideM, rules: given }: PieceRequest) {
     ),
   ]);
   lap('read');
-  const where = buildings.find(({ country }) => country);
-  const rules = given ?? rulesFor(where?.country, where?.subdivision, undefined, { lon, lat });
+  // The page knows it from the search; else the tiles say in which borders they lie.
+  const where = place?.country ? place : buildings.find(({ country }) => country);
+  const rules = given ?? rulesFor(where?.country, where?.subdivision, place?.region, { lon, lat });
   const streets = osmOf(facts, box, mPerUnit);
   lap('streets');
-  const { city, compiled, without } = pieceOf({ box, streets, tiles: buildings, rules }, lap);
+  const { city, compiled, without } = pieceOf(
+    { box, streets, tiles: buildings, rules, country: where?.country },
+    lap,
+  );
   const meshes = meshesOf(city, compiled, rules);
   lap('meshes');
   reply(id, { city, compiled, rules, ...meshes, without, ms });

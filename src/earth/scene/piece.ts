@@ -36,6 +36,8 @@ export interface PieceInput {
   streets: OsmData;
   tiles: readonly TileFeatures[];
   rules: Rules;
+  /** Where the piece lies (ISO 3166-1 alpha-2); absent, as its tiles say. */
+  country?: string;
 }
 export interface Piece {
   city: City;
@@ -89,11 +91,13 @@ export function clearOfEdge(data: OsmData, box: Box, mPerUnit: number): OsmData 
 }
 
 export function pieceOf(
-  { box, streets: given, tiles, rules }: PieceInput,
+  { box, streets: given, tiles, rules, country: known }: PieceInput,
   told: Told = () => {},
 ): Piece {
   const [first] = tiles;
-  const country = tiles.find((tile) => tile.country)?.country;
+  // Unknown to the search and to the borders, as at sea or where they cannot be read: it drives on the
+  // right, as two people in three do.
+  const country = known ?? tiles.find((tile) => tile.country)?.country;
   const nw = unitToLonLat(box.minX, box.minY),
     se = unitToLonLat(box.maxX, box.maxY);
   const mPerUnit = (EARTH_M / WORLD) * Math.cos((((nw.lat + se.lat) / 2) * Math.PI) / 180);

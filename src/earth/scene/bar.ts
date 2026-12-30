@@ -4,7 +4,6 @@ import { copied } from '../page/copy';
 export interface BarParts {
   /** The address as it is now, whole. */
   link(): string;
-  placeName(): string;
   /** Flies back to the whole globe. */
   toGlobe(): void;
 }
@@ -46,5 +45,11 @@ export function wireBar({ link, toGlobe }: BarParts) {
   news.className = 'scene-news';
   news.setAttribute('role', 'status');
   document.querySelector('.over')!.append(news);
-  return { say: (text: string) => (news.textContent = text) };
+  return {
+    say: (text: string) => (news.textContent = text),
+    remove() {
+      tools.remove();
+      news.remove();
+    },
+  };
 }
