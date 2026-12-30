@@ -9,6 +9,7 @@ import {
   plain,
   validateRules,
 } from '../../src/earth/rules';
+import { rulesFor } from '../../src/earth/rules/regional';
 import type { Rules } from '../../src/earth/contract';
 
 const errorsOf = (json: unknown) => {
@@ -102,4 +103,46 @@ it('the text for an agent shows a file that is taken, and every limit', () => {
   expect(text).not.toContain('\nIgnore');
   expect(text).toContain(`${limits.heightM[1]}`);
   expect(text.length).toBeLessThan(4000);
+});
+
+describe('rules from outside never pass for ours', () => {
+  const ours = rulesFor('MA');
+  const loud = named({ ...ours, defaultHeightM: 99 });
+
+  it('a pasted file keeps what its author says, but no credit line and no name of ours', () => {
+    const read = validateRules({ ...loud, author: 'Zoë', source: ours.source });
+    expect(read.ok && read.rules).toMatchObject({ author: 'Zoë', source: ours.source });
+    expect(read.ok && read.rules).not.toHaveProperty('credit');
+    for (const name of [ours.name, ` ${ours.name.toUpperCase()} `, 'plain', 'Current']) {
+      const { rules } = validateRules({ roofPitchDeg: 9, name }) as { rules: Rules };
+      expect(rules.name).toBe(`${name.trim()} (a visitor’s)`);
+      // Read once more, it is not marked twice.
+      expect(validateRules(rules)).toEqual({ ok: true, rules });
+    }
+  });
+
+  it('a link gives the library’s credit to its own sets alone', () => {
+    expect(decodeRules(encodeRules(ours))).toEqual(ours);
+    // The mark and the name of a set over other values.
+    const forged = encodeRules(ours).replace(/^p~[^~]*/, 'p~99');
+    for (const text of [forged, encodeRules(loud), encodeRules({ ...loud, name: 'Mine' })]) {
+      const rules = decodeRules(text)!;
+      expect(rules.defaultHeightM).toBe(99);
+      expect(rules).not.toHaveProperty('credit');
+      expect(rules.name).not.toBe(ours.name);
+    }
+    expect(decodeRules(forged)).not.toHaveProperty('source');
+  });
+
+  it('a link never drops an author', () => {
+    for (const rules of [ours, loud, named({ ...plain, name: 'Mine' })]) {
+      const text = encodeRules({ ...rules, author: 'Zoë' });
+      expect(decodeRules(text)).toMatchObject({ author: 'Zoë' });
+      expect(decodeRules(text)).not.toHaveProperty('credit');
+    }
+    // A set that a visitor changed goes on naming the library as its source.
+    expect(decodeRules(encodeRules(loud))).toMatchObject({
+      ...{ author: ours.author, source: ours.source, licence: ours.licence },
+    });
+  });
 });

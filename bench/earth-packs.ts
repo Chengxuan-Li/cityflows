@@ -1,4 +1,4 @@
-/** Makes the regional rules of the preview (src/earth/rules/packs.json) from the building packs of
+/** Makes the regional rules of the preview (src/earth/rules/packs.json, pack-versions.json) from the building packs of
  * 3DGeo-Tiles: `node --experimental-strip-types --import ./bench/register.ts bench/earth-packs.ts
  * <folder of packs/*.json>`, then Prettier. It reads the pack files alone (CC BY 4.0, "3DGeo-Tiles building style
  * library"); of a look that a pack takes from its shared files, only what the pack itself says of
@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import type { RuleColour, RuleRoof, Rules } from '../src/earth/contract';
 import { named, plain } from '../src/earth/rules';
 import { packTerms } from '../src/earth/rules/credit';
-import { encodeRules } from '../src/earth/rules/link';
+import { encodeValues } from '../src/earth/rules/link';
 
 type Shares = Record<string, number>;
 interface Palette {
@@ -158,11 +158,17 @@ const packs = readdirSync(folder)
   .filter((file) => file.endsWith('.json'))
   .sort()
   .map((file) => JSON.parse(readFileSync(join(folder, file), 'utf8')) as Pack);
-const lines = packs.map((pack) => {
-  // The name stands beside the text, readable; `rulesFor` puts it back.
-  const text = encodeRules({ ...convert(pack), name: '-' }).replace(/~-$/, '');
-  return `  ${JSON.stringify(pack.id)}: ${JSON.stringify([pack.name, text])}`;
-});
-writeFileSync('src/earth/rules/packs.json', `{\n${lines.join(',\n')}\n}\n`);
+const sets = packs.map((pack) => [pack.id, convert(pack)] as const);
+const write = (file: string, entries: (readonly [string, unknown])[]) =>
+  writeFileSync(`src/earth/rules/${file}`, JSON.stringify(Object.fromEntries(entries)));
+write(
+  'packs.json',
+  sets.map(([id, rules]) => [id, [rules.name, encodeValues(rules)]]),
+);
+// By name, for origin.ts.
+write(
+  'pack-versions.json',
+  sets.map(([, rules]) => [rules.name, rules.version]),
+);
 console.log(packs.length, 'packs');
 for (const [what, ids] of missing) console.log(`${ids.length} × ${what}: ${ids.join(' ')}`);

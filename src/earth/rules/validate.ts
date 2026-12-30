@@ -1,6 +1,7 @@
 import { roofOrder } from '../../render3d/building-look';
 import type { RuleColour, Rules } from '../contract';
-import { named } from './index';
+import { current, named, plain } from './index';
+import { asVisitors } from './origin';
 
 /** The limits of a rules file: what a town can look like, with room for play. */
 export const limits = {
@@ -27,8 +28,16 @@ const unseen = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 /** Reads a rules file: the text of one, or its parsed content. Only known fields within `limits` get
  * through, copied one by one into a new object: nothing in the file is run, kept or followed. A field
- * that is left out keeps the generator's own look; the version is reckoned anew. */
+ * that is left out keeps the generator's own look; the version is reckoned anew. What comes out is
+ * the visitor's own: a `credit` in the file is passed over, and the name of one of our sets is marked
+ * as a visitor's. */
 export function validateRules(json: unknown): Validated {
+  const read = readRules(json);
+  return read.ok ? { ok: true, rules: asVisitors(read.rules, [current, plain]) } : read;
+}
+
+/** The same without a look at whose rules they are. */
+export function readRules(json: unknown): Validated {
   const errors: string[] = [];
   let given = json;
   if (typeof json === 'string') {

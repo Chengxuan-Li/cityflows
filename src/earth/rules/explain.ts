@@ -30,7 +30,8 @@ export interface Explained {
   roofPitchDeg: Said<number>;
   roofColour: Said<string>;
   wallColour: Said<string>;
-  /** The rules it was drawn by. */
+  /** The rules it was drawn by: their name, and the library's credit where they are or were made from
+   * a regional set here. Rules from a file or a link have no credit (origin.ts). */
   rules: Pick<Rules, 'name' | 'credit'>;
 }
 
