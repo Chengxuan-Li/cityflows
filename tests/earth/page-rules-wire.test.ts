@@ -62,6 +62,7 @@ async function setUp() {
     setRules,
     keepAddress: () => void addresses.push(wire.inAddress()),
     link: () => '',
+    onRules: () => {},
   });
   wire.choose(view, { name: 'Freiburg', country: 'DE', subdivision: 'DE-BW' });
   await vi.dynamicImportSettled();
@@ -91,7 +92,7 @@ it('applies rules from elsewhere as a change in the panel', async () => {
     rebuild();
     expect(wire.counted()).toEqual({ changed, counting: false });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(decodeRules(addresses.at(-1)!)).toEqual(next);
+    expect(decodeRules(addresses.at(-1)!)).toEqual({ ...next, credit: undefined });
     seen.push([element.querySelector('.side-count').textContent, addresses.at(-1)]);
     // The panel knows its own change already.
     expect(panel.given.at(-1)).toEqual(how === 'panel' ? own : next);
