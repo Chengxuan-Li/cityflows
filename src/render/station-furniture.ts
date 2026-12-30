@@ -73,7 +73,23 @@ export interface EntranceSign extends StationIdentity {
   /** Direction the sign faces: away from the station. */
   facing: number;
 }
+/** Closed, clipped outlines and a longitudinal profile above local ground. */
+export interface PlatformSlab {
+  platform: string;
+  index: number;
+  layer: number;
+  tunnel: boolean;
+  rings: Vec2[][];
+  trackSide: Vec2[][];
+  axis: Vec2;
+  start: number;
+  length: number;
+  rise: number[];
+  depth: number;
+  ramp: number;
+}
 export interface StationFurniture {
+  slabs?: PlatformSlab[];
   platforms: PlatformFurniture[];
   entrances: EntranceSign[];
 }

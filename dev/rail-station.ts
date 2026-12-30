@@ -18,6 +18,7 @@ import { trainTimetable } from '../src/network/trains';
 import { placeStationFurniture } from '../src/render/station-furniture';
 import { placeTramStops } from '../src/render/tram-stops';
 import { cityHeights } from '../src/render3d/heights';
+import { platformSlabs } from '../src/render3d/platforms';
 import { buildRail } from '../src/render3d/rail';
 import { Stations3D } from '../src/render3d/stations';
 import { fadePaint, TrackDetail3D } from '../src/render3d/track-detail';
@@ -33,7 +34,7 @@ const seconds = time.includes(':')
   : Number(time);
 const { city, node, road, place } = buildCity('Westpark', 1);
 road(node(-500, 50), node(500, 50));
-place('Westpark', 'station', { x: 0, y: -9 }, []);
+place('Westpark', 'station', { x: 0, y: 0 }, []);
 const station = Object.values(city.places)[0]!;
 station.station = { platforms: ['rp:1', 'rp:2'], entrances: ['wn:1'] };
 city.walk = {
@@ -126,6 +127,7 @@ fadePaint(rail.paint.material, detail.radius);
 scene.add(rail.group, detail.group, detail.samples);
 await Promise.all([document.fonts.load('700 32px Arimo'), document.fonts.load('400 32px Arimo')]);
 const furniture = placeStationFurniture(cc, city);
+furniture.slabs = platformSlabs(graph, rail.heights!, rise);
 const stops = placeTramStops(cc, city);
 if (brand !== 'db' && brand !== 'vgf' && brand !== 'generic') throw Error('Unknown station brand');
 for (const p of [...furniture.platforms, ...furniture.entrances]) p.brand = brand;

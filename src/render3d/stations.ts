@@ -23,6 +23,7 @@ import {
   type PlatformFurniture,
   type StationFurniture,
 } from '../render/station-furniture';
+import { Platforms3D, platformLevel } from './platforms';
 import type { cityHeights } from './heights';
 
 /** A display redraws at most once per this many simulated seconds. */
@@ -133,6 +134,7 @@ function drawDisplay(canvas: HTMLCanvasElement, header: string, rows: readonly s
 
 export class Stations3D {
   readonly group = new Group();
+  readonly platforms: Platforms3D;
   readonly posts: InstancedMesh;
   readonly roofs: InstancedMesh;
   readonly benches: InstancedMesh;
@@ -174,8 +176,15 @@ export class Stations3D {
       object.updateMatrix();
       mesh.setMatrixAt(i, object.matrix);
     };
-    const ground = (x: number, y: number, layer: number) =>
-      this.heights.terrain.groundAt(x, y) + layer * 5 + 0.06;
+    this.platforms = new Platforms3D(furniture.slabs ?? [], heights.terrain.groundAt);
+    this.group.add(this.platforms.group);
+    const ground = (x: number, y: number, layer: number) => {
+      const slab = this.platforms.at({ x, y }, layer);
+      return (
+        this.heights.terrain.groundAt(x, y) +
+        (slab ? platformLevel(slab, { x, y }) : layer * 5 + 0.06)
+      );
+    };
 
     type Post = { x: number; y: number; layer: number; height: number; heading: number };
     const posts: Post[] = [],
