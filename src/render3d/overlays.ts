@@ -461,6 +461,12 @@ export class Overlays3D {
     tint.needsUpdate = true;
   }
 
+  /** Without a city, as before the first. */
+  clearCity() {
+    this.clear();
+    this.city = this.source = this.heights = this.surfaceAt = undefined;
+  }
+
   private clear() {
     for (const mesh of Object.values(this.meshes)) {
       mesh.geometry.dispose();

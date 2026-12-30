@@ -1,10 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readAddress, writeAddress } from '../../src/earth/page/address';
+import { readAddress, wantsScene, writeAddress } from '../../src/earth/page/address';
 import { keepOwn, withOwn } from '../../src/earth/page/own-place';
 
 const view = { lat: 47.9959, lon: 7.85222, zoom: 15.6, bearing: -20, pitch: 60 };
 
 describe('the page address', () => {
+  it("keeps the app's scene switched on in a copied link, and off without the switch", () => {
+    const link = writeAddress({ view, scene: 'app' });
+    expect(wantsScene(link)).toBe(true);
+    expect(readAddress(link)).toEqual({ view });
+    // From the globe, where there is no view yet.
+    expect(wantsScene('#scene=app')).toBe(true);
+    for (const hash of ['', writeAddress({ view }), '#scene=other'])
+      expect(wantsScene(hash)).toBe(false);
+  });
   it('opens the view and the place it was written for', () => {
     const place = {
       name: 'São João del-Rei',

@@ -1,0 +1,138 @@
+/* The town in the app's own scene. Only with the switch (index.ts), under [data-scene='app']. */
+#scenes {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  /* The map underneath takes the pointer: it is what moves. */
+  pointer-events: none;
+}
+.scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 0.4s ease-in;
+}
+.scene[data-shown] {
+  opacity: 1;
+  transition: opacity 0.6s ease-in-out;
+}
+
+.tools,
+.scene-news {
+  display: none;
+}
+/* The app's toolbar: white, 52 px, square. */
+[data-scene='app'][data-at='town'] {
+  .over {
+    grid-template: 'bar bar' 52px 'ask side' 1fr 'place side' auto / minmax(0, 1fr) auto;
+    padding: 0;
+  }
+  .bar {
+    padding: 0 12px;
+    border-bottom: 1px solid var(--edge);
+    background: #ffffff;
+    pointer-events: auto;
+  }
+  .brand,
+  .badge {
+    padding: 0;
+    background: none;
+  }
+  .side {
+    display: none;
+  }
+  .ask {
+    position: absolute;
+    grid-area: 1 / 1 / -1 / -1;
+    top: 9px;
+    left: 262px;
+    width: 260px;
+  }
+  form {
+    height: 34px;
+  }
+  form button {
+    min-height: 0;
+  }
+  input {
+    font-size: 14px;
+  }
+  .place {
+    margin: 12px;
+  }
+  .tools {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .tool {
+    min-height: 34px;
+    padding: 0 12px;
+    border: 1px solid var(--field-edge);
+    color: var(--text);
+    font-size: 13px;
+    background: #ffffff;
+  }
+  .tool:hover {
+    background: rgb(18 93 174 / 8%);
+  }
+  .tool.primary {
+    border-color: var(--accent);
+    color: #ffffff;
+    background: var(--accent);
+  }
+  .tool.primary:hover {
+    background: var(--accent-pressed);
+  }
+  .scene-news {
+    position: absolute;
+    grid-area: 1 / 1 / -1 / -1;
+    top: 64px;
+    left: 50%;
+    display: block;
+    margin: 0;
+    padding: 6px 12px;
+    background: var(--panel);
+    transform: translateX(-50%);
+  }
+  .scene-news:empty {
+    display: none;
+  }
+}
+/* In a narrow window the bar has three rows: the name, the search box, the buttons. */
+@media (max-width: 900px) {
+  [data-scene='app'][data-at='town'] {
+    .over {
+      grid-template-rows: 134px 1fr auto;
+    }
+    .bar {
+      flex-wrap: wrap;
+      align-content: space-between;
+      padding: 9px 12px;
+    }
+    .ask {
+      top: 45px;
+      right: 12px;
+      left: 12px;
+      width: auto;
+    }
+    .tools {
+      flex-basis: 100%;
+      gap: 4px;
+      margin: 0;
+    }
+    .tool {
+      padding: 0 6px;
+      font-size: 12px;
+      line-height: 1.2;
+    }
+    .tool.primary {
+      margin-left: auto;
+    }
+    .scene-news {
+      top: 146px;
+    }
+  }
+}

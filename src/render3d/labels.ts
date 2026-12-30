@@ -44,6 +44,7 @@ import { buildingHeights, buildingPieces } from './roofs';
 import { elevatorLandings, elevatorPoints, elevatorTopM, isElevator } from './elevators';
 import { buildingBase } from './footing';
 import { MapIcons } from './map-icons';
+import { finish } from './steps';
 import { calloutSubjects, placeCallouts, type Callout3D, type CalloutSubject } from './callouts';
 
 /**
@@ -1446,11 +1447,21 @@ export class Labels3D {
   }
 
   /** The candidates of a new city or source, and the heights of a new 3D build. */
-  setCity(city: CompiledCity, source: CityGeometry, heights: ReturnType<typeof cityHeights>) {
+  setCity(...args: Parameters<Labels3D['cityParts']>) {
+    finish(this.cityParts(...args));
+  }
+  /** `setCity`, a little at a time (steps.ts). */
+  *cityParts(
+    city: CompiledCity,
+    source: CityGeometry,
+    heights: ReturnType<typeof cityHeights>,
+  ): Generator<undefined, void> {
     if (city !== this.city || source !== this.source) {
       this.candidates = textKinds(labelCandidates(city, source));
       this.shown = this.layers ? shownCandidates(this.candidates, this.layers) : this.candidates;
+      yield;
       this.areas = pointAreas(city, source, this.candidates);
+      yield;
       this.icons.setCity(city, source);
       this.subjects = calloutSubjects(city, source);
     }
@@ -1473,12 +1484,31 @@ export class Labels3D {
     }
     this.pointHeight = (p) => heights.terrain.groundAt(p.x, p.y);
     this.lines = sampleLines(this.candidates, (p) => surface.get(p) ?? this.pointHeight(p));
+    yield;
     this.buildings = new Occluders(
       buildingPrisms(source.context?.features ?? [], heights.terrain, city.walk),
     );
+    yield;
     this.decks = new Occluders(deckPrisms(city, heights));
     this.placed = [];
     this.icons.clear();
+    this.placedCallouts = [];
+    this.calloutVersion++;
+    this.placedCurrent = false;
+    this.fill();
+  }
+
+  /** Without a city, as before the first. */
+  clearCity() {
+    this.city = this.source = undefined;
+    this.candidates = this.shown = this.subjects = [];
+    this.lines = new Map();
+    this.areas = new Map();
+    this.pointHeight = () => 0;
+    this.buildings = new Occluders([]);
+    this.decks = new Occluders([]);
+    this.placed = [];
+    this.icons.clearCity();
     this.placedCallouts = [];
     this.calloutVersion++;
     this.placedCurrent = false;
@@ -1498,6 +1528,14 @@ export class Labels3D {
       this.uniforms.inks.value[i]!.copy(rgb(label[key as keyof typeof inkIndex]));
     this.uniforms.halo.value.copy(rgb(label.halo));
   }
+
+  /** What the page lays over the view, in its pixels (left, top, right, bottom): no name goes under it. */
+  setCovered(boxes: number[][]) {
+    if (String(boxes) === String(this.covered)) return;
+    this.covered = boxes;
+    this.placedCurrent = false;
+  }
+  private covered: number[][] = [];
 
   /** The label layers shown; true when that changes what is drawn. The next settled frame places
    * the labels of the shown layers again. */
@@ -1568,6 +1606,7 @@ export class Labels3D {
     const hidden = this.buildingsShown ? [this.buildings, this.decks] : [this.decks];
     // Icons first: the names keep clear of them.
     const occupied = new Occupancy();
+    for (const box of this.covered) occupied.add(box);
     const previous = new Map(this.placedCallouts.map((c) => [c.key, c.slot]));
     this.placedCallouts = this.calloutsShown
       ? placeCallouts(

@@ -29,7 +29,8 @@ import {
 } from '../tiles/remote';
 import { TOWNS_ARCHIVE } from '../tiles/coarse';
 import { Ahead } from './ahead';
-import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
+import { MAX_PITCH, MAX_ZOOM, readAddress, wantsScene, writeAddress } from './address';
+import type { Place, View } from './address';
 import { arrivalAt, flightEase, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { BlockStream } from './block-stream';
 import { BlocksLayer } from './blocks-layer';
@@ -65,6 +66,8 @@ import { LEVELS, nearOnly, sparing } from './tile-levels';
 import { atItsCentre } from './town-centre';
 import { TownLayer } from './town-layer';
 import { warmPrograms } from './warm-programs';
+import { WhoDraws } from './who-draws';
+import type { AppView } from '../scene';
 
 setWorkerUrl(mapWorkerUrl);
 for (const [{ protocol }, read] of [
@@ -96,11 +99,25 @@ const small =
 /** What the tiles may hold, bytes. */
 const room = (small ? 200 : gigabytes < 8 ? 500 : 900) * 2 ** 20;
 
+/** The side of the shadows' picture: the large one is 128 MB on the graphics card, the small one 32. */
+const shadowPx = small || gigabytes < 8 ? 2048 : 4096;
+
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const said = element('said');
 
 const start = withOwn(location.hash, readAddress(location.hash));
 let place = start?.place;
+/** The switch of the address: the town opens in the app's own scene (../scene). */
+const inApp = wantsScene(location.hash);
+/** The town in the app's scene, or this page's own. */
+const draws = new WhoDraws<AppView, { camera: Camera; soon?: Camera }>(
+  inApp,
+  ({ camera, soon }) => stream.setView(camera, soon),
+  () => {
+    look();
+    tell();
+  },
+);
 /** Whether the visitor did anything before the globe was there. */
 let touched = false;
 for (const name of ['pointerdown', 'keydown', 'wheel'])
@@ -137,8 +154,10 @@ retryMap(map);
 /** What a weak graphics card is spared. */
 const guard = new LoadGuard(({ keep }) => {
   rememberStep(guard.step);
-  if (keep < 1) spared = Math.min(spared, town.report().bytes) * keep;
+  const held = draws.byApp ? (draws.app?.bytes ?? 0) : town.report().bytes;
+  if (keep < 1) spared = Math.min(spared, held) * keep;
   look();
+  draws.app?.lighter();
   map.triggerRepaint();
 }, rememberedStep());
 /** What the guard leaves for the tiles, bytes. */
@@ -149,6 +168,7 @@ const blocks = new BlocksLayer(town);
 map.on('load', () => {
   map.addLayer(town, FIRST_NAMES);
   map.addLayer(blocks, town.id);
+  coverBlocks();
 });
 map.once('load', () => {
   sparing(map, MAP_SOURCE, () => bound && { slow: slowLink });
@@ -207,7 +227,7 @@ const rules = wireRules({
     lookFromAfar();
   },
   keepAddress,
-  link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
+  link: () => linkNow(),
   onRules: (own, changed) => compare.setRules(own, changed),
   onLeft: () => {
     place = undefined;
@@ -239,6 +259,13 @@ const blockStream = new BlockStream({
   stands: (tile) => town.hasRisen(tile),
 });
 blocks.onSpent = (tile) => blockStream.drop(tile);
+/** The blocks under the app's scene are neither drawn nor loaded; as it goes they are there again. */
+function coverBlocks() {
+  if (!map.getLayer(blocks.id)) return;
+  map.setLayoutProperty(blocks.id, 'visibility', draws.covered ? 'none' : 'visible');
+  if (draws.covered) blockStream.rest();
+  else if (draws.byApp) look();
+}
 let regional: Rules | undefined;
 const region = new Region({
   countryAt,
@@ -268,8 +295,7 @@ const compare = wireCompare({
   camera: () => cameraOf(bound ?? viewOf()),
   ahead: () => !small && gigabytes >= 8 && guard.load.beforeInFull,
   onNews: () => card.show(),
-  // The large one is 128 MB on the graphics card, the small one 32.
-  shadowPx: small || gigabytes < 8 ? 2048 : 4096,
+  shadowPx,
   shadows: () => guard.load.beforeInFull && guard.load.shadows,
   // Tiles are read once for both: this one asks for the full answers, which are kept.
   stream: (own, hold) =>
@@ -323,14 +349,14 @@ const look = () => {
   const camera = cameraOf(bound ?? viewOf());
   if (bound || !map.isMoving()) ahead.rest();
   const soon = bound ? camera : ahead.of(camera, performance.now());
-  stream.setView(camera, soon);
+  draws.see({ camera, soon });
   // In a flight they come after the first buildings (`readAhead`).
-  if (!bound) {
+  if (!bound && !draws.covered) {
     if (camera.zoom >= HOUSES_FROM && soon.zoom < HOUSES_FROM) coverRound(soon);
     blockStream.setView(camera, soon);
-    region.look(viewOf());
   }
-  compare.setView(camera);
+  if (!bound) region.look(viewOf());
+  if (!draws.byApp) compare.setView(camera);
   lookFromAfar();
 };
 
@@ -377,7 +403,9 @@ function tell() {
   document.body.toggleAttribute('data-land', hasGrown(firstGlobe, discNow()));
   element('place').hidden = !near;
   element('place-name').textContent = place?.name ?? coordinates(bound ?? viewOf());
-  const { givenUp, nextMs } = stream.failing;
+  const { givenUp, nextMs } = draws.byApp
+    ? { givenUp: !!draws.app?.failing(), nextMs: undefined }
+    : stream.failing;
   element('place-state').textContent = bound
     ? 'On the way'
     : nextMs !== undefined
@@ -426,19 +454,53 @@ map.once('style.load', () => {
   turning = false;
   moveAside();
 });
-element('retry').addEventListener('click', () => stream.retry());
+element('retry').addEventListener('click', () =>
+  draws.byApp ? draws.app?.retry() : stream.retry(),
+);
 
 const addressOf = (view: View) =>
-  writeAddress({ view, place: rules.isAway(view) ? undefined : place, rules: rules.inAddress() });
+  writeAddress({
+    view,
+    place: rules.isAway(view) ? undefined : place,
+    rules: rules.inAddress(),
+    ...(inApp && { scene: 'app' }),
+  });
+/** What the globe turns to the front. */
+const middleOf = ({ lon }: View) => ({ lon });
+const linkNow = () => new URL(addressOf(bound ?? viewOf()), location.href).href;
 
 wireInvitations({
   ...{ panel: element('rules'), rules },
   place: () => place,
   at: () => bound ?? viewOf(),
-  link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
+  link: () => linkNow(),
 });
 
 wireDrop(map);
+
+if (inApp) {
+  const script = async () => {
+    const { openAppView } = await import('../scene');
+    return openAppView({
+      ...{ map, viewOf, link: linkNow },
+      rules: () => (rules.inAddress() ? rules.shown() : undefined),
+      weak: () => small || !guard.load.shadows,
+      roomy: gigabytes >= 8,
+      room: () => Math.min(room, spared),
+      look: { shadowPx, shadows: () => guard.load.shadows },
+      place: () => (rules.isAway(bound ?? viewOf()) ? undefined : place),
+      onNews: tell,
+      onCover: coverBlocks,
+      toGlobe: () => goTo({ ...START, ...middleOf(viewOf()), zoom: firstZoom() }),
+      giveUp: () => draws.own(),
+    });
+  };
+  void draws.open(script).then((app) => {
+    if (bound) app?.goingTo(bound);
+    else if (start && times.arrived) app?.rested(true);
+    if (!start && !bound) app?.warm();
+  });
+}
 
 /** The globe's own slow turn, before the visitor does anything. */
 let idleTurn: Turning | undefined;
@@ -500,8 +562,9 @@ async function readAhead(view: View) {
   const end = cameraOf(view);
   // They weigh a tenth of what the streets under them do, and stand for the town until all is there.
   const wide = { ...end, zoom: Math.min(view.zoom, BLOCKS_Z) };
-  if (hasTowns) blockStream.setView(wide, wide, true);
-  const buildings = view.zoom >= MIN_ZOOM ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
+  if (hasTowns && !draws.covered) blockStream.setView(wide, wide, true);
+  const buildings =
+    view.zoom >= MIN_ZOOM && !draws.byApp ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
   slowIs(false);
   const late = setTimeout(() => slowIs(true), SLOW_LINK_MS);
   const streets = read(under, 'high').then(() => {
@@ -511,7 +574,7 @@ async function readAhead(view: View) {
   clearTimeout(late);
   if (bound !== view) return;
   // On the way down the view is wider than where it ends.
-  blockStream.setView(end, slowLink && !hasTowns ? end : wide);
+  if (!draws.covered) blockStream.setView(end, slowLink && !hasTowns ? end : wide);
   const way = above.filter(({ z }) => z > map.getZoom());
   if (!slowLink) return void read([...round, ...way], 'low');
   // The few light ones of the way are over before the others are needed.
@@ -566,21 +629,25 @@ function goTo(view: View, chosen?: Place, link?: string) {
     essential: !matchMedia('(prefers-reduced-motion: reduce)').matches,
   });
   void readAhead(view);
+  draws.app?.goingTo(view);
   tell();
 }
 
 // A flight ends where it was bound for, or where the visitor took the camera out of it.
 map.on('moveend', () => {
   if (turning) return;
+  let landed = false;
   if (bound && !map.isMoving()) {
     bound = undefined;
     blocks.landing = new Set();
     slowIs(false);
     showCover(true);
     times.arrived = performance.now();
+    landed = true;
   }
   look();
   rules.moved();
+  draws.app?.rested(landed);
   keepAddress();
   tell();
 });
@@ -593,7 +660,7 @@ map.on('move', () => {
 map.on('resize', look);
 map.on('render', () => {
   // What the last step took away shows in the frames once the lighter tiles are there.
-  if (stream.building) guard.rest(performance.now());
+  if (stream.building || draws.app?.building()) guard.rest(performance.now());
   if (map.isMoving() && !bound && map.getZoom() >= MIN_ZOOM)
     guard.frame(performance.now(), compare.report().state === 'on');
   else guard.still();
@@ -610,9 +677,12 @@ map.once('load', () => {
   if (start?.place || start?.rules || opening.zoom >= RULES_ZOOM)
     rules.choose(opening, start?.place, start?.rules);
   look();
+  if (start) draws.app?.rested(true);
   tell();
 });
 window.addEventListener('hashchange', () => {
+  // The switch is read once, as the page opens.
+  if (wantsScene(location.hash) !== inApp) return location.reload();
   const address = readAddress(location.hash);
   if (address) goTo(address.view, address.place, address.rules);
 });
@@ -641,7 +711,7 @@ function pick(places: Found[], at: number) {
   choices.hidden = places.length < 2;
   choices.open = false;
   // Most towns stay in the tile the search names: its buildings are asked for at once.
-  stream.setView(cameraOf(arrivalAt(places[at]!)));
+  draws.see({ camera: cameraOf(arrivalAt(places[at]!)) });
   rules.choose(arrivalAt(places[at]!), places[at]);
   void atItsCentre(places[at]!, tilesUrl()).then((found) => {
     if (mine === choosing) choose(found);
@@ -726,5 +796,6 @@ window.earth = {
     place,
     times: { ...times },
     net: stats(),
+    ...(draws.app && { app: draws.app.report() }),
   }),
 };

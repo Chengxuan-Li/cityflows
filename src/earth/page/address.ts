@@ -29,7 +29,13 @@ export interface Address {
   place?: Place;
   /** The rules where they are not the place's own, as `encodeRules` writes them; not yet checked. */
   rules?: string;
+  /** The town opens in the app's own scene (src/earth/scene): a switch while that is tried. */
+  scene?: 'app';
 }
+
+/** Whether an address has that switch, also one that names no view: `#scene=app`. */
+export const wantsScene = (hash: string) =>
+  new URLSearchParams(hash.replace(/^#/, '')).get('scene') === 'app';
 
 export const MAX_PITCH = 82;
 export const MAX_ZOOM = 21;
@@ -67,7 +73,7 @@ export function readAddress(hash: string): Address | undefined {
 /** Degrees as the address holds them: -180 to 180, however often the map was turned round. */
 const turned = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 
-export function writeAddress({ view, place, rules }: Address): string {
+export function writeAddress({ view, place, rules, scene }: Address): string {
   const at = [
     view.lat.toFixed(5),
     turned(view.lon).toFixed(5),
@@ -85,5 +91,6 @@ export function writeAddress({ view, place, rules }: Address): string {
     add('region', place.region);
   }
   add('r', rules);
+  add('scene', scene);
   return text;
 }

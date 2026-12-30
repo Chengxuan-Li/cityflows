@@ -6,6 +6,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { TrainPose, TrainStatus } from '../network/trains';
 import type { AircraftVisualPose } from '../sim/aircraft-motion';
 import type { GroundVehiclePose } from '../sim/ground-vehicles';
+import type { BuildingLook } from '../render3d/building-look';
 
 export interface RoadDifference {
   id: string;
@@ -279,4 +280,6 @@ export type CityGeometry = {
   terrain?: City['terrain'];
   /** TASK-198: the mapped walk network, for its grades while the walk graph is deferred. */
   walk?: City['walk'];
+  /** What a place's rules say of buildings the map says nothing of (src/earth); no project has it. */
+  look?: BuildingLook;
 };

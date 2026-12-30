@@ -79,6 +79,13 @@ export class BlockStream {
     this.work();
   }
 
+  /** Nobody looks at the blocks: asks for no more. */
+  rest() {
+    this.wanted = [];
+    for (const stop of this.fetching.values()) stop.abort();
+    this.fetching.clear();
+  }
+
   /** Nobody needs a tile any more. */
   drop(tile: CoarseId) {
     if (this.there.delete(coarseKey(tile))) this.options.remove(tile);

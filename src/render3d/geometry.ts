@@ -12,8 +12,9 @@ import { signalLayout } from './signals';
 import { mapPalettes, placeColors, type MapPalette } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import {
-  cityHeights,
   heightAt,
+  heightParts,
+  type cityHeights,
   raisedRoad,
   roadStation,
   roadSurfaceAt,
@@ -147,6 +148,13 @@ export function buildGeometry(...args: Parameters<typeof buildGeometryParts>) {
   }
 }
 
+/** What a worker built ahead of a city's geometry (src/earth), in the palette and at the heights it is
+ * then built with. */
+export interface BuiltAhead {
+  context: ReturnType<typeof buildContext>;
+  markings: BufferGeometry;
+}
+
 /** TASK-529: `buildGeometry`, yielding every 30 roads and junctions and between its layers
  * (`Scene3D.buildCity`). */
 export function* buildGeometryParts(
@@ -154,9 +162,10 @@ export function* buildGeometryParts(
   source: CityGeometry,
   omitContextGround = false,
   palette: MapPalette = mapPalettes.light,
+  ahead?: BuiltAhead,
 ) {
   city = paintedCity(city);
-  const heights = cityHeights(city, source);
+  const heights = yield* heightParts(city, source);
   yield;
   // TASK-523: typed arrays, outside the JS heap (`Floats`).
   const surfaces = new Floats(),
@@ -280,7 +289,8 @@ export function* buildGeometryParts(
     return indexTerrain(result);
   };
   yield;
-  const context = buildMapContext(city, source, heights, omitContextGround, palette);
+  const context =
+    ahead?.context ?? buildMapContext(city, source, heights, omitContextGround, palette);
   yield;
   const surfaceGeometry = terrainBuffer(surfaces, landSurfaces, true, flatAreas);
   const positions = surfaceGeometry.getAttribute('position');
@@ -289,7 +299,7 @@ export function* buildGeometryParts(
     uv.setXY(i, positions.getX(i) / 2.56, positions.getZ(i) / 2.56);
   surfaceGeometry.setAttribute('uv', uv);
   yield;
-  const markings = buildMarkings(city, asMapped(source), heights);
+  const markings = ahead?.markings ?? buildMarkings(city, asMapped(source), heights);
   yield;
   return {
     context,
@@ -401,6 +411,8 @@ export function buildMapContext(
     !!source.airport,
     roofRegion(source.country, source.geo?.origin),
     source.context?.themes === 'tagged',
+    undefined,
+    source.look,
   );
   if (source.terrain) context.ground = indexTerrain(context.ground);
   return context;

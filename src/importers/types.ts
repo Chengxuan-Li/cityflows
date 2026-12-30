@@ -25,4 +25,8 @@ export interface ImportOptions {
   /** OSM only (TASK-451): also read the bus stops into `City.transit`. Off by default; on in the
    * builds of the bundled cities (`bench/bundled-cities.ts`). */
   busStops?: boolean;
+  /** OSM only: false leaves out the last compile of the finished city, and with it what follows from
+   * it (car parks the compiler rejects are not dropped, guessed capacities stay as guessed, no bus
+   * stops, no diagnostics of the network). For a caller that compiles the city itself. On by default. */
+  finalCompile?: boolean;
 }

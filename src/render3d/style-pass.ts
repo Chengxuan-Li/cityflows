@@ -788,6 +788,15 @@ export class StylePass {
     return this.compileStyled(object, scene, style, parts, true)!;
   }
 
+  /** Asks for the program that lays the drawn frame down, as it is under the focal blur: the longest one of
+   * a first draw. */
+  compileGrade() {
+    const { effects } = looks[this.selected as DrawnStyle].frame;
+    const { material, scene, screen, target } = this.fitFrame();
+    material.toneMapped = !!effects;
+    this.into(target, () => void this.renderer.compileAsync(scene, screen));
+  }
+
   /** Compiles the shown style's variants, after the scene was rebuilt. */
   compile(scene: Scene, parts: StyleParts) {
     if (this.shown === 'standard') return;
