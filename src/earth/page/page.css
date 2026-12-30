@@ -231,6 +231,8 @@ button:hover {
 }
 
 /* Over a town the search box steps back into the corner. */
+[data-land] h1,
+[data-land] .hint,
 [data-at='town'] h1,
 [data-at='town'] .hint {
   display: none;
@@ -281,6 +283,16 @@ button:hover {
 }
 
 @media (max-width: 640px) {
+  /* Above the globe, which fills the width. */
+  [data-at='globe'] .ask {
+    align-self: start;
+  }
+  .hint {
+    width: fit-content;
+    padding: 6px 10px;
+    color: inherit;
+    background: var(--panel);
+  }
   .over {
     padding: 10px;
   }

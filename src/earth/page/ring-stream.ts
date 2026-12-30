@@ -160,6 +160,11 @@ export class RingStream implements Stream {
     return sum;
   }
 
+  /** Whether a tile is being built, its first time or anew. */
+  get building() {
+    return this.pool.some(({ job }) => job !== undefined);
+  }
+
   private fits() {
     return this.bytes <= this.options.maxBytes;
   }

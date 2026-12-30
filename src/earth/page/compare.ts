@@ -27,8 +27,9 @@ interface Parts {
   stream(own: Rules): Stream;
   /** Whether "before" is built before it is asked for. */
   ahead: boolean;
-  /** The side of the second shadow map. */
+  /** The side of the second shadow map, and whether it has shadows now. */
   shadowPx: number;
+  shadows(): boolean;
   /** The comparison or its rules are others. */
   onNews(): void;
 }
@@ -39,7 +40,17 @@ const markup = `
   <div class="compare-divider" role="slider" tabindex="0" aria-label="Before and after"
     aria-valuemin="0" aria-valuemax="100"><span class="compare-handle"></span></div>`;
 
-export function wireCompare({ map, town, panel, camera, stream, ahead, shadowPx, onNews }: Parts) {
+export function wireCompare({
+  map,
+  town,
+  panel,
+  camera,
+  stream,
+  ahead,
+  shadowPx,
+  shadows,
+  onNews,
+}: Parts) {
   const box = document.createElement('div');
   box.className = 'compare';
   box.hidden = true;
@@ -58,7 +69,7 @@ export function wireCompare({ map, town, panel, camera, stream, ahead, shadowPx,
     stream,
     ahead,
     open() {
-      before = new TownLayer({ id: 'town-before', beside: town, shadowPx });
+      before = new TownLayer({ id: 'town-before', beside: town, shadowPx, shadows });
       before.choose(chosen);
       map.addLayer(before, FIRST_NAMES);
       return before;

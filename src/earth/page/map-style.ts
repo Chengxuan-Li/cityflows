@@ -4,6 +4,9 @@
 import type { ExpressionSpecification, LayerSpecification, StyleSpecification } from 'maplibre-gl';
 
 const HOST = 'https://tiles.openfreemap.org';
+const GLYPHS = `${HOST}/fonts/{fontstack}/{range}.pbf`;
+/** The font of all names but the countries'. */
+const FONT = 'Noto Sans Regular';
 export const MAP_SOURCE = 'openmaptiles';
 /** The first layer of names: the buildings are drawn below it. */
 export const FIRST_NAMES = 'water-names';
@@ -88,7 +91,7 @@ const names = (
   filter,
   layout: {
     'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']],
-    'text-font': [more.capitals ? 'Noto Sans Bold' : 'Noto Sans Regular'],
+    'text-font': [more.capitals ? 'Noto Sans Bold' : FONT],
     'text-size': size,
     'text-max-width': 8,
     'text-padding': 12,
@@ -103,6 +106,11 @@ const names = (
     'text-halo-width': 1.4,
   },
 });
+
+/** The letters of most names' labels, Latin and its accents. */
+export const LETTERS = ['0-255', '256-511'].map((range) =>
+  GLYPHS.replace('{fontstack}', encodeURIComponent(FONT)).replace('{range}', range),
+);
 
 export function mapStyle(): StyleSpecification {
   const roads = [
@@ -125,7 +133,7 @@ export function mapStyle(): StyleSpecification {
       'fog-ground-blend': 0.85,
       'atmosphere-blend': zoomed(1, 0, 1, 6, 1, 9, 0),
     },
-    glyphs: `${HOST}/fonts/{fontstack}/{range}.pbf`,
+    glyphs: GLYPHS,
     sources: {
       [source]: { type: 'vector', url: `${HOST}/planet` },
       // Natural Earth's shaded relief, for the look of the whole globe.
