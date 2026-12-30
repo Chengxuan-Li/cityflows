@@ -27,6 +27,7 @@ const daylight: VisualSettings = {
 };
 /** What a frame may spend on building the scene, ms. */
 const SLICE_MS = 12;
+const LONG_MS = 150;
 /** The scene draws stops and stations as signs without a name, to be asked: nobody can ask here. */
 const LABELS = labelLayersOf({ ...defaultLayers, stopNames: false, stationNames: false });
 const NO_LABELS = { ...LABELS, roadNames: false, placeNames: false };
@@ -36,9 +37,8 @@ const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => 
 export interface SceneTimes {
   /** From the first part to the last, ms. */
   buildMs: number;
-  /** The longest that one part held the page, and which, ms. */
-  longestMs: number;
-  longest: string;
+  /** The steps that held the page long, and of which part, ms. */
+  long: [part: string, ms: number][];
   /** What each part held the page for in all and how long it took with its waits, ms. */
   parts: Record<string, [held: number, took: number]>;
 }
@@ -121,14 +121,20 @@ export class TownScene {
   }
 
   /** Builds a piece in slices, and draws it once before it says that it is there. Ends early when
-   * `current` no longer holds. */
-  build(piece: BuiltPiece, current: () => boolean): Promise<SceneTimes | undefined> {
-    const mine = this.turn.then(() => (current() ? this.buildNow(piece, current) : undefined));
+   * `current` no longer holds; a `patient` one rests while the visitor moves the map. */
+  build(
+    piece: BuiltPiece,
+    current: () => boolean,
+    patient = false,
+  ): Promise<SceneTimes | undefined> {
+    const mine = this.turn.then(() =>
+      current() ? this.buildNow(piece, current, patient) : undefined,
+    );
     this.turn = mine.catch(() => {});
     return mine;
   }
 
-  private async buildNow(piece: BuiltPiece, current: () => boolean) {
+  private async buildNow(piece: BuiltPiece, current: () => boolean, patient: boolean) {
     const { scene } = this;
     const { city, compiled, rules } = piece;
     const geo = city.geo!;
@@ -144,9 +150,8 @@ export class TownScene {
       piece.walks.map((shape) => ({ ...shape, link: links[shape.link]! })),
     );
     const start = performance.now();
-    let longestMs = 0,
-      longest = '',
-      part = '';
+    const long: SceneTimes['long'] = [];
+    let part = '';
     const spent: SceneTimes['parts'] = {};
     let began = start;
     const end = () => {
@@ -159,7 +164,7 @@ export class TownScene {
       const done = work();
       const took = performance.now() - at;
       (spent[part] ??= [0, 0])[0] += took;
-      if (took > longestMs) [longestMs, longest] = [took, part];
+      if (took > LONG_MS) long.push([part, Math.round(took)]);
       return done;
     };
     const parts = scene.buildCity(compiled, source, false, true);
@@ -173,7 +178,8 @@ export class TownScene {
           part = next.value;
         }
       } while (!done && performance.now() < until);
-      await nextFrame();
+      do await nextFrame();
+      while (patient && this.map.isMoving() && current());
       if (!current()) return;
     }
     scene.setLabels(LABELS);
@@ -198,7 +204,7 @@ export class TownScene {
     }
     end();
     scene.keepPrograms();
-    return current() ? { buildMs, longestMs, longest, parts: spent } : undefined;
+    return current() ? { buildMs, long, parts: spent } : undefined;
   }
 
   private look() {

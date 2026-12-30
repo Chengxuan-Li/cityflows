@@ -12,7 +12,7 @@ import {
   specimenStreets,
 } from '../../src/earth/scene/specimen';
 import { fovAt, SCENE_FOV, sceneView } from '../../src/earth/scene/view';
-import { receivePiece, sendPiece } from '../../src/earth/scene/wire';
+import { pieceReceiver, sendPiece } from '../../src/earth/scene/wire';
 
 const { box, mPerUnit } = groundOf(SPECIMEN_AT, SPECIMEN_M);
 const houses = specimenHouses();
@@ -49,8 +49,13 @@ describe('the made-up town that compiles the programs', () => {
   it('comes over from its worker whole', () => {
     const meshes = meshesOf(city, compiled, rules);
     const corners = meshes.made.context.detailedBuildings.getAttribute('position').count;
-    const [sent, transfer] = sendPiece({ city, compiled, rules, ...meshes, without, ms: {} });
-    const piece = receivePiece(structuredClone(sent, { transfer }));
+    const [triangle] = meshes.walks[0]!.polygons;
+    const receive = pieceReceiver();
+    const [, , piece] = sendPiece(1, { city, compiled, rules, ...meshes, without, ms: {} }).map(
+      ([message, transfer]) => receive(structuredClone(message, { transfer }) as never),
+    );
+    if (!piece) throw new Error('no piece came');
+    expect(piece.walks[0]!.polygons[0]).toEqual(triangle!.map(({ x, y }) => ({ x, y })));
     expect(corners).toBeGreaterThan(100);
     expect(piece.made.context.detailedBuildings.getAttribute('position').count).toBe(corners);
     expect(piece.walks.length).toBeGreaterThan(0);

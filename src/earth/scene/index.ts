@@ -15,7 +15,7 @@ import { PIECE_M, PIECE_SIDES_M } from './piece-size';
 import { SPECIMEN_AT } from './specimen';
 import type { SceneTimes, TownScene } from './town-scene';
 import { fovAt } from './view';
-import { receivePiece, type BuiltPiece, type PieceReply, type PieceRequest } from './wire';
+import { pieceReceiver, type BuiltPiece, type PieceReply, type PieceRequest } from './wire';
 
 /** Below this zoom a town is a small part of the view: the map stands alone. */
 const LEAST_ZOOM = 13.5;
@@ -54,8 +54,6 @@ interface Marks {
   built?: number;
   /** The full piece starts to fade in. */
   shown?: number;
-  /** What the worker's reply held the page for, ms. */
-  receiveMs?: number;
   worker?: Record<string, number>;
   scene?: SceneTimes;
   /** When each side of the piece stood. */
@@ -191,17 +189,20 @@ export function openAppView(parts: Parts) {
         if (worker === mine) busy = false;
         mine.onmessage = mine.onerror = null;
       };
+      const receive = pieceReceiver();
       mine.onmessage = ({ data }: MessageEvent<PieceReply>) => {
+        if (data.type === 'failed') {
+          done();
+          return reject(new Error(data.error));
+        }
+        const piece = receive(data);
+        if (!piece) return;
         done();
-        if (data.type === 'failed') return reject(new Error(data.error));
-        const start = performance.now();
-        const piece = receivePiece(data);
         if (!request.specimen)
           Object.assign(marks, {
-            built: start,
-            receiveMs: performance.now() - start,
-            worker: data.ms,
-            without: data.without,
+            built: performance.now(),
+            worker: piece.ms,
+            without: piece.without,
           });
         resolve(piece);
       };
@@ -253,7 +254,7 @@ export function openAppView(parts: Parts) {
         await faded;
         if (!current()) return;
         outskirts!.use(back!.around);
-        const times = await back!.build(piece, current);
+        const times = await back!.build(piece, current, full > 0);
         if (!times) return;
         marks.scene = times;
         (marks.sides ??= {})[sideM] = Math.round(performance.now());

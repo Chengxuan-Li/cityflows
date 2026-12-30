@@ -66,8 +66,7 @@ function specimen(id: number) {
 }
 
 function reply(id: number, piece: BuiltPiece) {
-  const [sent, transfer] = sendPiece(piece);
-  scope.postMessage({ type: 'built', id, ...sent }, transfer);
+  for (const [message, transfer] of sendPiece(id, piece)) scope.postMessage(message, transfer);
 }
 
 scope.onmessage = ({ data }) => {
