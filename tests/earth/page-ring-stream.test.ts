@@ -494,6 +494,18 @@ describe('the ring stream', () => {
     expect(fetchTile).toHaveBeenCalledTimes(near.length);
   });
 
+  it('starts on a fast way in with the two tiles where it goes, and with the rest when it slows', async () => {
+    const { stream, all, builds } = setUp();
+    const near = tilesInView(camera()).map(tileKey);
+    expect(near.length).toBeGreaterThan(2);
+    stream.setView(camera({ zoom: 13.2 }), camera());
+    await all();
+    expect(builds()).toEqual(near.slice(0, 2));
+    stream.setView(camera());
+    await all();
+    expect(builds()).toEqual(near);
+  });
+
   it('builds no tile a second time for a camera that is on its way', async () => {
     const { stream, all, asked } = setUp({ detailOf: () => 'town' });
     stream.setView(camera({ zoom: 14.4 }), camera({ zoom: 15.4 }));

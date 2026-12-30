@@ -29,6 +29,9 @@ const STAY = { margin: 1.5, zoom: 11, part: 0.6 };
 /** A camera that will have zoomed this much in a moment is on its way: what it passes gets no
  * second build. */
 const PASSING_ZOOM = 0.15;
+/** And on a fast way in only so many tiles, those nearest to where it goes, are built: a build takes
+ * seconds, and the others would have left the view before they stand. */
+const PASSING_TILES = 2;
 /** A loaded tile keeps its level until it is this far past the limit, metres: a camera on the
  * limit does not have it built to and fro. */
 const LEVEL_MARGIN_M = 200;
@@ -116,6 +119,7 @@ export class RingStream implements Stream {
   private lastPending = 0;
   private camera?: Camera;
   private passing = false;
+  private closing = false;
   private over = false;
 
   constructor(
@@ -133,6 +137,7 @@ export class RingStream implements Stream {
     if (this.over) return;
     this.camera = soon;
     this.passing = Math.abs(soon.zoom - camera.zoom) > PASSING_ZOOM;
+    this.closing = this.passing && soon.zoom > camera.zoom;
     const wanted = this.within(
       tilesInView(soon).map((tile) => ({ tile, detail: this.detailFor(tile, soon) })),
     );
@@ -305,7 +310,8 @@ export class RingStream implements Stream {
     const ready = inOrder.filter(({ features, job }) => features && !job);
     const { detailOf, hold } = this.options;
     for (const entry of ready)
-      if (!entry.shown) this.build(entry, detailOf ? FIRST_LEVEL : entry.detail);
+      if (!entry.shown && !(this.closing && entry.rank >= PASSING_TILES))
+        this.build(entry, detailOf ? FIRST_LEVEL : entry.detail);
     // At the level they are shown at, so that what the rules changed can be counted.
     for (const entry of ready)
       if (entry.shown && entry.shown.rules !== this.rulesCount)
