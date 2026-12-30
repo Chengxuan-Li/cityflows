@@ -335,7 +335,7 @@ describe('what no maker would come to the end of', () => {
       );
       columns['paths[].kind'] = new Uint32Array(count).fill(columns['paths[].kind']![0]!);
     });
-    await expect(made).rejects.toThrow('not a summary of a near detail: lines of more than');
+    await expect(made).rejects.toThrow('not a summary of a near detail: its paths[].line');
   });
 
   it('but a row of some kilometres is one, and grows', async () => {

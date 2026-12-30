@@ -21,7 +21,9 @@ const lines = [
 const given = (values: typeof lines) => {
   const to = new ColumnWriter();
   outline.write(values, to, 'a');
-  const from = new ColumnReader(to.bytes(), to.told, to.texts);
+  const from = new ColumnReader(to.bytes(), to.told, to.texts, {
+    a: { all: 100, one: 10, longM: 1e5, allM: 1e6 },
+  });
   const read = outline.read(values.length, from, 'a');
   from.end();
   return { read, told: to.told };

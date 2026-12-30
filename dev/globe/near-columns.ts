@@ -8,6 +8,7 @@
 // empty list has none but its length), so the objects are counted, and are no more than `MOST_THINGS`. Texts
 // are looked up by their number.
 import type { Vec2 } from '../../src/geo/vec2';
+import { ANY_OTHER, type Most } from './near-limits';
 
 export function must(holds: boolean, what: string): asserts holds {
   if (!holds) throw new Error(`not a summary of a near detail: ${what}`);
@@ -32,10 +33,11 @@ const MOST = 2 ** 53;
  * those of central Tokyo, which has the most of the tiles that were built. They come to up to 370 MB that are
  * held, and to 0.9 GB while they are read. */
 const MOST_THINGS = 2 ** 22;
-/** The longest that a line or a ring may be, and all of a summary together, metres: 13 times the longest that
- * was met, and 4.4 times what central Tokyo has. */
-const MOST_LINE_M = 1e5;
+/** The longest that all lines of a summary may be together, metres: 4.4 times what central Tokyo has. How long
+ * each may be, near-limits.ts says. */
 const MOST_LINES_M = 1e7;
+/** The widest that anything may be, metres: 16 times the widest runway that was met. */
+const MOST_WIDTH_M = 1000;
 
 export class ColumnWriter {
   private readonly columns = new Map<string, Numbers>();
@@ -75,10 +77,13 @@ export class ColumnReader {
   private readonly columns = new Map<string, Numbers>();
   private things = 0;
   private metres = 0;
+  /** What was read of each name so far. */
+  private readonly had = new Map<string, { entries: number; metres: number }>();
   constructor(
     bytes: Uint8Array,
     told: readonly Column[],
     private readonly texts: readonly string[],
+    private readonly limits: Record<string, Most>,
   ) {
     let at = 0;
     for (const [name, kind, length] of told) {
@@ -106,13 +111,42 @@ export class ColumnReader {
     this.things += count;
     must(this.things <= MOST_THINGS, `more than ${MOST_THINGS} things`);
   }
-  /** Holds each line against how long it may be: a maker that goes along it step by step is to come to its
-   * end. */
-  along(points: readonly Vec2[], name: string) {
+  private hadOf(name: string) {
+    const had = this.had.get(name) ?? { entries: 0, metres: 0 };
+    this.had.set(name, had);
+    return had;
+  }
+  /** Whether what is in JSON under this name has names of its own. */
+  isNamed(name: string) {
+    return Object.hasOwn(this.limits, `${name}{}`);
+  }
+  private mostOf(name: string, other?: Most) {
+    const most = Object.hasOwn(this.limits, name) ? this.limits[name] : other;
+    // That is not the fault of the bytes.
+    if (!most) throw new Error(`no limit for ${name}`);
+    return most;
+  }
+  /** Holds lists of a name against how many entries they may have: to be asked before they are made. */
+  entries(name: string, lengths: Iterable<number>, other?: Most) {
+    const { all, one } = this.mostOf(name, other);
+    const had = this.hadOf(name);
+    for (const length of lengths) {
+      must(length <= one, `its ${name} of ${length}, of ${one} at most`);
+      had.entries += length;
+    }
+    must(had.entries <= all, `its ${name}: ${had.entries}, of ${all} at most`);
+  }
+  /** Holds a line against how long it may be, and with all others of its name: a maker that goes along it
+   * step by step is to come to its end, and to have room for what it sets there. */
+  along(points: readonly Vec2[], name: string, other?: Most) {
+    const { longM, allM } = this.mostOf(name, other);
     let m = 0;
     for (let i = 1; i < points.length; i++)
       m += Math.hypot(points[i]!.x - points[i - 1]!.x, points[i]!.y - points[i - 1]!.y);
-    must(m <= MOST_LINE_M, `its ${name} of ${m.toFixed(0)} m`);
+    must(m <= longM, `its ${name} of ${m.toFixed(0)} m, of ${longM} m at most`);
+    const had = this.hadOf(name);
+    had.metres += m;
+    must(had.metres <= allM, `its ${name}: ${had.metres.toFixed(0)} m, of ${allM} m at most`);
     this.metres += m;
     must(this.metres <= MOST_LINES_M, `lines of more than ${MOST_LINES_M} m`);
   }
@@ -147,6 +181,8 @@ const number = (most: number): Field<number> => ({
 });
 /** Metres, a level, or an angle. */
 export const num = number(MOST_PLACE);
+/** Metres across something. */
+export const wide = number(MOST_WIDTH_M);
 /** An id of OpenStreetMap. */
 export const mapId = number(MOST);
 /** A whole number from nothing on. */
@@ -194,6 +230,7 @@ export const list = <T>(of: Field<T>): Field<T[]> => ({
   },
   read(count, from, name) {
     const lengths = from.take(`${name}#`, 'u32', count);
+    from.entries(name, lengths);
     from.make(count);
     const all = of.read(sumOf(lengths), from, `${name}[]`);
     let at = 0;
@@ -246,6 +283,7 @@ export const outline: Field<Vec2[]> = {
     const short = isShort.filter((n) => n === 1).length;
     const others = line.read(count - short, from, name);
     const lengths = from.take(`${name}~#`, 'u32', short);
+    from.entries(name, lengths);
     const all = sumOf(lengths);
     const xs = from.take(`${name}~x`, 'i32', all),
       ys = from.take(`${name}~y`, 'i32', all);
@@ -284,6 +322,7 @@ export const numbers: Field<Float64Array> = {
   },
   read(count, from, name) {
     const lengths = from.take(`${name}#`, 'u32', count);
+    from.entries(name, lengths);
     const all = from.take(name, 'f64', sumOf(lengths));
     // A column of its own is as much as some lists.
     from.make(4 * count);
@@ -351,16 +390,46 @@ export function record<S extends Record<string, Field<unknown>>>(shape: S): Fiel
 /** So many things within one another has no value that is sent. */
 const DEEPEST = 16;
 /** How many values what was JSON has in it. Without end if one is a number that a generator would never
- * come to the end of. */
+ * come to the end of, or a text where such a number goes: it would be reckoned with too. */
 export function valuesIn(value: unknown, name = '', depth = 0): number {
-  if (typeof value === 'number')
-    return Math.abs(value) <= (/^[xy]$|M$/.test(name) ? MOST_PLACE : MOST) ? 1 : Infinity;
+  if (typeof value === 'number') {
+    const most = /^widthM$|^crownM$/.test(name)
+      ? MOST_WIDTH_M
+      : /^[xy]$|M$/.test(name)
+        ? MOST_PLACE
+        : MOST;
+    return Math.abs(value) <= most ? 1 : Infinity;
+  }
+  if (typeof value === 'string') return /^[xy]$|M$/.test(name) ? Infinity : 1;
   if (typeof value !== 'object' || value === null) return 1;
   if (depth >= DEEPEST) return Infinity;
   let count = 1;
   if (Array.isArray(value)) for (const item of value) count += valuesIn(item, '', depth + 1);
   else for (const [key, item] of Object.entries(value)) count += valuesIn(item, key, depth + 1);
   return count;
+}
+const isPlace = (value: unknown): value is Vec2 => {
+  const { x, y } = (value ?? {}) as Partial<Vec2>;
+  return typeof x === 'number' && typeof y === 'number';
+};
+/** Holds the lists and lines of what was JSON, as those of the columns are. A piece of a line is one from a
+ * place to a place. */
+function hold(value: unknown, name: string, from: ColumnReader) {
+  if (typeof value !== 'object' || value === null) return;
+  if (Array.isArray(value)) {
+    from.entries(name, [value.length], ANY_OTHER);
+    from.along(value.filter(isPlace), name, ANY_OTHER);
+    for (const item of value as unknown[]) {
+      const { from: start, to: end } = (item ?? {}) as { from?: unknown; to?: unknown };
+      if (isPlace(start) && isPlace(end)) from.along([start, end], name, ANY_OTHER);
+      hold(item, `${name}[]`, from);
+    }
+    return;
+  }
+  const isNamed = from.isNamed(name);
+  if (isNamed) from.entries(`${name}{}`, [Object.keys(value).length]);
+  for (const [key, item] of Object.entries(value))
+    hold(item, isNamed ? `${name}{}` : `${name}.${key}`, from);
 }
 /** A value as JSON, which gives back the same numbers. All of a name have `most` bytes together. */
 export const json = <T extends object>(most: number): Field<T> => ({
@@ -388,6 +457,7 @@ export const json = <T extends object>(most: number): Field<T> => ({
       const count = valuesIn(value);
       must(typeof value === 'object' && value !== null && count < Infinity, `its ${name}`);
       from.make(count);
+      hold(value, name, from);
       return value as T;
     });
   },

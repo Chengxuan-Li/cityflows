@@ -6,7 +6,7 @@ import type { AirsideGraph } from '../../src/network/airside';
 import type { AllotmentLayout } from '../../src/render/allotments';
 import type { StreetLamp, AccessSign } from '../../src/render/street';
 import { createTerrain, type Terrain } from '../../src/render3d/terrain';
-import { polylineLength } from '../../src/geo/polyline';
+import { cumulativeLengths, polylineLength } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { Airport } from '../../src/schema/airport';
 import type {
@@ -36,11 +36,25 @@ import {
   text,
   valuesIn,
   whole,
+  wide,
   type Field,
   type Column,
   type ValueOf,
 } from './near-columns';
 import { FORM } from './near-form';
+import {
+  limits,
+  MOST_AIRSIDE_M2,
+  MOST_BENT,
+  MOST_CORNERS_OF_CLASS,
+  MOST_DECKS,
+  MOST_LAND_CORNERS,
+  MOST_LAND_M2,
+  MOST_MET,
+  MOST_OF_CLASS,
+  MOST_ROADS_AT,
+  MOST_ROOFED,
+} from './near-limits';
 import { boxOf, type Box, type Region } from './units';
 
 // --- What it says ---------------------------------------------------------------------------------
@@ -73,14 +87,14 @@ const road = record({
   ...{ id: text, class: named<RoadClass>(), corridor: maybe(text) },
   ...{ from: whole, to: whole, grade: num, surface: outline },
   /** All its lanes together. */
-  widthM: num,
+  widthM: wide,
   /** The middle of its first lane, where a street's trees go by it. */
   lane: maybe(outline),
   height: maybe(profile),
 });
 /** A road as it is mapped. */
 const street = record({
-  ...{ id: text, line, offsetM: num, widthsM: list(num) },
+  ...{ id: text, line, offsetM: wide, widthsM: list(wide) },
   /** The ids in OpenStreetMap of its way and of the node that it starts at, where they are known: its trees
    * are drawn by them. */
   ...{ way: maybe(mapId), node: maybe(mapId) },
@@ -94,7 +108,7 @@ const walkNode = record({
   ...{ groundM: maybe(num), liftM: maybe(num) },
 });
 const walkLink = record({
-  ...{ line, lengthM: num, kind: text, layer: num, widthM: num, generated: flag },
+  ...{ line, lengthM: num, kind: text, layer: num, widthM: wide, generated: flag },
   ...{ from: whole, to: whole },
   /** The road or the junction that it is a pavement of. */
   ...{ road: maybe(whole), node: maybe(whole) },
@@ -138,9 +152,29 @@ const MOST_SAID = 64;
 /** The least that things in a row may stand apart, metres: they are set one after the other. The map says it
  * of none, and the trees of a generated town stand 4 m apart at least. */
 const LEAST_APART_M = 1;
-/** The most ground that the land may cover, the box of each area for itself, square metres: 19 times what was
- * met. Woods and fields are planted by their size. */
-const MOST_LAND_M2 = 2e8;
+const isOf = (some: object, name: unknown): name is string =>
+  typeof name === 'string' && Object.hasOwn(some, name);
+/** Holds features, one after the other, against how many of a class there may be, and all of them against how
+ * many corners they may have and how much ground they may cover. */
+function counting(name: string) {
+  const had: Record<string, number> = {};
+  const add = (what: string, n: number, most: number) => {
+    had[what] = (had[what] ?? 0) + n;
+    must(had[what] <= most, `its ${name}: ${what} of more than ${most}`);
+  };
+  return ({ kind, class: of, sub }: Partial<ContextFeature>, rings: readonly Vec2[][]) => {
+    const few = [of, sub].find((name) => isOf(MOST_OF_CLASS, name));
+    if (few) add(few, 1, MOST_OF_CLASS[few]!);
+    if (kind === 'point') return;
+    const corners = rings.reduce((sum, { length }) => sum + length, 0);
+    add('corners', corners, MOST_LAND_CORNERS);
+    if (isOf(MOST_CORNERS_OF_CLASS, of))
+      add(`corners of ${of}`, corners, MOST_CORNERS_OF_CLASS[of]!);
+    if (kind !== 'area') return;
+    const { minX, minY, maxX, maxY } = boxOf(rings[0]!);
+    add('square metres', (maxX - minX) * (maxY - minY), MOST_LAND_M2);
+  };
+}
 /** A feature of the land. All but its place and its ref many have alike: that is said once, as JSON. */
 const plain = record({ about: text, ref: maybe(text), rings: list(line) });
 const feature: Field<ContextFeature> = {
@@ -176,18 +210,14 @@ const feature: Field<ContextFeature> = {
       known.set(text, about);
       return about;
     };
-    let covered = 0;
+    const counted = counting(name);
     return plain.read(count, from, name).map(({ about: text, ref, rings }) => {
       const about = aboutOf(text);
       const [first] = rings;
       from.make(Object.keys(about).length);
       must(!!first?.length && (about.kind === 'area' || rings.length === 1), `its ${name}`);
       must(about.kind !== 'point' || first.length === 1, `its ${name}`);
-      if (about.kind === 'area') {
-        const { minX, minY, maxX, maxY } = boxOf(first);
-        covered += (maxX - minX) * (maxY - minY);
-        must(covered <= MOST_LAND_M2, `its ${name} of more than ${MOST_LAND_M2} m2`);
-      }
+      counted(about, rings);
       const where =
         about.kind === 'area'
           ? { rings }
@@ -306,7 +336,7 @@ export const gridOf = ({ cols, rows, cellM, baseM, originM }: Ground) => ({
 /** The most nodes that a grid may have: five times those of central Tokyo. */
 const MOST_NODES = 2 ** 20;
 /** How large a cell of it may be, metres: they have 10 to 15. What lies on the ground is cut by them. */
-const CELL_M = [1, 100] as const;
+const CELL_M = [5, 100] as const;
 function terrainOf(ground: Ground): Terrain {
   const { cols, rows, cellM, baseM, originM, raw } = ground;
   must(raw.length <= MOST_NODES, `a ground of ${raw.length} nodes, of ${MOST_NODES} at most`);
@@ -390,14 +420,12 @@ function headerOf(bytes: Uint8Array): Header {
   return header as Header;
 }
 
-/** A fence is made post by post, and none of a site is as long as this, metres. */
-const MOST_FENCE_M = 5000;
 const areListed = (of: object, names: string[]) =>
   names.every((name) => Array.isArray((of as Record<string, unknown>)[name]));
 /** The plots of a site have what is looked for in one, and lie in a site. */
 function laidOut({ plots, land }: Told) {
-  const isPiece = ({ from, to }: { from: Vec2; to: Vec2 }) =>
-    isPlace(from) && isPlace(to) && Math.hypot(to.x - from.x, to.y - from.y) <= MOST_FENCE_M;
+  const isPiece = (piece: { from: Vec2; to: Vec2 } | null) =>
+    isPlace(piece?.from) && isPlace(piece?.to);
   for (const { site, layout } of plots) {
     const feature = land[site];
     must(feature?.kind === 'area' && feature.sub === 'allotments', 'its plots');
@@ -413,9 +441,48 @@ function laidOut({ plots, land }: Told) {
   }
 }
 
+/** Whether what is said of the length of a line, and of how far along it each corner is, goes by it: the
+ * lights stand by what is said. */
+const isMeasured = (
+  { line, cumulative, lengthM }: AirsideGraph['edges'][number],
+  isNear = (a: number, b: number) => Math.abs(a - b) <= 0.01,
+) => {
+  if (!Array.isArray(line) || line.length < 2 || !line.every(isPlace)) return false;
+  const far = cumulativeLengths(line);
+  // It came through JSON as a list.
+  const told = cumulative as unknown;
+  return (
+    Array.isArray(told) &&
+    told.length === far.length &&
+    told.every((m, i) => isNear(m as number, far[i]!)) &&
+    isNear(lengthM, far.at(-1)!)
+  );
+};
+/** The boxes round the pieces of the edges, as wide as they are, square metres: each is looked up by the cells
+ * that its box lies in. */
+const boxed = (edges: readonly { line: Vec2[]; widthM: number }[]) =>
+  edges.reduce(
+    (sum, { line, widthM }) =>
+      line.reduce((all, b, i) => {
+        const a = line[Math.max(0, i - 1)]!;
+        return all + (Math.abs(b.x - a.x) + widthM) * (Math.abs(b.y - a.y) + widthM);
+      }, sum),
+    0,
+  );
 /** An airport has the lists that near-city.ts and near-local.ts go through themselves, and each runway its
  * line. What else is asked of it costs its layer, if it is not there. */
-function airborne({ airside }: Told) {
+function airborne({ airport, airside }: Told) {
+  // A runway's pavement goes along each edge that it names, also along one that it names twice.
+  const lengths = new Map(
+    Object.entries(airport?.edges ?? {}).map(([id, edge]) => {
+      const line: unknown = edge?.line;
+      return [id, Array.isArray(line) ? polylineLength(line.filter(isPlace) as Vec2[]) : 0];
+    }),
+  );
+  let paved = 0;
+  for (const runway of Object.values(airport?.runways ?? {}))
+    if (Array.isArray(runway?.edges)) for (const id of runway.edges) paved += lengths.get(id) ?? 0;
+  must(paved <= limits['airport.edges{}.line']!.allM, 'its airport');
   if (!airside) return;
   const { nodes, edges, stands, runways } = airside;
   must(areListed(airside, ['nodes', 'edges', 'stands', 'runways']), 'its airport');
@@ -430,6 +497,11 @@ function airborne({ airside }: Told) {
     ),
     'its airport',
   );
+  must(
+    edges.every((edge) => isMeasured(edge)),
+    'its airport: an edge that is not as long as its line',
+  );
+  must(boxed(edges) <= MOST_AIRSIDE_M2, 'its airport: edges over too much ground');
 }
 
 /** What names another thing by its number names one that is there. And what is said to be so long is no
@@ -459,6 +531,18 @@ function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told
     ),
     'its roads',
   );
+  const at = new Map<string, number>();
+  for (const { surface } of roads) {
+    const { cellM } = MOST_ROADS_AT;
+    const cells = new Set(
+      surface.map(({ x, y }) => `${Math.floor(x / cellM)},${Math.floor(y / cellM)}`),
+    );
+    for (const cell of cells) {
+      const count = (at.get(cell) ?? 0) + 1;
+      must(count <= MOST_ROADS_AT.roads, `its roads: ${count} at one place`);
+      at.set(cell, count);
+    }
+  }
   must(
     entrances.every(({ road }) => isIn(road, roads)),
     'its entrances',
@@ -481,6 +565,30 @@ function linked({ nodes, roads, streets, entrances, walkNodes, walkLinks }: Told
     ),
     'its paths',
   );
+  // Those that src/render/walk-geometry.ts does not draw meet none.
+  const isDrawn = ({ kind }: WalkLink) => !['access', 'crossing', 'living_street'].includes(kind);
+  let pairs = 0;
+  for (const { links } of walkNodes) {
+    const met = links.filter((link) => isDrawn(walkLinks[link]!)).length;
+    pairs += met ** 2;
+    must(met <= MOST_MET.one && pairs <= MOST_MET.pairs, `its paths: ${met} meet at a place`);
+  }
+  // These are made piece by piece (src/render3d/footbridges.ts).
+  const isDeck = ({ layer, from, to }: WalkLink) =>
+    Math.max(layer, walkNodes[from]!.layer, walkNodes[to]!.layer) > 0;
+  const isRoofed = ({ covered, handrail }: WalkLink) => covered || !!handrail;
+  for (const [is, most, what] of [
+    [isDeck, MOST_DECKS, 'with a deck'],
+    [isRoofed, MOST_ROOFED, 'with a roof or rails'],
+    [({ dips, climbs }: WalkLink) => dips || climbs, MOST_BENT, 'that dip or climb'],
+  ] as const) {
+    const some = walkLinks.filter(is);
+    const metres = some.reduce((sum, { line }) => sum + polylineLength(line), 0);
+    must(
+      some.length <= most.links && metres <= most.metres,
+      `its paths: ${some.length} ${what}, of ${metres.toFixed(0)} m`,
+    );
+  }
 }
 
 /** The same summary. Throws on bytes that are of another form, not whole, or that contradict themselves: each
@@ -494,7 +602,7 @@ export function readSummary(bytes: Uint8Array): Summary {
   const start = 16 + padded(size!);
   must(start <= bytes.length, 'cut off');
   const header = headerOf(bytes.subarray(16, 16 + size!));
-  const from = new ColumnReader(bytes.subarray(start), header.columns, header.texts);
+  const from = new ColumnReader(bytes.subarray(start), header.columns, header.texts, limits);
   const raw = from.take('raw', 'i16'),
     heights = from.take('graded', 'f64');
   must(
