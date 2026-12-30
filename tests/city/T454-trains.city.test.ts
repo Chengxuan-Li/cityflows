@@ -20,7 +20,8 @@ const cities = [
   ['boston-logan', true, 'ddf677be/b115a377', '92bd87b823330ca0'],
   ['freiburg', false, '7c8aa200/427b4cee', '8387c1d9b82d8e7e'],
   ['heathrow', false, 'f4ec4b66/786bcc6d', 'c41dec9dd0575198'],
-  ['london-city-airport', true, '70839f0a/f142339d', '57cffda1970c3efa'],
+  // Car exits found with the city's own gateways: London City's import allocates four ids more, so its rail ids and the generated trains' offsets move.
+  ['london-city-airport', true, 'f53679e6/f1b07dee', '95d5b29f7186d91e'],
   // TASK-449: Lübeck's import allocates one id more, so its rail ids and the generated trains'
   // offsets move.
   ['luebeck', true, 'f45221d6/6e6d25f8', '42a9bcf5731763fd'],
