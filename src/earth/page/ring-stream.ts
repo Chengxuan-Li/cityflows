@@ -21,6 +21,9 @@ import { distanceTo, tilesInView } from './footprint';
 
 /** A tile stays until it is this far out of the view, in tiles: a small turn drops nothing. */
 const KEPT_MARGIN = 0.5;
+/** A loaded tile keeps its level until it is this far past the limit, metres: a camera on the
+ * limit does not have it built to and fro. */
+const LEVEL_MARGIN_M = 200;
 /** Tiles fetched at once. */
 const FETCHES = 4;
 /** After a failure a tile is left alone this long, and each time twice as long. */
@@ -42,7 +45,10 @@ interface Entry {
   /** What is shown of it: enough to count changes, not the meshes, which the page holds. */
   shown?: Pick<TileBuilt, 'ids' | 'drawn' | 'bytes'> & {
     rules: number;
+    /** The level it holds, and the one that was asked for: a build that does not heed the level is
+     * not asked again and again. */
     detail: Detail;
+    asked: Detail;
   };
 }
 
@@ -142,14 +148,14 @@ export class RingStream implements Stream {
     return this.bytes <= this.options.maxBytes;
   }
 
-  /** The level of a tile from here. One that is shown keeps its level a little past the limit, so
-   * that a camera on the limit does not have it built to and fro. */
+  /** The level of a tile from here. */
   private detailFor(tile: TileId, camera: Camera): Detail {
     const { detailOf } = this.options;
     if (!detailOf) return 'town';
     const far = distanceTo(tile, camera);
-    const shown = this.entries.get(tileKey(tile))?.shown?.detail;
-    return shown && [0.85, 1.15].some((share) => detailOf(far * share) === shown)
+    const shown = this.entries.get(tileKey(tile))?.shown?.asked;
+    return shown &&
+      [-LEVEL_MARGIN_M, LEVEL_MARGIN_M].some((more) => detailOf(Math.max(0, far + more)) === shown)
       ? shown
       : detailOf(far);
   }
@@ -203,7 +209,7 @@ export class RingStream implements Stream {
     for (const entry of inOrder) {
       if (entry.features) {
         const { shown, detail } = entry;
-        const fits = shown?.rules === this.rulesCount && shown.detail === detail;
+        const fits = shown?.rules === this.rulesCount && shown.asked === detail;
         if (!entry.job && !fits) this.build(entry);
       } else if (!entry.fetching && fetching < FETCHES) {
         fetching++;
@@ -280,9 +286,9 @@ export class RingStream implements Stream {
   private show(
     entry: Entry,
     built: TileBuilt,
-    { rules, detail }: { rules: number; detail: Detail },
+    { rules, detail: asked }: { rules: number; detail: Detail },
   ) {
-    const { ids, drawn, bytes } = built;
+    const { ids, drawn, bytes, detail = 'town' } = built;
     const key = tileKey(entry.tile);
     if (entry.shown) {
       // Another level draws every building otherwise: that is no change of the rules'.
@@ -293,8 +299,8 @@ export class RingStream implements Stream {
       if (added >= 0) this.change.added[added] = built;
       else this.change.rebuilt = [...this.change.rebuilt.filter((one) => !same(one)), built];
     } else this.change.added.push(built);
-    entry.shown = { ids, drawn, bytes, rules, detail };
-    this.sizes.set(key + detail, bytes);
+    entry.shown = { ids, drawn, bytes, rules, detail, asked };
+    this.sizes.set(key + asked, bytes);
     this.resting.delete(key);
     this.shed();
   }
@@ -305,7 +311,7 @@ export class RingStream implements Stream {
     this.resting.set(key, { until: performance.now() + REST_MS * 2 ** (times - 1), times });
     this.change.failed.push({ tile: entry.tile, error });
     // A tile that is shown stays as it is; its rules are not tried again.
-    if (entry.shown) Object.assign(entry.shown, { rules: this.rulesCount, detail: entry.detail });
+    if (entry.shown) Object.assign(entry.shown, { rules: this.rulesCount, asked: entry.detail });
     else this.entries.delete(key);
   }
 

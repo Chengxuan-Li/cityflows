@@ -29,6 +29,9 @@ const GIVEN = 6;
 /** A town of the very name asked for counts as this many times its people, so that Rust comes
  * before Rustenburg, but Rome before a hamlet called Rom. */
 const SAME_NAME = 200;
+/** A seat of government counts as this many times its people: Cádiz in Spain before Cadiz in the
+ * Philippines. */
+const SEAT = 2;
 /** People of a town that the service has no number for. */
 const UNKNOWN_PEOPLE = 300;
 
@@ -67,8 +70,9 @@ export function placesOf(answer: unknown, query: string): Found[] {
     // "Freiburg im Breisgau" is a Freiburg, Rustenburg is no Rust.
     const said = plain(name);
     const named = said.startsWith(asked) && !/^[\p{L}\p{N}]/u.test(said.slice(asked.length));
-    const town = typeof row!.feature_code === 'string' && row!.feature_code.startsWith('PPL');
-    return [{ found, town, weight: people * (named ? SAME_NAME : 1) }];
+    const kind = typeof row!.feature_code === 'string' ? row!.feature_code : '';
+    const weight = people * (named ? SAME_NAME : 1) * (/^PPL[AC]/.test(kind) ? SEAT : 1);
+    return [{ found, town: kind.startsWith('PPL'), weight }];
   });
   // The service's own order stands between equals: the sort is stable.
   return all

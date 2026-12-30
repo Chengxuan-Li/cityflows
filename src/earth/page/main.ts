@@ -3,7 +3,7 @@ import { Map as GlMap, setWorkerUrl, type VectorTileSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { Camera, FetchTile } from '../contract';
-import { current, currentLight } from '../rules';
+import { current } from '../rules';
 import { countryAt, fetchTile, onSourceChange, stats } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
@@ -25,7 +25,10 @@ const START: View = { lon: 12, lat: 28, zoom: 1.9, bearing: 0, pitch: 0 };
 
 const gigabytes = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
 /** A phone, or a machine as small: fewer tiles, and buildings without their small parts. */
-const small = matchMedia('(pointer: coarse)').matches || gigabytes < 4;
+const small =
+  gigabytes < 4 || matchMedia('(pointer: coarse), (max-width: 640px), (max-height: 480px)').matches;
+/** Tiles this near the middle of the view have every window, and what stands on the roofs. */
+const TOWN_REACH_M = 1200;
 /** What the tiles may hold, bytes. */
 const room = (small ? 200 : gigabytes < 8 ? 500 : 900) * 2 ** 20;
 
@@ -66,8 +69,9 @@ const fetchWithCountry: FetchTile = async (z, x, y, signal) => {
 const stream = createStream({
   fetchTile: fetchWithCountry,
   newWorker: () => new Worker(new URL('../build.worker.ts', import.meta.url), { type: 'module' }),
-  rules: small ? currentLight : current,
+  rules: current,
   maxBytes: room,
+  detailOf: (distanceM) => (small || distanceM > TOWN_REACH_M ? 'light' : 'town'),
 });
 
 /** What the pictures and the timings read (bench/earth-shots.mjs); ms since the page opened. */

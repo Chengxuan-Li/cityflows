@@ -39,6 +39,12 @@ describe('the places of an answer', () => {
     ).toBe('San José');
   });
 
+  it('puts a seat of government before a somewhat larger town', () => {
+    const spain = row('Cadiz', 'PPLA2', 116979, { admin1: 'Andalusia' });
+    const philippines = row('Cadiz', 'PPL', 129053, { admin1: 'Western Visayas' });
+    expect(placesOf({ results: [philippines, spain] }, 'Cádiz')[0]!.region).toBe('Andalusia');
+  });
+
   it('keeps the codes and the names of the areas', () => {
     expect(placesOf({ results: [row('X', 'PPL', 1, { admin2: 'B' })] }, 'X')).toEqual([
       { name: 'X', admin: ['A', 'B'], region: 'A', country: 'DE', lat: 48, lon: 8 },

@@ -12,7 +12,7 @@ import {
   type TileFeatures,
   type TileId,
 } from '../../src/earth/contract';
-import { tilesInView } from '../../src/earth/page/footprint';
+import { distanceTo, tilesInView } from '../../src/earth/page/footprint';
 import { RingStream } from '../../src/earth/page/ring-stream';
 
 const rules = (version: string) => ({ version }) as Rules;
@@ -27,17 +27,30 @@ const camera = (more: Partial<Camera> = {}): Camera => ({
   minZoom: 13.5,
   ...more,
 });
-const built = (tile: TileId, version: string): TileBuilt => ({
+const built = (tile: TileId, version: string, detail?: Detail): TileBuilt => ({
+  detail,
   tile,
   frame: frameOf(tile),
   rules: version,
   meshes: [],
   ids: ['a', 'b'],
   // `a` is mapped whole: the rules do not change it.
-  drawn: new Uint32Array([1, version.length]),
+  drawn: new Uint32Array([detail === 'light' ? 9 : 1, version.length]),
   bytes: 100,
   transfer: [],
 });
+const far = (distanceM: number): Detail => (distanceM > 300 ? 'light' : 'town');
+const tileOf = (key: string): TileId => {
+  const [, x, y] = key.split('/').map(Number);
+  return { z: 14, x: x!, y: y! };
+};
+/** The tiles asked for, and their levels. */
+const levels = (asked: BuildRequest[]) =>
+  asked.flatMap((request) =>
+    request.type === 'build'
+      ? [[tileKey(request.features.tile), request.options?.detail] as const]
+      : [],
+  );
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A stream with workers that answer when told to. */
@@ -45,7 +58,13 @@ function setUp({
   maxBytes = 1e9,
   workers = 1,
   detailOf,
-}: { maxBytes?: number; workers?: number; detailOf?: (distanceM: number) => Detail } = {}) {
+  heedsDetail = true,
+}: {
+  maxBytes?: number;
+  workers?: number;
+  detailOf?: (distanceM: number) => Detail;
+  heedsDetail?: boolean;
+} = {}) {
   const asked: BuildRequest[] = [];
   const waiting: { reply: (answer: BuildReply) => void; request: BuildRequest }[] = [];
   let ended = 0;
@@ -88,7 +107,11 @@ function setUp({
       reply({
         type: 'built',
         job: request.job,
-        built: built(request.features.tile, request.rules.version),
+        built: built(
+          request.features.tile,
+          request.rules.version,
+          heedsDetail ? request.options?.detail : undefined,
+        ),
         ms: 1,
       });
     await turn();
@@ -215,31 +238,49 @@ describe('the ring stream', () => {
   });
 
   it('builds far tiles lighter, and again when they come near, without a change of the rules', async () => {
-    const { stream, all, asked, changes } = setUp({
-      detailOf: (distanceM) => (distanceM > 300 ? 'light' : 'town'),
-    });
-    const levels = () =>
-      asked.flatMap((request) =>
-        request.type === 'build'
-          ? [[tileKey(request.features.tile), request.options?.detail] as const]
-          : [],
-      );
+    const { stream, all, asked, changes } = setUp({ detailOf: far });
     stream.setView(camera());
     await all();
-    const first = levels();
+    const first = levels(asked);
     expect(first[0]![1]).toBe('town');
+    for (const [key, detail] of first)
+      expect(detail, key).toBe(far(distanceTo(tileOf(key), camera())));
     const light = first.filter(([, detail]) => detail === 'light').map(([key]) => key);
     expect(light.length).toBeGreaterThan(0);
-    // One step of the camera that changes no level: nothing is built.
-    stream.setView(camera({ lon: 7.8523 }));
-    await all();
-    expect(levels()).toHaveLength(first.length);
     changes.length = 0;
     stream.setView(camera({ lon: 7.87 }));
     await all();
-    const rebuilt = changes.flatMap((change) => change.rebuilt.map(({ tile }) => tileKey(tile)));
-    expect(rebuilt.some((key) => light.includes(key))).toBe(true);
+    const rebuilt = changes.flatMap((change) => change.rebuilt);
+    expect(rebuilt.map(({ tile }) => tileKey(tile)).some((key) => light.includes(key))).toBe(true);
     expect(changes.reduce((sum, { buildingsChanged }) => sum + buildingsChanged, 0)).toBe(0);
+  });
+
+  it('keeps a level until a tile is well past the limit', async () => {
+    let limit = 300;
+    const detailOf = (distanceM: number): Detail => (distanceM > limit ? 'light' : 'town');
+    const { stream, all, asked } = setUp({ detailOf });
+    stream.setView(camera());
+    await all();
+    const count = levels(asked).length;
+    // Moving the limit stands for moving the camera by as much.
+    for (limit of [150, 450, 300]) {
+      stream.setView(camera());
+      await all();
+      expect(levels(asked), `${limit}`).toHaveLength(count);
+    }
+    limit = 5000;
+    stream.setView(camera());
+    await all();
+    expect(levels(asked).length).toBeGreaterThan(count);
+  });
+
+  it('does not build for ever with a build that does not heed the level', async () => {
+    const { stream, all, asked } = setUp({ detailOf: far, heedsDetail: false });
+    for (let i = 0; i < 3; i++) {
+      stream.setView(camera());
+      await all();
+    }
+    expect(levels(asked)).toHaveLength(tilesInView(camera()).length);
   });
 
   it('says nothing after it was ended', async () => {
