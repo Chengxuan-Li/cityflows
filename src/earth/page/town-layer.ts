@@ -92,7 +92,7 @@ export class TownLayer implements CustomLayerInterface {
   private renderer?: WebGLRenderer;
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera();
-  private readonly sun = new DirectionalLight('#fff1da', 2.2);
+  private readonly sun = new DirectionalLight('#fff0d8', 1.9);
   private readonly ground: Mesh;
   private readonly tiles = new Map<string, Shown>();
   private origin?: TileId;
@@ -104,7 +104,7 @@ export class TownLayer implements CustomLayerInterface {
   private news: string[] = [];
 
   constructor() {
-    this.scene.add(new HemisphereLight('#e9f1fb', '#c9bfae', 2.1), this.sun, this.sun.target);
+    this.scene.add(new HemisphereLight('#eef3fb', '#d9d0c2', 2.6), this.sun, this.sun.target);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
     const shade = new ShadowMaterial({
@@ -170,7 +170,8 @@ export class TownLayer implements CustomLayerInterface {
       for (const mesh of shown.group.children as Mesh[])
         triangles += mesh.geometry.index!.count / 3;
     }
-    return { tiles: this.tiles.size, triangles, bytes };
+    const geometries = this.renderer?.info.memory.geometries ?? 0;
+    return { tiles: this.tiles.size, geometries, triangles, bytes };
   }
 
   private repaint() {

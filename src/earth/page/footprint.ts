@@ -6,8 +6,8 @@ const RAD = Math.PI / 180;
 /** The map's vertical field of view (MapLibre's own). */
 export const FOV_DEG = 36.87;
 /** The furthest ground drawn from the middle of the view, metres: towards the horizon a tilted
- * view covers without end. */
-const FURTHEST_M = 4500;
+ * view covers without end. Near the ground the first rows of houses hide what is behind them. */
+const furthestM = (eyeM: number) => Math.min(4500, 1500 + 6 * eyeM);
 const EQUATOR_M = 2 * Math.PI * 6378137;
 
 /** A point in tiles from the grid's corner: x east, y south. */
@@ -38,16 +38,17 @@ export function footprint(camera: Camera): At[] {
   const away = ((0.5 * camera.heightPx) / Math.tan(half)) * perPixel;
   const pitch = camera.pitchDeg * RAD;
   const high = away * Math.cos(pitch);
+  const furthest = furthestM(high);
   const across = (Math.tan(half) * camera.widthPx) / camera.heightPx;
   const [sin, cos] = [Math.sin(camera.bearingDeg * RAD), Math.cos(camera.bearingDeg * RAD)];
   /** The ground an edge of the view meets, by its angle above the middle. */
   const edge = (angle: number, side: number): At => {
     const down = pitch + angle;
     const reach = high * Math.tan(Math.min(down, 89 * RAD)) - away * Math.sin(pitch);
-    const ahead = Math.min(FURTHEST_M, reach);
+    const ahead = Math.min(furthest, reach);
     // A ray to the ground this far ahead runs this far along the view's axis.
     const deep = (ahead + away * Math.sin(pitch)) * Math.sin(pitch) + high * Math.cos(pitch);
-    const aside = side * Math.min(FURTHEST_M, deep * across);
+    const aside = side * Math.min(furthest, deep * across);
     return {
       x: middle.x + (sin * ahead + cos * aside) / sideM,
       y: middle.y + (-cos * ahead + sin * aside) / sideM,
@@ -101,4 +102,14 @@ export function tilesInView(camera: Camera, margin = 0): TileId[] {
     }
   // Equal distances keep the order of the rows: the sort is stable.
   return found.sort((a, b) => a.far - b.far).map(({ tile }) => tile);
+}
+
+/** Metres on the ground from the middle of a view to the nearest point of a tile. */
+export function distanceTo(tile: TileId, camera: Pick<Camera, 'lon' | 'lat'>) {
+  const middle = middleOf(camera);
+  // The short way round the world.
+  const east = ((tile.x + 0.5 - middle.x + SIDE * 1.5) % SIDE) - SIDE / 2;
+  const south = tile.y + 0.5 - middle.y;
+  const past = (n: number) => Math.max(0, Math.abs(n) - 0.5);
+  return Math.hypot(past(east), past(south)) * frameOf(tile).sideM;
 }
