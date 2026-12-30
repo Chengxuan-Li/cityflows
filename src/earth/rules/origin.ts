@@ -28,5 +28,10 @@ export function asVisitors(rules: Rules, ours: readonly Rules[]): Rules {
   return taken ? { ...own, name: `${own.name} (a visitor’s)` } : own;
 }
 
+/** The line that says what rules were made from, for a proposal of rules that began with `shown`;
+ * undefined unless that was a regional set or a panel change of one: only those have a credit. */
+export const basisOf = (shown: Rules): string | undefined =>
+  shown.credit && `Based on: ${shown.name}, ${shown.credit}`;
+
 /** A regional set with its terms. */
 export const asRegional = (rules: Rules): Rules => ({ ...rules, ...packTerms });

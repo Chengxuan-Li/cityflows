@@ -3,7 +3,7 @@ import type { RuleColour, RuleRoof, Rules } from '../earth/contract';
 
 /** What a visitor's or a region's rules say of the buildings the map says nothing of
  * (src/earth/rules): the part of `Rules` that the generators of roofs and walls read. Absent, they
- * keep their own look. Heights are filled in before (building-height.ts `withRuleHeights`). */
+ * keep their own look. Heights are filled in before (src/earth/rules/apply.ts). */
 export type BuildingLook = Pick<
   Rules,
   | 'roofShapes'
@@ -94,6 +94,17 @@ export const ruledRoof = (look: BuildingLook | undefined, flat: boolean, seed: n
     flat && look?.flatRoofColours?.length ? look.flatRoofColours : look?.roofColours,
     roll(seed, 3),
   );
+
+/** What the facades (facade-style.ts `facadeLayout`) need for one storey with windows and for two, m. */
+export const storeysM = (storeys: number) => storeys * 2.8 + 0.3;
+/** The height of one building where the rules say `heightM`, a mean: under two storeys it is one for
+ * some buildings and two for the others, as many as keep the mean, since a height between is a storey
+ * with a blank wall over it; and never less than one. */
+export function ruledHeightM(heightM: number, seed: number) {
+  const [one, two] = [storeysM(1), storeysM(2)];
+  if (heightM >= two) return heightM;
+  return roll(seed, 4) < (heightM - one) / (two - one) ? two : one;
+}
 
 /** How far a pitched roof rises over its depth at the rules' pitch; undefined at none. The ridge
  * lies in the middle, so it is half the slope. */

@@ -11,6 +11,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RuleColour, RuleRoof, Rules } from '../src/earth/contract';
 import { named, plain } from '../src/earth/rules';
+import { storeysM } from '../src/render3d/building-look';
 import { packTerms } from '../src/earth/rules/credit';
 import { encodeValues } from '../src/earth/rules/link';
 import { markOf } from '../src/earth/rules/origin';
@@ -56,9 +57,13 @@ const round = (n: number, step: number) => Number((Math.round(n / step) * step).
 const mean = (parts: [number, number][]) =>
   parts.reduce((s, [v, w]) => s + v * w, 0) / parts.reduce((s, [, w]) => s + w, 0);
 
+/** The mean height of its storeys, each building as tall as the app needs to draw that many. */
 function heightOf({ storeys, storey_m }: Pack['no_lidar'][string]) {
   const total = sum(storeys);
-  return Object.entries(storeys).reduce((s, [n, w]) => s + Number(n) * (w / total), 0) * storey_m;
+  return Object.entries(storeys).reduce(
+    (s, [n, w]) => s + Math.max(Number(n) * storey_m, storeysM(Number(n))) * (w / total),
+    0,
+  );
 }
 
 /** The commonest colours of a tally, their shares to the hundredth. */
