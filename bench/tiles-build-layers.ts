@@ -101,7 +101,7 @@ function pooled(builder: LayerBuilder): PoolBuilder<LayerBuildContext> {
       const content = builder.tile(ctx, i, j);
       const key = `${i}${builder.grid === 'near' ? '_' : '-'}${j}`;
       const corner = { x: ctx.origin.x + i * size, z: ctx.origin.y + j * size };
-      const encoded = content && encodeLayerTile(builder.name, key, corner, content);
+      const encoded = content && encodeLayerTile(builder.name, key, corner, content, builder.stepM);
       if (!encoded) return null;
       const meta = encoded.meta;
       return {
@@ -110,6 +110,8 @@ function pooled(builder: LayerBuilder): PoolBuilder<LayerBuildContext> {
           box: meta.box,
           triangles: Object.values(meta.meshes).reduce((s, m) => s + m.triangles, 0),
           instances: Object.values(meta.instances).reduce((s, m) => s + m.count, 0),
+          // TASK-728: a layer stored by steps lists its size as decoded (the budgets read it).
+          ...(builder.stepM !== undefined && { raw: encoded.decoded }),
         },
       };
     },

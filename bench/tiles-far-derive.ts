@@ -23,6 +23,7 @@ import {
   decodeTile3d,
   encodeTile3d,
   FAR3D_KIND,
+  FAR_STEP_M,
   type MeshSource,
   type PlainMesh,
 } from '../src/tiled/geometry3d';
@@ -44,7 +45,8 @@ import { sha256 } from './tiles-pool';
 //   from the trees of the near `vegetation-lite` tiles, in `join/vegetation-far.<hash>.pmtiles`;
 // - `roofs`: the far tiles with buildings again, each far building given the colour and finish of
 //   the roof the near tier draws over it (src/tiled/far-roofs.ts), from the near `3d` and `roofs`
-//   tiles, in `join/far.<hash>.pmtiles`, which the page reads in place of the packs' far tiles.
+//   tiles, in `join/far.<hash>.pmtiles`, which the page reads in place of the packs' far tiles;
+//   stored by steps (TASK-728, geometry3d.ts `FAR_STEP_M`: a page before it cannot read them).
 // Each is listed in the release's `join.layers`. An archive derived by this version from the same
 // source archives (its metadata's `derived`) is taken again as it is.
 //
@@ -153,7 +155,7 @@ async function roofTile(
       if (n) {
         const t = decodeTile3d(new Uint8Array(gunzipSync(n)));
         if (t.meshes.detailedBuildings)
-          addRoofFaces(t.meshes.detailedBuildings, t.meta.origin, faces);
+          addRoofFaces(t.meshes.detailedBuildings, t.meta.origin, faces, t.palette?.colours);
       }
       const r = await roofs?.tile(15, 2 * x + i, 2 * y + j);
       if (r) {
@@ -186,18 +188,23 @@ async function roofTile(
       index: { array: m.index },
     };
   };
+  // TASK-728: stored by steps, as the far tier needs them (geometry3d.ts `FAR_STEP_M`).
   const encoded = encodeTile3d(
     FAR3D_KIND,
     tile.meta.tile,
     tile.meta.origin,
     Object.fromEntries(Object.entries(meshes).map(([k, m]) => [k, world(m)])),
+    [],
+    undefined,
+    undefined,
+    FAR_STEP_M,
   );
   const data = gzip(encoded.bytes);
   return {
     x,
     y,
     data,
-    entry: { bytes: data.length, raw: encoded.bytes.length },
+    entry: { bytes: data.length, raw: encoded.decoded },
     counts: [count, roofed],
   };
 }

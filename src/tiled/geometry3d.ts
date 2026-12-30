@@ -85,6 +85,14 @@ export const MATERIAL_ATTRIBUTES: Record<MeshKind, Record<string, number>> = {
   farRoads: { position: 3, color: 3, farCentre: 2 },
 };
 
+/** An attribute as a tile's meta lists it; `step`, a Float32 one stored by steps (`toSteps`). */
+export interface StoredAttribute {
+  name: string;
+  itemSize: number;
+  normalized: boolean;
+  step?: number;
+}
+
 /** A mesh as plain arrays: its attributes and its index. */
 export interface PlainMesh {
   attributes: Record<string, { array: TiledArray; itemSize: number; normalized: boolean }>;
@@ -103,7 +111,10 @@ export interface Tile3dMeta {
       triangles: number;
       /** 2 or 4: the index's bytes a value (`<mesh>:index`, byte planes). */
       indexBytes: number;
-      attributes: { name: string; itemSize: number; normalized: boolean }[];
+      /** TASK-728: stored by steps (`stepMeshes`): the index in `<mesh>:index:steps`, and each
+       * attribute with a `step` in `<mesh>:<attribute>:steps`. */
+      steps?: boolean;
+      attributes: StoredAttribute[];
     }
   >;
   /** Piers (near tiles): x, z (world), height, base, Float32 each, in `piers`. */
@@ -360,17 +371,21 @@ function quantised(
   name: string,
   attribute: MeshSource['attributes'][string],
   origin: { x: number; z: number },
+  stepM?: number,
 ): { array: TiledArray; normalized: boolean } {
   const values = attribute.array;
+  const round = (v: number) => (stepM && STEPPED.has(name) ? Math.round(v / stepM) * stepM : v);
   if (name === 'position') {
     const out = new Float32Array(values.length);
     for (let i = 0; i < values.length; i += 3) {
-      out[i] = values[i]! - origin.x;
-      out[i + 1] = values[i + 1]!;
-      out[i + 2] = values[i + 2]! - origin.z;
+      out[i] = round(values[i]! - origin.x);
+      out[i + 1] = round(values[i + 1]!);
+      out[i + 2] = round(values[i + 2]! - origin.z);
     }
     return { array: out, normalized: false };
   }
+  if (stepM && STEPPED.has(name))
+    return { array: Float32Array.from(values, round), normalized: attribute.normalized };
   if ((name === 'normal' || name === 'smoothNormal') && !attribute.normalized) {
     const out = new Int8Array(values.length);
     for (let i = 0; i < values.length; i++)
@@ -383,7 +398,8 @@ function quantised(
       out[i] = Math.max(0, Math.min(255, Math.round(values[i]! * 255)));
     return { array: out, normalized: true };
   }
-  if (values instanceof Float32Array || values instanceof Uint8Array)
+  // (Int8: normals as a decoded tile holds them, stored again.)
+  if (values instanceof Float32Array || values instanceof Uint8Array || values instanceof Int8Array)
     return { array: values.slice(), normalized: attribute.normalized };
   // TASK-722: a palette's index (`compactPalette`).
   if (name === 'colourIndex' && values instanceof Uint16Array)
@@ -409,9 +425,146 @@ export function unplanes(bytes: Uint8Array, size: number): Uint16Array | Uint32A
   return out;
 }
 
+/** TASK-728: the far tiers' meshes (the far tiles, the far water) are stored by steps
+ * (`stepMeshes`): their positions and the far buildings' and roads' middles (`farCentre`) to this
+ * many metres. Seen from where those tiers show (hundreds of metres out at the nearest; the far
+ * tier's error is 5 m, lod.ts), 6 cm is nothing; the far water also lies under the near water
+ * (its own tile's, the same triangles), where it moves by 3 cm at most. */
+export const FAR_STEP_M = 1 / 16;
+/** The Float32 attributes rounded to the step; the others are stored by steps exactly (their
+ * bits). */
+const STEPPED = new Set(['position', 'farCentre']);
+
+const zigzag = (d: number) => ((d << 1) ^ (d >> 31)) >>> 0;
+const unzigzag = (z: number) => (z >>> 1) ^ -(z & 1);
+
+/**
+ * TASK-728: a Float32 attribute by steps: each component in turn (every vertex's x, then every
+ * y, ...) as its step from the vertex before, in whole `stepM` (0: the float's bits, exactly),
+ * zigzagged, Uint32 in byte planes. Neighbouring vertices lie close and a building's share its
+ * middle, seed and facade: the steps are small or 0, a third to a half of the bytes gzipped of the
+ * floats as they are (Frankfurt's centre).
+ */
+export function toSteps(values: Float32Array, itemSize: number, stepM: number): Uint8Array {
+  const n = values.length / itemSize;
+  const bits = new Int32Array(values.buffer, values.byteOffset, values.length);
+  const out = new Uint32Array(values.length);
+  for (let c = 0; c < itemSize; c++)
+    for (let v = 0, last = 0; v < n; v++) {
+      const k = stepM ? Math.round(values[v * itemSize + c]! / stepM) : bits[v * itemSize + c]!;
+      out[c * n + v] = zigzag((k - last) | 0);
+      last = k;
+    }
+  return planes(out);
+}
+
+/** `toSteps` read back. */
+export function fromSteps(bytes: Uint8Array, itemSize: number, stepM: number): Float32Array {
+  const steps = unplanes(bytes, 4);
+  const n = steps.length / itemSize;
+  const out = new Float32Array(steps.length);
+  const bits = new Int32Array(out.buffer);
+  for (let c = 0; c < itemSize; c++)
+    for (let v = 0, last = 0; v < n; v++) {
+      last = (last + unzigzag(steps[c * n + v]!)) | 0;
+      if (stepM) out[v * itemSize + c] = last * stepM;
+      else bits[v * itemSize + c] = last;
+    }
+  return out;
+}
+
+/** TASK-728: an index by steps: each value's distance below one past the highest before it (a
+ * welded mesh takes its vertices in order: 0 at each one's first use), zigzagged, Uint32 in byte
+ * planes. */
+export function indexToSteps(index: ArrayLike<number>): Uint8Array {
+  const out = new Uint32Array(index.length);
+  for (let k = 0, next = 0; k < index.length; k++) {
+    const v = index[k]!;
+    out[k] = zigzag(next - v);
+    if (v >= next) next = v + 1;
+  }
+  return planes(out);
+}
+
+/** `indexToSteps` read back, Uint16 for a mesh under 65,536 vertices (as `welded` keeps it). */
+export function indexFromSteps(bytes: Uint8Array, vertices: number): Uint16Array | Uint32Array {
+  const steps = unplanes(bytes, 4);
+  const out = vertices < 65536 ? new Uint16Array(steps.length) : new Uint32Array(steps.length);
+  for (let k = 0, next = 0; k < steps.length; k++) {
+    const v = next - unzigzag(steps[k]!);
+    out[k] = v;
+    if (v >= next) next = v + 1;
+  }
+  return out;
+}
+
+/** TASK-728: a welded mesh's stored arrays (by name, from `prefix`, e.g. `farBuildings:`) and its
+ * attributes' entries: by steps where `stepM` is given (`toSteps`: its Float32 attributes, with
+ * `STEPPED` ones in whole `stepM`; `indexToSteps`), else as they are (the index in byte planes). */
+export function storedMesh(mesh: PlainMesh, prefix: string, stepM?: number) {
+  const arrays: Record<string, TiledArray> = {};
+  const attributes: StoredAttribute[] = [];
+  for (const [name, a] of Object.entries(mesh.attributes)) {
+    const entry: StoredAttribute = { name, itemSize: a.itemSize, normalized: a.normalized };
+    if (stepM !== undefined && a.array instanceof Float32Array) {
+      entry.step = STEPPED.has(name) ? stepM : 0;
+      arrays[`${prefix}${name}:steps`] = toSteps(a.array, a.itemSize, entry.step);
+    } else arrays[`${prefix}${name}`] = a.array;
+    attributes.push(entry);
+  }
+  if (stepM !== undefined) arrays[`${prefix}index:steps`] = indexToSteps(mesh.index);
+  else arrays[`${prefix}index`] = planes(mesh.index);
+  // What the steps add or save against the arrays as they decode (`decoded`, encodeTile3d).
+  let extra = 0;
+  for (const a of Object.values(mesh.attributes)) extra += a.array.byteLength;
+  extra += mesh.index.byteLength;
+  for (const a of Object.values(arrays)) extra -= a.byteLength;
+  return { arrays, attributes, extra, ...(stepM !== undefined && { steps: true as const }) };
+}
+
+/** A stored mesh read back (`storedMesh`): its index and attributes from `arrays`, those by steps
+ * decoded; `what` names it in an error. */
+export function readMesh(
+  arrays: Record<string, TiledArray>,
+  prefix: string,
+  m: { vertices: number; indexBytes: number; steps?: boolean; attributes: StoredAttribute[] },
+  what: string,
+): PlainMesh {
+  const bytesOf = (name: string) => {
+    const array = arrays[name];
+    if (!(array instanceof Uint8Array)) throw new Error(`${what}: no ${name}`);
+    return array;
+  };
+  const mesh: PlainMesh = {
+    attributes: {},
+    index: m.steps
+      ? indexFromSteps(bytesOf(`${prefix}index:steps`), m.vertices)
+      : unplanes(bytesOf(`${prefix}index`), m.indexBytes),
+  };
+  for (const { name, itemSize, normalized, step } of m.attributes) {
+    if (step !== undefined) {
+      mesh.attributes[name] = {
+        array: fromSteps(bytesOf(`${prefix}${name}:steps`), itemSize, step),
+        itemSize,
+        normalized,
+      };
+      continue;
+    }
+    const array = arrays[`${prefix}${name}`];
+    if (!array) throw new Error(`${what}: no ${prefix}${name}`);
+    mesh.attributes[name] = { array, itemSize, normalized };
+  }
+  return mesh;
+}
+
 /** The mesh's attributes (as `quantised` keeps them) and its vertices welded: equal ones made one
- * through the index, the triangles as they were. */
-export function welded(mesh: MeshSource, origin: { x: number; z: number }): PlainMesh {
+ * through the index, the triangles as they were; with `stepM`, its positions and `farCentre` to
+ * that many metres first (`FAR_STEP_M`). */
+export function welded(
+  mesh: MeshSource,
+  origin: { x: number; z: number },
+  stepM?: number,
+): PlainMesh {
   const names = Object.keys(mesh.attributes).sort();
   const position = mesh.attributes.position;
   if (!position) throw new Error('geometry3d: a mesh without positions');
@@ -420,7 +573,7 @@ export function welded(mesh: MeshSource, origin: { x: number; z: number }): Plai
     const attribute = mesh.attributes[name]!;
     if (attribute.array.length !== count * attribute.itemSize)
       throw new Error(`geometry3d: ${name} has ${attribute.array.length} values for ${count}`);
-    const { array, normalized } = quantised(name, attribute, origin);
+    const { array, normalized } = quantised(name, attribute, origin, stepM);
     const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
     return {
       name,
@@ -491,7 +644,8 @@ export function encodeTile3d(
   piers: readonly { x: number; y: number; height: number; base: number }[] = [],
   ids?: RefRanges,
   palette?: PaletteSource,
-): { bytes: Uint8Array; meta: Tile3dMeta } {
+  stepM?: number,
+): { bytes: Uint8Array; meta: Tile3dMeta; decoded: number } {
   const arrays: Record<string, TiledArray> = {};
   const meta: Tile3dMeta = { origin, tile, meshes: {}, piers: piers.length };
   let compact: ReturnType<typeof compactPalette> | undefined;
@@ -520,9 +674,10 @@ export function encodeTile3d(
   }
   const min: [number, number, number] = [Infinity, Infinity, Infinity],
     max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  let decodedExtra = 0;
   for (const [name, source] of Object.entries(meshes)) {
     if (!source?.attributes.position?.array.length) continue;
-    const mesh = welded(source, origin);
+    const mesh = welded(source, origin, stepM);
     const p = mesh.attributes.position!.array;
     for (let i = 0; i < p.length; i += 3)
       for (let k = 0; k < 3; k++) {
@@ -530,20 +685,18 @@ export function encodeTile3d(
         if (v < min[k]!) min[k] = v;
         if (v > max[k]!) max[k] = v;
       }
+    const stored = storedMesh(mesh, `${name}:`, stepM);
     meta.meshes[name] = {
       vertices: p.length / 3,
       triangles: mesh.index.length / 3,
       indexBytes: mesh.index.BYTES_PER_ELEMENT,
-      attributes: Object.entries(mesh.attributes).map(([attribute, a]) => ({
-        name: attribute,
-        itemSize: a.itemSize,
-        normalized: a.normalized,
-      })),
+      ...(stored.steps && { steps: true }),
+      attributes: stored.attributes,
     };
-    for (const [attribute, a] of Object.entries(mesh.attributes))
-      arrays[`${name}:${attribute}`] =
-        compact && attribute === 'colourIndex' ? indexSteps(a.array) : a.array;
-    arrays[`${name}:index`] = planes(mesh.index);
+    if (compact && mesh.attributes.colourIndex)
+      stored.arrays[`${name}:colourIndex`] = indexSteps(mesh.attributes.colourIndex.array);
+    Object.assign(arrays, stored.arrays);
+    decodedExtra += stored.extra;
   }
   if (piers.length)
     arrays.piers = new Float32Array(piers.flatMap((p) => [p.x, p.y, p.height, p.base]));
@@ -564,7 +717,10 @@ export function encodeTile3d(
     arrays.palette = compact.colours;
     arrays['palette:owners'] = rows;
   }
-  return { bytes: encodeTiled(kind, meta, arrays), meta };
+  const bytes = encodeTiled(kind, meta, arrays);
+  // TASK-728: `decoded`, about its size as decoded (its arrays as the page holds them; the file's
+  // own size where nothing is stored by steps): what a manifest's `raw` gives the budgets.
+  return { bytes, meta, decoded: bytes.length + decodedExtra };
 }
 
 /** A tile's meshes and piers from its file (after gunzip): the attributes are views on its
@@ -576,18 +732,12 @@ export function decodeTile3d(file: TiledFile | Uint8Array) {
     throw new Error(`Not a 3D tile: ${tiled.kind}`);
   const meta = tiled.meta;
   const meshes: Partial<Record<MeshKind, PlainMesh>> = {};
-  for (const [name, { attributes, indexBytes }] of Object.entries(meta.meshes)) {
-    const index = tiled.arrays[`${name}:index`];
-    if (!(index instanceof Uint8Array)) throw new Error(`3D tile: no index for ${name}`);
-    const mesh: PlainMesh = { attributes: {}, index: unplanes(index, indexBytes) };
-    for (const { name: attribute, itemSize, normalized } of attributes) {
-      let array = tiled.arrays[`${name}:${attribute}`];
-      if (!array) throw new Error(`3D tile: no ${name} ${attribute}`);
-      // TASK-722: a palette's index, stored as its steps.
-      if (meta.palette && attribute === 'colourIndex' && array instanceof Uint8Array)
-        array = unindexSteps(array, meta.palette.entries);
-      mesh.attributes[attribute] = { array, itemSize, normalized };
-    }
+  for (const [name, m] of Object.entries(meta.meshes)) {
+    const mesh = readMesh(tiled.arrays, `${name}:`, m, '3D tile');
+    // TASK-722: a palette's index, stored as its steps.
+    const index = mesh.attributes.colourIndex;
+    if (meta.palette && index?.array instanceof Uint8Array)
+      index.array = unindexSteps(index.array, meta.palette.entries);
     meshes[name as MeshKind] = mesh;
   }
   const piers = tiled.arrays.piers;

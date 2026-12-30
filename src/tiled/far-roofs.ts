@@ -21,8 +21,9 @@ import type { PlainMesh } from './geometry3d';
  * WebGL's default (0, 0, 0, 1): none found.
  */
 
-/** Bumped whenever the far roofs a pack step derives from the same tiles change. */
-export const FAR_ROOFS_VERSION = 1;
+/** Bumped whenever the far roofs a pack step derives from the same tiles change (2: TASK-728,
+ * the tiles stored by steps). */
+export const FAR_ROOFS_VERSION = 2;
 /** The faces that are roofs: as the far shader tells a wall (|n.y| < 0.12). */
 const ROOF_UP = 0.12;
 /** The lookup grid's cell, metres. */
@@ -38,13 +39,24 @@ interface Faces {
 }
 
 /** The up-facing faces of a near mesh (positions from `origin`) with the attributes of a building
- * mesh (context.ts: `facade`, `color`, `windowInfo`, `uv`), added to `faces`. */
-export function addRoofFaces(mesh: PlainMesh, origin: { x: number; z: number }, faces: Faces) {
+ * mesh (context.ts: `facade`, `color`, `windowInfo`, `uv`), added to `faces`; a mesh of a tile with
+ * a palette (TASK-722) has its colours by `colourIndex` in `palette` (the tile's RGBA entries, as
+ * `color` holds them). */
+export function addRoofFaces(
+  mesh: PlainMesh,
+  origin: { x: number; z: number },
+  faces: Faces,
+  palette?: Uint8Array,
+) {
   const p = mesh.attributes.position!.array,
     f = mesh.attributes.facade!.array,
-    c = mesh.attributes.color!.array,
+    colour = mesh.attributes.color?.array,
+    index3 = mesh.attributes.colourIndex?.array,
     w = mesh.attributes.windowInfo?.array,
     uv = mesh.attributes.uv?.array;
+  // A vertex's colour channel `k`: its own, else its palette entry's.
+  const c = (v: number, k: number) =>
+    colour ? colour[v * 3 + k]! : index3 && palette ? palette[index3[v]! * 4 + k]! : 0;
   const index = mesh.index;
   for (let t = 0; t < index.length; t += 3) {
     const a = index[t]!,
@@ -71,9 +83,9 @@ export function addRoofFaces(mesh: PlainMesh, origin: { x: number; z: number }, 
       (packed >> 16) & 255,
       (packed >> 8) & 255,
       packed & 255,
-      c[a * 3]!,
-      c[a * 3 + 1]!,
-      c[a * 3 + 2]!,
+      c(a, 0),
+      c(a, 1),
+      c(a, 2),
     );
   }
 }
@@ -95,12 +107,8 @@ function inFace(faces: Faces, k: number, x: number, z: number) {
   return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
 }
 
-/**
- * The far buildings' `farRoof` and `farRoofColour` (one record a vertex) from the roof faces of
- * their near tiles: each building's (its vertices share `farCentre`'s x and z) the highest face
- * under its middle.
- */
-export function farRoofAttributes(far: PlainMesh, faces: Faces) {
+/** The highest of `faces` over a point (its index), or -1: by a grid of `CELL_M` cells. */
+export function roofLookup(faces: Faces): (x: number, z: number) => number {
   const n = faces.top.length;
   let x0 = Infinity,
     z0 = Infinity,
@@ -147,6 +155,16 @@ export function farRoofAttributes(far: PlainMesh, faces: Faces) {
       if ((best < 0 || faces.top[k]! > faces.top[best]!) && inFace(faces, k, x, z)) best = k;
     return best;
   };
+  return roofAt;
+}
+
+/**
+ * The far buildings' `farRoof` and `farRoofColour` (one record a vertex) from the roof faces of
+ * their near tiles: each building's (its vertices share `farCentre`'s x and z) the highest face
+ * under its middle.
+ */
+export function farRoofAttributes(far: PlainMesh, faces: Faces) {
+  const roofAt = roofLookup(faces);
   const centre = far.attributes.farCentre!;
   const count = far.attributes.position!.array.length / 3;
   const roof = new Uint8Array(count * 4),
@@ -172,4 +190,58 @@ export function farRoofAttributes(far: PlainMesh, faces: Faces) {
     for (let i = 0; i < 3; i++) colour[v * 4 + i] = faces.info[k * 7 + 4 + i]!;
   }
   return { roof, colour, buildings, roofed };
+}
+
+/** TASK-728: the up-facing faces of a far tile's buildings (positions from `origin`) whose roof
+ * was found (`farRoofAttributes`), added to `faces` with that roof's finish and colours, for the
+ * coarse levels' boxes (tiles-pack.ts `paintTile`). */
+export function addFarRoofFaces(far: PlainMesh, origin: { x: number; z: number }, faces: Faces) {
+  const roof = far.attributes.farRoof?.array,
+    colour = far.attributes.farRoofColour?.array;
+  if (!roof || !colour) return;
+  const p = far.attributes.position!.array;
+  const index = far.index;
+  for (let t = 0; t < index.length; t += 3) {
+    const a = index[t]!,
+      b = index[t + 1]!,
+      d = index[t + 2]!;
+    if (colour[a * 4 + 3]! >= 128) continue;
+    const ux = p[b * 3]! - p[a * 3]!,
+      uy = p[b * 3 + 1]! - p[a * 3 + 1]!,
+      uz = p[b * 3 + 2]! - p[a * 3 + 2]!;
+    const vx = p[d * 3]! - p[a * 3]!,
+      vy = p[d * 3 + 1]! - p[a * 3 + 1]!,
+      vz = p[d * 3 + 2]! - p[a * 3 + 2]!;
+    const nx = uy * vz - uz * vy,
+      ny = uz * vx - ux * vz,
+      nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    if (!len || Math.abs(ny) / len < ROOF_UP) continue;
+    for (const v of [a, b, d]) faces.xz.push(p[v * 3]! + origin.x, p[v * 3 + 2]! + origin.z);
+    faces.top.push(Math.max(p[a * 3 + 1]!, p[b * 3 + 1]!, p[d * 3 + 1]!));
+    faces.info.push(
+      roof[a * 4]!,
+      roof[a * 4 + 1]!,
+      roof[a * 4 + 2]!,
+      roof[a * 4 + 3]!,
+      colour[a * 4]!,
+      colour[a * 4 + 1]!,
+      colour[a * 4 + 2]!,
+    );
+  }
+}
+
+const linear = (byte: number) => {
+  const c = byte / 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+};
+
+/** TASK-728: the colour face `k` of `faces` shows in the model city, linear: its finish's where it
+ * has one (sRGB bytes; style-looks.ts `modelRoofFinish` draws that colour), else its vertex
+ * colour (linear bytes, as `color` holds it). */
+export function roofColourOf(faces: Faces, k: number): [number, number, number] {
+  const i = faces.info;
+  return i[k * 7]! > 0
+    ? [linear(i[k * 7 + 1]!), linear(i[k * 7 + 2]!), linear(i[k * 7 + 3]!)]
+    : [i[k * 7 + 4]! / 255, i[k * 7 + 5]! / 255, i[k * 7 + 6]! / 255];
 }
