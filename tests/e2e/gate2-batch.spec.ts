@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, city } from './helpers';
+import { button, city, mapReady } from './helpers';
 
 async function point(page: Page, x: number, y: number) {
   const bounds = (await page.getByLabel('City map').boundingBox())!;
@@ -34,6 +34,7 @@ test('box selection edits street speeds in one undoable batch @smoke', async ({
   await page.getByLabel('Speed limit (km/h)').fill('45');
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+  await mapReady(page);
   const road = await point(page, 60, 1.5);
   await page.mouse.click(road.x, road.y);
   await page.getByText('Lanes and street settings', { exact: true }).click();
@@ -65,6 +66,7 @@ test('opposite-direction batches keep the edited survivors selected and can rest
   await expect(page.getByLabel('Speed limit (km/h)')).toHaveValue('45');
   await expect(page.getByLabel('Lanes per direction')).toHaveValue('2');
   await expect(page.getByRole('combobox', { name: 'Direction', exact: true })).toHaveValue('one');
+  await expect.poll(async () => (await city(page)).roads['r:26']).toBeUndefined();
   const oneWay = await page.evaluate(() => window.cityflows!.city!());
   expect(Object.keys(oneWay.roads)).toHaveLength(Object.keys(before.roads).length - 2);
   expect(oneWay.roads['r:26']).toBeUndefined();
@@ -74,12 +76,15 @@ test('opposite-direction batches keep the edited survivors selected and can rest
   await page.getByRole('combobox', { name: 'Direction', exact: true }).selectOption('both');
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Direction', exact: true })).toHaveValue('both');
-  const twoWay = await page.evaluate(() => window.cityflows!.city!());
-  expect(Object.keys(twoWay.roads)).toHaveLength(Object.keys(before.roads).length);
+  // An edit runs in a worker: the city has it a moment later.
+  await expect
+    .poll(async () => Object.keys((await city(page)).roads).length)
+    .toBe(Object.keys(before.roads).length);
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
-  const undone = await page.evaluate(() => window.cityflows!.city!());
-  expect(undone).toEqual({ ...before, version: undone.version });
+  await expect
+    .poll(async () => ({ ...(await city(page)), version: before.version }))
+    .toEqual(before);
 });
 
 test('a crossing centerline is box-selected without endpoints inside; Shift-click toggles roads', async ({
@@ -130,9 +135,7 @@ test('mixed fields preserve untouched values, and lanes, class and direction com
   await expect
     .poll(async () => Object.values((await city(page)).roads).some((r) => r.lanes.length === 3))
     .toBe(true);
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
+  await mapReady(page);
   const second = await point(page, 180, 0);
   await page.keyboard.down('Shift');
   await page.mouse.click(second.x, second.y);
@@ -151,6 +154,7 @@ test('mixed fields preserve untouched values, and lanes, class and direction com
   await page.getByRole('combobox', { name: 'Direction', exact: true }).selectOption('one');
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(page.getByLabel('Road class')).toHaveValue('secondary');
+  await expect.poll(async () => (await city(page)).version).toBeGreaterThan(before.version);
   const after = await page.evaluate(() => window.cityflows!.city!());
   expect(after.version).toBe(before.version + 1);
   expect(after.roads['r:26']!.lanes).toHaveLength(2);
@@ -159,6 +163,7 @@ test('mixed fields preserve untouched values, and lanes, class and direction com
   expect(after.roads['r:30']!.speedLimitMps).toBe(before.roads['r:30']!.speedLimitMps);
   expect(after.roads['r:27']).toBeUndefined();
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
-  const undone = await page.evaluate(() => window.cityflows!.city!());
-  expect(undone).toEqual({ ...before, version: undone.version });
+  await expect
+    .poll(async () => ({ ...(await city(page)), version: before.version }))
+    .toEqual(before);
 });
