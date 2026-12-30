@@ -21,7 +21,7 @@
  */
 import type { ContextFeature } from '../schema/city';
 
-export const CONTRACT = 2;
+export const CONTRACT = 3;
 
 /** The only zoom of tiles. */
 export const TILE_Z = 14;
@@ -170,16 +170,28 @@ export interface TileBuilt {
   /** What the tile holds in memory, bytes of all its arrays. */
   bytes: number;
   transfer: ArrayBuffer[];
+  /** The level it was built at (contract 3); absent means `town`. */
+  detail?: Detail;
+}
+
+/** How much of each building is built (contract 3). `town`, where nothing is said: walls, roofs,
+ * windows, doors and what stands on the roofs. `full` adds what is seen only from near
+ * (balconies). `light`, for a phone or a far tile: walls, roofs and a band of windows a storey. It
+ * is the view's and the device's matter, so it is no part of the rules. */
+export type Detail = 'full' | 'town' | 'light';
+
+export interface BuildOptions {
+  detail?: Detail;
 }
 
 /** Builds a tile's meshes. Pure: the same features and rules give the same bytes. It runs in a
  * worker (`build.worker.ts`), which speaks `BuildRequest` and `BuildReply`. */
-export type BuildTile = (features: TileFeatures, rules: Rules) => TileBuilt;
+export type BuildTile = (features: TileFeatures, rules: Rules, options?: BuildOptions) => TileBuilt;
 
 /** To the build worker. `cancel` asks it to drop a job it has not finished; a reply to a cancelled
  * job may still come and is to be thrown away. */
 export type BuildRequest =
-  | { type: 'build'; job: number; features: TileFeatures; rules: Rules }
+  | { type: 'build'; job: number; features: TileFeatures; rules: Rules; options?: BuildOptions }
   | { type: 'cancel'; job: number };
 
 /** From the build worker. `built` comes with `built.transfer` as its transfer list. */
@@ -261,6 +273,11 @@ export interface StreamOptions {
   /** The most the loaded tiles may hold, bytes (`TileBuilt.bytes`, summed). The page chooses it
    * by the device. */
   maxBytes: number;
+  /** The level a tile is built at, by the distance on the ground from the middle of the view to
+   * the tile's nearest point, metres (contract 3). Absent: every tile at `town`. When the answer
+   * for a loaded tile changes, the loader builds it again and reports it under `rebuilt`; such a
+   * rebuild adds nothing to `buildingsChanged`. */
+  detailOf?: (distanceM: number) => Detail;
 }
 
 export type CreateStream = (options: StreamOptions) => Stream;

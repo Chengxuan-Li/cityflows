@@ -1,0 +1,104 @@
+/** Which tiles a view needs: those its ground covers, nearest the middle first. Pure numbers. */
+import { TILE_Z, frameOf, tileAt, type Camera, type TileId } from '../contract';
+
+const SIDE = 2 ** TILE_Z;
+const RAD = Math.PI / 180;
+/** The map's vertical field of view (MapLibre's own). */
+export const FOV_DEG = 36.87;
+/** The furthest ground drawn from the middle of the view, metres: towards the horizon a tilted
+ * view covers without end. */
+const FURTHEST_M = 4500;
+const EQUATOR_M = 2 * Math.PI * 6378137;
+
+/** A point in tiles from the grid's corner: x east, y south. */
+interface At {
+  x: number;
+  y: number;
+}
+
+/** Where the middle of the view is, in tiles. */
+export function middleOf({ lon, lat }: Pick<Camera, 'lon' | 'lat'>): At {
+  const s = Math.sin(Math.max(-85.0511, Math.min(85.0511, lat)) * RAD);
+  return {
+    x: ((lon + 180) / 360) * SIDE,
+    y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * SIDE,
+  };
+}
+
+/** Metres on the ground to a CSS pixel in the middle of the view. */
+export const metresPerPixel = ({ lat, zoom }: Pick<Camera, 'lat' | 'zoom'>) =>
+  (EQUATOR_M * Math.cos(lat * RAD)) / (512 * 2 ** zoom);
+
+/** The ground in view: a convex outline, in tiles. */
+export function footprint(camera: Camera): At[] {
+  const middle = middleOf(camera);
+  const { sideM } = frameOf(tileAt(camera.lon, camera.lat));
+  const perPixel = metresPerPixel(camera);
+  const half = (FOV_DEG / 2) * RAD;
+  const away = ((0.5 * camera.heightPx) / Math.tan(half)) * perPixel;
+  const pitch = camera.pitchDeg * RAD;
+  const high = away * Math.cos(pitch);
+  const across = (Math.tan(half) * camera.widthPx) / camera.heightPx;
+  const [sin, cos] = [Math.sin(camera.bearingDeg * RAD), Math.cos(camera.bearingDeg * RAD)];
+  /** The ground an edge of the view meets, by its angle above the middle. */
+  const edge = (angle: number, side: number): At => {
+    const down = pitch + angle;
+    const reach = high * Math.tan(Math.min(down, 89 * RAD)) - away * Math.sin(pitch);
+    const ahead = Math.min(FURTHEST_M, reach);
+    // A ray to the ground this far ahead runs this far along the view's axis.
+    const deep = (ahead + away * Math.sin(pitch)) * Math.sin(pitch) + high * Math.cos(pitch);
+    const aside = side * Math.min(FURTHEST_M, deep * across);
+    return {
+      x: middle.x + (sin * ahead + cos * aside) / sideM,
+      y: middle.y + (-cos * ahead + sin * aside) / sideM,
+    };
+  };
+  return [edge(-half, -1), edge(half, -1), edge(half, 1), edge(-half, 1)];
+}
+
+/** Whether a convex outline and the unit square at `x`, `y` meet, the square grown by `margin`. */
+function meets(outline: At[], x: number, y: number, margin: number) {
+  const [x0, y0, x1, y1] = [x - margin, y - margin, x + 1 + margin, y + 1 + margin];
+  const corners = [
+    { x: x0, y: y0 },
+    { x: x1, y: y0 },
+    { x: x1, y: y1 },
+    { x: x0, y: y1 },
+  ];
+  const axes = [
+    { x: 1, y: 0 },
+    { x: 0, y: 1 },
+    ...outline.map((a, i) => {
+      const b = outline[(i + 1) % outline.length]!;
+      return { x: a.y - b.y, y: b.x - a.x };
+    }),
+  ];
+  return axes.every((axis) => {
+    const on = (points: At[]) => points.map((p) => p.x * axis.x + p.y * axis.y);
+    const [a, b] = [on(outline), on(corners)];
+    return Math.max(...a) >= Math.min(...b) && Math.max(...b) >= Math.min(...a);
+  });
+}
+
+/** The tiles a view needs, nearest the middle first; `margin` adds those so near its edge, in
+ * tiles. None below the view's `minZoom`. */
+export function tilesInView(camera: Camera, margin = 0): TileId[] {
+  if (camera.zoom < camera.minZoom || !(camera.widthPx > 0) || !(camera.heightPx > 0)) return [];
+  const outline = footprint(camera);
+  const middle = middleOf(camera);
+  const range = (of: (p: At) => number) => {
+    const all = outline.map(of);
+    return [Math.floor(Math.min(...all) - margin), Math.floor(Math.max(...all) + margin)] as const;
+  };
+  const [x0, x1] = range((p) => p.x);
+  const [y0, y1] = range((p) => p.y);
+  const found: { tile: TileId; far: number }[] = [];
+  for (let y = Math.max(0, y0); y <= Math.min(SIDE - 1, y1); y++)
+    for (let x = x0; x <= x1; x++) {
+      if (!meets(outline, x, y, margin)) continue;
+      const tile: TileId = { z: TILE_Z, x: ((x % SIDE) + SIDE) % SIDE, y };
+      found.push({ tile, far: Math.hypot(x + 0.5 - middle.x, y + 0.5 - middle.y) });
+    }
+  // Equal distances keep the order of the rows: the sort is stable.
+  return found.sort((a, b) => a.far - b.far).map(({ tile }) => tile);
+}
