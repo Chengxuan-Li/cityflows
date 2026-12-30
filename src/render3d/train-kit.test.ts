@@ -443,25 +443,25 @@ test('TASK-332 coupled cab ends reach into the gap and a coupler meets the neigh
   expect(coupler).toBeCloseTo(21.8 / 2 + 0.37, 5);
 });
 
-test('TASK-740 ICE tapers in width and roof height well before its tip', () => {
+test('TASK-740 ICE falls from its roof to a blunt nose in one convex curve', () => {
   const v = builtVariant('ice');
   const body = bodyGeometry(v);
   const pos = body.getAttribute('position'),
     part = body.getAttribute('aPart');
-  const slice = (behind: number) => {
-    let width = 0,
-      height = 0;
-    for (let i = 0; i < pos.count; i++) {
-      if (part.getX(i) !== bodyParts.frontNose || pos.getX(i) < v.nose.lengthM - behind) continue;
-      width = Math.max(width, 2 * Math.abs(pos.getZ(i)));
-      height = Math.max(height, pos.getY(i));
-    }
-    return { width, height };
-  };
-  expect(slice(0.5).width).toBeLessThan(2);
-  expect(slice(0.5).height).toBeLessThan(2);
-  expect(slice(3).width).toBeLessThan(v.widthM * 0.94);
-  expect(slice(3).height).toBeLessThan(3);
+  // The crown over the nose's length, from its base to its tip.
+  const crown = new Map<number, number>();
+  for (let i = 0; i < pos.count; i++) {
+    if (part.getX(i) !== bodyParts.frontNose) continue;
+    const x = Math.round(pos.getX(i) * 1000) / 1000;
+    crown.set(x, Math.max(crown.get(x) ?? 0, pos.getY(i)));
+  }
+  const line = [...crown].sort((a, b) => a[0] - b[0]);
+  // It falls ever more steeply: a long flat snout ahead of the windscreen would level out.
+  const slopes = line.slice(1).map(([x, y], i) => (y - line[i]![1]) / (x - line[i]![0]));
+  for (let i = 1; i < slopes.length; i++) expect(slopes[i]).toBeLessThan(slopes[i - 1]! + 1e-3);
+  const height = (behind: number) => line.find(([x]) => x >= v.nose.lengthM - behind)![1];
+  expect(height(0.5)).toBeGreaterThan(2.1);
+  expect(height(1.6)).toBeGreaterThan(2.8);
 });
 
 test('TASK-740 regional control car and locomotive bracket two decks and meet at the buffers', () => {

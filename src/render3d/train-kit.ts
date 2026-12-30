@@ -219,7 +219,7 @@ function noseRings(v: TrainVariant, half: { y: number; z: number }[], nose: Nose
         // converge independently of the plan curve.
         // Keep the lower flanks outside the leading bogie. Roll the skirt
         // under only ahead of the axle boxes, leaving the visor unchanged.
-        const under = Math.max(0, Math.min(1, (x - 4.5) / 2.1));
+        const under = Math.max(0, Math.min(1, (x - lengthM + 3.1) / 2.1));
         const lower = under * under * (3 - 2 * under);
         const round = lower + (Math.min(1, (2 * x) / lengthM) - lower) * Math.min(1, 3 * h);
         const z = ((1 - round) * p.z * 2) / v.widthM + round * Math.sqrt(1 - (2 * h - 1) ** 2);
