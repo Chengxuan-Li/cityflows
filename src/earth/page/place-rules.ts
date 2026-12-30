@@ -4,7 +4,7 @@ import type { FetchTile, Rules } from '../contract';
 import { decodeRules, encodeRules, plain } from '../rules';
 import type { rulesFor } from '../rules/regional';
 import type { Place } from './address';
-import { isChangeOf, type Origin } from './whose';
+import { isChangeOf, sameValues, type Origin } from './whose';
 
 /** Tiles of a place wait this long for the code of its region, ms from the choice. Most of it goes
  * by while the first tile is fetched and the camera flies. */
@@ -55,7 +55,7 @@ export class PlaceRules {
   /** The visitor's rules now: a step of the panel, which leaves them whose they were, or a set
    * that was `pasted`. */
   change(rules: Rules, pasted = false) {
-    this.changed = rules.version === this.own?.version ? undefined : rules;
+    this.changed = this.own && sameValues(rules, this.own) ? undefined : rules;
     if (!this.changed) this.origin = 'place';
     else if (pasted) this.origin = 'pasted';
     this.options.setRules(this.changed ?? rules);
@@ -91,7 +91,7 @@ export class PlaceRules {
       if (!this.changed) setRules(rules);
       if (!codes) return;
       this.own = rules;
-      if (this.changed?.version === rules.version) this.changed = undefined;
+      if (this.changed && sameValues(this.changed, rules)) this.changed = undefined;
       if (!this.changed) this.origin = 'place';
       else if (this.origin === 'link' && isChangeOf(this.changed, rules)) this.origin = 'moved';
       onNews();

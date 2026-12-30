@@ -10,7 +10,7 @@ import { ChangeCount } from './change-count';
 import { tilesInView } from './footprint';
 import { mappedRoofs, type MappedRoofs } from './mapped-roofs';
 import { PlaceRules } from './place-rules';
-import { whose } from './whose';
+import { sameValues, whose } from './whose';
 
 /** The address follows a dragged slider when it rests: browsers refuse too many changes of it. */
 const REST_MS = 300;
@@ -85,7 +85,7 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
     part('name').textContent = title;
     part('credit').textContent = line;
     // Rules that came with the address are what the panel goes back to: this goes to the place's.
-    part('own').hidden = given.version === own.version;
+    part('own').hidden = sameValues(given, own);
   }
 
   const roofs = new Map<string, MappedRoofs>();

@@ -2,7 +2,7 @@
  * and never by what they say of themselves: anyone can write a name, a source or a credit into a
  * file or a link. */
 import type { Rules } from '../contract';
-import { plain, versionOf, type RuleValues } from '../rules';
+import { plain, valuesOf, type RuleValues } from '../rules';
 import { packTerms } from '../rules/credit';
 import { isRegional } from '../rules/origin';
 
@@ -20,18 +20,22 @@ export interface Whose {
   line?: string;
 }
 
+/** Whether two sets draw the same. Their versions do not prove it: those are short enough for a file
+ * to be made to match one. */
+export const sameValues = (a: Rules, b: Rules) => valuesOf(a) === valuesOf(b);
+
 /** The place's own set, by its region alone. */
-export const regionOf = ({ name, source }: Rules) =>
-  source === packTerms.source ? name : name.replace(plain.name, 'World default style');
+export const regionOf = (own: Rules) =>
+  isRegional(own) ? own.name : own.name.replace(plain.name, 'World default style');
 
 const sourceGiven = ({ source, licence }: Rules) =>
   source && `source given: ${[source, licence].filter(Boolean).join(', ')}`;
 
 export function whose(rules: Rules, origin: Origin, own: Rules): Whose {
   if (origin === 'place' || origin === 'moved') {
-    const name = regionOf(own) + (rules.version === own.version ? '' : ' (changed)');
+    const name = regionOf(own) + (sameValues(rules, own) ? '' : ' (changed)');
     return {
-      title: own.source === packTerms.source ? `Regional style: ${name}` : name,
+      title: isRegional(own) ? `Regional style: ${name}` : name,
       name,
       line: origin === 'place' ? own.credit : sourceGiven(own),
     };
@@ -62,7 +66,7 @@ const each: (keyof RuleValues)[][] = [
 export function isChangeOf(rules: Rules, own: Rules) {
   const kept = each.filter((keys) => {
     const values = Object.fromEntries(keys.map((key) => [key, rules[key]]));
-    return versionOf({ ...own, ...values }) === own.version;
+    return sameValues({ ...own, ...values }, own);
   });
   return kept.length >= each.length / 2;
 }

@@ -1,4 +1,4 @@
-/** Makes the regional rules of the preview (src/earth/rules/packs.json, pack-versions.json) from the building packs of
+/** Makes the regional rules of the preview (src/earth/rules/packs.json, pack-digests.json) from the building packs of
  * 3DGeo-Tiles: `node --experimental-strip-types --import ./bench/register.ts bench/earth-packs.ts
  * <folder of packs/*.json>`, then Prettier. It reads the pack files alone (CC BY 4.0, "3DGeo-Tiles building style
  * library"); of a look that a pack takes from its shared files, only what the pack itself says of
@@ -13,6 +13,7 @@ import type { RuleColour, RuleRoof, Rules } from '../src/earth/contract';
 import { named, plain } from '../src/earth/rules';
 import { packTerms } from '../src/earth/rules/credit';
 import { encodeValues } from '../src/earth/rules/link';
+import { markOf } from '../src/earth/rules/origin';
 
 type Shares = Record<string, number>;
 interface Palette {
@@ -167,8 +168,8 @@ write(
 );
 // By name, for origin.ts.
 write(
-  'pack-versions.json',
-  sets.map(([, rules]) => [rules.name, rules.version]),
+  'pack-digests.json',
+  sets.map(([, rules]) => [rules.name, markOf(rules)]),
 );
 console.log(packs.length, 'packs');
 for (const [what, ids] of missing) console.log(`${ids.length} × ${what}: ${ids.join(' ')}`);

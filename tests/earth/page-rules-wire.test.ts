@@ -156,6 +156,9 @@ it('titles rules by where they came from, whatever they claim', async () => {
   // Even if a file got through with the library's credit and the set's very name.
   wire.apply({ ...copied(), ...packTerms, name: own.name, roofPitchDeg: 50 });
   expect(said()).toEqual([`Pasted rules: ${own.name}`, claim]);
+  // Nor with its version, which is short enough to be matched.
+  wire.apply({ ...copied(), ...packTerms, name: own.name, version: own.version });
+  expect(said()).toEqual([`Pasted rules: ${own.name}`, claim]);
   // A slider moved in them makes them no more ours.
   panel.change!(
     named({ ...copied(), ...packTerms, name: `${theirs} (changed)`, roofPitchDeg: 60 }),

@@ -1,16 +1,22 @@
 import type { Rules } from '../contract';
 import { packTerms } from './credit';
-import versions from './pack-versions.json';
+import { digestOf } from './digest';
+import { valuesOf } from './index';
+import digests from './pack-digests.json';
 
 /** A name as it is compared: case, width and spaces aside. */
 const fold = (name: string) => name.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
-/** The version of each regional set by its name (bench/earth-packs.ts writes both): so rules that
- * say they are one can be told without loading the sets. */
-const sets = new Map(Object.entries(versions).map(([name, version]) => [fold(name), version]));
+/** The mark of each regional set's values by its name (bench/earth-packs.ts writes both): so rules
+ * that say they are one can be told without loading the sets. */
+const sets = new Map(Object.entries(digests).map(([name, mark]) => [fold(name), mark]));
+/** 128 bits of SHA-256: values that share a mark with a set cannot be made up. */
+export const markOf = (rules: Rules) => digestOf(valuesOf(rules)).slice(0, 32);
 
 /** Whether these are a regional set to the last value, under its own name. */
-export const isRegional = ({ name, version }: Pick<Rules, 'name' | 'version'>) =>
-  sets.get(fold(name)) === version;
+export function isRegional(rules: Rules) {
+  const mark = sets.get(fold(rules.name));
+  return mark !== undefined && mark === markOf(rules);
+}
 
 /** Rules from outside, a file or a link, as a visitor's own: nobody's credit line, and no name of
  * one of our sets. `author`, `source` and `licence` stay as what the visitor says. */
