@@ -46,27 +46,29 @@ import {
 } from './near-columns';
 import { FORM } from './near-form';
 import {
+  landKinds,
+  landLimits,
   limits,
   MOST_AIRSIDE_M2,
   MOST_BENT,
   MOST_CELLS_A_KM,
-  MOST_CORNERS_OF_CLASS,
   MOST_DECKS,
   MOST_HEADER,
   MOST_JSON,
   MOST_LAND_CORNERS,
   MOST_LAND_M2,
+  MOST_LAND_TRIES,
   MOST_LETTERS,
   MOST_MET,
-  MOST_METRES_OF,
   MOST_NODES,
-  MOST_OF_CLASS,
   MOST_PARTS,
   MOST_ROADS_AT,
   MOST_ROOFED,
+  type OfAreas,
   type Within,
 } from './near-limits';
 import { isAbout, isAirport, isAirside, isLayout } from './near-shapes';
+import { triesOf } from './near-tries';
 import { boxOf, type Box, type Region } from './units';
 
 // --- What it says ---------------------------------------------------------------------------------
@@ -164,48 +166,81 @@ const MOST_SAID = 64;
 /** The least that things in a row may stand apart, metres: they are set one after the other. The map says it
  * of none, and the trees of a generated town stand 4 m apart at least. */
 const LEAST_APART_M = 1;
-const isOf = (some: object, name: unknown): name is string =>
-  typeof name === 'string' && Object.hasOwn(some, name);
-/** Holds features, one after the other, against how many of a class there may be, and all of them against how
- * many corners they may have and how much ground they may cover. */
+const measures = {
+  count: '',
+  corners: 'corners of ',
+  metres: 'metres of ',
+  m2: 'square metres of ',
+};
+/** Holds features, one after the other, against how much of its class there may be, and of the kinds that a maker
+ * makes much of; and all of them against how many corners they may have and how much ground they may cover. */
 function counting(name: string, within: Within) {
   const had: Record<string, number> = {};
   const add = (what: string, n: number, most: number) =>
     within(`its ${name}, ${what}:`, (had[what] = (had[what] ?? 0) + n), most);
   return ({ kind, class: of, sub }: Partial<ContextFeature>, rings: readonly Vec2[][]) => {
-    const few = [of, sub].find((name) => isOf(MOST_OF_CLASS, name));
-    if (few) add(few, 1, MOST_OF_CLASS[few]!);
-    if (kind === 'point') return;
-    const corners = rings.reduce((sum, { length }) => sum + length, 0);
-    add('corners', corners, MOST_LAND_CORNERS);
-    if (isOf(MOST_CORNERS_OF_CLASS, of))
-      add(`corners of ${of}`, corners, MOST_CORNERS_OF_CLASS[of]!);
-    const long = [of, sub].find((name) => isOf(MOST_METRES_OF, name));
-    if (long && kind === 'line')
-      add(`metres of ${long}`, polylineLength(rings[0]!), MOST_METRES_OF[long]!);
-    if (kind !== 'area') return;
     const { minX, minY, maxX, maxY } = boxOf(rings[0]!);
-    add('square metres', (maxX - minX) * (maxY - minY), MOST_LAND_M2);
+    const isPoint = kind === 'point';
+    const has: OfAreas = {
+      count: 1,
+      corners: isPoint ? 0 : rings.reduce((sum, { length }) => sum + length, 0),
+      metres: rings.reduce((sum, ring) => sum + polylineLength(ring), 0),
+      m2: kind === 'area' ? (maxX - minX) * (maxY - minY) : 0,
+    };
+    const hold = (what: string, most: Partial<OfAreas>) => {
+      for (const key of Object.keys(most) as (keyof OfAreas)[])
+        if (has[key]) add(`${measures[key]}${what}`, has[key], most[key]!);
+    };
+    const classes: Partial<Record<string, Partial<OfAreas>>> = landLimits[kind!];
+    // A point is told apart from a line of the same class.
+    hold(isPoint ? `${of} (points)` : of!, classes[of!]!);
+    for (const { name, of: some, most } of landKinds)
+      if (some.has(of!) || some.has(sub!)) hold(name, most);
+    if (isPoint) return;
+    add('corners', has.corners, MOST_LAND_CORNERS);
+    add('square metres', has.m2, MOST_LAND_M2);
+    if (kind === 'area' && (of === 'green' || of === 'landuse'))
+      add('corners by trees', triesOf({ class: of, sub, rings: [...rings] }), MOST_LAND_TRIES);
   };
 }
-/** A feature of the land. All but its place and its ref many have alike: that is said once, as JSON. */
+/** A feature of the land: what is said of it, and its place. */
+function apart(value: ContextFeature): { about: object; ref?: string; rings: Vec2[][] } {
+  const { ref, ...rest } = value;
+  if (rest.kind === 'area') {
+    const { rings, ...about } = rest;
+    return { ref, rings, about };
+  }
+  if (rest.kind === 'line') {
+    const { line, ...about } = rest;
+    return { ref, rings: [line], about };
+  }
+  const { pos, ...about } = rest;
+  return { ref, rings: [[pos]], about };
+}
+/** Where a feature of the land is none that a summary has, by what is said of it, as it comes out of JSON:
+ * for whoever writes one, and for both that read one. */
+function wrongOf(about: unknown) {
+  const wrong = isAbout(about);
+  if (wrong !== undefined) return wrong;
+  const { spacingM = Infinity } = about as { spacingM?: number };
+  if (spacingM < LEAST_APART_M) return '.spacingM';
+  return Object.keys(about!).length <= MOST_SAID && valuesIn(about) < Infinity ? undefined : '';
+}
+/** And whether its place is one of its kind. */
+const isPlaced = ({ kind }: Partial<ContextFeature>, rings: readonly Vec2[][]) =>
+  !!rings[0]?.length &&
+  (kind === 'area' || rings.length === 1) &&
+  (kind !== 'point' || rings[0].length === 1);
+
+/** All but its place and its ref many have alike: that is said once, as JSON. */
 const plain = record({ about: text, ref: maybe(text), rings: list(line) });
 const feature: Field<ContextFeature> = {
   write(values, to, name) {
-    const told = values.map(({ ref, ...value }) => {
-      if (value.kind === 'area') {
-        const { rings, ...about } = value;
-        return { ref, rings, about };
-      }
-      if (value.kind === 'line') {
-        const { line, ...about } = value;
-        return { ref, rings: [line], about };
-      }
-      const { pos, ...about } = value;
-      return { ref, rings: [[pos]], about };
-    });
     plain.write(
-      told.map(({ about, ...rest }) => ({ ...rest, about: JSON.stringify(about) })),
+      values.map((value) => {
+        const { about, ...rest } = apart(value);
+        return { ...rest, about: JSON.stringify(about) };
+      }),
       to,
       name,
     );
@@ -215,12 +250,9 @@ const feature: Field<ContextFeature> = {
     const aboutOf = (text: string) => {
       const last = known.get(text);
       if (last) return last;
-      const about = parsed(text) as Partial<ContextFeature> | undefined;
-      const wrong = isAbout(about);
-      must(!!about && wrong === undefined, `its ${name}${wrong}`);
-      must(Object.keys(about).length <= MOST_SAID, `its ${name}`);
-      must(valuesIn(about) < Infinity, `its ${name}`);
-      must(!('spacingM' in about) || about.spacingM! >= LEAST_APART_M, `its ${name}.spacingM`);
+      const about = parsed(text) as Partial<ContextFeature>;
+      const wrong = wrongOf(about);
+      must(wrong === undefined, `its ${name}${wrong}`);
       for (const [key, value] of Object.entries(about))
         if (typeof value === 'string') {
           from.within(`its ${name}.${key} of`, value.length, MOST_LETTERS, ' letters');
@@ -232,12 +264,11 @@ const feature: Field<ContextFeature> = {
     const counted = counting(name, from.within);
     return plain.read(count, from, name).map(({ about: text, ref, rings }) => {
       const about = aboutOf(text);
-      const [first] = rings;
       from.make(Object.keys(about).length);
-      must(!!first?.length && (about.kind === 'area' || rings.length === 1), `its ${name}`);
-      must(about.kind !== 'point' || first.length === 1, `its ${name}`);
+      must(isPlaced(about, rings), `its ${name}`);
       counted(about, rings);
       hold(about, name, from);
+      const [first] = rings as [Vec2[]];
       const where =
         about.kind === 'area'
           ? { rings }
@@ -290,6 +321,7 @@ const said = record({
   airport: maybe(json<Airport>(MOST_JSON.airport, isAirport)),
   airside: maybe(json<AirsideGraph>(MOST_JSON.airport, isAirside)),
 });
+export type Said = ValueOf<typeof said>;
 export type SummaryRoad = ValueOf<typeof road>;
 export type RoadProfile = ValueOf<typeof profile>;
 export type WalkNode = ValueOf<typeof walkNode>;
@@ -457,6 +489,13 @@ const isMeasured = (
     isNear(lengthM, far.at(-1)!)
   );
 };
+/** Where a line of an airport's network is none, or not as long as it is said to be. */
+const wrongLine = ({ edges, runways }: AirsideGraph) =>
+  runways.some(({ line }) => line.length < 2)
+    ? '.runways[].line'
+    : edges.some((edge) => !isMeasured(edge))
+      ? '.edges[].line'
+      : undefined;
 /** The boxes round the pieces of the edges, as wide as they are, square metres: each is looked up by the cells
  * that its box lies in. */
 const boxed = (edges: readonly { line: Vec2[]; widthM: number }[]) =>
@@ -477,17 +516,11 @@ function airborne({ airport, airside }: Told, within: Within) {
   let paved = 0;
   for (const runway of Object.values(airport?.runways ?? {}))
     for (const id of runway.edges) paved += lengths.get(id) ?? 0;
-  within('its airport, edges of runways:', paved, limits['airport.edges{}.line']!.allM, ' m');
+  within('its airport, edges of runways:', paved, limits['airport.edges{}.line']!.allM!, ' m');
   if (!airside) return;
-  const { edges, runways } = airside;
-  must(
-    runways.every(({ line }) => line.length > 1),
-    'its airport: a runway without a line',
-  );
-  must(
-    edges.every((edge) => isMeasured(edge)),
-    'its airport: an edge that is not as long as its line',
-  );
+  const { edges } = airside;
+  const wrong = wrongLine(airside);
+  must(wrong === undefined, `its airside${wrong}`);
   within('its airport, ground of edges:', boxed(edges), MOST_AIRSIDE_M2, ' m2');
 }
 

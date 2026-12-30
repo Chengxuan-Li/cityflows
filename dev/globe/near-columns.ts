@@ -160,7 +160,7 @@ export class ColumnReader {
   /** Holds a line against how long it may be, and with all others of its name: a maker that goes along it
    * step by step is to come to its end, and to have room for what it sets there. */
   along(points: readonly Vec2[], name: string, other?: Most) {
-    const { longM, allM } = this.mostOf(name, other);
+    const { longM = Infinity, allM = Infinity } = this.mostOf(name, other);
     let m = 0;
     for (let i = 1; i < points.length; i++)
       m += Math.hypot(points[i]!.x - points[i - 1]!.x, points[i]!.y - points[i - 1]!.y);

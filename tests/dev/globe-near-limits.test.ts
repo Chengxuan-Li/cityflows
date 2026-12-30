@@ -3,15 +3,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { full, west } from './globe-pack-fixture';
 import { ColumnReader } from '../../dev/globe/near-columns';
-import { limits } from '../../dev/globe/near-limits';
+import { landLimits, limits } from '../../dev/globe/near-limits';
 import {
   readOwnSummary,
   readSummary,
   summaryBytes,
   type Summary,
 } from '../../dev/globe/near-summary';
+import { MOST_TREES } from '../../dev/globe/near-tries';
 import { readSummaryFile, summaryFile } from '../../dev/globe/pack-file';
 import type { Vec2 } from '../../src/geo/vec2';
+import { treeCap } from '../../src/render/vegetation';
 import { allotmentLayouts, type AllotmentLayout } from '../../src/render/allotments';
 
 const { summary } = full(west);
@@ -79,11 +81,11 @@ describe('a summary is none that says too much', () => {
     // The three that were read, and took 4 GB and more to build by.
     [
       'picket fences of 5 km',
-      (told) => fenced(told, 3300, 5000),
-      /fences of 3300, of 3282 at most/,
+      (told) => fenced(told, 5500, 5000),
+      /fences of 5500, of 5470 at most/,
     ],
-    ['a few such fences', (told) => fenced(told, 20, 5000), /fences of 5000 m, of 3675 m at/],
-    ['many short fences', (told) => fenced(told, 700, 100), /fences: \d+ m, of 58338 m at most/],
+    ['a few such fences', (told) => fenced(told, 20, 6500), /fences of 6500 m, of 6125 m at/],
+    ['many short fences', (told) => fenced(told, 980, 100), /fences: \d+ m, of 97230 m at most/],
     ['taxiways of 100 km', (told) => taxiways(told, 1000, 1e5), /edges\[\].line of 100000 m/],
     ['too many taxiways', (told) => taxiways(told, 3000, 10), /edges of 3000, of 1720 at/],
     ['many taxiways of 5 km', (told) => taxiways(told, 200, 5000), /line: \d+ m, of 482310 m/],
@@ -172,19 +174,79 @@ describe('a summary is none that says too much', () => {
       /its land\[\], corners of water: \d+, of 20000 at/,
     ],
     [
-      'a wood of many corners',
+      'fields of many corners',
       (told) =>
-        land(told, 20, {
-          ...{ kind: 'area', class: 'green', sub: 'wood' },
+        land(told, 16, {
+          ...{ kind: 'area', class: 'green', sub: 'grass' },
           rings: [times(4900, (i) => ({ x: i % 2, y: i / 100 }))],
         }),
+      /its land\[\], corners of green: \d+, of 75000 at/,
+    ],
+    [
+      'land of many corners, of more than one class',
+      (told) => {
+        const rings = [times(4900, (i) => ({ x: i % 2, y: i / 100 }))];
+        for (const name of ['green', 'landuse'])
+          land(told, 11, { kind: 'area', class: name, rings });
+      },
       /its land\[\], corners: \d+, of 96210 at/,
+    ],
+    [
+      // Each tree that is tried is held against all corners: this one took 78 s.
+      'one wood of many corners',
+      (told) =>
+        land(told, 1, {
+          ...{ kind: 'area', class: 'green', sub: 'wood' },
+          rings: [
+            times(4900, (i) => {
+              const angle = (i / 4900) * 2 * Math.PI;
+              return { x: 1050 * Math.cos(angle), y: 1050 * Math.sin(angle) };
+            }),
+          ],
+        }),
+      /its land\[\], corners by trees: \d+, of 2400000000 at/,
+    ],
+    [
+      'weirs of many corners',
+      (told) =>
+        land(told, 98, {
+          ...{ kind: 'line', class: 'weir' },
+          line: times(900, (i) => ({ x: i * 0.44, y: i % 2 })),
+        }),
+      /its land\[\], corners of weir: \d+, of 1000 at/,
+    ],
+    [
+      'a weir of kilometres',
+      (told) => land(told, 1, { kind: 'line', class: 'dam', line: across(5_100) }),
+      /its land\[\], metres of dam: 5100, of 5000 at/,
+    ],
+    [
+      'weirs, dams and locks together',
+      (told) => {
+        for (const name of ['weir', 'dam', 'lock_gate'])
+          land(told, 60, { kind: 'line', class: name, line: across(5) });
+      },
+      /its land\[\], barriers: \d+, of 150 at/,
+    ],
+    [
+      'lattice towers all over',
+      (told) =>
+        land(told, 1001, {
+          ...{ kind: 'point', class: 'structure', sub: 'tower::guyed_lattice' },
+          ...{ pos: { x: 0, y: 0 }, heightM: 300 },
+        }),
+      /its land\[\], structure \(points\): 1001, of 1000 at/,
+    ],
+    [
+      'piers all over',
+      (told) => land(told, 501, { kind: 'area', class: 'landuse', sub: 'pier', rings: [box(5)] }),
+      /its land\[\], piers: 501, of 500 at/,
     ],
     [
       'cliffs without end',
       (told) =>
         land(told, 41, { kind: 'line', class: 'landform', sub: 'cliff', line: across(9_900) }),
-      /its land\[\], metres of cliff: \d+, of 400000 at/,
+      /its land\[\], metres of (cliffs|landform): \d+, of 400000 at/,
     ],
     [
       'streams all over',
@@ -203,8 +265,8 @@ describe('a summary is none that says too much', () => {
     ],
     [
       'woods over one another',
-      (told) => land(told, 9, { kind: 'area', class: 'green', sub: 'wood', rings: [box(3300)] }),
-      /its land\[\], square metres: \d+, of \d+ at/,
+      (told) => land(told, 9, { kind: 'area', class: 'green', sub: 'grass', rings: [box(3300)] }),
+      /its land\[\], square metres of green: \d+, of 89000000 at/,
     ],
     [
       'aprons over one another',
@@ -250,7 +312,7 @@ describe('a summary is none that says too much', () => {
     [
       'towers of a design each',
       (told) => land(told, 1001, { kind: 'point', class: 'power_tower', pos: { x: 0, y: 0 } }),
-      /its land\[\], power_tower: 1001, of 1000 at/,
+      /its land\[\], power_tower \(points\): 1001, of 1000 at/,
     ],
     [
       'a kind of land that is a novel',
@@ -347,7 +409,7 @@ describe('a summary is none that says too much', () => {
   ])('an edge of an airport goes by its line, not by %s', (_, change) => {
     const bytes = bytesWith(({ airside }) => change(airside!.edges.find(({ line }) => line)!));
     for (const read of [readSummary, readOwnSummary])
-      expect(() => read(bytes)).toThrow('its airport: an edge that is not as long as its line');
+      expect(() => read(bytes)).toThrow('its airside.edges[].line');
   });
 
   it('but as much as there may be is read', () => {
@@ -400,17 +462,52 @@ describe('allotments', () => {
     expect((await readSummaryFile(file)).plots[0]!.layout).toEqual(layout);
   });
 
-  it('but no two such in a tile', () => {
+  it('but no three such in a tile', () => {
     const bytes = bytesWith((told) => {
       siteOf(told, [...box(1000), box(1000)[0]!]);
-      told.plots.push(told.plots[0]!);
+      told.plots.push(told.plots[0]!, told.plots[0]!);
     });
     expect(() => readSummary(bytes)).toThrow(
-      /its plots\[\].layout of \d+ bytes, of 11000000 bytes/,
+      /its plots\[\].layout of \d+ bytes, of 18000000 bytes/,
     );
     expect(readOwnSummary(bytes).past).toContain(
-      `its plots[].layout.plots: ${2 * 3443}, of 5166 at most`,
+      `its plots[].layout.plots: ${3 * 3443}, of 8610 at most`,
     );
+  });
+});
+
+describe('each class of the land has its limits', () => {
+  const { area, line, point } = landLimits;
+  const shapeOf = {
+    area: (of: string) => ({ kind: 'area', class: of, rings: [[...box(1), box(1)[0]!]] }),
+    line: (of: string) => ({ kind: 'line', class: of, line: across(1) }),
+    point: (of: string) => ({ kind: 'point', class: of, pos: { x: 0, y: 0 } }),
+  };
+  it.each(
+    Object.entries({ area, line, point }).flatMap(([kind, classes]) =>
+      Object.entries(classes).map(
+        ([of, most]) => [kind as keyof typeof shapeOf, of, most] as const,
+      ),
+    ),
+  )('%s %s', (kind, of, most) => {
+    const all = Object.entries(most as unknown as Record<string, number>);
+    const has = { area: 4, line: 3, point: 1 };
+    expect(all.map(([name]) => name)).toEqual(
+      ['count', 'corners', 'metres', 'm2'].slice(0, has[kind]),
+    );
+    for (const [, n] of all) expect(n).toSatisfy(Number.isSafeInteger);
+    const { land: now } = summary;
+    const had = now.filter((one) => one.kind === kind && one.class === of).length;
+    // Up to the limit in number, and one more, if they are not of too many corners before that.
+    const bytes = (n: number) => bytesWith((told) => land(told, n - had, shapeOf[kind](of)));
+    const past = (n: number) => readOwnSummary(bytes(n)).past.join();
+    const name = `its land[], ${of}${kind === 'point' ? ' (points)' : ''}:`;
+    if (most.count <= 5000) expect(past(most.count + 1)).toContain(name);
+    expect(past(Math.min(5000, most.count))).not.toContain(name);
+  });
+
+  it('and trees are tried in a wood as often as the app does', () => {
+    expect(MOST_TREES).toBe(treeCap);
   });
 });
 
@@ -432,6 +529,14 @@ describe('each list and each line has its limit', () => {
     expect(Object.keys(limits).filter((name) => !asked.has(name))).toEqual([
       ...['airport.boundary', 'airport.boundary[]', 'airport.runways{}.stopways[]'],
       ...['airport.jetBridges', 'airport.jetBridges[].line', 'airport.helipads{}.ring'],
+      ...['airport.hangars[].rings', 'airport.hangars[].rings[]'],
+      ...['airport', 'airside'].flatMap((where) =>
+        [
+          ...(where === 'airside' ? ['airside.stands[].roadBandsM[]'] : []),
+          ...['configurations', 'configurations[].arrivalEnds'],
+          ...['configurations[].departureEnds', 'concepts'],
+        ].map((name) => (name.startsWith('airside.') ? name : `${where}.runwayOperations.${name}`)),
+      ),
     ]);
   });
 

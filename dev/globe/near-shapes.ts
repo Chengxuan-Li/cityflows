@@ -10,7 +10,7 @@
 import type { Vec2 } from '../../src/geo/vec2';
 import type { AirsideGraph } from '../../src/network/airside';
 import type { AllotmentLayout } from '../../src/render/allotments';
-import type { ContextArea, ContextFeature, ContextLine, ContextPoint } from '../../src/schema/city';
+import type { ContextFeature } from '../../src/schema/city';
 import {
   airsideEdgeKinds,
   airsideSurfaceKinds,
@@ -18,6 +18,7 @@ import {
   type Airport,
 } from '../../src/schema/airport';
 import { aircraftCodes } from '../../src/schema/aircraft';
+import { landLimits } from './near-limits';
 
 /** Says where a value is of another type than `T`: by the names from it on, which are none where it is the value
  * itself. Nothing where it is of the type. */
@@ -265,25 +266,6 @@ export const isLayout = record<InJson<AllotmentLayout>>({
 
 // --- The land -------------------------------------------------------------------------------------
 
-/** Its kinds, and the classes of each that a summary has. There is no building among them: those are the
- * page's own (near-local.ts), and a maker goes up the wall of one by its height. */
-const classes = {
-  area: { water: 1, green: 1, landuse: 1, parking: 1 },
-  line: {
-    ...{ rail: 1, tram: 1, monorail: 1, power_line: 1, tree_row: 1, landform: 1 },
-    ...{ waterway: 1, weir: 1, dam: 1, lock_gate: 1, city_wall: 1, city_gate: 1 },
-  },
-  point: {
-    ...{ tree: 1, street_lamp: 1, elevator: 1, wind_turbine: 1, structure: 1, landform: 1 },
-    ...{ power_tower: 1, power_portal: 1, power_pole: 1 },
-    ...{ power_substation: 1, power_transformer: 1 },
-  },
-} satisfies {
-  area: Record<Exclude<ContextArea, 'building'>, 1>;
-  line: Record<ContextLine, 1>;
-  point: Record<ContextPoint, 1>;
-};
-
 type Names<U> = U extends unknown ? keyof U : never;
 type Of<U, K> = U extends unknown ? (K extends keyof U ? NonNullable<U[K]> : never) : never;
 /** Where it is goes in columns of its own, and only a building has parts: in here they would be corners that
@@ -306,12 +288,12 @@ const words = record<{ [K in Word]?: Of<ContextFeature, K> }>({
   ...{ cables: maybe(number), circuits: maybe(number), bundle: maybe(number) },
   ...{ boat: maybe(flag), walkway: maybe(yes), bridge: maybe(yes) },
 });
-/** What is said of a feature of the land beside where it is. */
+/** What is said of a feature of the land beside where it is. Its kinds and classes are those that have a limit. */
 export const isAbout: Is<object> = (value) => {
   if (!isObject(value)) return '';
   const { kind, class: of } = value;
-  if (typeof kind !== 'string' || !Object.hasOwn(classes, kind)) return '.kind';
-  if (typeof of !== 'string' || !Object.hasOwn(classes[kind as keyof typeof classes], of))
+  if (typeof kind !== 'string' || !Object.hasOwn(landLimits, kind)) return '.kind';
+  if (typeof of !== 'string' || !Object.hasOwn(landLimits[kind as keyof typeof landLimits], of))
     return '.class';
   const other = elsewhere.find((name) => Object.hasOwn(value, name));
   return other === undefined ? words(value) : `.${other}`;
