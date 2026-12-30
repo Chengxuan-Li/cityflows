@@ -216,6 +216,16 @@ export class RingStream implements Stream {
     // A build that runs cannot be stopped: while its tile is in view it is worth showing.
     for (const [key, { job }] of this.entries) if (job && seen.has(key)) keep.add(key);
     const { stays, maxBytes } = this.options;
+    // Nor is it lost for a camera that stops short of the town: it has it when it goes on.
+    if (
+      stays &&
+      camera.zoom < camera.minZoom &&
+      camera.zoom >= STAY.zoom &&
+      soon.zoom >= camera.zoom
+    ) {
+      const sees = seesTile(camera, STAY.margin);
+      for (const [key, { job, tile }] of this.entries) if (job && sees(tile)) keep.add(key);
+    }
     if (!stays) {
       if (this.bytes > maxBytes) return keep;
       const near = new Set(tilesInView(camera, KEPT_MARGIN).map(tileKey));

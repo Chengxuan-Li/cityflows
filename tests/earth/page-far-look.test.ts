@@ -85,11 +85,18 @@ describe('the region under the view', () => {
 describe('the map’s shaders', () => {
   const globe = { name: 'globe', define: '#define GLOBE', prelude: 1 };
   const flat = { shaderVariantName: 'mercator', shaderDefine: '', shaderPreludeCode: 2 };
+  const round = { shaderVariantName: 'globe', shaderDefine: '#define GLOBE', shaderPreludeCode: 1 };
   const ask = { name: 'fill', showOverdrawInspector: false, useTerrain: false, defines: [] };
+  let moving = false;
+  let still = () => {};
   const made = (getProgram: (variant: object) => unknown, projection: object = flat) =>
     ({
+      isMoving: () => moving,
+      once: (_: string, then: () => void) => void (still = then),
       painter: { programCache: { getProgram } },
-      style: { projection: { _mercatorProjection: projection } },
+      style: {
+        projection: { _mercatorProjection: projection, _verticalPerspectiveProjection: round },
+      },
     }) as unknown as GlMap & { painter: { programCache: { getProgram(v: object): unknown } } };
 
   it('are compiled for the flat map too, each once, after those of the globe', async () => {
@@ -105,6 +112,30 @@ describe('the map’s shaders', () => {
     await vi.waitFor(() => expect(count()).toBe(2));
     const variant = { name: 'mercator', define: '', prelude: 2 };
     expect(compiled).toHaveBeenCalledWith({ ...ask, projectionShaderVariant: variant });
+    vi.unstubAllGlobals();
+  });
+
+  it('are compiled for the globe too where the visitor begins in a town', async () => {
+    vi.stubGlobal('window', {});
+    const compiled = vi.fn(() => 'program');
+    const map = made(compiled);
+    const count = warmPrograms(map);
+    const variant = { name: 'mercator', define: '', prelude: 2 };
+    moving = true;
+    map.painter.programCache.getProgram({ ...ask, projectionShaderVariant: variant });
+    await new Promise((done) => setTimeout(done, 80));
+    // Not while the map moves: each stops the picture.
+    expect(count()).toBe(0);
+    moving = false;
+    still();
+    await vi.waitFor(() => expect(count()).toBe(3));
+    expect(compiled).toHaveBeenLastCalledWith({ ...ask, projectionShaderVariant: globe });
+    for (const name of ['depth', 'atmosphere'])
+      expect(compiled).toHaveBeenCalledWith({ ...ask, name, projectionShaderVariant: globe });
+    // Asked for in the other form now: it is there.
+    map.painter.programCache.getProgram({ ...ask, projectionShaderVariant: globe });
+    await new Promise((done) => setTimeout(done, 80));
+    expect(count()).toBe(3);
     vi.unstubAllGlobals();
   });
 
