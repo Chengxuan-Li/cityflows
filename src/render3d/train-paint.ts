@@ -101,7 +101,7 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
     }
   }
   #ifdef TRAIN_COMMUTER
-    if(!selected && uProduct==SBAHN && y>3.09 && y<3.205) c=vec3(.78);
+    if(!selected && (uProduct==SBAHN || uProduct<0) && y>3.09 && y<3.205) c=vec3(.78);
   #endif
   #if defined(TRAIN_STREET) || defined(TRAIN_METRO)
     if(abs(y-uCar.x-.033)<.013 || abs(y-uWindows.y-.23)<.012) c*=.48;
@@ -286,6 +286,7 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
 }
 uniform sampler2D uAtlas;
 void decal(inout vec3 c,vec2 p,vec2 size,int mark) {
+  if(uProduct<0 && mark<${marks.second}) return;
   vec2 uv=p/size+.5;
   if(any(greaterThan(abs(uv-.5),vec2(.5)))) return;
   vec2 cell=vec2(mark%4,mark/4);
@@ -346,7 +347,7 @@ void sideMarks(inout vec3 c,inout vec3 glow,int t,int f) {
     led(c,glow,vec2(x-signX*sign(p.z),uWindows.y+.159-p.y),vec2(1.61,.215));
     decal(c,vec2(x-signX*sign(p.z),uWindows.x-.239-p.y),vec2(1.08,.279),uProduct);
   #elif defined(TRAIN_COMMUTER)
-    led(c,glow,vec2(x-3.32,(uProduct==SBAHN?2.76:2.61)-p.y),vec2(1.73,.238));
+    led(c,glow,vec2(x-3.32,(uProduct==SBAHN || uProduct<0?2.76:2.61)-p.y),vec2(1.73,.238));
     decal(c,vec2(x+3.76,uProduct==SBAHN?1.36-p.y:1.037-p.y),vec2(1.31,.372),uProduct);
     if(uProduct==SBAHN) decal(c,vec2(x-3.28,1.36-p.y),vec2(1.14,.272),0);
   #elif defined(TRAIN_REGIONAL)

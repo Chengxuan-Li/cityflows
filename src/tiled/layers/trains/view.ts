@@ -28,6 +28,7 @@ import {
 import { TrainAtlas } from '../../../render3d/train-atlas';
 import {
   builtVariant,
+  frankfurtBrands,
   regionalVariant,
   type TrainVariantId,
 } from '../../../render3d/train-variants';
@@ -184,7 +185,7 @@ function create(ctx: LayerViewContext): LayerView {
     let m = variants.get(id);
     if (m) return m;
     const variant = builtVariant(id as TrainVariantId);
-    const material = bodyMaterial(variant, lights, atlas);
+    const material = bodyMaterial(variant, lights, atlas, frankfurtBrands);
     if (lights.value > 0) material.defines = { CABIN_LIGHTS: '' };
     m = {
       formation: formationOf(variant),

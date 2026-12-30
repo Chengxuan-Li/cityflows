@@ -38,7 +38,12 @@ import {
   type FormationOf,
 } from './train-kit';
 import { TrainAtlas } from './train-atlas';
-import { builtVariant, trainVariantFor, type TrainVariant } from './train-variants';
+import {
+  builtVariant,
+  trainVariantFor,
+  type TrainBrands,
+  type TrainVariant,
+} from './train-variants';
 
 /** TASK-332: a car is drawn as its full model from `enter` pixels along its length and back as
  * the far box below `leave`; the gap keeps a car from flickering between them. */
@@ -112,6 +117,7 @@ export class Trains3D {
     drivingSide: DrivingSide,
     /** The rail top the wheels stand on above the rail height (`track-rise.ts`); none, 0. */
     private readonly rise?: TrackRise,
+    brands?: TrainBrands,
   ) {
     const used = new Map<TrainVariant, number>();
     this.routeVariant = timetable.routes.map((route) => {
@@ -139,7 +145,7 @@ export class Trains3D {
         Math.ceil(trainDefaults[r.kind].lengthM / serviceCarLengthM(r.kind));
     }
     for (const [variant, i] of used) {
-      const material = bodyMaterial(variant, this.lights, this.atlas);
+      const material = bodyMaterial(variant, this.lights, this.atlas, brands);
       const meshes: VariantMeshes = {
         formation: formationOf(variant),
         material,

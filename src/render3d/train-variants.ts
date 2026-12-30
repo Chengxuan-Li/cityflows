@@ -198,6 +198,33 @@ export interface TrainVariant {
   carTypes: Readonly<Record<string, CarType>>;
 }
 
+type TrainBrand = 'db' | 'vgf' | 'generic';
+export type TrainBrands = Partial<Record<'rail' | 'tram' | 'metro', TrainBrand>>;
+export const frankfurtBrands: TrainBrands = { rail: 'db', tram: 'vgf', metro: 'vgf' };
+
+const tramLivery: Livery = {
+  body: 0xf3f2ee,
+  band: 0xc4161c,
+  bandTopM: 0.9,
+  skirt: 0x3b3e42,
+  skirtTopM: 0.24,
+  door: 0xc4161c,
+  roof: 0xdedfdc,
+  front: 0xc4161c,
+  windowBand: 0x1f2226,
+  gangway: 0x2a2c2e,
+};
+
+/** Resolve paint once per material. Route geometry and destination signs are independent of branding. */
+export function trainAppearance(v: TrainVariant, brands: TrainBrands = {}) {
+  const mode = v.id === 'tram' ? 'tram' : v.id === 'stadtbahn' ? 'metro' : 'rail';
+  const local = brands[mode] === (mode === 'rail' ? 'db' : 'vgf');
+  return {
+    product: local ? v.product : undefined,
+    livery: !local && v.product === 'vgf' ? tramLivery : undefined,
+  };
+}
+
 const etRed = 0xc8141e;
 
 /** VGF Frankfurt S-Wagen. The game divides its 36 m tram into four modules. */

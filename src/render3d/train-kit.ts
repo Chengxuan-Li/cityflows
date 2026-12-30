@@ -13,7 +13,13 @@ import { catenaryRule } from '../network/catenary';
 import { marks, type TrainAtlas } from './train-atlas';
 import { trainFinish } from './train-paint';
 import { style } from '../render/style';
-import type { CarPosition, TrainVariant, Nose } from './train-variants';
+import {
+  trainAppearance,
+  type TrainBrands,
+  type CarPosition,
+  type TrainVariant,
+  type Nose,
+} from './train-variants';
 
 /** TASK-332: the train model kit. Every variant is built from its record by the same code into
  * three instanced geometries, shared by all its cars:
@@ -650,7 +656,13 @@ export function gearGeometry(v: TrainVariant) {
 
 /** Body shader (TASK-332 detail, TASK-163 night lights): see the file comment. The far box uses
  * the same material, so both levels run one program. */
-export function bodyMaterial(v: TrainVariant, lights: { value: number }, atlas?: TrainAtlas) {
+export function bodyMaterial(
+  v: TrainVariant,
+  lights: { value: number },
+  atlas?: TrainAtlas,
+  brands?: TrainBrands,
+) {
+  const appearance = trainAppearance(v, brands);
   const material = new MeshLambertMaterial();
   const types = Object.values(v.carTypes);
   const colours: Color[] = [],
@@ -658,7 +670,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }, atlas?:
     doors: Vector3[] = [];
   for (let t = 0; t < maxCarTypes; t++) {
     const type = types[t] ?? types[0]!,
-      l = type.livery;
+      l = appearance.livery ?? type.livery;
     for (const hex of [
       l.body,
       l.band,
@@ -688,7 +700,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }, atlas?:
   const uniforms = {
     cabinLights: lights,
     uAtlas: { value: atlas?.texture ?? null },
-    uProduct: { value: v.product ? marks[v.product] : -1 },
+    uProduct: { value: appearance.product ? marks[appearance.product] : -1 },
     uWidth: { value: v.widthM * 0.5 },
     uUpper: { value: [v.windows.upper?.sillM ?? 0, v.windows.upper?.headM ?? 0] },
     uLocoGlass: {

@@ -27,10 +27,14 @@ import {
   gearSlots,
 } from '../src/render3d/train-kit';
 import { TrainAtlas } from '../src/render3d/train-atlas';
-import { trainVariants, type TrainVariantId } from '../src/render3d/train-variants';
+import {
+  frankfurtBrands,
+  trainVariants,
+  type TrainVariantId,
+} from '../src/render3d/train-variants';
 
 /** The rail models by themselves (TASK-740), for judging and screenshots:
- * `?variant=ice&cars=8&pitch=25&view=front|side|top|rear|quarter|close|medium|distant|platform&night=1&far=1&selected=1&line=S8&to=Wiesbaden`. The camera
+ * `?variant=ice&cars=8&pitch=25&view=front|side|top|rear|quarter|close|medium|distant|platform&brand=generic&night=1&far=1&selected=1&line=S8&to=Wiesbaden`. The camera
  * orbits. `window.railModelsReady` is set after the first frame. */
 const query = new URLSearchParams(location.search);
 const id = (query.get('variant') ?? 'sbahn') as TrainVariantId;
@@ -77,7 +81,12 @@ const display = atlas.display(
   query.get('line') ?? samples[id]?.[0] ?? null,
   query.get('to') ?? samples[id]?.[1] ?? null,
 );
-const material = bodyMaterial(variant, { value: night ? 1 : 0 }, atlas);
+const material = bodyMaterial(
+  variant,
+  { value: night ? 1 : 0 },
+  atlas,
+  query.get('brand') === 'generic' ? undefined : frankfurtBrands,
+);
 if (night) material.defines = { CABIN_LIGHTS: '' };
 const body = new InstancedMesh(
   query.has('far') ? farGeometry(variant) : bodyGeometry(variant),
