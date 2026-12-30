@@ -7,6 +7,7 @@ import {
   DoubleSide,
   Float32BufferAttribute,
   DynamicDrawUsage,
+  Frustum,
   Group,
   InstancedMesh,
   Line,
@@ -21,6 +22,7 @@ import {
   ShaderMaterial,
   Shape,
   ShapeGeometry,
+  Sphere,
   Vector2,
   Vector3,
   BackSide,
@@ -54,6 +56,10 @@ import {
 import { liveryMaterial, PaintTable } from './aircraft-paint';
 import { beamTexture } from './lights';
 import { pointHalos } from './airfield-lights';
+
+/** TASK-725: in `loadInView`, an aircraft counts as in view while its bounding sphere, grown by
+ * this share of its depth (some 15 degrees round the frustum's sides), reaches into the frustum. */
+const VIEW_MARGIN = 0.25;
 
 // TASK-298: TASK-307's aircraft models placed from the sim's poses: on the airside, and on the
 // approaches and climbs over the empty surround beyond the map. Heights are above the airfield's
@@ -230,6 +236,16 @@ export class Aircraft3D {
     side: DoubleSide,
   });
   private readonly requested = new Set<string>();
+  /** TASK-725 (`loadInView`): levels wanted by aircraft in view and not yet asked for, with the
+   * largest on-screen size wanting each; the loads running and how many may run at once. */
+  private lazy: {
+    concurrent: number;
+    running: number;
+    wanted: Map<string, { typeId: string; lengthM: number; level: 0 | 1; px: number }>;
+  } | null = null;
+  private readonly frustum = new Frustum();
+  private readonly sphere = new Sphere();
+  private readonly toClip = new Matrix4();
   /** TASK-318: `loader` loads the real models (null: procedural meshes only); `onLoad` asks
    * for a frame when a model file has arrived; `liveryOf` picks each aircraft's scheme. */
   constructor(
@@ -563,6 +579,15 @@ export class Aircraft3D {
    * even the near side of the aircraft projects each pane to less than a tenth of a pixel. */
   setDetail(camera: PerspectiveCamera, scale: number) {
     const view = camera.matrixWorldInverse.elements;
+    const lazy = this.lazy;
+    if (lazy) {
+      // The frustum in the group's own frame, where the aircraft are placed.
+      this.toClip
+        .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+        .multiply(this.group.matrixWorld);
+      this.frustum.setFromProjectionMatrix(this.toClip);
+      lazy.wanted.clear();
+    }
     for (const model of this.models.values()) {
       const { mesh, type, radiusM } = model;
       const { x, y, z } = mesh.root.position;
@@ -571,9 +596,18 @@ export class Aircraft3D {
         const detailed = (depth - radiusM) * scale < 5.4;
         for (const row of mesh.windowRows) row.visible = detailed;
       }
-      if (this.loader && modelInfo(type.id))
-        this.chooseLevel(model, (2 * radiusM) / (Math.max(depth, radiusM) * scale));
+      if (!this.loader || !modelInfo(type.id)) continue;
+      let px = (2 * radiusM) / (Math.max(depth, radiusM) * scale);
+      if (lazy) {
+        // Out of view (behind the camera too, which the size above takes for near): the
+        // procedural mesh, and nothing loaded for it.
+        this.sphere.center.copy(mesh.root.position);
+        this.sphere.radius = radiusM + VIEW_MARGIN * Math.max(depth, 0);
+        if (!this.frustum.intersectsSphere(this.sphere)) px = 0;
+      }
+      this.chooseLevel(model, px);
     }
+    if (lazy) this.startLoads(lazy);
     // Called before every drawn frame, with the levels chosen: the batches take this frame's parts.
     this.batches.draw(this.parts(), this.group);
   }
@@ -592,6 +626,17 @@ export class Aircraft3D {
       for (const level of wanted === 0 ? ([0, 1] as const) : ([1] as const)) {
         const key = `${model.type.id}:${level}`;
         if (this.requested.has(key)) continue;
+        if (this.lazy) {
+          const asked = this.lazy.wanted.get(key);
+          if (!asked || asked.px < px)
+            this.lazy.wanted.set(key, {
+              typeId: model.type.id,
+              lengthM: model.type.lengthM,
+              level,
+              px,
+            });
+          continue;
+        }
         this.requested.add(key);
         void loader.load(model.type.id, model.type.lengthM, level)!.then(this.onLoad);
       }
@@ -628,6 +673,27 @@ export class Aircraft3D {
     model.levels.forEach((level, i) => {
       if (level) level.group.visible = i === lod;
     });
+  }
+
+  /** TASK-725: loads model files only for aircraft in or near the view, at most `concurrent`
+   * at a time, the level wanted by the largest aircraft on screen first (the lighter level first
+   * where both are). Until a level has loaded, the nearest loaded one or the procedural mesh
+   * stands in. Without it (the city scene), each level loads as soon as an aircraft wants it. */
+  loadInView(concurrent: number) {
+    this.lazy = { concurrent, running: 0, wanted: new Map() };
+  }
+
+  private startLoads(lazy: NonNullable<Aircraft3D['lazy']>) {
+    if (lazy.running >= lazy.concurrent || !lazy.wanted.size) return;
+    const order = [...lazy.wanted].sort(([, a], [, b]) => b.px - a.px || b.level - a.level);
+    for (const [key, { typeId, lengthM, level }] of order) {
+      if (lazy.running >= lazy.concurrent) break;
+      this.requested.add(key);
+      lazy.running++;
+      void this.loader!.load(typeId, lengthM, level)!
+        .then(this.onLoad, (e: unknown) => console.error(e))
+        .finally(() => lazy.running--);
+    }
   }
 
   /** Where an aircraft is drawn now, or null. */
