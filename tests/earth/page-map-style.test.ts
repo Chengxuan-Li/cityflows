@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { BLOCKS_FROM } from '../../src/earth/page/handover';
 import { COVER, mapStyle, TOWN_GROUND, townTint } from '../../src/earth/page/map-style';
@@ -26,4 +27,24 @@ it('tints what is built up by two sources, both under woods and water', () => {
     expect(order.indexOf(id)).toBeLessThan(order.indexOf('cover-wood'));
   }
   expect(sources[COVER.protocol]).toMatchObject({ tiles: ['cover://{z}/{x}/{y}'] });
+});
+
+it('draws from no source that the page does not credit, in the words its owners ask for', () => {
+  const footer = /<footer class="credits">.*<\/footer>/s.exec(
+    readFileSync('earth.html', 'utf8'),
+  )![0];
+  const says = footer.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ');
+  const map = ['© OpenStreetMap contributors', '© OpenMapTiles', 'OpenFreeMap'];
+  const credits: Record<string, string[]> = {
+    world: map,
+    openmaptiles: map,
+    [COVER.protocol]: [
+      'Overture Maps Foundation',
+      '© ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium',
+    ],
+    // Natural Earth, which is in the public domain.
+    relief: [],
+  };
+  expect(Object.keys(credits).sort()).toEqual(Object.keys(sources).sort());
+  for (const credit of Object.values(credits).flat()) expect(says).toContain(credit);
 });

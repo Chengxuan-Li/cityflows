@@ -3,18 +3,14 @@
  * together again, a tenth of a second for a tile of a large city. What the page itself wants to know
  * of the buildings comes beside them. */
 import type { TileFeatures } from '../contract';
-import { buildingsOf, type Buildings } from '../page/in-view';
+import { buildingsOf } from '../page/in-view';
 
-export interface PackedFeatures extends TileFeatures {
-  /** `features` and `roofShapeUnmapped`, as JSON in UTF-8. */
-  packed: ArrayBuffer;
-  /** How many features it holds. */
-  count: number;
-  buildings: Buildings;
-}
+/** `packed` holds `features` and `roofShapeUnmapped`, as JSON in UTF-8. */
+export type PackedFeatures = TileFeatures &
+  Required<Pick<TileFeatures, 'packed' | 'count' | 'buildings'>>;
 
 export const isPacked = (features: TileFeatures): features is PackedFeatures =>
-  'packed' in features;
+  features.packed !== undefined;
 
 export function pack(tile: TileFeatures): { value: PackedFeatures; transfer: ArrayBuffer[] } {
   const { features, roofShapeUnmapped, ...rest } = tile;

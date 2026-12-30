@@ -1,7 +1,14 @@
 /** The rules on the page: the panel at the side, the count of what a change redrew, and what the
  * address holds of them. main.ts gives it the page's parts and tells it what happens. */
 import './rules-wire.css';
-import { tileKey, type Camera, type FetchTile, type Rules, type StreamChange } from '../contract';
+import {
+  tileKey,
+  type Buildings,
+  type Camera,
+  type FetchTile,
+  type Rules,
+  type StreamChange,
+} from '../contract';
 import { mountRulesPanel, type RulesPanel } from '../rules/panel';
 import { isPacked } from '../tiles/packed';
 import { countryAt } from '../tiles/remote';
@@ -10,7 +17,7 @@ import { AWAY_KM, awayKm } from './arrival';
 import { ChangeCount } from './change-count';
 import { copied } from './copy';
 import { tilesInView } from './footprint';
-import { buildingsOf, groundInView, type Buildings } from './in-view';
+import { buildingsOf, groundInView } from './in-view';
 import { PlaceRules } from './place-rules';
 import { sameValues, whose } from './whose';
 
