@@ -23,8 +23,6 @@ const daylight: VisualSettings = {
   mode: 'fixed',
   time: '10:00',
   shadowSoft: false,
-  // The haze is full where the town round the piece ends (page/footprint.ts `furthestM`).
-  fogDistance: 0.7,
 };
 /** What the page allows on this device. */
 export interface SceneLimits {
