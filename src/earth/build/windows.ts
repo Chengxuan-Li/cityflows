@@ -13,8 +13,8 @@ import { between, hash2, kindOf, ramp, shadeOf, unpacked } from './colour';
 import type { MeshWriter } from './writer';
 
 // The app draws windows, shopfronts and doors in its building shader (src/render3d/style-looks.ts),
-// from numbers on the walls' vertices that `TileMesh` does not carry. Here the same openings stand as
-// flat panes a hand's breadth before the wall, by the shader's own measures: the storeys of
+// and so does a tile's mesh `facades`. A `light` tile has no such mesh: here the same openings stand
+// as flat panes a hand's breadth before the wall, by the shader's own measures: the storeys of
 // `facadeLayout`, and its bays, widths, sills and heads. Left out is what is drawn round and in a
 // window (frames, sills, shutters, blinds) and the walls' brick and joints.
 

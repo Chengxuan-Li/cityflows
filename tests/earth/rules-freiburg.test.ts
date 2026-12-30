@@ -17,12 +17,15 @@ const only = (keep: (f: ContextAreaFeature) => boolean): TileFeatures => ({
 });
 
 describe('rules on Freiburg', () => {
-  // The hashes of proto/earth 670fc025, before the generators read any rules.
+  // Pinned anew twice since proto/earth 670fc025, before the generators read any rules, and not for
+  // any rule: `town` and `full` with cca21a21, which gave their walls and roofs to the app's building
+  // shader (the mesh `facades`); then all three with the integer hashes of TASK-593 in
+  // src/earth/build/colour.ts, which draw other tones of walls and panes than the sines before.
   it.each([
-    ['light', '2a175077baf54133e58098d089e29cf95ad7c95212949deb96b01c05c3ef40c9'],
-    ['town', '17106f93749f544d51ae826246eefcdc49d942785a149999dcd8830ce6fa4a4d'],
-    ['full', '23fcc354f316ca7570f1f3d70d3f1b2c60fffa0a4d9ae3fd113e0671bcea839e'],
-  ] as const)('`current` draws the buildings of before, to the byte (%s)', (detail, hash) => {
+    ['light', '16596d54bc8ea392948f0d9139ae986776757e62462e3c9bf00d5993a2dfda90'],
+    ['town', '4365ec0c33fef397fc0471a30be941e12f3503235993733b684b742d84f90b94'],
+    ['full', 'acf0d0fc3d37b022fc90ef6b4081553b1cd6c38041b3427a0769750997099e7c'],
+  ] as const)('`current` draws the buildings as pinned, to the byte (%s)', (detail, hash) => {
     expect(pictureHash(buildTile(tile, current, { detail }))).toBe(hash);
   });
 

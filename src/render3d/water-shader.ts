@@ -270,6 +270,7 @@ export function setWaterWind(geometry: BufferGeometry, wind: WaterWind) {
   waterUniforms.waterRain.value = Math.min(1, wind.rainMmH / 10);
 }
 
+let ripples: Texture | undefined;
 /** Shared by every water surface; the reflection (reflection.ts) and the scene set them. */
 export const waterUniforms = {
   waterTime: { value: 0 },
@@ -292,8 +293,13 @@ export const waterUniforms = {
   waterShoreRect: { value: new Vector4(0, 0, 0, 0) },
   /** TASK-522: the baked ripple and smoke noise (`waterNoise`). */
   waterNoise: { value: noiseTexture() as Texture },
-  /** The model city's ripples (water-ripples.ts). */
-  waterRippleMap: { value: rippleTexture() as Texture },
+  /** The model city's ripples (water-ripples.ts), baked when first drawn: it takes a fifth of a
+   * second, which what loads this file without drawing water (src/earth/'s workers) is spared. */
+  waterRippleMap: {
+    get value(): Texture {
+      return (ripples ??= rippleTexture());
+    },
+  },
 };
 
 const vertexDeclarations = `
