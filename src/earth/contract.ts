@@ -21,7 +21,7 @@
  */
 import type { ContextFeature } from '../schema/city';
 
-export const CONTRACT = 3;
+export const CONTRACT = 4;
 
 /** The only zoom of tiles. */
 export const TILE_Z = 14;
@@ -100,6 +100,14 @@ export interface TileFeatures {
   source: BuildingSource;
   /** The data release the features were read from. */
   release: string;
+  /** The `ref`s of buildings whose `roof.shape` is not mapped (contract 4): the schema wants a
+   * shape wherever a roof's colour or material is mapped, so the reader writes `flat` there and
+   * names the building here. The rules decide such a roof's shape; its mapped colour stays. */
+  roofShapeUnmapped?: string[];
+  /** Whether more of this tile is to come (contract 4): a first, quick answer may hold only the
+   * buildings that lie wholly inside the tile, read from the tile's own data. The full answer
+   * replaces it. Absent on a full answer. */
+  partial?: boolean;
 }
 
 /** The tile's features. Rejects when the tile cannot be read; a tile without buildings resolves
