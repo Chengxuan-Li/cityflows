@@ -5,8 +5,8 @@ import type { Map as GlMap } from 'maplibre-gl';
 import type { Camera, Rules, Stream } from '../contract';
 import { Comparison } from './comparison';
 import { FIRST_NAMES } from './map-style';
-import { titleOf } from './rules-wire';
 import { TownLayer } from './town-layer';
+import { regionOf } from './whose';
 
 /** The divider's handle stays this far from the edges, CSS pixels. */
 const EDGE_PX = 28;
@@ -79,7 +79,7 @@ export function wireCompare({ map, town, panel, camera, stream, ahead, shadowPx 
     name.replaceChildren(strong, of ? ` ${of}` : '');
   };
   function measure(own: Rules) {
-    const whole = titleOf(own, true);
+    const whole = regionOf(own);
     wordings = [
       // The region without its country, then no name at all.
       [`Before: ${whole}`, `Before: ${whole.replace(/, [^,]*$/, '')}`, 'Before'],

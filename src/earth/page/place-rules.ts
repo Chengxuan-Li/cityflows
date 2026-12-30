@@ -4,6 +4,7 @@ import type { FetchTile, Rules } from '../contract';
 import { decodeRules, encodeRules, plain } from '../rules';
 import type { rulesFor } from '../rules/regional';
 import type { Place } from './address';
+import { isChangeOf, type Origin } from './whose';
 
 /** Tiles of a place wait this long for the code of its region, ms from the choice. Most of it goes
  * by while the first tile is fetched and the camera flies. */
@@ -26,6 +27,8 @@ export class PlaceRules {
   own?: Rules;
   /** The visitor's, while they differ from the place's. */
   changed?: Rules;
+  /** Where the rules on screen came from; `link` until the place's own are known. */
+  origin: Origin = 'place';
   private choice = 0;
   /** Until this is done no tile is to be built. */
   private ready: Promise<void> = Promise.resolve();
@@ -42,14 +45,19 @@ export class PlaceRules {
     const mine = ++this.choice;
     this.own = undefined;
     this.changed = (link && decodeRules(link)) || undefined;
+    this.origin = this.changed ? 'link' : 'place';
     if (this.changed) this.options.setRules(this.changed);
     const settled = this.settle(mine, at, place);
     this.ready = this.changed ? Promise.resolve() : settled;
     this.options.onNews();
   }
 
-  change(rules: Rules) {
+  /** The visitor's rules now: a step of the panel, which leaves them whose they were, or a set
+   * that was `pasted`. */
+  change(rules: Rules, pasted = false) {
     this.changed = rules.version === this.own?.version ? undefined : rules;
+    if (!this.changed) this.origin = 'place';
+    else if (pasted) this.origin = 'pasted';
     this.options.setRules(this.changed ?? rules);
     this.options.onNews();
   }
@@ -84,6 +92,8 @@ export class PlaceRules {
       if (!codes) return;
       this.own = rules;
       if (this.changed?.version === rules.version) this.changed = undefined;
+      if (!this.changed || (this.origin === 'link' && isChangeOf(this.changed, rules)))
+        this.origin = 'place';
       onNews();
     };
     const codes = await Promise.race([found, late]);

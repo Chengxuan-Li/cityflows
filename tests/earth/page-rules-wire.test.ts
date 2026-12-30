@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { frameOf, type Camera, type Rules, type TileBuilt } from '../../src/earth/contract';
 import { tilesInView } from '../../src/earth/page/footprint';
 import { wireRules } from '../../src/earth/page/rules-wire';
-import { decodeRules, named } from '../../src/earth/rules';
+import { decodeRules, encodeRules, named, validateRules } from '../../src/earth/rules';
+import { packTerms } from '../../src/earth/rules/credit';
 import { rulesFor } from '../../src/earth/rules/regional';
 
 /** The panel's controls, without a page: what it was given, and a way to change a rule in it. */
@@ -44,7 +45,7 @@ const view: Camera = {
 
 /** The rules of Freiburg on a page with one tile, which is built again at each change: three
  * buildings, of which two follow the height. */
-async function setUp() {
+async function setUp(link?: string) {
   const element = new Part();
   const tiles = tilesInView(view);
   const built = (rules: Rules, at: TileBuilt['tile']): TileBuilt => ({
@@ -64,7 +65,7 @@ async function setUp() {
     link: () => '',
     onRules: () => {},
   });
-  wire.choose(view, { name: 'Freiburg', country: 'DE', subdivision: 'DE-BW' });
+  wire.choose(view, { name: 'Freiburg', country: 'DE', subdivision: 'DE-BW' }, link);
   await vi.dynamicImportSettled();
   await vi.advanceTimersByTimeAsync(0);
   const added = tiles.map((at) => built(own, at));
@@ -119,4 +120,58 @@ it("goes back to the place's own rules afterwards, as a change of its own", asyn
   expect([wire.shown(), panel.given.at(-1), reset.hidden]).toEqual([own, own, true]);
   await vi.advanceTimersByTimeAsync(1000);
   expect(addresses.at(-1)).toBeUndefined();
+});
+
+/** A file that says all that a regional set says of itself, with other values. */
+const copied = () => {
+  const read = validateRules({
+    ...packTerms,
+    name: own.name,
+    defaultHeightM: 30,
+    roofShapes: { pyramidal: 1 },
+    roofColours: [{ colour: '#ff00ff' }],
+    wallColours: [{ colour: '#00ff00' }],
+  });
+  if (!read.ok) throw new Error(read.errors.join());
+  return read.rules;
+};
+const claim = `says: by ${packTerms.author}`;
+
+it('titles rules by where they came from, whatever they claim', async () => {
+  const { wire, element } = await setUp();
+  const said = () =>
+    ['.side-name', '.side-credit'].map((n) => element.querySelector(n).textContent);
+  const regional = `Regional style: ${own.name}`;
+  expect(said()).toEqual([regional, packTerms.credit]);
+  panel.change!(named({ ...own, name: `${own.name} (changed)`, roofPitchDeg: 60 }));
+  expect(said()).toEqual([`${regional} (changed)`, packTerms.credit]);
+
+  wire.apply(copied());
+  expect(said()).toEqual([`Pasted rules: ${own.name}`, claim]);
+  expect(wire.whose()).not.toHaveProperty('credit');
+  // A slider moved in them makes them no more ours.
+  panel.change!(named({ ...copied(), name: `${own.name} (changed)`, roofPitchDeg: 60 }));
+  expect(said()).toEqual([`Pasted rules: ${own.name} (changed)`, claim]);
+
+  element.querySelector('.side-own').dispatchEvent(new Event('click'));
+  expect(said()).toEqual([regional, packTerms.credit]);
+});
+
+it('does so for the rules of a link, by their values', async () => {
+  const said = async (link: string) => {
+    const { wire } = await setUp(link);
+    return wire.whose();
+  };
+  const moved = named({ ...own, name: `${own.name} (changed)`, defaultHeightM: 20 });
+  expect(await said(encodeRules(moved))).toEqual({
+    title: `Regional style: ${own.name} (changed)`,
+    name: `${own.name} (changed)`,
+    credit: packTerms.credit,
+  });
+  const title = `Rules from a visitor: ${own.name}`;
+  expect(await said(encodeRules(copied()))).toEqual({ title, name: title, claim });
+  // Its name is not taken from the link either where the values are the place's.
+  expect((await said(encodeRules({ ...moved, name: 'Official' })))!.title).toBe(
+    `Regional style: ${own.name} (changed)`,
+  );
 });

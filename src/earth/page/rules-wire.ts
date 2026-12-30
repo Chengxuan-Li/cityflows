@@ -3,14 +3,13 @@
 import './rules-wire.css';
 import type { Map as GlMap } from 'maplibre-gl';
 import type { Camera, Rules, StreamChange } from '../contract';
-import { plain } from '../rules';
-import { packTerms } from '../rules/credit';
 import { mountRulesPanel, type RulesPanel } from '../rules/panel';
 import { countryAt } from '../tiles';
 import type { Place } from './address';
 import { ChangeCount } from './change-count';
 import { tilesInView } from './footprint';
 import { PlaceRules } from './place-rules';
+import { whose } from './whose';
 
 /** The address follows a dragged slider when it rests: browsers refuse too many changes of it. */
 const REST_MS = 300;
@@ -48,12 +47,6 @@ const markup = `
 
 const buildings = (n: number) => `${n.toLocaleString('en')} building${n === 1 ? '' : 's'}`;
 
-/** What the set is called on the page; `bare`, a regional one by its region alone. */
-export function titleOf({ name, source }: Rules, bare = false) {
-  if (source === packTerms.source) return bare ? name : `Regional style: ${name}`;
-  return name.startsWith(plain.name) ? name.replace(plain.name, 'World default style') : name;
-}
-
 export function wireRules({ element, map, camera, setRules, keepAddress, link, onRules }: Parts) {
   element.innerHTML = markup;
   const part = <T extends HTMLElement>(name: string) => element.querySelector<T>(`.side-${name}`)!;
@@ -82,12 +75,13 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
     if (!given) {
       given = now;
       if (panel) panel.set(now);
-      else panel = mountRulesPanel(part('body'), now, change);
+      else panel = mountRulesPanel(part('body'), now, (next) => change(next));
       // An `r` that could not be read, or is the place's own, goes out of the address.
       keepAddress();
     }
-    part('name').textContent = titleOf(now);
-    part('credit').textContent = now.credit ?? '';
+    const { title, credit, claim } = whose(now, rules.origin, own);
+    part('name').textContent = title;
+    part('credit').textContent = credit ?? claim ?? '';
     // Rules that came with the address are what the panel goes back to: this goes to the place's.
     part('own').hidden = given.version === own.version;
   }
@@ -105,11 +99,11 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
   }
 
   let resting: ReturnType<typeof setTimeout> | undefined;
-  function change(next: Rules) {
+  function change(next: Rules, pasted = false) {
     if (fresh) count.begin();
     fresh = false;
     count.want(next.version);
-    rules.change(next);
+    rules.change(next, pasted);
     tellCount();
     clearTimeout(resting);
     resting = setTimeout(keepAddress, REST_MS);
@@ -122,7 +116,7 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
   function apply(next: Rules) {
     fresh = true;
     given = undefined;
-    change(next);
+    change(next, true);
     fresh = true;
   }
   part('own').addEventListener('click', () => rules.own && apply(rules.own));
@@ -174,6 +168,8 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
     inAddress: () => rules.inAddress,
     /** The rules on screen; none before a place's are known. */
     shown: (): Rules | undefined => rules.changed ?? rules.own,
+    /** Whose they are, to be told beside them. */
+    whose: () => rules.own && whose(rules.changed ?? rules.own, rules.origin, rules.own),
     apply,
     /** What the last change did to the buildings in view; none before the first one here. */
     counted,
