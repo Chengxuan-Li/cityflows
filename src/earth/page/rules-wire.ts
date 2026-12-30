@@ -28,6 +28,8 @@ interface Parts {
   keepAddress(): void;
   /** The address as it would be now, whole. */
   link(): string;
+  /** Told the place's own rules, once known, and the visitor's while they differ. */
+  onRules(own?: Rules, changed?: Rules): void;
 }
 
 const markup = `
@@ -46,13 +48,13 @@ const markup = `
 
 const buildings = (n: number) => `${n.toLocaleString('en')} building${n === 1 ? '' : 's'}`;
 
-/** What the set is called on the page. */
-function titleOf({ name, source }: Rules) {
-  if (source === packTerms.source) return `Regional style: ${name}`;
+/** What the set is called on the page; `bare`, a regional one by its region alone. */
+export function titleOf({ name, source }: Rules, bare = false) {
+  if (source === packTerms.source) return bare ? name : `Regional style: ${name}`;
   return name.startsWith(plain.name) ? name.replace(plain.name, 'World default style') : name;
 }
 
-export function wireRules({ element, map, camera, setRules, keepAddress, link }: Parts) {
+export function wireRules({ element, map, camera, setRules, keepAddress, link, onRules }: Parts) {
   element.innerHTML = markup;
   const part = <T extends HTMLElement>(name: string) => element.querySelector<T>(`.side-${name}`)!;
   const count = new ChangeCount();
@@ -70,6 +72,7 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link }:
 
   function show() {
     const { own, changed } = rules;
+    onRules(own, changed);
     element.hidden = !own;
     if (!own) {
       given = undefined;

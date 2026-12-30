@@ -62,6 +62,7 @@ async function setUp() {
     setRules,
     keepAddress: () => void addresses.push(wire.inAddress()),
     link: () => '',
+    onRules: () => {},
   });
   wire.choose(view, { name: 'Freiburg', country: 'DE', subdivision: 'DE-BW' });
   await vi.dynamicImportSettled();

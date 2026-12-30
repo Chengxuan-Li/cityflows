@@ -7,8 +7,9 @@ import { plain } from '../rules';
 import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
+import { wireCompare } from './compare';
 import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
-import { createStream } from './ring-stream';
+import { createStream, RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
 import { wireRules } from './rules-wire';
 import { bindSearch, remembering } from './search';
@@ -104,14 +105,38 @@ const rules = wireRules({
   setRules: (next) => stream.setRules(next),
   keepAddress,
   link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
+  onRules: (own, changed) => compare.setRules(own, changed),
 });
+const detailOf = (distanceM: number) =>
+  small || distanceM > TOWN_REACH_M ? ('light' as const) : ('town' as const);
 const stream = createStream({
   fetchTile: rules.first(withCountry(fetchTile)),
   fetchTileFirst: rules.first(withCountry(fetchTileFirst)),
   newWorker,
   rules: plain,
   maxBytes: room,
-  detailOf: (distanceM) => (small || distanceM > TOWN_REACH_M ? 'light' : 'town'),
+  detailOf,
+});
+/** The town under the place's own rules beside it, while the visitor compares. */
+const compare = wireCompare({
+  map,
+  town,
+  panel: element('rules'),
+  camera: () => cameraOf(bound ?? viewOf()),
+  // The large one is 128 MB on the graphics card, the small one 32.
+  shadowPx: small || gigabytes < 8 ? 2048 : 4096,
+  // Tiles are read once for both: this one asks for the full answers, which are kept.
+  stream: (own) =>
+    new RingStream(
+      {
+        fetchTile: withCountry(fetchTile),
+        newWorker,
+        rules: own,
+        maxBytes: Math.max(room / 3, room - town.report().bytes),
+        detailOf,
+      },
+      small ? 1 : 3,
+    ),
 });
 
 let pending = 0;
@@ -133,13 +158,18 @@ const cameraOf = (view: View): Camera => ({
   heightPx: map.getContainer().clientHeight,
   minZoom: MIN_ZOOM,
 });
-const look = () => stream.setView(cameraOf(bound ?? viewOf()));
+const look = () => {
+  const camera = cameraOf(bound ?? viewOf());
+  stream.setView(camera);
+  compare.setView(camera);
+};
 
 let again: ReturnType<typeof setTimeout> | undefined;
 stream.onChange = (change) => {
   for (const tile of change.dropped) town.remove(tile);
   for (const built of [...change.added, ...change.rebuilt]) town.add(built);
   rules.heard(change);
+  compare.heard(change);
   pending = change.pending;
   failures = change.failed.map(({ error }) => error);
   if (failures.length) {
@@ -365,6 +395,7 @@ window.earth = {
   times,
   report: () => ({
     ...town.report(),
+    before: compare.report(),
     room,
     pending,
     failures,

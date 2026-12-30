@@ -83,8 +83,17 @@ interface Shown {
   risen: number;
 }
 
+interface TownOptions {
+  id?: string;
+  /** A layer on the same map whose renderer this one draws with, so with the same materials. It has
+   * its own scene and shadows: of two towns in one place neither shades the other. */
+  beside?: TownLayer;
+  /** The side of its shadow map. */
+  shadowPx?: number;
+}
+
 export class TownLayer implements CustomLayerInterface {
-  readonly id = 'town-buildings';
+  readonly id: string;
   readonly type = 'custom' as const;
   readonly renderingMode = '3d' as const;
 
@@ -102,11 +111,16 @@ export class TownLayer implements CustomLayerInterface {
   /** Called after a frame that shows tiles which the one before did not. */
   onShown: ((keys: string[]) => void) | null = null;
   private news: string[] = [];
+  private readonly beside?: TownLayer;
+  /** The part of the view's width that is drawn, 0 to 1. */
+  private clip: readonly [number, number] = [0, 1];
 
-  constructor() {
+  constructor({ id = 'town-buildings', beside, shadowPx = SHADOW_PX }: TownOptions = {}) {
+    this.id = id;
+    this.beside = beside;
     this.scene.add(new HemisphereLight('#eef3fb', '#d9d0c2', 2.6), this.sun, this.sun.target);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
+    this.sun.shadow.mapSize.set(shadowPx, shadowPx);
     const shade = new ShadowMaterial({
       color: new Color('#26344a'),
       opacity: 0.3,
@@ -122,6 +136,8 @@ export class TownLayer implements CustomLayerInterface {
 
   onAdd(map: GlMap, gl: WebGL2RenderingContext) {
     this.map = map;
+    this.renderer = this.beside?.renderer;
+    if (this.renderer) return;
     this.renderer = new WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
     this.renderer.autoClear = false;
     this.renderer.shadowMap.enabled = true;
@@ -131,8 +147,26 @@ export class TownLayer implements CustomLayerInterface {
 
   onRemove() {
     for (const { tile } of [...this.tiles.values()]) this.remove(tile);
-    this.renderer?.dispose();
+    this.ground.geometry.dispose();
+    (this.ground.material as ShadowMaterial).dispose();
+    // With its shadow map.
+    this.sun.dispose();
+    if (!this.beside) this.renderer?.dispose();
     this.renderer = undefined;
+  }
+
+  /** Draws only what is between two parts of the view's width, 0 to 1 from the left. */
+  clipTo(from: number, to: number) {
+    this.clip = [from, to];
+    this.map?.triggerRepaint();
+  }
+
+  /** The clip in the canvas's own pixels, which are the device's. What is outside keeps its colour
+   * and its depth. */
+  private cut(renderer: WebGLRenderer, { width, height }: HTMLCanvasElement) {
+    const [from, to] = this.clip.map((part) => Math.round(part * width)) as [number, number];
+    renderer.setScissor(from, 0, to - from, height);
+    renderer.setScissorTest(true);
   }
 
   /** Shows a tile, in the place of the same tile as it was. */
@@ -146,7 +180,8 @@ export class TownLayer implements CustomLayerInterface {
     this.place(group, built.tile);
     this.scene.add(group);
     // A tile built again does not rise again.
-    const risen = before ? 1 : 0;
+    // Nor does the town as it was, beside the one that stands.
+    const risen = before || this.beside ? 1 : 0;
     this.tiles.set(key, { tile: built.tile, group, bytes: built.bytes, risen });
     if (!before) this.news.push(key);
     this.repaint();
@@ -230,11 +265,13 @@ export class TownLayer implements CustomLayerInterface {
     const canvas = map.getCanvas();
     renderer.resetState();
     renderer.setViewport(0, 0, canvas.width, canvas.height);
+    this.cut(renderer, canvas);
     if (renderer.shadowMap.needsUpdate) {
       this.mapRange = [...(gl.getParameter(gl.DEPTH_RANGE) as Float32Array)] as [number, number];
       gl.depthRange(0, 1);
     }
     renderer.render(this.scene, this.camera);
+    renderer.setScissorTest(false);
     renderer.resetState();
     if (moving) this.repaint();
     if (this.news.length) {
