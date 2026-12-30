@@ -1,0 +1,241 @@
+/** A click on a building: what is drawn of it, and for each value whether the map, the rules or the
+ * generator gave it. main.ts gives it the page's parts. */
+import './building-card.css';
+import type { Map as GlMap } from 'maplibre-gl';
+import type { AreaSourced, ContextAreaFeature } from '../../schema/city';
+import type { FetchTile, Rules, TileFeatures } from '../contract';
+import type { Explained, From } from '../rules/explain';
+import type { BuildingAt, TownLayer } from './town-layer';
+import type { Whose } from './whose';
+
+/** One value of the card. */
+export interface Line {
+  name: string;
+  value?: string;
+  /** To be shown beside it. */
+  colour?: string;
+  from: string;
+}
+
+const words = (text: string) => {
+  const plain = text.replace(/[_-]+/g, ' ').trim();
+  return plain.charAt(0).toUpperCase() + plain.slice(1);
+};
+/** Another number only from a tenth on. */
+const metres = (m: number) => `${Number(m.toFixed(1))} m`;
+
+/** The card's values. Whose the rules are comes from the page, not from the rules themselves. */
+export function linesOf(said: Explained, building: ContextAreaFeature, ruleName: string): Line[] {
+  const { sources = {}, roof } = building;
+  /** A mapped value names its source where that is not the building's. */
+  const from = (how: From, ...fields: AreaSourced[]) => {
+    if (how !== 'mapped') return how === 'rule' ? `rule: ${ruleName}` : 'generated';
+    const source = fields.map((field) => sources[field]?.source).find(Boolean);
+    return source ? `mapped (${source.startsWith('osm:') ? 'OpenStreetMap' : source})` : 'mapped';
+  };
+  const { heightM, roofShape, roofPitchDeg, roofColour, wallColour } = said;
+  const colour = (
+    name: string,
+    { value, from: how }: Explained['wallColour'],
+    material?: string,
+  ) => ({
+    name,
+    ...(value
+      ? { value, colour: value }
+      : how === 'mapped' && { value: words(material ?? 'By material') }),
+  });
+  const flat = roofShape.value === 'flat';
+  return [
+    {
+      name: 'Height',
+      ...(heightM.value !== undefined && { value: metres(heightM.value) }),
+      from: from(heightM.from, building.heightM === undefined ? 'levels' : 'heightM'),
+    },
+    {
+      name: 'Roof shape',
+      ...(roofShape.value && { value: words(roofShape.value) }),
+      from: from(roofShape.from, 'roof'),
+    },
+    flat && roofPitchDeg.from !== 'mapped'
+      ? { name: 'Roof pitch', value: 'None', from: 'the roof is flat' }
+      : {
+          name: 'Roof pitch',
+          ...(roofPitchDeg.value !== undefined
+            ? { value: `${Math.round(roofPitchDeg.value)}°` }
+            : roof?.heightM && { value: `Roof ${metres(roof.heightM)} high` }),
+          from: from(roofPitchDeg.from, 'roof'),
+        },
+    {
+      ...colour('Roof colour', roofColour, roof?.material),
+      from: from(roofColour.from, 'roof.colour', 'roof.material'),
+    },
+    {
+      ...colour('Wall colour', wallColour, building.material),
+      from: from(wallColour.from, 'colour', 'material'),
+    },
+  ];
+}
+
+/** Where the building itself is mapped. */
+export function sourceOf({ ref = '', sources }: ContextAreaFeature): {
+  /** Its id in Overture. */
+  overture?: string;
+  osm?: { name: string; href: string };
+  /** The data its outline is from, where that is not OpenStreetMap. */
+  dataset?: string;
+} {
+  const overture = /^overture:building\/([^#]+)/.exec(ref)?.[1];
+  const whole = sources?.rings?.source;
+  const osm = /^osm:((?:node|way|relation)\/\d+)$/.exec(whole ?? '')?.[1];
+  return {
+    ...(overture && { overture }),
+    ...(osm
+      ? { osm: { name: osm.replace('/', ' '), href: `https://www.openstreetmap.org/${osm}` } }
+      : whole && { dataset: whole }),
+  };
+}
+
+interface Parts {
+  map: GlMap;
+  town: TownLayer;
+  /** The comparison (compare.ts). */
+  compare: {
+    /** The town "before", where that is what is seen at this part of the view's width. */
+    beforeAt(part: number): TownLayer | undefined;
+    choose(building?: BuildingAt): void;
+    readonly on: boolean;
+  };
+  /** The tile's features, which are kept from when it was built. */
+  features: FetchTile;
+  /** The rules on screen or the place's own, and whose they are. */
+  told(before: boolean): { rules: Rules; whose: Whose } | undefined;
+  /** The rules panel, on a phone a sheet that is closed for the card. */
+  panel: HTMLElement;
+  /** Below this zoom no building stands. */
+  minZoom: number;
+}
+
+interface Chosen {
+  building: ContextAreaFeature;
+  tile: TileFeatures;
+  /** It was clicked on the side "before". */
+  before: boolean;
+}
+
+const make = <K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className = '',
+  ...children: (Node | string)[]
+) => {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.append(...children);
+  return node;
+};
+
+export function wireCard({ map, town, compare, features, told, panel, minZoom }: Parts) {
+  const card = make('section', 'card');
+  card.ariaLabel = 'The chosen building';
+  card.hidden = true;
+  const title = make('h2');
+  const shut = make('button', 'card-close', '×');
+  Object.assign(shut, { type: 'button', ariaLabel: 'Close' });
+  const body = make('div', 'card-body');
+  card.append(make('header', '', title, shut), body);
+  panel.before(card);
+
+  let chosen: Chosen | undefined;
+  /** The generator comes with it, so it is loaded at the first click. */
+  let explain: typeof import('../rules/explain').explainBuilding | undefined;
+  let turn = 0;
+
+  function choose(at?: BuildingAt) {
+    town.choose(at);
+    compare.choose(at);
+  }
+  function close() {
+    turn++;
+    chosen = undefined;
+    card.hidden = true;
+    choose();
+  }
+
+  async function click(x: number, y: number) {
+    const mine = ++turn;
+    const before = compare.beforeAt(x);
+    const at = await (before ?? town).pick(x, y);
+    if (mine !== turn) return;
+    if (!at) return close();
+    choose(at);
+    const { z, x: column, y: row } = at.tile;
+    const [tile, read] = await Promise.all([
+      features(z, column, row).catch(() => undefined),
+      import('../rules/explain').catch(() => undefined),
+    ]);
+    if (mine !== turn) return;
+    const building = tile?.features.find(
+      (f): f is ContextAreaFeature => f.kind === 'area' && f.ref === at.id,
+    );
+    if (!building || !read) return close();
+    explain = read.explainBuilding;
+    chosen = { building, tile: tile!, before: !!before };
+    if (panel.hasAttribute('data-open')) panel.querySelector<HTMLElement>('.side-open')!.click();
+    show();
+  }
+
+  function show() {
+    if (!chosen || !explain) return;
+    if (!compare.on) chosen.before = false;
+    const { building, tile, before } = chosen;
+    const now = told(before);
+    if (!now) return close();
+    const said = explain(building, now.rules, tile);
+    title.textContent = building.sub ? words(building.sub) : 'Building';
+    const list = make('dl');
+    const lines = linesOf(said, building, now.whose.name);
+    for (const { name, value, colour, from } of lines) {
+      const what = make('dd');
+      if (colour) {
+        const patch = make('i', 'card-colour');
+        patch.style.backgroundColor = colour;
+        what.append(patch);
+      }
+      if (value) what.append(value);
+      what.append(make('span', 'card-from', from));
+      list.append(make('dt', '', name), what);
+    }
+    const notes = [];
+    if (compare.on) notes.push(make('p', 'card-side', before ? 'Before' : 'After: your rules'));
+    notes.push(list);
+    if (building.parts?.length)
+      notes.push(make('p', '', `Mapped in ${building.parts.length} parts; this is the largest.`));
+    const whose = now.whose.credit ?? now.whose.claim;
+    if (whose && lines.some(({ from }) => from.startsWith('rule')))
+      notes.push(make('p', '', whose));
+    const { overture, osm, dataset } = sourceOf(building);
+    if (osm) {
+      const link = make('a', '', osm.name);
+      Object.assign(link, { href: osm.href, target: '_blank', rel: 'noopener' });
+      notes.push(make('p', '', 'OpenStreetMap: ', link));
+    } else if (dataset) notes.push(make('p', '', `Outline: ${dataset}`));
+    if (overture) notes.push(make('p', 'card-id', `Overture: ${overture}`));
+    notes.push(
+      make('p', 'card-end', 'Mapped values always win. Edit the map, or change the rules.'),
+    );
+    body.replaceChildren(...notes);
+    card.hidden = false;
+  }
+
+  shut.addEventListener('click', close);
+  window.addEventListener('keydown', ({ key, target }) => {
+    if (key === 'Escape' && chosen && !(target as Element).closest?.('dialog')) close();
+  });
+  // The map tells of a click only where the pointer was not dragged.
+  map.on('click', ({ point }) => {
+    if (map.getZoom() < minZoom) return;
+    const { clientWidth, clientHeight } = map.getContainer();
+    void click(point.x / clientWidth, point.y / clientHeight);
+  });
+  /** To be called when the rules or the comparison are others. */
+  return { show };
+}

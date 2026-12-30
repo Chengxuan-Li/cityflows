@@ -5,7 +5,7 @@ import type { Map as GlMap } from 'maplibre-gl';
 import type { Camera, Rules, Stream } from '../contract';
 import { Comparison } from './comparison';
 import { FIRST_NAMES } from './map-style';
-import { TownLayer } from './town-layer';
+import { TownLayer, type BuildingAt } from './town-layer';
 import { regionOf } from './whose';
 
 /** The divider's handle stays this far from the edges, CSS pixels. */
@@ -29,6 +29,8 @@ interface Parts {
   ahead: boolean;
   /** The side of the second shadow map. */
   shadowPx: number;
+  /** The comparison or its rules are others. */
+  onNews(): void;
 }
 
 const markup = `
@@ -37,7 +39,7 @@ const markup = `
   <div class="compare-divider" role="slider" tabindex="0" aria-label="Before and after"
     aria-valuemin="0" aria-valuemax="100"><span class="compare-handle"></span></div>`;
 
-export function wireCompare({ map, town, panel, camera, stream, ahead, shadowPx }: Parts) {
+export function wireCompare({ map, town, panel, camera, stream, ahead, shadowPx, onNews }: Parts) {
   const box = document.createElement('div');
   box.className = 'compare';
   box.hidden = true;
@@ -49,6 +51,7 @@ export function wireCompare({ map, town, panel, camera, stream, ahead, shadowPx 
   panel.querySelector('.side-head')!.prepend(button);
 
   let before: TownLayer | undefined;
+  let chosen: BuildingAt | undefined;
   const comparison = new Comparison({
     town,
     camera,
@@ -56,6 +59,7 @@ export function wireCompare({ map, town, panel, camera, stream, ahead, shadowPx 
     ahead,
     open() {
       before = new TownLayer({ id: 'town-before', beside: town, shadowPx });
+      before.choose(chosen);
       map.addLayer(before, FIRST_NAMES);
       return before;
     },
@@ -63,7 +67,10 @@ export function wireCompare({ map, town, panel, camera, stream, ahead, shadowPx 
       map.removeLayer(before!.id);
       before = undefined;
     },
-    onNews: show,
+    onNews() {
+      show();
+      onNews();
+    },
   });
 
   /** The names at the top of the sides, each as long as its side has room for, and never cut. */
@@ -170,6 +177,16 @@ export function wireCompare({ map, town, panel, camera, stream, ahead, shadowPx 
     setRules: comparison.setRules.bind(comparison),
     setView: comparison.setView.bind(comparison),
     heard: comparison.heard.bind(comparison),
+    get on() {
+      return comparison.state === 'on';
+    },
+    /** The town "before", where it is what is seen at this part of the view's width. */
+    beforeAt: (part: number) => (comparison.state === 'on' && part < at ? before : undefined),
+    /** Tints a building in the town "before" as well. */
+    choose(building?: BuildingAt) {
+      chosen = building;
+      before?.choose(building);
+    },
     /** For the page's own numbers. */
     report: () => ({ state: comparison.state, bytes: before?.report().bytes ?? 0 }),
   };

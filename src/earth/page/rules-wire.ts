@@ -2,12 +2,13 @@
  * address holds of them. main.ts gives it the page's parts and tells it what happens. */
 import './rules-wire.css';
 import type { Map as GlMap } from 'maplibre-gl';
-import type { Camera, Rules, StreamChange } from '../contract';
+import { tileKey, type Camera, type FetchTile, type Rules, type StreamChange } from '../contract';
 import { mountRulesPanel, type RulesPanel } from '../rules/panel';
 import { countryAt } from '../tiles';
 import type { Place } from './address';
 import { ChangeCount } from './change-count';
 import { tilesInView } from './footprint';
+import { mappedRoofs, type MappedRoofs } from './mapped-roofs';
 import { PlaceRules } from './place-rules';
 import { whose } from './whose';
 
@@ -38,9 +39,10 @@ const markup = `
     </button>
     <button type="button" class="side-link">Copy link</button>
     <p class="side-count" role="status"></p>
+    <p class="side-mapped"></p>
+    <p class="side-name"></p>
   </div>
   <div class="side-body" id="side-body">
-    <p class="side-name"></p>
     <p class="side-credit"></p>
     <button type="button" class="side-own">Reset to this place's own rules</button>
   </div>`;
@@ -86,8 +88,22 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
     part('own').hidden = given.version === own.version;
   }
 
+  const roofs = new Map<string, MappedRoofs>();
+  function tellMapped() {
+    let [buildings, mapped] = [0, 0];
+    for (const tile of tilesInView(camera())) {
+      const of = roofs.get(tileKey(tile));
+      buildings += of?.buildings ?? 0;
+      mapped += of?.mapped ?? 0;
+    }
+    part('mapped').textContent = buildings
+      ? `${mapped.toLocaleString('en')} of ${buildings.toLocaleString('en')} buildings in view have a mapped roof shape and keep it`
+      : '';
+  }
+
   const counted = () => count.in(tilesInView(camera()));
   function tellCount() {
+    tellMapped();
     const said = counted();
     const line = part('count');
     line.ariaBusy = `${!!said?.counting}`;
@@ -158,9 +174,16 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
   return {
     choose,
     /** For the stream's `fetchTile`: see `PlaceRules.first`. */
-    first: rules.first.bind(rules),
+    first(fetchTile: FetchTile): FetchTile {
+      return rules.first(async (z, x, y, signal) => {
+        const features = await fetchTile(z, x, y, signal);
+        roofs.set(tileKey(features.tile), mappedRoofs(features));
+        return features;
+      });
+    },
     /** To be told of each change of the stream. */
     heard(change: StreamChange) {
+      for (const tile of change.dropped) roofs.delete(tileKey(tile));
       count.heard(change);
       tellCount();
     },
@@ -168,8 +191,13 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
     inAddress: () => rules.inAddress,
     /** The rules on screen; none before a place's are known. */
     shown: (): Rules | undefined => rules.changed ?? rules.own,
-    /** Whose they are, to be told beside them. */
-    whose: () => rules.own && whose(rules.changed ?? rules.own, rules.origin, rules.own),
+    /** The rules on screen, or the place's own, and whose they are. */
+    told(this: void, before = false) {
+      const { own, changed, origin } = rules;
+      if (!own) return undefined;
+      const now = before ? own : (changed ?? own);
+      return { rules: now, whose: whose(now, before ? 'place' : origin, own) };
+    },
     apply,
     /** What the last change did to the buildings in view; none before the first one here. */
     counted,

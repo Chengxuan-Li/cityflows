@@ -148,7 +148,7 @@ it('titles rules by where they came from, whatever they claim', async () => {
 
   wire.apply(copied());
   expect(said()).toEqual([`Pasted rules: ${own.name}`, claim]);
-  expect(wire.whose()).not.toHaveProperty('credit');
+  expect(wire.told()!.whose).not.toHaveProperty('credit');
   // A slider moved in them makes them no more ours.
   panel.change!(named({ ...copied(), name: `${own.name} (changed)`, roofPitchDeg: 60 }));
   expect(said()).toEqual([`Pasted rules: ${own.name} (changed)`, claim]);
@@ -160,7 +160,7 @@ it('titles rules by where they came from, whatever they claim', async () => {
 it('does so for the rules of a link, by their values', async () => {
   const said = async (link: string) => {
     const { wire } = await setUp(link);
-    return wire.whose();
+    return wire.told()!.whose;
   };
   const moved = named({ ...own, name: `${own.name} (changed)`, defaultHeightM: 20 });
   expect(await said(encodeRules(moved))).toEqual({
@@ -171,7 +171,7 @@ it('does so for the rules of a link, by their values', async () => {
   const title = `Rules from a visitor: ${own.name}`;
   expect(await said(encodeRules(copied()))).toEqual({ title, name: title, claim });
   // Its name is not taken from the link either where the values are the place's.
-  expect((await said(encodeRules({ ...moved, name: 'Official' })))!.title).toBe(
+  expect((await said(encodeRules({ ...moved, name: 'Official' }))).title).toBe(
     `Regional style: ${own.name} (changed)`,
   );
 });
