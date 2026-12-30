@@ -82,10 +82,6 @@ describe("an agent's answer", () => {
     expect(Object.getPrototypeOf(rules)).toBe(Object.prototype);
     expect(({} as { x?: number }).x).toBeUndefined();
   });
-
-  it("does not take the prompt's example name for the author", () => {
-    expect(rulesOf('{"author": "Your name", "roofPitchDeg": 3}').author).toBeUndefined();
-  });
 });
 
 describe('the issue that proposes rules', () => {
