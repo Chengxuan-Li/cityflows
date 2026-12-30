@@ -1,6 +1,6 @@
 /** OpenFreeMap's vector tiles (OpenMapTiles schema): the woods of a tile, and its buildings where
  * Overture's cannot be read. */
-import { VectorTile } from '@mapbox/vector-tile';
+import { VectorTile, type VectorTileLayer } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import type { ContextAreaFeature } from '../../schema/city';
 import { TILE_Z, type TileId } from '../contract';
@@ -40,18 +40,17 @@ interface Outline extends Piece {
   /** Outlines that look otherwise are not pieces of one building. */
   looks: string;
 }
-interface Read {
-  outlines: Outline[];
-  woods: { sub: string; polygon: Polygon }[];
+interface Wood {
+  sub: string;
+  polygon: Polygon;
 }
 
-export function readTile(data: ArrayBuffer): Read {
-  const { building, landcover } = new VectorTile(new PbfReader(new Uint8Array(data))).layers;
-  const read: Read = { outlines: [], woods: [] };
+function outlinesOf(layer: VectorTileLayer | undefined): Outline[] {
+  const outlines: Outline[] = [];
   let reach = 0;
   // One feature holds all the buildings that look the same.
-  for (let i = 0; i < (building?.length ?? 0); i++) {
-    const feature = building!.feature(i);
+  for (let i = 0; i < (layer?.length ?? 0); i++) {
+    const feature = layer!.feature(i);
     const {
       render_height: top,
       render_min_height: from,
@@ -69,22 +68,37 @@ export function readTile(data: ArrayBuffer): Read {
     for (const polygon of polygonsOf(ringsOf(feature))) {
       const box = boxOf(polygon);
       reach = Math.max(reach, -box.minX, -box.minY, box.maxX - EXTENT, box.maxY - EXTENT);
-      read.outlines.push({ polygons: [polygon], box, reach: 0, cut: false, look, looks });
+      outlines.push({ polygons: [polygon], box, reach: 0, cut: false, look, looks });
     }
   }
-  for (const outline of read.outlines) {
+  for (const outline of outlines) {
     outline.reach = reach;
     outline.cut = isCut(outline.box, reach);
   }
-  for (let i = 0; i < (landcover?.length ?? 0); i++) {
-    const feature = landcover!.feature(i);
+  return outlines;
+}
+
+function woodsOf(layer: VectorTileLayer | undefined): Wood[] {
+  const woods: Wood[] = [];
+  for (let i = 0; i < (layer?.length ?? 0); i++) {
+    const feature = layer!.feature(i);
     if (feature.type !== 3 || feature.properties.class !== 'wood') continue;
     const sub = feature.properties.subclass === 'wood' ? 'wood' : 'forest';
-    for (const polygon of clipTo(polygonsOf(ringsOf(feature)), 0))
-      read.woods.push({ sub, polygon });
+    for (const polygon of clipTo(polygonsOf(ringsOf(feature)), 0)) woods.push({ sub, polygon });
   }
-  return read;
+  return woods;
 }
+
+/** A tile's data, each layer read when it is first asked for. */
+function readTile(data: ArrayBuffer) {
+  const { layers } = new VectorTile(new PbfReader(new Uint8Array(data)));
+  let outlines: Outline[] | undefined, woods: Wood[] | undefined;
+  return {
+    outlines: () => (outlines ??= outlinesOf(layers.building)),
+    woods: () => (woods ??= woodsOf(layers.landcover)),
+  };
+}
+type Read = ReturnType<typeof readTile>;
 
 const ringsOf = (feature: { loadGeometry(): { x: number; y: number }[][] }) =>
   feature.loadGeometry().map((ring) => ring.map(({ x, y }): Unit => [x, y]));
@@ -122,7 +136,7 @@ function ownBuildings(
   const near: Placed[] = [],
     known = new Set<string>();
   for (const { dx, dy, read } of reads)
-    for (const outline of read.outlines) {
+    for (const outline of read.outlines()) {
       const { box, reach, cut, polygons, look } = outline;
       const alone =
         box.minX > reach &&
@@ -200,7 +214,7 @@ export class OpenFreeMapTiles {
     const side = 2 ** TILE_Z;
     const x = (((tile.x + dx) % side) + side) % side,
       y = tile.y + dy;
-    if (y < 0 || y >= side) return { outlines: [], woods: [] };
+    if (y < 0 || y >= side) return readTile(new ArrayBuffer(0));
     const address = await this.index.get(
       '',
       async (stop) => {
@@ -241,8 +255,8 @@ export class OpenFreeMapTiles {
   /** The woods of a tile, cut at its edges. */
   async woods(tile: TileId, signal?: AbortSignal): Promise<ContextAreaFeature[]> {
     const mPerUnit = metresPerUnit(tile);
-    const { woods } = await this.at(tile, 0, 0, signal);
-    return woods.map(({ sub, polygon }) => ({
+    const read = await this.at(tile, 0, 0, signal);
+    return read.woods().map(({ sub, polygon }) => ({
       kind: 'area',
       class: 'green',
       sub,

@@ -107,6 +107,7 @@ export const inside = ([x, y]: Unit, ring: Unit[]) => {
 export function polygonsOf(rings: readonly Unit[][]): Polygon[] {
   const open: Unit[][] = [],
     areas: number[] = [];
+  let largest = 0;
   for (const ring of rings) {
     const [first, last] = [ring[0], ring.at(-1)];
     const closed = first && last && first[0] === last[0] && first[1] === last[1];
@@ -115,16 +116,19 @@ export function polygonsOf(rings: readonly Unit[][]): Polygon[] {
     if (!area) continue;
     open.push(points);
     areas.push(area);
+    if (Math.abs(area) > Math.abs(largest)) largest = area;
   }
-  let largest = 0;
-  areas.forEach((area, i) => {
-    if (Math.abs(area) > Math.abs(areas[largest]!)) largest = i;
-  });
-  const outer = areas.map((area) => area > 0 === areas[largest]! > 0);
-  const polygons = open.filter((_, i) => outer[i]).map((ring): Polygon => [ring]);
+  const polygons: Polygon[] = [];
+  const holes: { ring: Unit[]; after: Polygon | undefined }[] = [];
   open.forEach((ring, i) => {
-    if (!outer[i]) polygons.find((polygon) => inside(ring[0]!, polygon[0]!))?.push(ring);
+    if (areas[i]! > 0 === largest > 0) polygons.push([ring]);
+    else holes.push({ ring, after: polygons.at(-1) });
   });
+  for (const { ring, after } of holes) {
+    const holds = (polygon: Polygon) => inside(ring[0]!, polygon[0]!);
+    // A tile gives a polygon's holes right after its outer ring, so the rest are seldom looked at.
+    (after && holds(after) ? after : polygons.find(holds))?.push(ring);
+  }
   return polygons;
 }
 
