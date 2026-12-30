@@ -9,7 +9,7 @@ import {
   MeshLambertMaterial,
   Quaternion,
   Vector3,
-  type CanvasTexture,
+  type Texture,
   type Object3D,
 } from 'three';
 import type { RailGraph } from '../../../network/rail';
@@ -170,7 +170,7 @@ const nearView: LayerViewModule = {
     const catenary = new Live<{ root: Object3D; supports: Object3D[]; wires: Object3D[] }>();
     const furniture = new Live<{
       root: Object3D;
-      textures: CanvasTexture[];
+      textures: Texture[];
       stations?: Stations3D;
     }>();
     const point = new Vector3();
@@ -223,11 +223,20 @@ const nearView: LayerViewModule = {
           const root = new Group();
           root.name = 'stations';
           root.userData.styleRole = 'station';
-          const textures: CanvasTexture[] = [];
+          const textures: Texture[] = [];
           let stations: Stations3D | undefined;
           if (extra.stations) {
             stations = new Stations3D(
-              extra.stations.furniture,
+              // Early Rhine-Main releases predate branding and raised slabs.
+              {
+                ...extra.stations.furniture,
+                platforms: extra.stations.furniture.platforms.map((p) =>
+                  p.brand ? p : { ...p, brand: 'db' },
+                ),
+                entrances: extra.stations.furniture.entrances.map((e) =>
+                  e.brand ? e : { ...e, brand: 'db' },
+                ),
+              },
               {} as RailGraph,
               {} as TrainTimetable,
               heights,
@@ -249,14 +258,16 @@ const nearView: LayerViewModule = {
               );
             };
             litPanels([...stations.panels, ...stations.displays.map((d) => d.mesh)]);
-            for (const d of stations.displays) textures.push(d.texture);
-            textures.push(...texturesOf(stations));
+            textures.push(...texturesOf(stations.group));
             root.add(stations.group);
           }
           if (extra.tramStops?.length) {
-            const stops = new TramStops3D(extra.tramStops, heights);
+            const stops = new TramStops3D(
+              extra.tramStops.map((s) => (s.brand ? s : { ...s, brand: 'vgf' })),
+              heights,
+            );
             litPanels(stops.panels);
-            textures.push(...texturesOf(stops));
+            textures.push(...texturesOf(stops.group));
             root.add(stops.group);
           }
           furniture.add({ root, textures, stations });
@@ -304,8 +315,12 @@ function litPanels(meshes: readonly Mesh[]) {
       if (material instanceof MeshBasicMaterial) material.userData.lit = true;
 }
 
-function texturesOf(o: Stations3D | TramStops3D) {
-  return [...(o as unknown as { textures: Map<string, CanvasTexture> }).textures.values()];
+function texturesOf(group: Group) {
+  const textures = new Set<Texture>();
+  group.traverse((o) => {
+    if (o instanceof Mesh) for (const m of [o.material].flat()) if (m.map) textures.add(m.map);
+  });
+  return textures;
 }
 
 /** A chunk's sleepers (track-detail.ts `build`): each placed, turned and sized by its look. */

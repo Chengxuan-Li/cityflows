@@ -14,11 +14,13 @@ import type { RailGraph } from '../network/rail';
 import type { RailPlatform } from '../schema/rail';
 import {
   platformDepartures,
+  trainTimetable,
   statefulRailTimetable,
   type TrainStatus,
   type TrainTimetable,
 } from '../network/trains';
 import { railTimetable } from '../network/trams';
+import { platformServices, railBrand, type RailBrand } from './rail-brands';
 import type { CityGeometry } from './types';
 
 /** An oriented rectangle: `length` runs along `heading`, `width` across it. Metres, local frame. */
@@ -29,7 +31,26 @@ export interface FurnitureBox {
   length: number;
   width: number;
 }
-export interface PlatformFurniture {
+export interface StationAmenities {
+  sections: FurnitureBox[];
+  lamps: FurnitureBox[];
+  windscreens: FurnitureBox[];
+  machine?: FurnitureBox;
+  validator?: FurnitureBox;
+  clock?: FurnitureBox;
+  help?: FurnitureBox;
+  poster?: FurnitureBox;
+  wayfinding?: FurnitureBox;
+}
+interface StationIdentity {
+  brand?: RailBrand;
+  sbahn?: boolean;
+  metro?: boolean;
+}
+export interface PlatformFurniture extends StationIdentity {
+  amenities?: StationAmenities;
+  stops?: string[];
+  timetable?: { timeS: number; destination: string }[];
   platform: string;
   station: string;
   name: string;
@@ -38,12 +59,12 @@ export interface PlatformFurniture {
   boards: FurnitureBox[];
   /** Canopy bays. `mapped` bays lie under a roof OSM maps over the platform: the 3D view
    * already draws that roof, so it adds only the posts. */
-  shelters: { box: FurnitureBox; mapped: boolean }[];
+  shelters: { box: FurnitureBox; mapped: boolean; soffitM?: number }[];
   benches: FurnitureBox[];
   bins: FurnitureBox[];
   display: FurnitureBox | null;
 }
-export interface EntranceSign {
+export interface EntranceSign extends StationIdentity {
   station: string;
   name: string;
   x: number;
@@ -52,7 +73,23 @@ export interface EntranceSign {
   /** Direction the sign faces: away from the station. */
   facing: number;
 }
+/** Closed, clipped outlines and a longitudinal profile above local ground. */
+export interface PlatformSlab {
+  platform: string;
+  index: number;
+  layer: number;
+  tunnel: boolean;
+  rings: Vec2[][];
+  trackSide: Vec2[][];
+  axis: Vec2;
+  start: number;
+  length: number;
+  rise: number[];
+  depth: number;
+  ramp: number;
+}
 export interface StationFurniture {
+  slabs?: PlatformSlab[];
   platforms: PlatformFurniture[];
   entrances: EntranceSign[];
 }
@@ -139,30 +176,46 @@ export function platformRing(shape: RailPlatform['shape']): Vec2[] | null {
 }
 
 /** Placement is a pure function of the platform shapes, the mapped roofs and the platform id. */
-export function placeStationFurniture(city: CompiledCity, source: CityGeometry): StationFurniture {
-  const result: StationFurniture = { platforms: [], entrances: [] };
+export function placeStationFurniture(
+  city: CompiledCity,
+  source: CityGeometry,
+  slabs?: PlatformSlab[],
+): StationFurniture {
+  const result: StationFurniture = { platforms: [], entrances: [], ...(slabs && { slabs }) };
+  const footprints = new Map(slabs?.map((s) => [s.platform, s.rings]));
   const rail = city.rail;
   if (!rail) return result;
+  const calls = platformServices(rail);
   const roofs = (source.context?.features ?? []).flatMap((f) =>
     f.kind === 'area' && f.class === 'building' && (f.sub === 'roof' || f.sub === 'train_station')
-      ? [f.rings]
+      ? [f]
       : [],
   );
   // The rings closed once, not for every half meter tested (TASK-523).
   const closed = (r: Vec2[]) => (r.at(-1) === r[0] ? r : [...r, r[0]!]);
-  const closedRoofs = roofs.map((rings) => rings.map(closed));
+  const closedRoofs = roofs.map((f) => f.rings.map(closed));
   const stations = new Map<string, string>();
   for (const place of city.places) {
     const station = source.places[place.id]?.station;
     if (!station) continue;
     const name = source.places[place.id]!.name;
     stations.set(place.id, name);
+    const services = station.platforms.map((id) => calls.get(id));
+    const sbahn = services.some((s) => s?.sbahn),
+      metro = services.some((s) => s?.metro);
+    const brand = railBrand(
+      source,
+      metro && !sbahn && !services.some((s) => s?.mainline) ? 'metro' : 'rail',
+    );
     for (const id of station.entrances) {
       const node = city.walk.nodes[city.walk.sourceNodes.get(id) ?? -1];
       if (!node) continue;
       result.entrances.push({
         station: place.id,
         name,
+        brand,
+        sbahn,
+        metro,
         x: node.pos.x,
         y: node.pos.y,
         layer: node.layer,
@@ -198,6 +251,7 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
         width,
       };
     };
+    const footprint = footprints.get(platform.id);
     const fits = (b: FurnitureBox) => {
       const c = Math.cos(b.heading),
         sn = Math.sin(b.heading);
@@ -214,7 +268,9 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
       ] as const) {
         const dx = (i * b.length) / 2,
           dy = (j * b.width) / 2;
-        if (!deepInside({ x: b.x + dx * c - dy * sn, y: b.y + dx * sn + dy * c }, ring, clearM))
+        const p = { x: b.x + dx * c - dy * sn, y: b.y + dx * sn + dy * c };
+        if (!deepInside(p, ring, clearM)) return false;
+        if (footprint && !footprint.reduce((inside, r) => pointInPolygon(p, r) !== inside, false))
           return false;
       }
       return true;
@@ -236,14 +292,14 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
 
     const covered: [number, number][] = [];
     const inRoof = (p: Vec2) =>
-      closedRoofs.some(
+      closedRoofs.findIndex(
         ([outer, ...holes]) =>
           pointInPolygon(p, outer!) && !holes.some((h) => pointInPolygon(p, h)),
       );
     if (roofs.length) {
       let from: number | null = null;
       for (let a = 0; a <= length + 0.5; a += 0.5) {
-        const on = a <= length && inRoof(pointAtDistance(s.line, cumulative, a));
+        const on = a <= length && inRoof(pointAtDistance(s.line, cumulative, a)) >= 0;
         if (on && from === null) from = a;
         if (!on && from !== null) {
           if (a - 0.5 - from >= minCoveredM) covered.push([from, a - 0.5]);
@@ -262,7 +318,12 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
       for (; width >= 1.2; width -= 0.2) {
         const b = box(middle, 0, a1 - a0, width);
         if (!fits(b)) continue;
-        shelters.push({ box: b, mapped });
+        const roof = mapped ? roofs[inRoof(b)] : undefined;
+        shelters.push({
+          box: b,
+          mapped,
+          ...(roof?.sub === 'roof' && { soffitM: roof.minHeightM ?? 3 }),
+        });
         spans.push([a0, a1]);
         return;
       }
@@ -335,7 +396,80 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
           ),
         );
     }
+    // Keep a continuous walking lane on either side of the equipment. Reserve the
+    // centre in metres along the spine; small islands get only what fits.
+    const occupied = boards.concat(benches, bins, display ? [display] : []);
+    // The folded roof stands on two central columns, unlike the mapped bays.
+    for (const [i, shelter] of shelters.entries()) {
+      if (shelter.mapped) continue;
+      const [lo, hi] = spans[i]!;
+      for (const a of [lo + 1.35, hi - 1.35]) occupied.push(box(a, 0, 0.34, 0.36));
+    }
+    const slot = (at: number, l: number, w: number, reach = 6, outdoor = false) => {
+      for (let d = 0; d <= reach; d += 0.5)
+        for (const a of [at + d, at - d]) {
+          if (a < 3 + l / 2 || a > length - 3 - l / 2 || halfAt(a) < 1.6 + w / 2) continue;
+          if (outdoor && spans.some(([lo, hi]) => a >= lo - l / 2 && a <= hi + l / 2)) continue;
+          const b = box(a, 0, l, w);
+          if (
+            !fits(b) ||
+            occupied.some((o) => Math.hypot(o.x - b.x, o.y - b.y) < (o.length + l) / 2 + 0.45)
+          )
+            continue;
+          occupied.push(b);
+          return b;
+        }
+    };
+    const amenities: StationAmenities = { sections: [], lamps: [], windscreens: [] };
+    const mid = length / 2;
+    amenities.clock = slot(displayA ? displayA + 4 : mid, 0.9, 0.55, 10, true);
+    amenities.wayfinding = slot(mid - 8, 3.5, 0.35, 14);
+    amenities.machine = slot(mid - 3, 1, 0.7, 12);
+    amenities.validator = slot(mid - 1, 0.35, 0.35, 10);
+    amenities.help = slot(mid + 5, 0.45, 0.35, 14);
+    amenities.poster = slot(mid + 12, 1.7, 0.4, 12);
+    for (const a of [mid - 23, mid + 23]) {
+      const b = slot(a, 4.15, 1.45, 9, true);
+      if (b) amenities.windscreens.push(b);
+    }
+    const n = Math.min(5, Math.floor(length / 20));
+    for (let i = 0; i < n; i++) {
+      const b = slot((length * (i + 0.5)) / n, 1.08, 0.75, 14);
+      if (b) amenities.sections.push(b);
+    }
+    for (let a = 10; a < length - 4; a += 22) {
+      const lamp = slot(a, 0.4, 0.4, 6, true);
+      if (lamp) amenities.lamps.push(lamp);
+    }
+    const { sbahn, metro, mainline } = calls.get(platform.id)!;
+    const route = trainTimetable(rail).routes.find((r) =>
+      r.stops.some((s) => s.platform === platform.id),
+    );
     result.platforms.push({
+      brand: railBrand(source, metro && !mainline && !sbahn ? 'metro' : 'rail'),
+      sbahn,
+      metro,
+      stops: route?.stops.map((s) => s.name).filter(Boolean),
+      timetable: amenities.poster
+        ? platformDepartures(rail, trainTimetable(rail), platform.id, 7 * 3600, 14).map((d) => {
+            const r = trainTimetable(rail).routes[d.route]!;
+            const last = r.stops.at(-1);
+            return {
+              timeS: d.departureS,
+              destination:
+                last && last.platform !== platform.id
+                  ? last.name
+                  : compass[
+                      (Math.round(
+                        Math.atan2(Math.cos(d.heading), -Math.sin(d.heading)) / (Math.PI / 4),
+                      ) +
+                        8) %
+                        8
+                    ]!,
+            };
+          })
+        : undefined,
+      amenities,
       platform: platform.id,
       station: platform.station,
       name: stations.get(platform.station)!,
@@ -374,7 +508,15 @@ export function furnitureCounts(furniture: StationFurniture) {
 }
 
 export const displayRowCount = 3;
+export interface BoardService {
+  line: string;
+  destination: string;
+  via?: string;
+  timeS: number;
+  note: string;
+}
 export interface DepartureDisplay {
+  services?: BoardService[];
   header: string;
   /** Fixed-width rows: line, direction of travel, minutes to departure. */
   rows: string[];
@@ -398,17 +540,12 @@ export function departureDisplay(
   platform: string,
   timeS: number,
   source?: DisplaySource,
+  detailed = false,
 ): DepartureDisplay {
   const ref = rail.platforms.find((p) => p.id === platform)?.ref;
   const runs = Array.isArray(source) ? (source as readonly TrainStatus[]) : undefined;
-  const departures = platformDepartures(
-    rail,
-    source ? statefulRailTimetable(rail, railTimetable(rail)) : table,
-    platform,
-    timeS,
-    displayRowCount,
-    runs,
-  );
+  const active = source ? statefulRailTimetable(rail, railTimetable(rail)) : table;
+  const departures = platformDepartures(rail, active, platform, timeS, displayRowCount, runs);
   const rows = departures.map((d) => {
     // North is -y in the local frame.
     const bearing = Math.atan2(Math.cos(d.heading), -Math.sin(d.heading));
@@ -419,5 +556,31 @@ export function departureDisplay(
   });
   while (rows.length < displayRowCount) rows.push('');
   const header = ref ? `Platform ${ref.replaceAll(';', '/')}` : 'Departures';
-  return { header: source === 'planned' ? `${header} · planned` : header, rows };
+  const result: DepartureDisplay = {
+    header: source === 'planned' ? `${header} · planned` : header,
+    rows,
+  };
+  if (detailed)
+    result.services = departures.map((d, i) => {
+      const route = active.routes[d.route]!;
+      const next = route.stops.slice(route.stops.findIndex((s) => s.platform === platform) + 1);
+      const late = Math.floor((d.lateS ?? 0) / 60);
+      return {
+        line: d.kind === 'sbahn' ? 'S' : d.kind === 'tram' ? 'Tram' : 'Train',
+        destination: route.destination || next.at(-1)?.name || rows[i]!.slice(7, 10).trim(),
+        via: next
+          .slice(0, -1)
+          .map((s) => s.name)
+          .join(' · '),
+        timeS: d.departureS,
+        note: late
+          ? '+' + late
+          : d.arrivalS <= timeS
+            ? 'now'
+            : source === 'planned'
+              ? 'planned'
+              : '',
+      };
+    });
+  return result;
 }
