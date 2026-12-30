@@ -16,6 +16,7 @@ import { retryMap } from './map-retry';
 import { FIRST_NAMES, LETTERS, MAP_SOURCE, mapStyle } from './map-style';
 import { RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
+import { label } from './place-words';
 import { wireRules } from './rules-wire';
 import { bindSearch, remembering } from './search';
 import { atItsCentre } from './town-centre';
@@ -222,11 +223,6 @@ element('search-credits').replaceChildren(
   }),
 );
 
-const label = ({ name, region, country }: Place) => {
-  const land = country && new Intl.DisplayNames('en', { type: 'region' }).of(country);
-  return [name, region === name ? undefined : region, land].filter(Boolean).join(', ');
-};
-
 function tell() {
   const near = map.getZoom() >= CHOOSING_ZOOM || bound !== undefined;
   document.body.dataset.at = near ? 'town' : 'globe';
@@ -246,7 +242,7 @@ function tell() {
 const addressOf = (view: View) => writeAddress({ view, place, rules: rules.inAddress() });
 
 wireInvitations({
-  ...{ panel: element('rules'), rules, label },
+  ...{ panel: element('rules'), rules },
   place: () => place,
   at: () => bound ?? viewOf(),
   link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
