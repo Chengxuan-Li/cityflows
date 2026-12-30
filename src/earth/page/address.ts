@@ -15,7 +15,9 @@ export interface Place {
   name: string;
   /** ISO 3166-1 alpha-2, upper case. */
   country?: string;
-  /** The country's subdivision, by name: the search service gives no ISO 3166-2 code. */
+  /** The country's subdivision, ISO 3166-2 (`DE-BW`), where the search service knows it. */
+  subdivision?: string;
+  /** Its name. */
   region?: string;
 }
 
@@ -49,8 +51,9 @@ export function readAddress(hash: string): Address | undefined {
   const name = line('name');
   if (!name) return { view };
   const place: Place = { name };
-  const country = fields.get('in');
-  if (country && /^[A-Z]{2}$/.test(country)) place.country = country;
+  const code = /^([A-Z]{2})(-[A-Z0-9]{1,3})?$/.exec(fields.get('in') ?? '');
+  if (code) place.country = code[1];
+  if (code?.[2]) place.subdivision = code[0];
   const region = line('region');
   if (region) place.region = region;
   return { view, place };
@@ -73,7 +76,7 @@ export function writeAddress({ view, place }: Address): string {
   };
   add('name', place?.name);
   if (place) {
-    add('in', place.country);
+    add('in', place.subdivision ?? place.country);
     add('region', place.region);
   }
   return text;

@@ -1,5 +1,7 @@
 /** Where a chosen place is shown from, and how the camera gets there. */
+import { TILE_Z } from '../contract';
 import type { View } from './address';
+import { middleOf } from './footprint';
 
 /** A town, seen from over its roofs. */
 export const arrivalAt = ({ lon, lat }: { lon: number; lat: number }): View => ({
@@ -24,6 +26,23 @@ export function awayKm(a: { lon: number; lat: number }, b: { lon: number; lat: n
 export function flightMs(from: Pick<View, 'lon' | 'lat' | 'zoom'>, to: View) {
   const climb = Math.max(0, Math.log2(Math.max(1, awayKm(from, to))) - 1) * 180;
   return Math.round(Math.min(6500, 1200 + Math.abs(to.zoom - from.zoom) * 260 + climb));
+}
+
+/** The map's tiles the way down goes through, coarse to fine: at each second zoom the four round
+ * the place. Fetched as the flight begins, they are there when the camera is. */
+export function tilesOnTheWay(to: { lon: number; lat: number }, from: number) {
+  const { x, y } = middleOf(to);
+  const found: { z: number; x: number; y: number }[] = [];
+  for (let z = Math.max(4, Math.ceil(from) + 1); z <= TILE_Z; z += z < 10 ? 2 : 1) {
+    const side = 2 ** z;
+    const at = (n: number) => Math.round((n * side) / 2 ** TILE_Z);
+    for (const dy of [-1, 0])
+      for (const dx of [-1, 0]) {
+        const row = at(y) + dy;
+        if (row >= 0 && row < side) found.push({ z, x: (at(x) + dx + side) % side, y: row });
+      }
+  }
+  return found;
 }
 
 /** A town on the map: a place of the map's tiles and where it is on the screen. */

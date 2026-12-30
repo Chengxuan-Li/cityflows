@@ -1,13 +1,14 @@
 /** The preview's page (earth.html): a globe, a search box, the flight down, and the town. */
-import { Map as GlMap, setWorkerUrl } from 'maplibre-gl';
+import { Map as GlMap, setWorkerUrl, type VectorTileSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { Camera, FetchTile, Rules } from '../contract';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
-import { arrivalAt, flightMs, townNear, type TownAt } from './arrival';
+import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
 import { createStream } from './ring-stream';
-import { PlaceSearch, bindSearch, type Found } from './search';
+import { search, searchCredits, type Found } from './place-service';
+import { bindSearch, remembering } from './search';
 import { fetchTile } from './stand-in-tiles';
 import { TownLayer } from './town-layer';
 
@@ -69,7 +70,8 @@ map.on('load', () => map.addLayer(town, FIRST_NAMES));
 /** The country chooses the regional rules; where a tile does not say its own, the place does. */
 const fetchWithCountry: FetchTile = async (z, x, y, signal) => {
   const features = await fetchTile(z, x, y, signal);
-  return features.country || !place?.country ? features : { ...features, country: place.country };
+  if (features.country || !place?.country) return features;
+  return { ...features, country: place.country, subdivision: place.subdivision };
 };
 const stream = createStream({
   fetchTile: fetchWithCountry,
@@ -121,6 +123,14 @@ town.onShown = () => (times.first ??= performance.now());
 // ---------------------------------------------------------------------------------------------
 // What the page says.
 
+element('search-credits').replaceChildren(
+  ...searchCredits.flatMap(({ text, href }, i) => {
+    const link = document.createElement('a');
+    Object.assign(link, { href, textContent: text });
+    return i ? [', ', link] : [link];
+  }),
+);
+
 const label = ({ name, region, country }: Place) => {
   const land = country && new Intl.DisplayNames('en', { type: 'region' }).of(country);
   return [name, region === name ? undefined : region, land].filter(Boolean).join(', ');
@@ -149,6 +159,14 @@ function keepAddress() {
 // ---------------------------------------------------------------------------------------------
 // Going to a place.
 
+/** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. */
+function readAhead(view: View) {
+  const url = map.getSource<VectorTileSource>(MAP_SOURCE)?.tiles?.[0];
+  if (!url) return;
+  for (const { z, x, y } of tilesOnTheWay(view, map.getZoom()))
+    fetch(url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`)).catch(() => {});
+}
+
 function goTo(view: View, chosen?: Place) {
   place = chosen;
   bound = view;
@@ -166,6 +184,7 @@ function goTo(view: View, chosen?: Place) {
     duration: flightMs(viewOf(), view),
     essential: !matchMedia('(prefers-reduced-motion: reduce)').matches,
   });
+  readAhead(view);
   if (view.zoom >= MIN_ZOOM) look();
   tell();
 }
@@ -197,15 +216,15 @@ window.addEventListener('hashchange', () => {
   if (address) goTo(address.view, address.place);
 });
 
-const choose = (found: Found) => {
+const choose = ({ name, country, subdivision, region, ...at }: Omit<Found, 'admin'>) => {
   others.replaceChildren();
-  goTo(arrivalAt(found), { name: found.name, country: found.country, region: found.region });
+  goTo(arrivalAt(at), { name, country, subdivision, region });
 };
 
 bindSearch(
   element<HTMLFormElement>('search'),
   () => element<HTMLInputElement>('words').value,
-  new PlaceSearch(),
+  remembering(search),
   {
     asking: () => {
       others.replaceChildren();
