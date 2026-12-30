@@ -37,6 +37,8 @@ export interface Built {
   polygon: Polygon;
   /** Where it is mapped. */
   heightM?: number;
+  /** Of houses grown together, the part of their ground for which it is, 0 to 1; absent, all. */
+  mapped?: number;
 }
 
 interface Look {
