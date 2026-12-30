@@ -11,6 +11,7 @@ import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
 import { createStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
 import { bindSearch, remembering } from './search';
+import { atItsCentre } from './town-centre';
 import { TownLayer } from './town-layer';
 
 setWorkerUrl(mapWorkerUrl);

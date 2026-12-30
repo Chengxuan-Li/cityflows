@@ -5,6 +5,7 @@ import {
   type BuildReply,
   type BuildRequest,
   type Camera,
+  type Detail,
   type Rules,
   type StreamChange,
   type TileBuilt,
@@ -40,7 +41,11 @@ const built = (tile: TileId, version: string): TileBuilt => ({
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A stream with workers that answer when told to. */
-function setUp({ maxBytes = 1e9, workers = 1 } = {}) {
+function setUp({
+  maxBytes = 1e9,
+  workers = 1,
+  detailOf,
+}: { maxBytes?: number; workers?: number; detailOf?: (distanceM: number) => Detail } = {}) {
   const asked: BuildRequest[] = [];
   const waiting: { reply: (answer: BuildReply) => void; request: BuildRequest }[] = [];
   let ended = 0;
@@ -70,6 +75,7 @@ function setUp({ maxBytes = 1e9, workers = 1 } = {}) {
       },
       rules: rules('r'),
       maxBytes,
+      detailOf,
     },
     workers,
   );
@@ -206,6 +212,34 @@ describe('the ring stream', () => {
     await all();
     expect(list('added')).toContain(tileKey(first!));
     now.mockRestore();
+  });
+
+  it('builds far tiles lighter, and again when they come near, without a change of the rules', async () => {
+    const { stream, all, asked, changes } = setUp({
+      detailOf: (distanceM) => (distanceM > 300 ? 'light' : 'town'),
+    });
+    const levels = () =>
+      asked.flatMap((request) =>
+        request.type === 'build'
+          ? [[tileKey(request.features.tile), request.options?.detail] as const]
+          : [],
+      );
+    stream.setView(camera());
+    await all();
+    const first = levels();
+    expect(first[0]![1]).toBe('town');
+    const light = first.filter(([, detail]) => detail === 'light').map(([key]) => key);
+    expect(light.length).toBeGreaterThan(0);
+    // One step of the camera that changes no level: nothing is built.
+    stream.setView(camera({ lon: 7.8523 }));
+    await all();
+    expect(levels()).toHaveLength(first.length);
+    changes.length = 0;
+    stream.setView(camera({ lon: 7.87 }));
+    await all();
+    const rebuilt = changes.flatMap((change) => change.rebuilt.map(({ tile }) => tileKey(tile)));
+    expect(rebuilt.some((key) => light.includes(key))).toBe(true);
+    expect(changes.reduce((sum, { buildingsChanged }) => sum + buildingsChanged, 0)).toBe(0);
   });
 
   it('says nothing after it was ended', async () => {

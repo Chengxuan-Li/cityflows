@@ -103,3 +103,13 @@ export function tilesInView(camera: Camera, margin = 0): TileId[] {
   // Equal distances keep the order of the rows: the sort is stable.
   return found.sort((a, b) => a.far - b.far).map(({ tile }) => tile);
 }
+
+/** Metres on the ground from the middle of a view to the nearest point of a tile. */
+export function distanceTo(tile: TileId, camera: Pick<Camera, 'lon' | 'lat'>) {
+  const middle = middleOf(camera);
+  // The short way round the world.
+  const east = ((tile.x + 0.5 - middle.x + SIDE * 1.5) % SIDE) - SIDE / 2;
+  const south = tile.y + 0.5 - middle.y;
+  const past = (n: number) => Math.max(0, Math.abs(n) - 0.5);
+  return Math.hypot(past(east), past(south)) * frameOf(tile).sideM;
+}
