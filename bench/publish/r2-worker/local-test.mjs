@@ -48,12 +48,35 @@ const TILES = {
   },
 };
 
+// A stand-in for the edge cache (caches.default), which, as Cloudflare's does, keeps the body's
+// bytes and drops Content-Encoding.
+const stored = new Map();
+globalThis.caches = {
+  default: {
+    async match(url) {
+      const hit = stored.get(url);
+      return hit
+        ? new Response(hit.status === 204 ? null : hit.body, {
+            status: hit.status,
+            headers: hit.headers,
+          })
+        : undefined;
+    },
+    async put(url, response) {
+      const headers = new Headers(response.headers);
+      headers.delete('Content-Encoding');
+      stored.set(url, { status: response.status, headers, body: await response.arrayBuffer() });
+    },
+  },
+};
+const ctx = { waitUntil: (p) => p };
+
 createServer(async (req, res) => {
   const request = new Request(`http://127.0.0.1:${port}${req.url}`, {
     method: req.method,
     headers: req.headers,
   });
-  const response = await worker.fetch(request, { TILES });
+  const response = await worker.fetch(request, { TILES }, ctx);
   res.writeHead(response.status, Object.fromEntries(response.headers));
   if (response.body) Readable.fromWeb(response.body).pipe(res);
   else res.end();

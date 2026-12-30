@@ -253,9 +253,20 @@ function leafOf(env, key, archive, offset, length) {
 
 async function tileRoute(request, env, ctx, [, archiveName, zs, xs, ys]) {
   const cache = typeof caches !== 'undefined' ? caches.default : null;
+  // The edge cache keeps a tile's gzip bytes but not its Content-Encoding: it is stored with a
+  // marker instead and the header put back on the way out. The key's version leaves behind the
+  // entries stored without the marker.
+  const cacheKey = new URL(request.url);
+  cacheKey.search = '?tile-cache=2';
   if (cache && request.method === 'GET') {
-    const hit = await cache.match(request.url);
-    if (hit) return hit;
+    const hit = await cache.match(cacheKey.href);
+    if (hit) {
+      if (hit.headers.get('X-Tile-Encoding') !== 'gzip') return hit;
+      const headers = new Headers(hit.headers);
+      headers.delete('X-Tile-Encoding');
+      headers.set('Content-Encoding', 'gzip');
+      return new Response(hit.body, { status: hit.status, headers, encodeBody: 'manual' });
+    }
   }
   const z = Number(zs);
   const x = Number(xs);
@@ -291,23 +302,32 @@ async function tileRoute(request, env, ctx, [, archiveName, zs, xs, ys]) {
     }
   }
   let response;
-  if (!found) response = new Response(null, { status: 204, headers });
-  else {
+  let stored;
+  if (!found) {
+    response = new Response(null, { status: 204, headers });
+    stored = response.clone();
+  } else {
     const object = await env.TILES.get(key, {
       range: { offset: header.dataOffset + found.offset, length: found.length },
     });
     if (!object) return new Response('Not found', { status: 404, headers: CORS });
-    if (header.compression === 2) headers.set('Content-Encoding', 'gzip');
+    const bytes = await new Response(object.body).arrayBuffer();
     headers.set('ETag', `"${archive.etag.replace(/"/g, '')}-${z}-${x}-${y}"`);
-    headers.set('Content-Length', String(found.length));
+    headers.set('Content-Length', String(bytes.byteLength));
+    const kept = new Headers(headers);
+    if (header.compression === 2) {
+      headers.set('Content-Encoding', 'gzip');
+      kept.set('X-Tile-Encoding', 'gzip');
+    }
     // The bytes as stored: gzip stays gzip, and the browser opens it (Content-Encoding).
-    response = new Response(request.method === 'HEAD' ? null : object.body, {
+    response = new Response(request.method === 'HEAD' ? null : bytes, {
       status: 200,
       headers,
       encodeBody: 'manual',
     });
+    stored = new Response(bytes, { status: 200, headers: kept });
   }
   if (cache && request.method === 'GET' && ctx?.waitUntil)
-    ctx.waitUntil(cache.put(request.url, response.clone()));
+    ctx.waitUntil(cache.put(cacheKey.href, stored));
   return response;
 }
