@@ -363,6 +363,11 @@ export interface View3dStats {
   gpu: string | null;
   /** TASK-581: the weather drawn (weather.ts `stats`). */
   weather: ReturnType<Look['weather']['stats']>;
+  /** TASK-726: the view's own tiles (the wanted ones in the camera's view, every layer) not yet
+   * shown (not in the scene, or held back by its square's coarse level; a failed one counts as
+   * done), and the packs in view not yet open (release.ts `viewPacks`). Both 0: the view is
+   * complete. */
+  view: { pending: number; packs: number; tiles: number };
 }
 
 export interface Frame3d {
@@ -969,6 +974,7 @@ export function createView3d(
   void sourceReady
     .then((s) => {
       source = s;
+      s.setInView(squareInView);
       // TASK-584: only the manifests that changed (each is indexed whole).
       s.onChange(() => {
         if (manifest && manifest.version !== indexed3d) index3d(manifest);
@@ -1566,6 +1572,8 @@ export function createView3d(
   let wantedNear = new Set<string>();
   let wantedFar = new Set<string>();
   let wantedLayers = new Set<string>();
+  /** TASK-726: the wanted tiles in the camera's view at the last `want`. */
+  let wantedInView: string[] = [];
   /** Each wanted tile's place in the page's one request queue (release.ts `priorityOf`). */
   const priorityOfKey = new Map<string, number>();
   function updateFrustum() {
@@ -1813,6 +1821,13 @@ export function createView3d(
       list.splice(0, list.length, ...list.filter(([k]) => keep(k)));
     for (const list of [layerNear, layerGround, layerFar])
       for (const [key] of list) wantedLayers.add(key);
+    wantedInView = [
+      ...near.filter(inView),
+      ...farKeys.filter(inView),
+      ...[layerNear, layerGround, layerFar].flatMap((list) =>
+        list.filter(([, seen]) => seen).map(([k]) => k),
+      ),
+    ];
     // One order for every request (release.ts `priorityOf`): nearest the camera first, each
     // class (the ground, the near tiles that make the city, the other near layers, the far and
     // ground-grid ones) after the one before by a handicap, out of view later. By the distance
@@ -2816,6 +2831,23 @@ export function createView3d(
         following: followed,
         gpu,
         weather: look.weather.stats(),
+        view: {
+          pending: wantedInView.filter((key) => {
+            if (loader.failed(key)) return false;
+            const tile = inScene.get(key);
+            if (!tile?.ready) return true;
+            const name = tile.layer;
+            if (name && layers.get(name)?.module.everyLevel) return false;
+            const sq = tile.far
+              ? farSquareOf.get(key)
+              : name
+                ? layerSquareOf.get(key)
+                : nearSquareOf.get(key);
+            return !detailShownIn(sq);
+          }).length,
+          packs: source?.viewPacks() ?? 0,
+          tiles: wantedInView.length,
+        },
       };
     },
     resetFrameTimes() {

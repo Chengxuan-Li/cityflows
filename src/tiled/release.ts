@@ -16,7 +16,7 @@ import {
 import { archiveGroup, decodeOpenBundle, type ArchiveGroup } from './pack-open';
 import type { PlaceName } from './place-names';
 import { openArchive, type Archive, type RangeReader } from './pmtiles';
-import { createFetchQueue, Skipped } from './tiles';
+import { createFetchQueue, Skipped, type Bounds } from './tiles';
 
 /** A notice the data ask for and its licence's address (src/importers/terrain-sources.ts). */
 export interface Credit {
@@ -240,6 +240,11 @@ export interface TileSource {
    * near layers' (the near tiles') within `nearReachM` and their coarse stand-ins' within
    * `coarseReachM`. */
   want(x: number, z: number, reachM: number, coarseReachM?: number, nearReachM?: number): void;
+  /** TASK-726: how the packs learn what is in the camera's view (a square on the ground, metres,
+   * y the frame's z): read at each `want`. */
+  setInView(seen: (square: Bounds) => boolean): void;
+  /** TASK-726: the packs in view (`setInView`) wanted and not yet open (0 for a folder). */
+  viewPacks(): number;
   /** The coarse tiles known (`z/x/y`; coarse.ts), filled in as packs open (none in a folder). */
   coarseKeys(): ReadonlySet<string>;
   /** The coarse zooms' geometric errors the release gives, metres, by zoom (lod.ts). */
@@ -457,6 +462,8 @@ function folderSource(base: string, extensions: Extension[]): TileSource {
     },
     reorder: () => queue.pump(),
     want() {},
+    setInView() {},
+    viewPacks: () => 0,
     coarseKeys: () => new Set<string>(),
     coarseTile: () => Promise.reject(new Error('A place folder has no coarse tiles')),
     placeNames: () => Promise.resolve([]),
@@ -838,6 +845,8 @@ function releaseSource(
   const waiters: (() => void)[] = [];
 
   const wanted: Record<Group, Pack[]> = { near: [], detail: [], coarse: [] };
+  /** TASK-726: whether a square is in the camera's view (the 3D view's, `setInView`). */
+  let seen: (square: Bounds) => boolean = () => true;
   function pump() {
     for (const group of GROUPS) {
       let opening = packs.filter((p) => p.state[group] === 'opening').length;
@@ -936,6 +945,16 @@ function releaseSource(
       wanted.detail = by(reachM);
       wanted.coarse = by(coarseReachM);
       pump();
+    },
+    setInView(test) {
+      seen = test;
+    },
+    viewPacks() {
+      let n = 0;
+      for (const p of packs)
+        if (seen(p.square) && GROUPS.some((g) => p.state[g] !== 'open' && wanted[g].includes(p)))
+          n++;
+      return n;
     },
     coarseKeys: () => coarse,
     coarseErrors: () =>
