@@ -138,11 +138,6 @@ export function screen(g: C, p: PlatformFurniture, data: DepartureDisplay) {
     });
     return;
   }
-  if (!data.services?.length) {
-    text(g, data.header, 39, 51, 945, 50, ink, 'left');
-    data.rows.forEach((r, i) => text(g, r, 39, 138 + i * 92, 943, 52, ink, 'left'));
-    return;
-  }
   rect(g, v ? '#185c60' : en ? '#426561' : '#173885', 0, 0, 1024, 63);
   text(
     g,
@@ -155,6 +150,24 @@ export function screen(g: C, p: PlatformFurniture, data: DepartureDisplay) {
     'left',
   );
   text(g, ref ? (en ? 'Platform ' : 'Gleis ') + ref : p.name, 996, 34, 365, 40, '#fff', 'right');
+  if (!data.services?.length) {
+    // Old tiles retain the original fixed-width direction and countdown rows.
+    for (const [i, row] of data.rows.entries()) {
+      const y = 118 + i * 102;
+      if (i) rect(g, v ? '#55411d' : '#6d88bb', 20, y - 50, 984, 2);
+      const match = /^(S-Bahn|Tram|Train)\s+([NEWS]+)\s+(.+)$/.exec(row);
+      if (!match) {
+        text(g, row, 28, y, 962, 52, ink, 'left');
+        continue;
+      }
+      const line = match[1] === 'S-Bahn' ? 'S' : match[1]!;
+      rect(g, line === 'S' ? '#12834a' : '#2355a1', 28, y - 33, 145, 66);
+      text(g, line, 100, y, 127, 51);
+      text(g, 'Richtung ' + compass[match[2]!]!, 202, y, 525, 51, ink, 'left');
+      text(g, match[3]!.replace('now', 'jetzt'), 994, y, 245, 45, ink, 'right');
+    }
+    return;
+  }
   data.services.forEach((r, i) => {
     const big = i === 0,
       y = big ? 128 : 162 + i * 85;
