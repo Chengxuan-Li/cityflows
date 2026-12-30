@@ -23,7 +23,7 @@ import type { KeptPart } from '../../dev/globe/job-detail';
 import { limits } from '../../dev/globe/near-limits';
 import { summaryBytes, type Summary } from '../../dev/globe/near-summary';
 import { EXTENT, tileKey, type TileId, type Unit } from '../../dev/globe/overture';
-import { checkFile, readLayer, readSummaryFile } from '../../dev/globe/pack-file';
+import { checkFile, readLayer, readSummaryFile, ROOM } from '../../dev/globe/pack-file';
 import { PackSource } from '../../dev/globe/pack-source';
 import { worldSheet } from '../../dev/globe/sheets';
 import { generatorsOf } from '../../dev/globe/stored';
@@ -165,7 +165,7 @@ function folder(reads: (tile: TileId) => BakeReads = townReads) {
   return { files, written, news, asked, themes, manifest, bakery, run };
 }
 
-const all = { made: 1, incomplete: 0, failed: 0, skipped: 0 };
+const all = { made: 1, incomplete: 0, past: 0, failed: 0, skipped: 0 };
 
 describe('a baked pack', () => {
   it('is its files and then its manifest, which says what each is and where it came from', async () => {
@@ -342,9 +342,11 @@ describe('no pack', () => {
     limits.roads = { ...roads!, all: 1, one: 1 };
     const { written, news, manifest, run } = folder();
     try {
-      expect(await run(here)).toEqual(none);
+      // It lacks nothing: that is told apart.
+      expect(await run(here)).toEqual({ ...all, made: 0, past: 1 });
       expect(written).toEqual([]);
-      expect(news).toMatchObject([{ state: 'incomplete', tile: '14/8549/5695' }]);
+      expect(news).toMatchObject([{ state: 'past', tile: '14/8549/5695' }]);
+      expect(news[0]!.outcome!.made!.lacks).toEqual([]);
       expect(news[0]!.why).toEqual([
         expect.stringMatching(/^summary: its roads of \d+, of 1 at most$/),
         expect.stringMatching(/^summary: its roads: \d+, of 1 at most$/),
@@ -356,6 +358,22 @@ describe('no pack', () => {
     expect(await run(here)).toEqual(all);
     expect(manifest(here)!.layers.summary).toBeTruthy();
   });
+
+  it.each(['summary', 'list'] as const)(
+    'is written of a tile whose %s would be too large a file, which it does not lack either',
+    async (of) => {
+      const { [of]: room } = ROOM;
+      ROOM[of] = 100;
+      const { written, news, run } = folder();
+      try {
+        expect(await run(here)).toEqual({ ...all, made: 0, past: 1 });
+        expect(written).toEqual([]);
+        expect(news[0]!.why[0]).toMatch(/^(summary|streets): .* of \d+ bytes, of 100 at most$/);
+      } finally {
+        ROOM[of] = room;
+      }
+    },
+  );
 
   it('is written of a tile whose facts do not come, and the run goes on', async () => {
     const { written, news, run } = folder((tile) => ({

@@ -28,7 +28,10 @@
 // the same files, byte for byte, for the same tile and commit, whenever and in whatever folder they are baked.
 // On another machine they hold the same, but the compressed bytes may still differ between builds of zlib.
 // A tile that lacks something gets no pack: its line says what, and it is made again the next time. What it
-// took is in its line alone.
+// took is in its line alone. Nor does one that has more of something than a page takes from a host
+// (dev/globe/near-limits.ts), though it lacks nothing: its line says `past a limit`, and of what, and it has a
+// count of its own. That is no fault, and the same each time: a page builds the tile itself, and the exit code
+// does not go by it.
 import { execFileSync, fork } from 'node:child_process';
 import {
   existsSync,
@@ -332,7 +335,7 @@ function packLineOf({ tile, state, skipped, why, manifest, outcome }) {
   const files = Object.entries(manifest?.layers ?? {});
   return [
     `${tile}  ${skipped ? 'is there' : seconds(made.ms.whole)}`,
-    ...(manifest ? [] : ['no pack']),
+    ...(manifest ? [] : [state === 'past' ? 'no pack: past a limit' : 'no pack']),
     ...(made ? [`${seconds(made.ms.build)} of it the build`] : []),
     ...files.map(([name, record]) => `${name} ${record ? `${record.bytes} B` : 'empty'}`),
     ...(memory ? [`heap ${mb(memory.peakHeap)} MB`] : []),
@@ -456,9 +459,13 @@ async function main() {
         },
         { jobs, leaveIncomplete: values['leave-incomplete'] },
       );
-  const { made, incomplete, failed, skipped } = counts;
+  const { made, incomplete, past, failed, skipped } = counts;
   console.log(
-    `${made} made, ${incomplete} incomplete, ${failed} failed; ${skipped} of them were there`,
+    [
+      `${made} made, ${incomplete} incomplete`,
+      ...(packs ? [`${past} past a limit`] : []),
+      `${failed} failed; ${skipped} of them were there`,
+    ].join(', '),
   );
   process.exitCode = incomplete || failed ? 1 : 0;
 }

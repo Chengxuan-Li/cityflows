@@ -86,6 +86,8 @@ type PackBasis = Awaited<ReturnType<typeof packBasisOf>>;
 export interface PackMade {
   /** Why there is no pack: what the tile lacks. Empty where there is one, and its files are written. */
   lacks: string[];
+  /** Or that it lacks nothing, and has more of something than a page takes from a host (near-limits.ts). */
+  past?: string[];
   /** What its manifest says beside what it was made by. */
   says?: Omit<PackManifest, keyof PackBasis>;
   /** What was written to the console as an error. */
@@ -147,13 +149,15 @@ export async function bakePack(
     await readSummaryFile(told);
     return {};
   }, failed);
+  // Nor can it be anything else than too much, or too large a file: that job has read these very bytes.
+  const none = (past: string[]): PackMade => ({
+    ...{ lacks, past, warnings, ms: { build, whole: performance.now() - started } },
+  });
   if (refusal.error !== undefined)
-    return {
-      lacks: (stats.past ?? [refusal.error]).map((why) => `summary: ${why}`),
-      ...{ warnings, ms: { build, whole: performance.now() - started } },
-    };
+    return none((stats.past ?? [refusal.error]).map((why) => `summary: ${why}`));
 
   const files = new Map<string, Uint8Array<ArrayBuffer>>();
+  const tooLarge: string[] = [];
   const record = async (
     name: PackFileName,
     bytes: Uint8Array<ArrayBuffer>,
@@ -173,8 +177,14 @@ export async function bakePack(
     if (!own.some(({ layer }) => layer.objects.length)) return null;
     const pictures = withoutPictures(own);
     const bytes = await layerFile(tile, own);
-    // What the page would refuse, for its size or for a fault of the writer, is no pack.
-    await readLayer(bytes);
+    // What the page would refuse is no pack: for its size, which is told so (pack-file.ts `ROOM`), or for a
+    // fault of the writer.
+    const { error } = await caught<{ error?: string }>(async () => {
+      await readLayer(bytes);
+      return {};
+    }, failed);
+    if (error?.endsWith(' at most')) tooLarge.push(`${name}: ${error}`);
+    else if (error !== undefined) throw new Error(error);
     return record(name, bytes, pictures);
   };
   const layers = {
@@ -184,6 +194,7 @@ export async function bakePack(
     rail: await recordOf('rail'),
     bridges: await recordOf('bridges'),
   };
+  if (tooLarge.length) return none(tooLarge);
   // Not before all are made: a pack is there whole or not at all.
   for (const [file, bytes] of files) keep(file, bytes);
   return {
@@ -204,11 +215,14 @@ export const hasPackFiles = (
 ) => Object.values(layers).every((record) => !record || sizeOf(record.file) === record.bytes);
 
 export type PackOutcome = Pick<Outcome, 'error' | 'memory' | 'cpuMs'> & { made?: PackMade };
+/** `made`: it has a pack. `incomplete`: the tile lacks something, which may be there the next time. `past`: it
+ * is whole, and past a limit for what comes from a host, as it will be each time: a page builds it itself, with
+ * all that is in it. `failed`: there is nothing of it. */
+export type PackState = State | 'past';
 /** What a run says of a tile. */
 export interface PackNews {
   tile: string;
-  /** `made`: it has a pack. `incomplete`: the tile lacks something, and `failed`: there is nothing of it. */
-  state: State;
+  state: PackState;
   /** It was there. */
   skipped: boolean;
   /** Why it has none, or what the importer leaves out of it each time. */
@@ -226,8 +240,8 @@ export interface PackBakery {
   tell?(news: PackNews): void;
 }
 
-/** Bakes the packs of tiles, as `bakeAll` bakes tiles. A tile that lacks something has no manifest, and is
- * made again the next time. Two runs of the same code write the same: a manifest says nothing of time,
+/** Bakes the packs of tiles, as `bakeAll` bakes tiles. A tile without a pack has no manifest, and is made
+ * again the next time. Two runs of the same code write the same: a manifest says nothing of time,
  * place or memory. */
 export async function bakePacks(
   tiles: readonly TileId[],
@@ -236,11 +250,11 @@ export async function bakePacks(
   { found, bake, keep, tell }: PackBakery,
   { jobs = 1 }: Pick<RunOptions, 'jobs'> = {},
 ) {
-  const counts = noCounts();
+  const counts = { ...noCounts(), past: 0 };
   await eachOf(tiles, jobs, async (tile) => {
     const basis = await packBasisOf(tile, options);
     const before = await foundOf(() => found(tile), basis);
-    const say = (state: State, why: string[], more: Partial<PackNews> = {}) => {
+    const say = (state: PackState, why: string[], more: Partial<PackNews> = {}) => {
       counts[state]++;
       tell?.({ tile: basis.tile, state, skipped: false, why, ...more });
     };
@@ -252,6 +266,7 @@ export async function bakePacks(
     const { made, error } = outcome;
     if (error !== undefined || !made)
       return say('failed', [withoutPaths(error ?? 'nothing was made')], { outcome });
+    if (made.past) return say('past', made.past, { outcome });
     if (!made.says) return say('incomplete', made.lacks, { outcome });
     const manifest = { ...basis, commit, clean, node, ...made.says };
     const kept = await caught<{ error?: string }>(() => {
