@@ -87,9 +87,6 @@ export interface FarLook {
   wall: number;
   houseM: number;
   largeM: number;
-  /** Of its blocks where they are flat (map-style.ts): their roofs, with a part of the streets and gardens
-   * that are closed in them. */
-  blocks: number;
   /** A town's ground from so far that no block is told from the next. */
   ground: number;
 }
@@ -97,7 +94,6 @@ export interface FarLook {
 /** In a town seen from above, how much of what is between its roofs is seen with them: walls, streets
  * and gardens, these two as the app's scene has them (map-style.ts). */
 const BETWEEN = 0.45;
-const BETWEEN_IN_BLOCKS = 0.2;
 const STREETS = 0x857a6a;
 const GARDENS = 0x616f3c;
 
@@ -113,7 +109,6 @@ export function farLook(rules: Rules): FarLook {
     ...{ roofs: all, wall },
     houseM: rules.defaultHeightM,
     largeM: rules.apartmentHeightM ?? rules.defaultHeightM,
-    blocks: between(both, rest, BETWEEN_IN_BLOCKS),
     ground: between(both, rest, BETWEEN),
   };
 }

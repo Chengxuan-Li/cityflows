@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Handover, blocksAt, parentOf } from '../../src/earth/page/handover';
+import { Handover, blocksAt, parentOf, tintedAt } from '../../src/earth/page/handover';
 import { coarseKey } from '../../src/earth/page/footprint';
 
 const tile = { z: 14, x: 8549, y: 5695 } as const;
@@ -153,6 +153,12 @@ describe('the hand-over between blocks and buildings', () => {
     expect(handover.allows(far, 12)).toBe(0);
   });
 
+  it('has blocks in the tone of the tint until that gives way', () => {
+    expect([12, 12.35, 12.8].map(tintedAt)).toEqual([1, 1, 1]);
+    expect(tintedAt(13)).toBeLessThan(1);
+    expect(tintedAt(13.3)).toBeCloseTo(0);
+  });
+
   it('has the buildings stand where a flight ends as soon as blocks stand round them', () => {
     const handover = new Handover();
     handover.has(parent);
@@ -173,7 +179,11 @@ describe('the hand-over between blocks and buildings', () => {
     expect([...up.values()]).toEqual([false, false]);
     step(13.05, new Set(['here']));
     expect([up.get('here'), up.get('beside')]).toEqual([true, false]);
+    // They are the only ones: what would show their edges, the trees, waits (town-layer.ts `woods`).
+    expect(handover.near).toBe(false);
     step(13.05);
     expect(up.get('here')).toBe(false);
+    step(14.2);
+    expect(handover.near).toBe(true);
   });
 });

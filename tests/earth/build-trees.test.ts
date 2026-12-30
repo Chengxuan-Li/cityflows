@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildTile } from '../../src/earth/build';
 import { changedBetween } from '../../src/earth/contract';
+import { mapStyle } from '../../src/earth/page/map-style';
 import { current } from '../../src/earth/rules';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { building, street, tile } from './made-up';
@@ -55,6 +56,18 @@ describe('trees', () => {
       const normal = (k: number) => normals[a + k]! + normals[b + k]! + normals[c + k]!;
       expect(x * normal(0) + up * normal(1) + z * normal(2)).toBeGreaterThan(0);
     }
+  });
+
+  it('are in the green of the map’s woods, which stand for them from afar', () => {
+    const { colours } = buildTile(tile([wood('wood')]), current).meshes.find(
+      ({ material }) => material === 'trees',
+    )!;
+    const mean = [0, 1, 2].map((k) => colours!.reduce((n, c, i) => (i % 3 === k ? n + c : n), 0));
+    const { paint } = mapStyle().layers.find(({ id }) => id === 'cover-wood')!;
+    const hex = ((paint as { 'fill-color': unknown[] })['fill-color'].at(-1) as string).slice(1);
+    const wooded = [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16));
+    for (const k of [0, 2])
+      expect(Math.abs(mean[k]! / mean[1]! - wooded[k]! / wooded[1]!)).toBeLessThan(0.06);
   });
 
   it('are the same each time, fewer at `light`, and change no building', () => {
