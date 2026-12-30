@@ -179,7 +179,7 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
       float seam=back-.52-.36*pow(abs(y-1.24),2.);
       if(abs(seam)<.014 || (abs(y-1.02)<.012 && back<.56)) c*=.36;
     }
-    if(y<.66) c*=.56;
+    if(y<.66) c*=mix(1.,.56,smoothstep(0.,.6,uCar.w-back));
     if(back>1.68 || az<.46) return;
     az=(back-.55)*.84+.903;
   #else

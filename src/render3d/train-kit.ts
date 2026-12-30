@@ -5,6 +5,7 @@ import {
   CylinderGeometry,
   Float32BufferAttribute,
   MeshLambertMaterial,
+  RingGeometry,
   Vector3,
   Vector4,
 } from 'three';
@@ -216,7 +217,11 @@ function noseRings(v: TrainVariant, half: { y: number; z: number }[], nose: Nose
         const h = (p.y - bottom) / (v.heightM - bottom);
         // Blend from the car section to a rounded snout. Crown and keel can
         // converge independently of the plan curve.
-        const round = Math.min(1, (2 * x) / lengthM);
+        // Keep the lower flanks outside the leading bogie. Roll the skirt
+        // under only ahead of the axle boxes, leaving the visor unchanged.
+        const under = Math.max(0, Math.min(1, (x - 4.5) / 2.1));
+        const lower = under * under * (3 - 2 * under);
+        const round = lower + (Math.min(1, (2 * x) / lengthM) - lower) * Math.min(1, 3 * h);
         const z = ((1 - round) * p.z * 2) / v.widthM + round * Math.sqrt(1 - (2 * h - 1) ** 2);
         return { x, y: keel + h * (crown - keel), z: width * z };
       }),
@@ -506,6 +511,7 @@ export function gearGeometry(v: TrainVariant) {
       .rotateZ(Math.atan2(y2 - y1, x2 - x1))
       .translate((x1 + x2) / 2, (y1 + y2) / 2, 0);
   const { wheelbaseM, wheelDiameterM, shoes } = v.bogie;
+  const express = v.cabStyle === 'express';
   const r = wheelDiameterM / 2,
     frame = 0x2c2f33,
     wheel = 0x4d5054;
@@ -517,17 +523,29 @@ export function gearGeometry(v: TrainVariant) {
         for (const end of [-1, 1]) {
           const x = (end * wheelbaseM) / 2;
           add(
-            new CylinderGeometry(0.15, 0.15, 0.2, 10)
+            new CylinderGeometry(0.15, 0.15, 0.2, express ? 16 : 10)
               .rotateX(Math.PI / 2)
               .translate(x, r, side * Math.min(1.08, v.widthM / 2 - 0.16)),
             0x535961,
             slot,
           );
           add(
-            box(x, r, side * Math.min(1.19, v.widthM / 2 - 0.075), 0.16, 0.14, 0.035),
+            express
+              ? new CylinderGeometry(0.088, 0.088, 0.035, 12)
+                  .rotateX(Math.PI / 2)
+                  .translate(x, r, side * 1.19)
+              : box(x, r, side * Math.min(1.19, v.widthM / 2 - 0.075), 0.16, 0.14, 0.035),
             0x2b3037,
             slot,
           );
+          if (express)
+            add(
+              new RingGeometry(r - 0.045, r, 24)
+                .rotateY(side < 0 ? Math.PI : 0)
+                .translate(x, r, side * 0.826),
+              0x73777a,
+              slot,
+            );
           for (let i = 0; i < 4; i++)
             add(
               new CylinderGeometry(0.13, 0.13, 0.046, 8, 1, true).translate(
@@ -545,7 +563,7 @@ export function gearGeometry(v: TrainVariant) {
       add(box(0, r + 0.02, z * 0.93, wheelbaseM + 0.9, 0.3, 0.16), frame, slot);
       for (const x of [-1, 1])
         add(
-          new CylinderGeometry(r, r, 0.13, 8)
+          new CylinderGeometry(r, r, 0.13, express ? 24 : 8)
             .rotateX(Math.PI / 2)
             .translate((x * wheelbaseM) / 2, r, z * 0.76),
           wheel,

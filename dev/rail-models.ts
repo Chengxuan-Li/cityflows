@@ -34,7 +34,7 @@ import {
 } from '../src/render3d/train-variants';
 
 /** The rail models by themselves (TASK-740), for judging and screenshots:
- * `?variant=ice&cars=8&pitch=25&view=front|side|top|rear|quarter|close|medium|distant|buffers|platform&brand=generic&night=1&far=1&selected=1&line=S8&to=Wiesbaden`. The camera
+ * `?variant=ice&cars=8&pitch=25&view=front|side|top|rear|quarter|close|medium|distant|buffers|bogie|platform&brand=generic&night=1&far=1&selected=1&line=S8&to=Wiesbaden`. The camera
  * orbits. `window.railModelsReady` is set after the first frame. */
 const query = new URLSearchParams(location.search);
 const id = (query.get('variant') ?? 'sbahn') as TrainVariantId;
@@ -146,6 +146,7 @@ const rearTip = last.elements[12]! - car[4 * (cars - 1)]!;
 const poses: Record<string, [Vector3, Vector3]> = {
   buffers: [new Vector3(rearTip - 4.4, 1.6, 2.4), new Vector3(rearTip + 0.28, 1.96, 0)],
   close: [atDistance(5, 3.65, 0.25, 3.4), new Vector3(tip - 1.15, 2.08, 0)],
+  bogie: [new Vector3(tip - 4.8, 1.35, 6.45), new Vector3(tip - 4.8, 1.49, 0)],
   platform: [new Vector3(tip - 7, 1.8, 6.45), new Vector3(tip - 6, 1.94, 0)],
   medium: [atDistance(30, 12, 3.2, 27), new Vector3(-10, 1.98, 0)],
   distant: [atDistance(150, 22, 29, 145), new Vector3(-Math.min(62, total / 2), 1.9, 0)],
