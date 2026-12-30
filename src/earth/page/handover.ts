@@ -18,25 +18,37 @@ const HOUSES_LEAVE = 13.8;
 const FADE_MS = 280;
 export const BLOCKS_Z = 13;
 export const HOUSES_Z = 14;
+/** Where the archive of towns (../tiles/coarse.ts) has them there are coarser ones still, which come
+ * between these zooms, sooner than the others: they weigh little. From `FINER_FROM` on the others take
+ * their place, and leave it again a little further out. */
+export const FAR_Z = 12;
+export const FAR_FROM = 12;
+export const FAR_WHOLE = 12.35;
+const FINER_FROM = 12.9;
+const FINER_LEAVE = 12.7;
 
 const smooth = (t: number) => {
   const held = Math.max(0, Math.min(1, t));
   return held * held * (3 - 2 * held);
 };
-/** How much of the blocks is there at a zoom, 0 to 1. */
-export const blocksAt = (zoom: number) =>
-  smooth((zoom - BLOCKS_FROM) / (BLOCKS_WHOLE - BLOCKS_FROM));
+/** How much of the blocks is there at a zoom, 0 to 1; `far` for the coarser ones. */
+export const blocksAt = (zoom: number, far = false) =>
+  far
+    ? smooth((zoom - FAR_FROM) / (FAR_WHOLE - FAR_FROM))
+    : smooth((zoom - BLOCKS_FROM) / (BLOCKS_WHOLE - BLOCKS_FROM));
 
 /** The coarse tile over a tile, and which quarter of it that is: 1 for the east, 2 for the south. */
-export function parentOf({ x, y }: CoarseId | TileId): { parent: CoarseId; quarter: number } {
+export function parentOf({ z, x, y }: CoarseId | TileId): { parent: CoarseId; quarter: number } {
   return {
-    parent: { z: BLOCKS_Z, x: x >> 1, y: y >> 1 },
+    parent: { z: z - 1, x: x >> 1, y: y >> 1 },
     quarter: (x & 1) + 2 * (y & 1),
   };
 }
 
 /** Whether buildings are drawn at this zoom. */
 export const isNear = (zoom: number, was: boolean) => zoom >= (was ? LEAVE_ZOOM : NEAR_ZOOM);
+
+const NONE: ReadonlySet<string> = new Set();
 
 interface Standing {
   key: string;
@@ -49,35 +61,53 @@ export class Handover {
   /** Blocks of houses whose buildings stand: nobody needs them any more. */
   spent: CoarseId[] = [];
   private near = false;
+  private finer = false;
   /** Of each coarse tile, how much of each quarter is there, 0 to 1. */
   private readonly parents = new Map<string, number[]>();
+  /** The same of the coarser ones. */
+  private readonly far = new Map<string, number[]>();
   /** The tiles with a block to a house: how much of each is there. */
   private readonly houses = new Map<string, { tile: CoarseId; is: number }>();
 
   /** A tile's blocks are there, or gone. */
   has(tile: CoarseId, there = true) {
     const key = coarseKey(tile);
-    const all = tile.z === BLOCKS_Z ? this.parents : this.houses;
+    if (tile.z === HOUSES_Z) {
+      if (there) this.houses.set(key, { tile, is: 0 });
+      else this.houses.delete(key);
+      return;
+    }
+    const all = tile.z === BLOCKS_Z ? this.parents : this.far;
     if (!there) all.delete(key);
-    else if (tile.z !== BLOCKS_Z) this.houses.set(key, { tile, is: 0 });
-    else if (!this.parents.has(key)) this.parents.set(key, [0, 0, 0, 0]);
+    else if (!all.has(key)) all.set(key, [0, 0, 0, 0]);
+  }
+
+  /** How much of a coarse tile's blocks the zoom allows. */
+  allows(tile: CoarseId, zoom: number) {
+    // Those that take the place of coarser ones are all there at once.
+    if (tile.z === BLOCKS_Z && this.far.has(coarseKey(parentOf(tile).parent))) return 1;
+    return blocksAt(zoom, tile.z === FAR_Z);
   }
 
   /** What of a tile's quarters is drawn. */
   covers(key: string): readonly number[] {
     const { is = 0 } = this.houses.get(key) ?? {};
-    return this.parents.get(key) ?? [is, is, is, is];
+    return this.parents.get(key) ?? this.far.get(key) ?? [is, is, is, is];
   }
 
   /** One frame, `ms` after the last: tells which tiles' buildings are to stand, and gives whether
-   * anything still changes. */
+   * anything still changes. The buildings of the tiles that `landing` names, where a flight ends, stand
+   * as soon as there are blocks round them. */
   step(
     zoom: number,
     ms: number,
     tiles: Iterable<Standing>,
     setUp: (key: string, up: boolean) => void,
+    landing: ReadonlySet<string> = NONE,
   ): boolean {
     this.near = isNear(zoom, this.near);
+    this.finer = zoom >= (this.finer ? FINER_LEAVE : FINER_FROM);
+    const isUp = (key: string) => this.near || (landing.has(key) && zoom >= BLOCKS_WHOLE);
     let changes = false;
     const towards = (goal: number, is: number) => {
       if (is !== goal) changes = true;
@@ -97,7 +127,7 @@ export class Handover {
       const { parent, quarter } = parentOf(tile);
       const at = coarseKey(parent);
       // Its blocks go when its buildings stand.
-      if (this.near && risen >= 1) {
+      if (isUp(key) && risen >= 1) {
         covered.add(`${at} ${quarter}`);
         stand.add(coarseKey(tile));
       }
@@ -112,15 +142,40 @@ export class Handover {
       const goes = stand.has(key) || (!close && (behind >= 1 || zoom < BLOCKS_WHOLE));
       one.is = towards(goes ? 0 : 1, one.is);
     }
-    for (const [key, quarters] of this.parents)
+    for (const [key, quarters] of this.parents) {
+      const [z, x, y] = key.split('/').map(Number) as [number, number, number];
+      const { parent, quarter: ofFar } = parentOf({ z, x, y });
+      const far = this.far.get(coarseKey(parent));
+      const hides = (quarter: number) => covered.has(`${key} ${quarter}`);
+      if (far) {
+        // The coarser ones go when these are all there, and these when the coarser ones are.
+        const isWhole = quarters.every((is, quarter) => is >= 1 || hides(quarter));
+        const before = far[ofFar]!;
+        far[ofFar] = towards(this.finer && isWhole ? 0 : 1, before);
+        if (!this.finer && before >= 1) {
+          quarters.forEach((is, quarter) => (quarters[quarter] = towards(0, is)));
+          continue;
+        }
+      }
       quarters.forEach((is, quarter) => {
-        quarters[quarter] = towards(covered.has(`${key} ${quarter}`) ? 0 : 1, is);
+        quarters[quarter] = towards(hides(quarter) ? 0 : 1, is);
       });
+    }
+    for (const [key, quarters] of this.far) {
+      const [z, x, y] = key.split('/').map(Number) as [number, number, number];
+      quarters.forEach((is, quarter) => {
+        const child = coarseKey({ z: z + 1, x: 2 * x + (quarter & 1), y: 2 * y + (quarter >> 1) });
+        if (this.parents.has(child)) return;
+        // Its finer blocks are not there, but buildings are.
+        const stood = [0, 1, 2, 3].some((one) => covered.has(`${child} ${one}`));
+        quarters[quarter] = towards(stood ? 0 : 1, is);
+      });
+    }
     // Its buildings sink when its blocks are all there. Where there are none it stays, down to where
     // the ground's tint stands for all.
     for (const { key, at, quarter, risen, blocks } of over) {
       const there = Math.max(blocks?.is ?? 0, this.parents.get(at)?.[quarter] ?? 0);
-      setUp(key, this.near || (risen > 0 && there < 1 && zoom >= BLOCKS_WHOLE));
+      setUp(key, isUp(key) || (risen > 0 && there < 1 && zoom >= BLOCKS_WHOLE));
     }
     this.spent = [...this.houses].flatMap(([key, { tile, is }]) =>
       is === 0 && stand.has(key) ? [tile] : [],

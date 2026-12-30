@@ -10,8 +10,9 @@ import type {
   StyleSpecification,
 } from 'maplibre-gl';
 import { between } from '../build/mix';
+import { COARSE, TOWN_STEPS } from '../tiles/coarse-form';
 import { COVER_LAYER } from '../tiles/cover';
-import { BLOCKS_FROM, BLOCKS_WHOLE, HOUSES_FROM } from './handover';
+import { BLOCKS_FROM, BLOCKS_WHOLE, FAR_FROM, FAR_WHOLE, HOUSES_FROM } from './handover';
 import { FAR_HAZE, HAZE, SKY } from './light';
 import { LEVELS } from './tile-levels';
 
@@ -33,20 +34,31 @@ export const farLayers = (slow: boolean) => ({
 });
 /** The first layer of names: the buildings are drawn below it. */
 export const FIRST_NAMES = 'water-names';
-/** Where people live, as one tint: from afar it stands for the town, in the tone of its roofs
- * (far-look.ts). */
-export const TOWN_GROUND = ['town', 'town-cover'] as const;
+/** Where people live and work, as one tint: from afar it stands for the town, in the tone of its roofs
+ * (far-look.ts). Near, homes stand in gardens and works on paving; what only the land cover calls a town
+ * is land there. */
+export const TOWN_GROUND = ['town', 'town-works', 'town-cover'] as const;
 /** Overture's land cover (../tiles/cover.ts), which the page reads itself, by this protocol. Of one
  * zoom: coarser tiles are 0.4 to 1.6 MB each, and of finer ones a view that zooms out needs too many
  * at once. */
 export const COVER = { protocol: 'cover', minzoom: 11, maxzoom: 11 };
+/** The archive of towns (../tiles/coarse.ts), read by the page in the same way, where there is one: the
+ * built-up ground as areas of a tint, and from its finest tiles the blocks themselves, flat, for the
+ * globe, on which nothing else is raised. */
+export const TOWNS = { protocol: 'towns', minzoom: 6, maxzoom: 11 };
+export const TOWNS_GROUND = ['towns-ground', 'towns-blocks'] as const;
 
 /** From far off. */
 const colours = {
   land: '#eeebe3',
   town: '#e8e4db',
+  paved: '#e8e4db',
   field: '#ece8d6',
+  vines: '#ece8d6',
+  orchard: '#ece8d6',
   grass: '#d9e2c4',
+  meadow: '#d9e2c4',
+  scrub: '#d9e2c4',
   wood: '#c6d5b3',
   sand: '#f0e6c8',
   rock: '#e0dcd4',
@@ -62,20 +74,31 @@ const colours = {
   halo: 'rgba(255, 255, 255, 0.85)',
 };
 
-/** Near the ground: what the app's scene makes of its own ground in daylight. */
+/** Near the ground: the colours of the app's Model city for each kind (render/land-cover.ts, grass.ts,
+ * style-looks.ts), in its daylight (far-look.ts `onTheGround`). Kinds that are one colour from far off
+ * are several here. */
 const near = {
-  land: '#869b4b',
-  town: '#869b4b',
-  field: '#9c9c58',
-  grass: '#7c9446',
-  wood: '#718a3b',
-  sand: '#c6b78f',
-  rock: '#a39d90',
+  land: '#74894f',
+  /** Gardens and yards, with the shadows of the houses. */
+  town: '#616f3c',
+  /** Works, shops and railways: paved, with their shadows. */
+  paved: '#928774',
+  field: '#9b9351',
+  vines: '#907d52',
+  orchard: '#83914b',
+  grass: '#7d984d',
+  meadow: '#939255',
+  scrub: '#6b7a40',
+  /** Crowns, not the ground under them. */
+  wood: '#6b8336',
+  sand: '#cbb283',
+  rock: '#9e917b',
   ice: '#e4e8e8',
-  water: '#6b7e84',
-  road: '#b09a85',
-  edge: '#c4b09b',
-  farMajor: '#b09a85',
+  water: '#455657',
+  road: '#857a6a',
+  /** Pavements. */
+  edge: '#aa9a82',
+  farMajor: '#857a6a',
   rail: '#86796c',
 } satisfies Partial<typeof colours>;
 /** Between these zooms the one colours become the others. */
@@ -178,22 +201,63 @@ const borders = (id: string, from: string): LineLayerSpecification => ({
   paint: { 'line-color': colours.border, 'line-width': zoomed(1, 0, 0.4, 8, 1.4) },
 });
 
-const TINT_TO = BLOCKS_WHOLE + 0.2;
+/** Not before the blocks are there: between the two the town would be a green field. */
+const TINT = [BLOCKS_WHOLE - 0.2, BLOCKS_WHOLE + 0.3] as const;
 /** The tint of the built-up ground by zoom: a town's tone from afar, `0xrrggbb`, which gives way to the
- * ground between its blocks as they come (handover.ts). As one colour and not as a thin one, so that
+ * ground between its blocks when they are there (handover.ts). As one colour and not as a thin one, so that
  * areas that lie over each other are not seen. */
-export function townTint(tone?: number): ExpressionSpecification {
-  const css = (hex: number) => `#${hex.toString(16).padStart(6, '0')}`;
-  const from =
-    tone === undefined
-      ? colours.town
-      : css(between(parseInt(colours.land.slice(1), 16), tone, 0.85));
-  const to = tone === undefined ? near.town : css(tone);
+export function townTint(tone?: number, end: string = near.town): ExpressionSpecification {
+  const [from, to] = tonesOf(tone, end);
   return [
     ...['interpolate', ['linear'], ['zoom'], TURNS[0], from],
-    ...[BLOCKS_FROM, to, TINT_TO, near.town],
+    ...[BLOCKS_FROM, to, TINT[0], to, TINT[1], end],
   ] as ExpressionSpecification;
 }
+function tonesOf(tone: number | undefined, end: string) {
+  if (tone === undefined) return [colours.town, end] as const;
+  return [css(between(parseInt(colours.land.slice(1), 16), tone, 0.65)), css(tone)] as const;
+}
+const css = (hex: number) => `#${hex.toString(16).padStart(6, '0')}`;
+
+/** The colours of the layers that stand for a town from afar. `tone`: its ground's from so far, `block`:
+ * its blocks', flat. Those of the archive's towns give way to the blocks sooner, and to the same tint
+ * under them. */
+export function townTints(towns: boolean, tone?: number, block?: number) {
+  const [ground, works, cover] = TOWN_GROUND;
+  const own = {
+    [ground]: townTint(tone),
+    [works]: townTint(tone, near.paved),
+    [cover]: townTint(tone, near.land),
+  };
+  if (!towns) return own;
+  const { minzoom, maxzoom } = TOWNS;
+  const [from, to] = tonesOf(tone, near.town);
+  return {
+    ...own,
+    [TOWNS_GROUND[0]]: [
+      ...['interpolate', ['linear'], ['zoom'], minzoom, seeThrough(from), minzoom + 0.8, from],
+      ...[maxzoom, from, maxzoom + 0.5, to, FAR_FROM, to, FAR_WHOLE, seeThrough(to)],
+    ] as ExpressionSpecification,
+    // Their own tone once the map round them has its own.
+    [TOWNS_GROUND[1]]: [
+      ...['interpolate', ['linear'], ['zoom'], maxzoom, from],
+      ...[FAR_FROM, block === undefined ? near.town : css(block)],
+    ] as ExpressionSpecification,
+  };
+}
+const seeThrough = (colour: string) =>
+  `rgba(${[1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16)).join()}, 0)`;
+
+/** The areas of a town's tint lie in each other: how strong each is, so that together they are what
+ * they should be. */
+const townsOpacity = [
+  ...['match', ['get', COARSE.step]],
+  ...TOWN_STEPS.flatMap(({ tint }, i) => [
+    i + 1,
+    1 - (1 - tint) / (1 - (TOWN_STEPS[i - 1]?.tint ?? 0)),
+  ]),
+  0,
+] as unknown as ExpressionSpecification;
 
 /** The letters of most names' labels, Latin and its accents. */
 export const LETTERS = ['0-255', '256-511'].map((range) =>
@@ -203,18 +267,47 @@ export const LETTERS = ['0-255', '256-511'].map((range) =>
 /** What grows or lies on the ground: a layer for each kind, not one with a colour by class. Of such a
  * layer the map fixes the colours by zoom tile by tile, and a tile that stays while finer or coarser
  * ones come would stand out. */
-const COVERS: [name: keyof typeof near, classes: string[]][] = [
+const COVERS: [name: keyof typeof near, classes: string[], subclasses?: string[]][] = [
   ['field', ['farmland']],
+  ['vines', ['farmland'], ['vineyard']],
+  ['orchard', ['farmland'], ['orchard', 'plant_nursery']],
   ['grass', ['grass', 'wetland']],
+  ['meadow', ['grass'], ['meadow', 'grassland', 'heath', 'fell', 'tundra']],
+  ['scrub', ['grass'], ['scrub', 'shrubbery']],
   ['wood', ['wood']],
   ['sand', ['sand']],
   ['rock', ['rock']],
   ['ice', ['ice']],
 ];
 
-export function mapStyle(): StyleSpecification {
+function townsLayers(): FillLayerSpecification[] {
+  const tints = townTints(true) as Record<string, ExpressionSpecification>;
+  const its = { source: TOWNS.protocol, minzoom: TOWNS.minzoom };
+  const [ground, blocks] = TOWNS_GROUND;
+  const seen = fill(ground, COARSE.town, tints[ground]!, undefined, townsOpacity);
+  // Without a line round them, which would be seen where two tiles meet.
+  Object.assign(seen.paint!, { 'fill-antialias': false });
+  return [
+    { ...seen, ...its, maxzoom: FAR_WHOLE },
+    {
+      ...fill(
+        blocks,
+        COARSE.blocks,
+        tints[blocks]!,
+        undefined,
+        zoomed(1, TOWNS.maxzoom, 0, TOWNS.maxzoom + 0.5, 1, FAR_WHOLE, 1, FAR_WHOLE + 0.3, 0),
+      ),
+      ...its,
+      minzoom: TOWNS.maxzoom,
+      maxzoom: FAR_WHOLE + 0.3,
+    },
+  ];
+}
+
+/** `towns`: with the layers of the archive of towns. */
+export function mapStyle(towns = false): StyleSpecification {
+  const paths = road('path', ['path', 'track'], 14.5, 2.2, 0.6);
   const roads = [
-    road('path', ['path', 'track'], 14.5, 2.2, 0.6),
     road('service', ['service'], 13.5, 4, 0.5),
     road('street', ['minor'], 12, 7, 0.8),
     road('collector', ['tertiary', 'secondary'], 9, 10, 0.5),
@@ -222,6 +315,7 @@ export function mapStyle(): StyleSpecification {
     road('motorway', ['motorway'], 5, 20, 0.6),
   ];
   const far = farLayers(false);
+  const tints = townTints(false);
   const layers: LayerSpecification[] = [
     { id: 'land', type: 'background', paint: { 'background-color': ground('land') } },
     {
@@ -237,9 +331,9 @@ export function mapStyle(): StyleSpecification {
     // Under the woods and fields: the bounds of a suburb take in what lies round it.
     {
       ...fill(
-        TOWN_GROUND[1],
+        TOWN_GROUND[2],
         COVER_LAYER,
-        townTint(),
+        tints[TOWN_GROUND[2]],
         ['==', ['get', 'subtype'], 'urban'],
         zoomed(1, COVER.minzoom, 0, COVER.minzoom + 0.4, 1),
       ),
@@ -248,23 +342,29 @@ export function mapStyle(): StyleSpecification {
       // It is as green as the land by then, but whoever zooms out from a town needs it in a moment.
       maxzoom: HOUSES_FROM,
     },
-    fill(
-      TOWN_GROUND[0],
-      'landuse',
-      townTint(),
-      // Not the bounds of suburbs and quarters: some towns have them and others none.
-      classIs('residential', 'commercial', 'retail', 'industrial'),
-      zoomed(1, 6, 0.5, 8, 0.95),
+    // Not the bounds of suburbs and quarters: some towns have them and others none.
+    ...(
+      [
+        [TOWN_GROUND[0], 'residential'],
+        [TOWN_GROUND[1], 'commercial', 'retail', 'industrial', 'railway'],
+      ] as const
+    ).map(([id, ...classes]) =>
+      fill(id, 'landuse', tints[id], classIs(...classes), zoomed(1, 6, 0.5, 8, 0.95)),
     ),
-    ...COVERS.map(([name, classes]) =>
+    ...(towns ? townsLayers() : []),
+    ...COVERS.flatMap(([name, classes, subclasses]) => [
+      // The crowns of a wood cover its paths.
+      ...(name === 'wood' ? paths : []),
       fill(
         `cover-${name}`,
         'landcover',
         ground(name),
-        classIs(...classes),
+        subclasses
+          ? ['all', classIs(...classes), ['in', ['get', 'subclass'], ['literal', subclasses]]]
+          : classIs(...classes),
         zoomed(1, 6, 0.6, 9, 1),
       ),
-    ),
+    ]),
     fill(
       'green',
       'landuse',
@@ -355,6 +455,14 @@ export function mapStyle(): StyleSpecification {
         minzoom: COVER.minzoom,
         maxzoom: COVER.maxzoom,
       },
+      ...(towns && {
+        [TOWNS.protocol]: {
+          type: 'vector' as const,
+          tiles: [`${TOWNS.protocol}://{z}/{x}/{y}`],
+          minzoom: TOWNS.minzoom,
+          maxzoom: TOWNS.maxzoom,
+        },
+      }),
       // Natural Earth's shaded relief, for the look of the whole globe.
       relief: {
         type: 'raster',

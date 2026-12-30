@@ -81,7 +81,7 @@ describe('the hand-over between blocks and buildings', () => {
   });
 
   it('has the blocks come by zoom', () => {
-    expect([12, 12.5, 13, 16].map(blocksAt)).toEqual([0, 0, 1, 1]);
+    expect([12, 12.5, 13, 16].map((zoom) => blocksAt(zoom))).toEqual([0, 0, 1, 1]);
     expect(blocksAt(12.75)).toBeCloseTo(0.5);
   });
 
@@ -117,5 +117,63 @@ describe('the hand-over between blocks and buildings', () => {
     }
     expect(other.cover()).toBe(1);
     expect(other.handover.covers(coarseKey(tile))[0]).toBe(0);
+  });
+
+  it('has coarser blocks further out, which go when all the finer ones stand, and never nothing', () => {
+    const { handover, state, step } = town(0);
+    const { parent: far, quarter } = parentOf(parent);
+    const is = () => ({
+      far: handover.covers(coarseKey(far))[quarter]!,
+      finer: handover.covers(coarseKey(parent)),
+    });
+    const steps = (zoom: number, n = 20) => {
+      for (let i = 0; i < n; i++) {
+        step(zoom);
+        const { far, finer } = is();
+        expect(far === 1 || Math.min(...finer.slice(0, 3)) === 1).toBe(true);
+      }
+    };
+    handover.has(far);
+    for (let i = 0; i < 10; i++) step(12.4);
+    handover.has(parent);
+    steps(12.6);
+    expect(is()).toEqual({ far: 1, finer: [0, 0, 0, 0] });
+    steps(13.2);
+    expect(is()).toEqual({ far: 0, finer: [1, 1, 1, 1] });
+    // Between the two limits nothing is done to and fro.
+    expect(step(12.8)).toBe(false);
+    steps(14.5);
+    expect([is().far, is().finer[3], state.risen]).toEqual([0, 0, 1]);
+    steps(12.5, 40);
+    expect(is()).toEqual({ far: 1, finer: [0, 0, 0, 0] });
+    expect(state.risen).toBe(0);
+    // The finer ones, where there are coarser ones, do not wait for the zoom.
+    expect(handover.allows(parent, 12.5)).toBe(1);
+    expect(blocksAt(12.5)).toBe(0);
+    expect(handover.allows(far, 12)).toBe(0);
+  });
+
+  it('has the buildings stand where a flight ends as soon as blocks stand round them', () => {
+    const handover = new Handover();
+    handover.has(parent);
+    const up = new Map<string, boolean>();
+    const other = { ...tile, x: tile.x - 1 };
+    const step = (zoom: number, landing?: Set<string>) =>
+      handover.step(
+        zoom,
+        50,
+        [
+          { key: 'here', tile, risen: 0 },
+          { key: 'beside', tile: other, risen: 0 },
+        ],
+        (key, is) => void up.set(key, is),
+        landing,
+      );
+    step(12.9, new Set(['here']));
+    expect([...up.values()]).toEqual([false, false]);
+    step(13.05, new Set(['here']));
+    expect([up.get('here'), up.get('beside')]).toEqual([true, false]);
+    step(13.05);
+    expect(up.get('here')).toBe(false);
   });
 });

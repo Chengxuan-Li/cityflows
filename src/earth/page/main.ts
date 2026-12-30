@@ -22,10 +22,12 @@ import {
   fetchCover,
   fetchTile,
   fetchTileFirst,
+  fetchTowns,
   onSourceChange,
   stats,
   warm,
 } from '../tiles/remote';
+import { TOWNS_ARCHIVE } from '../tiles/coarse';
 import { Ahead } from './ahead';
 import { MAX_PITCH, MAX_ZOOM, readAddress, wantsScene, writeAddress } from './address';
 import type { Place, View } from './address';
@@ -34,7 +36,7 @@ import { BlockStream } from './block-stream';
 import { BlocksLayer } from './blocks-layer';
 import { wireCard } from './building-card';
 import { farLook } from './far-look';
-import { coarseInView, furthestBlocksM } from './footprint';
+import { coarseInView, furthestBlocksM, tilesInView } from './footprint';
 import { BLOCKS_FROM, BLOCKS_Z, HOUSES_FROM, NEAR_ZOOM } from './handover';
 import { wireCompare } from './compare';
 import { discPx, globeBeside, hasGrown, movedFor, zoomFor } from './first-globe';
@@ -49,7 +51,8 @@ import {
   MAP_SOURCE,
   mapStyle,
   TOWN_GROUND,
-  townTint,
+  TOWNS,
+  townTints,
 } from './map-style';
 import { Region } from './region';
 import { RingStream } from './ring-stream';
@@ -67,15 +70,25 @@ import { WhoDraws } from './who-draws';
 import type { AppView } from '../scene';
 
 setWorkerUrl(mapWorkerUrl);
-addProtocol(COVER.protocol, async ({ url }, { signal }) => {
-  const [z, x, y] = url.split('://')[1]!.split('/').map(Number) as [number, number, number];
-  return { data: await fetchCover({ z, x, y }, signal) };
-});
+for (const [{ protocol }, read] of [
+  [COVER, fetchCover],
+  [TOWNS, fetchTowns],
+] as const)
+  addProtocol(protocol, async ({ url }, { signal }) => {
+    const [z, x, y] = url.split('://')[1]!.split('/').map(Number) as [number, number, number];
+    return { data: await read({ z, x, y }, signal) };
+  });
+/** Whether there is an archive of towns from afar (../tiles/coarse.ts). */
+const hasTowns = TOWNS_ARCHIVE !== '';
+// Its directory, before a place is known.
+if (hasTowns) void fetchTowns({ z: 0, x: 0, y: 0 }).catch(() => {});
 
 /** Below this zoom the town is drawn in blocks. */
 const MIN_ZOOM = NEAR_ZOOM;
 /** Above this one a click no longer chooses a place. */
 const CHOOSING_ZOOM = 12.5;
+/** Where a flight ends the buildings of so many tiles stand before the camera is near. */
+const LANDING_TILES = 2;
 /** The whole globe. */
 const START: View = { lon: 12, lat: 28, zoom: 1.9, bearing: 0, pitch: 0 };
 
@@ -124,7 +137,7 @@ const map = new GlMap({
   container: 'map',
   // In a low window the globe of the first page is smaller than zoom 0 draws it.
   minZoom: -2,
-  style: mapStyle(),
+  style: mapStyle(hasTowns),
   center: [opening.lon, opening.lat],
   zoom: opening.zoom,
   bearing: opening.bearing,
@@ -242,6 +255,7 @@ const blockStream = new BlockStream({
   remove: (tile) => blocks.remove(tile),
   // On a slow link not before the map wants the same tiles.
   from: () => (slowLink ? BLOCKS_Z : BLOCKS_FROM),
+  far: hasTowns,
   stands: (tile) => town.hasRisen(tile),
 });
 blocks.onSpent = (tile) => blockStream.drop(tile);
@@ -269,8 +283,9 @@ function lookFromAfar() {
   if (now.version === farRules?.version || !map.getLayer(TOWN_GROUND[0])) return;
   farRules = now;
   blocks.setRules(now);
-  const tint = townTint(farLook(now).ground);
-  for (const layer of TOWN_GROUND) map.setPaintProperty(layer, 'fill-color', tint);
+  const { ground, blocks: flat } = farLook(now);
+  for (const [layer, colour] of Object.entries(townTints(hasTowns, ground, flat)))
+    map.setPaintProperty(layer, 'fill-color', colour);
 }
 /** The town under the place's own rules beside it, while the visitor compares. */
 const compare = wireCompare({
@@ -523,8 +538,8 @@ function slowIs(slow: boolean) {
 /** In a flight the ground cover, which is only a tint, waits until the link has shown that it is fast. A
  * layer that is not shown asks for no tiles. */
 const showCover = (shown: boolean) =>
-  map.getLayer(TOWN_GROUND[1]) &&
-  map.setLayoutProperty(TOWN_GROUND[1], 'visibility', shown ? 'visible' : 'none');
+  map.getLayer(TOWN_GROUND[2]) &&
+  map.setLayoutProperty(TOWN_GROUND[2], 'visibility', shown ? 'visible' : 'none');
 
 /** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. On a
  * slow link the order counts: the streets under the first buildings go with those buildings' data,
@@ -544,6 +559,10 @@ async function readAhead(view: View) {
     );
   const { under, round, above } = tilesOnTheWay(view, map.getZoom());
   const { z, x, y } = tileAt(view.lon, view.lat);
+  const end = cameraOf(view);
+  // They weigh a tenth of what the streets under them do, and stand for the town until all is there.
+  const wide = { ...end, zoom: Math.min(view.zoom, BLOCKS_Z) };
+  if (hasTowns && !draws.covered) blockStream.setView(wide, wide, true);
   const buildings =
     view.zoom >= MIN_ZOOM && !draws.byApp ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
   slowIs(false);
@@ -554,10 +573,8 @@ async function readAhead(view: View) {
   await Promise.all([streets, buildings]);
   clearTimeout(late);
   if (bound !== view) return;
-  const end = cameraOf(view);
   // On the way down the view is wider than where it ends.
-  if (!draws.covered)
-    blockStream.setView(end, slowLink ? end : { ...end, zoom: Math.min(view.zoom, BLOCKS_Z) });
+  if (!draws.covered) blockStream.setView(end, slowLink && !hasTowns ? end : wide);
   const way = above.filter(({ z }) => z > map.getZoom());
   if (!slowLink) return void read([...round, ...way], 'low');
   // The few light ones of the way are over before the others are needed.
@@ -596,6 +613,9 @@ function goTo(view: View, chosen?: Place, link?: string) {
     features: [],
     builds: [],
   });
+  // Those that are built first.
+  const under = tilesInView(cameraOf(view)).slice(0, LANDING_TILES);
+  blocks.landing = new Set(under.map(tileKey));
   if (view.zoom >= MIN_ZOOM) look();
   // After the tiles of the place before are given up, and before one of this place is built.
   rules.choose(view, chosen, link);
@@ -619,6 +639,7 @@ map.on('moveend', () => {
   let landed = false;
   if (bound && !map.isMoving()) {
     bound = undefined;
+    blocks.landing = new Set();
     slowIs(false);
     showCover(true);
     times.arrived = performance.now();

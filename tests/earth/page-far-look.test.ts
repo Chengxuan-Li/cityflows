@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Map as GlMap } from 'maplibre-gl';
-import { farLook, inTheApp } from '../../src/earth/page/far-look';
+import { farLook, inTheApp, SIZES } from '../../src/earth/page/far-look';
 import { Region } from '../../src/earth/page/region';
 import { warmPrograms } from '../../src/earth/page/warm-programs';
+import type { Rules } from '../../src/earth/contract';
 import { plain } from '../../src/earth/rules';
 import { rulesFor } from '../../src/earth/rules/regional';
 
@@ -13,17 +14,33 @@ describe('a town from afar', () => {
     rulesFor('DE', 'DE-BW', undefined, { lon: 7.85, lat: 48 }),
     rulesFor('JP', 'JP-13', undefined, { lon: 139.8, lat: 35.7 }),
   ];
-  it('has the roofs of its rules, in their shares', () => {
-    for (const rules of [freiburg, tokyo, plain, { ...plain, roofColours: [] }]) {
-      const { houses, large } = farLook(rules);
-      for (const tones of [houses, large])
-        expect(tones.reduce((sum, [, share]) => sum + share, 0)).toBeCloseTo(1);
-    }
-    const shapes = { roofShapes: { flat: 1 }, apartmentRoofShapes: undefined };
-    const flat = [{ colour: '#112233', share: 3 }];
-    expect(farLook({ ...plain, ...shapes, flatRoofColours: flat }).houses).toEqual([
-      [inTheApp(0x112233), 1],
-    ]);
+  /** How much of the roofs is red. */
+  const reds = (rules: Rules) =>
+    SIZES.map((size) =>
+      farLook(rules).roofs[size].reduce(
+        (sum, [colour, share]) => sum + (red(colour) > 48 ? share : 0),
+        0,
+      ),
+    );
+  it('has the roofs of its rules, in shares that add up', () => {
+    for (const rules of [freiburg, tokyo, plain, { ...plain, roofColours: [] }])
+      for (const size of SIZES)
+        expect(farLook(rules).roofs[size].reduce((sum, [, share]) => sum + share, 0)).toBeCloseTo(
+          1,
+        );
+    const flatRoofColours = [{ colour: '#112233', share: 3 }];
+    const only = farLook({ ...plain, roofShapes: { flat: 1 }, flatRoofColours }).roofs.houses;
+    const seen = only.filter(([, share]) => share > 0);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]![1]).toBeCloseTo(1);
+  });
+  it('has as many red roofs as the app draws, fewer the larger they are, and none where the rules have none', () => {
+    // By area, of the buildings of seven tiles of Freiburg as built: 48, 37 and 24 %.
+    const [houses, large, halls] = reds(freiburg) as [number, number, number];
+    expect(Math.abs(houses - 0.46)).toBeLessThan(0.06);
+    expect(Math.abs(large - 0.37)).toBeLessThan(0.06);
+    expect(halls).toBeLessThan(0.24);
+    expect(reds(tokyo)).toEqual([0, 0, 0]);
   });
   it('is in the warm light of the app, a red less strong and a grey not cool', () => {
     const [grey, roof] = [inTheApp(0xa9a798), inTheApp(0xb85032)];
