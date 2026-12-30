@@ -18,7 +18,7 @@ export type Validated = { ok: true; rules: Rules } | { ok: false; errors: string
 const texts = ['name', 'author', 'source', 'licence', 'credit'] as const;
 const fields = new Set<string>([
   ...['version', ...texts, 'defaultHeightM', 'apartmentHeightM', 'roofShapes', 'roofPitchDeg'],
-  ...['roofColours', 'flatRoofColours', 'wallColours'],
+  ...['apartmentRoofShapes', 'roofColours', 'flatRoofColours', 'wallColours'],
 ]);
 const isObject = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -75,10 +75,11 @@ export function validateRules(json: unknown): Validated {
       return part === undefined ? [] : [{ colour: colour.toLowerCase(), share: part }];
     });
   };
-  const shapes: Rules['roofShapes'] = {};
-  if (has('roofShapes')) {
-    const shares = file.roofShapes;
-    if (!isObject(shares)) errors.push('"roofShapes" must give a share to each roof shape.');
+  const shapes = (key: string): Rules['roofShapes'] => {
+    const taken: Rules['roofShapes'] = {};
+    if (!has(key)) return taken;
+    const shares = file[key];
+    if (!isObject(shares)) errors.push(`"${key}" must give a share to each roof shape.`);
     else
       for (const key of Object.keys(shares).slice(0, 50)) {
         const shape = roofOrder.find((name) => name === key);
@@ -86,10 +87,11 @@ export function validateRules(json: unknown): Validated {
           errors.push(`"${key.slice(0, 40)}" is not a roof shape. Use ${roofOrder.join(', ')}.`);
           continue;
         }
-        const share = number(`roofShapes ${shape}`, shares[shape], limits.share);
-        if (share) shapes[shape] = share;
+        const share = number(`${key} ${shape}`, shares[shape], limits.share);
+        if (share) taken[shape] = share;
       }
-  }
+    return taken;
+  };
 
   const heightM = has('defaultHeightM')
     ? number('defaultHeightM', file.defaultHeightM, limits.heightM)
@@ -104,7 +106,8 @@ export function validateRules(json: unknown): Validated {
     name: 'Unnamed rules',
     defaultHeightM: heightM ?? 10,
     ...(blockM !== undefined && { apartmentHeightM: blockM }),
-    roofShapes: shapes,
+    roofShapes: shapes('roofShapes'),
+    ...(has('apartmentRoofShapes') && { apartmentRoofShapes: shapes('apartmentRoofShapes') }),
     roofPitchDeg: pitch ?? 0,
     roofColours: colours('roofColours'),
     wallColours: colours('wallColours'),

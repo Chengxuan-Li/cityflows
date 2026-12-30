@@ -18,6 +18,7 @@ const shapeNames: Record<RuleRoof, string> = {
   ...{ flat: 'Flat', gabled: 'Gabled', hipped: 'Hipped', skillion: 'Lean-to' },
   ...{ 'half-hipped': 'Half-hipped', pyramidal: 'Pyramid', gambrel: 'Gambrel', mansard: 'Mansard' },
 };
+let panels = 0;
 const usual: RuleRoof[] = ['flat', 'gabled', 'hipped'];
 /** The slider's scale for heights: fine steps for houses, coarse ones for towers. */
 const heights = [
@@ -53,6 +54,7 @@ export function mountRulesPanel(
     sent = rules.version,
     last = -Infinity;
   let waiting: ReturnType<typeof setTimeout> | undefined;
+  const radios = `rule-roofs-${++panels}`;
   const panel = make('div', { className: 'rules-panel' });
   const reset = make('button', {
     ...{ type: 'button', className: 'rules-reset', textContent: 'Reset the rules' },
@@ -128,23 +130,47 @@ export function mountRulesPanel(
     return group('Height', row('Houses', 'defaultHeightM'), row('Blocks', 'apartmentHeightM'));
   }
 
+  /** The houses' roofs and the blocks' share one group of sliders: these are shown in it. */
+  let blocks = false;
   function roofRules() {
-    const total = () => roofOrder.reduce((sum, shape) => sum + (now.roofShapes[shape] ?? 0), 0);
+    const box = make('div');
+    const choice = (label: string, value: boolean) => {
+      const input = make('input', { type: 'radio', name: radios, checked: blocks === value });
+      input.onchange = () => {
+        blocks = value;
+        box.replaceChildren(...shapeRows());
+      };
+      return make('label', {}, input, make('span', { textContent: label }));
+    };
+    const pick = make('div', { className: 'rule-switch' });
+    pick.append(choice('Houses', false), choice('Blocks', true));
+    box.append(...shapeRows());
+    return group('Roof shapes', pick, box);
+  }
+
+  function shapeRows() {
+    const key = blocks ? 'apartmentRoofShapes' : 'roofShapes';
+    const shares = () => now[key] ?? now.roofShapes;
+    const total = () => roofOrder.reduce((sum, shape) => sum + (shares()[shape] ?? 0), 0);
     // Shares count by their proportions only: the sliders hold them in hundredths of the first sum.
     const scale = 100 / (total() || 1);
     const note = make('p', { className: 'rule-note' });
     const writes: (() => void)[] = [];
     const rows = (shapes: readonly RuleRoof[]) =>
       shapes.map((shape) => {
-        const share = () => (now.roofShapes[shape] ?? 0) / (total() || 1);
+        const share = () => (shares()[shape] ?? 0) / (total() || 1);
         const { row, write } = slider(
           shapeNames[shape],
-          [0, 100, 1, Math.round((now.roofShapes[shape] ?? 0) * scale)],
+          [0, 100, 1, Math.round((shares()[shape] ?? 0) * scale)],
           () => (total() ? `${Math.round(share() * 100)} %` : ''),
           (value) => {
-            const roofShapes = { ...now.roofShapes, [shape]: value / scale };
-            if (!value) delete roofShapes[shape];
-            change({ roofShapes });
+            const moved = { ...shares(), [shape]: value / scale };
+            if (!value) delete moved[shape];
+            // As with the heights: one mix for all becomes two when either is moved.
+            change({
+              apartmentRoofShapes: now.apartmentRoofShapes ?? now.roofShapes,
+              [key]: moved,
+            });
             said();
           },
         );
@@ -160,12 +186,12 @@ export function mountRulesPanel(
     const shown = [...rows(usual), note];
     const more = make(
       'details',
-      { open: other.some((shape) => now.roofShapes[shape]) },
+      { open: other.some((shape) => shares()[shape]) },
       make('summary', { textContent: 'More shapes' }),
       ...rows(other),
     );
     said();
-    return group('Roof shapes', ...shown, more);
+    return [...shown, more];
   }
 
   const pitchRule = () =>

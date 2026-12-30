@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { buildTile } from '../../src/earth/build';
 import { changedBetween, type Rules, type TileFeatures } from '../../src/earth/contract';
 import { current, named, plain } from '../../src/earth/rules';
+import { isBlock, outlineM2 } from '../../src/render/building-height';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { freiburgTile, pictureHash } from './freiburg-tile';
 
@@ -74,6 +75,20 @@ describe('rules on Freiburg', () => {
     expect(moved / a.ids.length).toBeLessThan(0.08);
     expect(named({ ...plain, name: 'mine' }).version).toBe(plain.version);
     expect(with_({ defaultHeightM: 11 }).version).not.toBe(current.version);
+  });
+
+  it('gives blocks and houses each their own roofs', () => {
+    const pitched = with_({ roofShapes: { gabled: 1 } });
+    const flats = with_({ roofShapes: { gabled: 1 }, apartmentRoofShapes: { flat: 1 } });
+    const [a, b] = [light(pitched), light(flats)];
+    const moved = new Set(a.ids.filter((_, i) => a.drawn[i] !== b.drawn[i]));
+    expect(moved.size).toBeGreaterThan(50);
+    // Of buildings in one piece, none that counts as a house.
+    const houses = areas().filter(
+      (f) => f.class === 'building' && !f.parts?.length && !isBlock(f.sub, outlineM2(f.rings)),
+    );
+    expect(houses.length).toBeGreaterThan(500);
+    expect(houses.filter((f) => moved.has(f.ref!))).toEqual([]);
   });
 
   it.each([

@@ -8,6 +8,18 @@ import { validateRules } from './validate';
 const letters = 'fsglhpbm';
 const texts = ['name', 'author', 'source', 'licence', 'credit'] as const;
 
+const writeShares = (shares: Rules['roofShapes']) =>
+  [...letters]
+    .map((letter, i) => [letter, shares[roofOrder[i]!] ?? 0] as const)
+    .flatMap(([letter, share]) => (share ? [letter + share] : []))
+    .join('');
+const readShares = (text: string) =>
+  Object.fromEntries(
+    [...text.matchAll(/([fsglhpbm])([\d.e-]+)/g)].map(([, letter, share]) => [
+      roofOrder[letters.indexOf(letter!)],
+      amount(share),
+    ]),
+  );
 const write = (text = '') => encodeURIComponent(text).replace(/[~!'()*]/g, hexed);
 const hexed = (c: string) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`;
 const colours = (list: readonly RuleColour[] = []) =>
@@ -23,10 +35,9 @@ export function encodeRules(rules: Rules): string {
     pack ? 'p' : 'r',
     rules.defaultHeightM,
     rules.apartmentHeightM ?? '',
-    [...letters]
-      .map((letter, i) => [letter, rules.roofShapes[roofOrder[i]!] ?? 0] as const)
-      .flatMap(([letter, share]) => (share ? [letter + share] : []))
-      .join(''),
+    // Those of blocks, where they have their own, after a `_`.
+    writeShares(rules.roofShapes) +
+      (rules.apartmentRoofShapes ? `_${writeShares(rules.apartmentRoofShapes)}` : ''),
     rules.roofPitchDeg,
     ...[rules.roofColours, rules.flatRoofColours, rules.wallColours].map((list) => colours(list)),
     ...said.map(write),
@@ -48,16 +59,13 @@ export function decodeRules(text: string): Rules | null {
           return { colour: `#${colour}`, share: share === undefined ? 1 : amount(share) };
         })
       : [];
-  if (!/^([fsglhpbm][\d.e-]+)*$/.test(shares)) return null;
+  if (!/^([fsglhpbm][\d.e-]+)*(_([fsglhpbm][\d.e-]+)*)?$/.test(shares)) return null;
+  const [house = '', flats] = shares.split('_');
   const file: Record<string, unknown> = {
     defaultHeightM: amount(height),
     ...(block && { apartmentHeightM: amount(block) }),
-    roofShapes: Object.fromEntries(
-      [...shares.matchAll(/([fsglhpbm])([\d.e-]+)/g)].map(([, letter, share]) => [
-        roofOrder[letters.indexOf(letter!)],
-        amount(share),
-      ]),
-    ),
+    roofShapes: readShares(house),
+    ...(flats !== undefined && { apartmentRoofShapes: readShares(flats) }),
     roofPitchDeg: amount(pitch),
     ...{ roofColours: list(roof), flatRoofColours: list(flat), wallColours: list(wall) },
   };

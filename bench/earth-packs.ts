@@ -5,8 +5,8 @@
  * it. What finds no place in the rules is counted and printed.
  *
  * A pack describes nine classes of building; the rules know homes and blocks. Houses weigh 0.45,
- * row houses 0.3 and blocks of flats 0.25 in the roofs and colours of all; the houses' and the
- * blocks' mean heights are kept apart. */
+ * row houses 0.3 and blocks of flats 0.25 in the colours and the pitch of all; the mean heights and
+ * the roof shapes of houses (3 to 2) and of blocks are kept apart. */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RuleColour, RuleRoof, Rules } from '../src/earth/contract';
@@ -73,20 +73,24 @@ function commonest(tally: Map<string, number>): RuleColour[] {
 
 function convert(pack: Pack): Rules {
   const { id, no_lidar: guess, looks } = pack;
-  const roofShapes: Rules['roofShapes'] = {};
-  for (const name of names) {
-    const shares = guess[name]!.roof_forms;
-    for (const [form, w] of Object.entries(shares)) {
-      const shape = forms[form];
-      if (!shape) miss(`roof form ${form}`, id);
-      else roofShapes[shape] = (roofShapes[shape] ?? 0) + (w / sum(shares)) * classes[name];
+  const mixOf = (of: typeof names) => {
+    const mix: Rules['roofShapes'] = {};
+    const total = of.reduce((s, name) => s + classes[name], 0);
+    for (const name of of) {
+      const shares = guess[name]!.roof_forms;
+      for (const [form, w] of Object.entries(shares)) {
+        const shape = forms[form];
+        if (!shape) miss(`roof form ${form}`, id);
+        else mix[shape] = (mix[shape] ?? 0) + (w / sum(shares)) * (classes[name] / total);
+      }
     }
-  }
-  for (const shape of Object.keys(roofShapes) as RuleRoof[]) {
-    const share = round(roofShapes[shape]!, 0.01);
-    if (share) roofShapes[shape] = share;
-    else delete roofShapes[shape];
-  }
+    for (const shape of Object.keys(mix) as RuleRoof[]) {
+      const share = round(mix[shape]!, 0.01);
+      if (share) mix[shape] = share;
+      else delete mix[shape];
+    }
+    return mix;
+  };
   const pitches = names.flatMap((name) => {
     const range = guess[name]!.pitch_deg;
     return range ? [[(range[0] + range[1]) / 2, classes[name]] as [number, number]] : [];
@@ -140,7 +144,8 @@ function convert(pack: Pack): Rules {
       0.1,
     ),
     apartmentHeightM: round(heightOf(guess.apartment_block!), 0.1),
-    roofShapes,
+    roofShapes: mixOf(['detached_house', 'attached_house']),
+    apartmentRoofShapes: mixOf(['apartment_block']),
     roofPitchDeg: pitches.length ? Math.round(mean(pitches)) : 0,
     roofColours,
     flatRoofColours: flatRoofColours.length ? flatRoofColours : plain.flatRoofColours!,
