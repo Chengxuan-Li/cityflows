@@ -1,6 +1,9 @@
+import { stream } from '../geo/seed';
 import { Color } from 'three';
 import type { Vec2 } from '../geo/vec2';
 import type { City, RoofShape } from '../schema';
+import { isBlock, outlineM2 } from '../render/building-height';
+import { hasShapes, ruledKind, ruledShape, ruledWall, type BuildingLook } from './building-look';
 import type { RoofRegion } from './roof-finish';
 import type { ThemeFacade } from './themes';
 
@@ -314,6 +317,7 @@ export function wallFinish(
   region: RoofRegion,
   age: Age = 'none',
   flats = false,
+  look?: BuildingLook,
 ): { material: WallMaterial; colour: number } {
   const mapped = piece.material ? mappedMaterial(piece.material) : undefined;
   const house = houseKinds.has(outline.sub ?? '');
@@ -349,9 +353,22 @@ export function wallFinish(
   const list = colours[palette];
   const colour =
     (piece.colour ? mutedMapped(piece.colour) : undefined) ??
+    (wallRuled(outline, piece, look) ? ruledWall(look, outline.seed) : undefined) ??
     list[Math.floor(facadeHash(outline.seed, 3) * list.length)]!;
   return { material: materialOf[palette], colour };
 }
+
+/** Whether the rules' wall colours, where they name any, reach this building: the map gives its
+ * walls neither a colour nor a material, and it is of a kind that follows the rules. */
+export const wallRuled = (
+  outline: Pick<Outline, 'sub'>,
+  piece: Pick<Area, 'colour' | 'material'>,
+  look: BuildingLook | undefined,
+) =>
+  !!look?.wallColours.length &&
+  ruledKind(outline.sub) &&
+  !(piece.colour && mutedMapped(piece.colour) !== undefined) &&
+  !(piece.material && mappedMaterial(piece.material));
 
 /** Shutters, a central European habit: on most homes and on some older blocks that are not
  * shops or offices. */
@@ -639,10 +656,7 @@ export interface Outline {
 }
 
 /** A hash of `seed` in [0, 1): the same building, the same walls. */
-export const facadeHash = (seed: number, salt: number) => {
-  const x = Math.sin(seed * 0.0131 + salt * 78.233) * 43758.5453;
-  return x - Math.floor(x);
-};
+export const facadeHash = stream('facade');
 
 const shopKinds = new Set(['retail', 'commercial', 'kiosk', 'supermarket', 'shop', 'mall']);
 const mixedKinds = new Set(['yes', 'apartments', 'residential', 'hotel']);
@@ -754,11 +768,27 @@ export interface BuildingVerdict {
 }
 export function buildingVerdict(
   outline: Outline,
-  piece: Pick<Area, 'material'> & { roof?: Area['roof'] },
+  piece: Pick<Area, 'material'> & Partial<Pick<Area, 'roof' | 'sub' | 'rings'>>,
   region: RoofRegion,
+  look?: BuildingLook,
 ): BuildingVerdict {
   const age = ageOf(outline, piece, region);
-  const flats = apartmentStyleOf(outline, age);
+  let flats = apartmentStyleOf(outline, age);
+  // A new block's facade stands under a flat roof: not where the rules give it another.
+  const block =
+    !!look &&
+    (piece.rings
+      ? isBlock(piece.sub, outlineM2(piece.rings))
+      : isBlock(outline.sub, outline.areaM2));
+  if (
+    flats &&
+    look &&
+    hasShapes(look, block) &&
+    ruledKind(outline.sub) &&
+    !mappedRoofShape(piece.roof) &&
+    ruledShape(look, outline.seed, block) !== 'flat'
+  )
+    flats = undefined;
   const roof: RoofCall = mappedRoofShape(piece.roof)
     ? 'mapped'
     : flats
@@ -776,7 +806,7 @@ export function buildingVerdict(
  * shingles, nor storeys or a height of its own; such a roof is unmapped and its shape is guessed.
  * A roof with only a colour stays a mapped flat roof. */
 export function mappedRoofShape(roof: Area['roof'] | undefined): RoofShape | undefined {
-  if (!roof?.shape) return undefined;
+  if (!roof?.shape || (roof as { unmapped?: true }).unmapped) return undefined;
   if (
     roof.shape === 'flat' &&
     ((roof.material !== undefined && pitchedMaterials.has(roof.material)) ||
@@ -830,6 +860,7 @@ export function wallStyle(
   office = false,
   verdict: BuildingVerdict = buildingVerdict(outline, piece, region),
   theme?: { row: number; facade: ThemeFacade },
+  look?: BuildingLook,
 ): [number, number] {
   const { age, flats } = verdict;
   if (
@@ -852,7 +883,7 @@ export function wallStyle(
     if (houseKinds.has(outline.sub ?? '')) code += styleBits.house;
     return [packStyleX(colour, 0, 0), code];
   }
-  const { material, colour } = wallFinish(outline, piece, region, age, !!flats);
+  const { material, colour } = wallFinish(outline, piece, region, age, !!flats, look);
   let code =
     styleBits.valid + styleBits.material * wallMaterials[material] + styleBits.age * ages[age];
   if (piece.colour || (piece.material && mappedMaterial(piece.material)))

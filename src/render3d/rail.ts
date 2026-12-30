@@ -1,3 +1,4 @@
+import { latticeUnit } from '../geo/seed';
 import Flatbush from 'flatbush';
 import {
   areaD,
@@ -76,10 +77,7 @@ const tramHeights: Record<NonNullable<RailShape['tram']>, [number, number]> = {
 /** TASK-220: embedded track in a pedestrian street sits on its footways (0.14 m, `walk.ts`). */
 const onWalkM = 0.145;
 // A deterministic mottle in [-1, 1] from the position, the procedural grass tone.
-const mottle = (x: number, y: number) => {
-  const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
-  return (v - Math.floor(v)) * 2 - 1;
-};
+const mottle = (x: number, y: number) => latticeUnit(x, y, 1) * 2 - 1;
 
 /** TASK-132: structure sizes in metres and colours. A tunnel tube's walls stand `tubeM` from the
  * bed's edge and its roof over the rail clears `railEnvelope` (heights.ts); decks reach `deckM`

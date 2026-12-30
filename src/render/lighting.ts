@@ -1,4 +1,5 @@
 import type { LonLat } from '../geo/projection';
+import { featureSeed, mix32 } from '../geo/seed';
 import type { CompiledCity } from '../network';
 import { platformRing, spine } from './station-furniture';
 import { style } from './style';
@@ -1345,26 +1346,17 @@ export const lightKey = (light: SceneLight) =>
 /** Warm street lamps, cool platform lights, as sRGB hex. */
 export const lampColors = { street: 0xffc47e, platform: 0xe4ecff, window: 0xffcf8f } as const;
 
-/** 32-bit integer mix (lowbias32). `windowLitGlsl` runs the same arithmetic on the GPU. */
-export function mix32(x: number) {
-  x = (x ^ (x >>> 16)) >>> 0;
-  x = Math.imul(x, 0x7feb352d) >>> 0;
-  x = (x ^ (x >>> 15)) >>> 0;
-  x = Math.imul(x, 0x846ca68b) >>> 0;
-  return (x ^ (x >>> 16)) >>> 0;
-}
+export { mix32 };
 
-/** A building's window seed: 24 bits, so it survives a float32 vertex attribute exactly. Context
- * buildings carry no id, so the outer ring stands in for one (as in the wall tint's hash). */
-export function buildingSeed(ring: readonly { x: number; y: number }[]) {
-  return buildingRingHash(ring) >>> 8;
-}
-/** FNV-1a over the outer ring at 10 cm; the wall tint in 3D uses the same hash. */
-export function buildingRingHash(ring: readonly { x: number; y: number }[]) {
-  let hash = 2166136261;
-  for (const p of ring)
-    for (const n of [p.x, p.y]) hash = Math.imul(hash ^ Math.round(n * 10), 16777619);
-  return hash >>> 0;
+/** A building's seed, for its windows and for every guess about it: 24 bits, so it survives a
+ * float32 vertex attribute exactly. TASK-593: from the building's `ref` (the map object it was
+ * made from), so the origin, the import boundary and the order of the features do not change it;
+ * an outline or part without a ref keeps the hash of its outer ring (`featureSeed`). */
+export function buildingSeed(building: {
+  ref?: string;
+  rings: readonly (readonly { x: number; y: number }[])[];
+}) {
+  return featureSeed(building) >>> 8;
 }
 
 /** Whether the window at `level` (0 at the bottom) and `column` (along the facade) of the

@@ -353,6 +353,71 @@ export type RoofShape =
   | 'round'
   | 'dome'
   | 'onion';
+/** TASK-579: a source of data other than the city's import (`geo.source`), as LiDAR, Overture or
+ * an official building model (docs/decisions/2026-12-21-data-sources.md). */
+export interface DataSource {
+  name: string;
+  licence: string;
+  attribution: string;
+  /** ISO date of the survey or release. */
+  date?: string;
+  /** TASK-593: how the source knows its values: `measured` (an instrument or survey), `mapped` (a
+   * map or register says so), `observed` (a person or model read it from an image or a visit),
+   * `estimated` (a rule computed it), `generated` (chosen so the object looks complete). */
+  how?: SourceHow;
+  /** TASK-593: the person, model or rule that produced the values; required where `how` is
+   * `observed`. */
+  by?: string;
+}
+export type SourceHow = 'measured' | 'mapped' | 'observed' | 'estimated' | 'generated';
+/** TASK-579: the source of one field: a key of `City.sources`, and the confidence the source
+ * gives, in [0, 1], where it gives one. */
+export interface SourceRef {
+  source: string;
+  confidence?: number;
+}
+/** The fields of an area (or building part) and of a point that may come from another source.
+ * TASK-593: `colour`, `material`, `roof.colour` and `roof.material`; `roof` then stands for the
+ * roof's other fields (shape, height, levels, orientation, direction). */
+export type AreaSourced =
+  | 'rings'
+  | 'sub'
+  | 'heightM'
+  | 'levels'
+  | 'roof'
+  | 'minHeightM'
+  | 'colour'
+  | 'material'
+  | 'roof.colour'
+  | 'roof.material';
+export type PointSourced = 'pos' | 'sub' | 'heightM' | 'crownM';
+/** TASK-593: a value another source gave for a field and that lost to the value the feature
+ * carries. `source` is a key of `City.sources`, or `import` for the import's own value that a
+ * source replaced. */
+export interface OtherValue<V> {
+  value: V;
+  source: string;
+  confidence?: number;
+}
+/** TASK-593: the losing values of an area (or building part), by field. A losing footprint is not
+ * kept (`rings` has no entry): it would double the geometry. */
+export interface AreaOthers {
+  sub?: OtherValue<string>[];
+  heightM?: OtherValue<number>[];
+  levels?: OtherValue<number>[];
+  roof?: OtherValue<NonNullable<ContextAreaFeature['roof']>>[];
+  minHeightM?: OtherValue<number>[];
+  colour?: OtherValue<string>[];
+  material?: OtherValue<string>[];
+  'roof.colour'?: OtherValue<string>[];
+  'roof.material'?: OtherValue<string>[];
+}
+/** TASK-593: the losing values of a point; no entry for `pos`. */
+export interface PointOthers {
+  sub?: OtherValue<string>[];
+  heightM?: OtherValue<number>[];
+  crownM?: OtherValue<number>[];
+}
 export interface ContextAreaFeature {
   kind: 'area';
   class: ContextArea;
@@ -374,6 +439,17 @@ export interface ContextAreaFeature {
   colour?: string;
   material?: string;
   minHeightM?: number;
+  /** TASK-579: the fields that came from another source; a field not listed is the import's. */
+  sources?: Partial<Record<AreaSourced, SourceRef>>;
+  /** TASK-593: the values that lost, by field. */
+  others?: AreaOthers;
+  /** TASK-593: the map object the feature was made from, as `<namespace>:<type>/<id>`
+   * (`osm:way/288924186`; `osmRef`, src/importers/osm/ref.ts). Namespaces so far: `osm`, `gen` (a
+   * generated town), `local` (an object without an uploaded id); the list is open. Its date is the
+   * import's `geo.source.snapshotDate`. Absent on a feature made from no single object (the sea)
+   * and in a file from before the field; no two building outlines of a city share one. An
+   * object's seed is derived from it (`featureSeed`, src/geo/seed.ts). */
+  ref?: string;
   /** TASK-201: a building's `building:part` areas (`sub` is the part's value). 3D draws these,
    * and (TASK-272) the outline's area no part covers when the outline is a body of its own rather
    * than a wrapper as tall as its tallest part; 2D draws the outline. Absent for a building without
@@ -392,6 +468,9 @@ export type ContextFeature =
       kind: 'line';
       class: ContextLine;
       line: Vec2[];
+      /** TASK-593: as on areas; the parts a boundary or a missing node cuts one way into share
+       * it. */
+      ref?: string;
       /** TASK-488, waterways: the `waterway` value (river, stream, canal); `hedge` for a tree row
        * that is a `barrier=hedge`. */
       sub?: string;
@@ -437,6 +516,11 @@ export type ContextFeature =
        * saddle. */
       name?: string;
       eleM?: number;
+      /** TASK-579: as on areas. */
+      sources?: Partial<Record<PointSourced, SourceRef>>;
+      /** TASK-593: as on areas. */
+      others?: PointOthers;
+      ref?: string;
     };
 
 export type MarkingThemeId = 'de' | 'us' | 'uk';
@@ -473,6 +557,9 @@ export interface City {
   parking?: Record<ParkingId, ParkingFacility>; // Phase 2; absent = none
   walk?: { nodes: Record<WalkNodeId, WalkNode>; links: Record<WalkLinkId, WalkLink> };
   junctionGroups?: Record<JunctionGroupId, JunctionGroup>; // TASK-131; absent = none
+  /** TASK-579: the sources other than the import that values in this city came from, by key;
+   * every key a context feature's `sources` names. Absent = none. */
+  sources?: Record<string, DataSource>;
   terrain?: {
     source: string;
     originM: Vec2;

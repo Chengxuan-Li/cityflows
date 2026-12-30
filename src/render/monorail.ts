@@ -1,12 +1,12 @@
 import { Container, Graphics } from 'pixi.js';
+import { monorailDeckM } from './deck-sizes';
 import { parallelOffset } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
 
 type Line = Extract<ContextFeature, { kind: 'line' }>;
 
-/** A guideway deck's width when OSM maps none (the Frankfurt Airport SkyLine's, about 3.8 m). */
-export const monorailDeckM = 3.8;
+export { monorailDeckM };
 
 /** The 2D guideway's colours: the 3D deck's concrete (render3d/monorail.ts), its edges and the
  * centre guide rail. Like rail, the same in the light and the dark map. */

@@ -1,3 +1,4 @@
+import { featureSeed, unit } from '../geo/seed';
 import Flatbush from 'flatbush';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextAreaFeature, ContextFeature } from '../schema';
@@ -101,16 +102,17 @@ export function structureSize(point: StructurePoint): Structure | undefined {
   }
 }
 
-/** A structure's turn about its axis, radians, seeded by its position (2D and 3D agree). */
-export function structureTurn(pos: Vec2): number {
-  const h = Math.sin(pos.x * 12.9898 + pos.y * 78.233) * 43758.5453;
-  return (h - Math.floor(h)) * Math.PI * 2;
+/** A structure's turn about its axis, radians, from its seed (2D and 3D agree): TASK-593, by its
+ * `ref`, else by its position. */
+export function structureTurn(at: { pos: Vec2; ref?: string }): number {
+  return unit(featureSeed(at), 1) * Math.PI * 2;
 }
 
 /** A guyed mast's anchors: three, 0.6 of its height out, at a third of a turn apart. */
-export function guyAnchors(pos: Vec2, s: Structure): Vec2[] {
+export function guyAnchors(at: { pos: Vec2; ref?: string }, s: Structure): Vec2[] {
   if (!s.build.startsWith('guyed')) return [];
-  const turn = structureTurn(pos),
+  const { pos } = at;
+  const turn = structureTurn(at),
     out = 0.6 * s.heightM;
   return [0, 1, 2].map((k) => {
     const a = turn + (k * 2 * Math.PI) / 3;

@@ -664,8 +664,23 @@ function importXml(xml: string, region: RoofRegion): City {
   const result = importOsm(xml, { importerVersion: '1', context: true, terrain: false });
   if (!result.ok) throw new Error(result.diagnostics.map((d) => d.message).join('\n'));
   const { city } = result;
+  // TASK-593: a specimen plot is no map object. Without a ref its seed is its outline's, which
+  // the nudges move.
+  const bare = <T extends { ref?: string }>(item: T): T => {
+    const copy = { ...item };
+    delete copy.ref;
+    return copy;
+  };
   return {
     ...city,
+    context: city.context && {
+      ...city.context,
+      features: city.context.features.map((feature) =>
+        feature.kind === 'area' && feature.parts
+          ? { ...bare(feature), parts: feature.parts.map(bare) }
+          : bare(feature),
+      ),
+    },
     name: `Specimen city: ${specimenPlaces[region].name}`,
     geo: city.geo && {
       ...city.geo,

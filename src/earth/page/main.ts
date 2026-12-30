@@ -1,0 +1,589 @@
+/** The preview's page (earth.html): a globe, a search box, the flight down, and the town. */
+import { Map as GlMap, setWorkerUrl, type VectorTileSource } from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import { tileAt, tileKey, type BuildReply, type Camera, type FetchTile } from '../contract';
+import { plain } from '../rules';
+import { wireInvitations } from '../invite/dialog';
+import { watchLoss } from '../fallback/trouble';
+import { wireDrop } from '../drop';
+import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
+import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
+import { arrivalAt, flightEase, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
+import { wireCard } from './building-card';
+import { wireCompare } from './compare';
+import { discPx, globeBeside, hasGrown, movedFor, zoomFor } from './first-globe';
+import { LoadGuard, rememberedStep, rememberStep } from './load-guard';
+import { retryMap } from './map-retry';
+import { LongWait } from './long-wait';
+import { farLayers, FIRST_NAMES, LETTERS, MAP_SOURCE, mapStyle } from './map-style';
+import { RingStream } from './ring-stream';
+import { search, searchCredits, type Found } from './place-service';
+import { keepOwn, withOwn } from './own-place';
+import { coordinates, label } from './place-words';
+import { wireRules } from './rules-wire';
+import { turnGlobe, type Turning } from './idle-turn';
+import { bindSearch, remembering } from './search';
+import { LEVELS, sparing } from './tile-levels';
+import { atItsCentre } from './town-centre';
+import { TownLayer } from './town-layer';
+
+setWorkerUrl(mapWorkerUrl);
+
+/** Below this zoom the town is a flat map. */
+const MIN_ZOOM = 13.5;
+/** Above this one a click no longer chooses a place. */
+const CHOOSING_ZOOM = 12.5;
+/** The whole globe. */
+const START: View = { lon: 12, lat: 28, zoom: 1.9, bearing: 0, pitch: 0 };
+
+const gigabytes = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
+/** A phone, or a machine as small: fewer tiles, and buildings without their small parts. */
+const small =
+  gigabytes < 4 || matchMedia('(pointer: coarse), (max-width: 640px), (max-height: 480px)').matches;
+/** What the tiles may hold, bytes. */
+const room = (small ? 200 : gigabytes < 8 ? 500 : 900) * 2 ** 20;
+
+const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const said = element('said');
+
+const start = withOwn(location.hash, readAddress(location.hash));
+let place = start?.place;
+/** Whether the visitor did anything before the globe was there. */
+let touched = false;
+for (const name of ['pointerdown', 'keydown', 'wheel'])
+  window.addEventListener(name, () => (touched = true), { once: true });
+/** The globe beside the text of the first page, for the page's size now. */
+function besideText() {
+  const { clientWidth: width, clientHeight: height } = element('map');
+  const text = document.querySelector('.ask')!.getBoundingClientRect();
+  const foot = document.querySelector<HTMLElement>('.credits')!.offsetHeight;
+  return globeBeside(text, { width, height }, foot, discPx(START, height));
+}
+let firstGlobe = besideText();
+const firstZoom = () => zoomFor(firstGlobe.radius, START.lat, element('map').clientHeight);
+const opening = start?.view ?? { ...START, zoom: firstZoom() };
+
+const map = new GlMap({
+  container: 'map',
+  // In a low window the globe of the first page is smaller than zoom 0 draws it.
+  minZoom: -2,
+  style: mapStyle(),
+  center: [opening.lon, opening.lat],
+  zoom: opening.zoom,
+  bearing: opening.bearing,
+  pitch: opening.pitch,
+  maxPitch: MAX_PITCH,
+  maxZoom: MAX_ZOOM,
+  // The page's footer names all the sources.
+  attributionControl: false,
+  canvasContextAttributes: { antialias: true },
+});
+map.on('error', ({ error }) => console.warn('map', error.message));
+retryMap(map);
+
+/** What a weak graphics card is spared. */
+const guard = new LoadGuard(({ keep }) => {
+  rememberStep(guard.step);
+  if (keep < 1) spared = Math.min(spared, town.report().bytes) * keep;
+  look();
+  map.triggerRepaint();
+}, rememberedStep());
+/** What the guard leaves for the tiles, bytes. */
+let spared = Infinity;
+
+const town = new TownLayer({ shadows: () => guard.load.shadows });
+map.on('load', () => map.addLayer(town, FIRST_NAMES));
+map.once('load', () => sparing(map, MAP_SOURCE, () => bound && { slow: slowLink }));
+
+// ---------------------------------------------------------------------------------------------
+// The tiles round the view.
+
+interface Mark {
+  at: number;
+  tile: string;
+}
+/** What the pictures and the timings read (bench/earth-shots.mjs); ms since the page opened. */
+const times: {
+  chosen?: number;
+  arrived?: number;
+  first?: number;
+  /** Every tile in view stands; the last of `builds` brings the last windows. */
+  full?: number;
+  /** When each tile's features were there, and when it came back from its worker. */
+  features: Mark[];
+  builds: (Mark & { ms: number; detail?: string; bytes: number })[];
+} = { features: [], builds: [] };
+
+void warm();
+
+/** The country chooses the regional rules; where a tile does not say its own, the place does. */
+const withCountry =
+  (fetchIt: FetchTile): FetchTile =>
+  async (z, x, y, signal) => {
+    const features = await fetchIt(z, x, y, signal);
+    times.features.push({ at: performance.now(), tile: tileKey({ z, x, y }) });
+    if (features.country || !place?.country) return features;
+    return { ...features, country: place.country, subdivision: place.subdivision };
+  };
+const newWorker = () => {
+  const worker = new Worker(new URL('../build.worker.ts', import.meta.url), { type: 'module' });
+  worker.addEventListener('message', ({ data }: MessageEvent<BuildReply>) => {
+    if (data.type !== 'built') return;
+    const { tile, detail, bytes } = data.built;
+    times.builds.push({ at: performance.now(), tile: tileKey(tile), ms: data.ms, detail, bytes });
+  });
+  return worker;
+};
+const rules = wireRules({
+  element: element('rules'),
+  camera: () => cameraOf(bound ?? viewOf()),
+  setRules: (next) => stream.setRules(next),
+  keepAddress,
+  link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
+  onRules: (own, changed) => compare.setRules(own, changed),
+  onLeft: () => {
+    place = undefined;
+    element<HTMLInputElement>('words').value = '';
+    choices.hidden = true;
+  },
+});
+const detailOf = (distanceM: number) =>
+  small || distanceM > guard.load.townReachM ? ('light' as const) : ('town' as const);
+const stream = new RingStream({
+  fetchTile: rules.first(withCountry(fetchTile)),
+  fetchTileFirst: rules.first(withCountry(fetchTileFirst)),
+  newWorker,
+  rules: plain,
+  get maxBytes() {
+    return Math.min(room, spared);
+  },
+  detailOf,
+});
+/** The town under the place's own rules beside it, while the visitor compares. */
+const compare = wireCompare({
+  map,
+  town,
+  panel: element('rules'),
+  camera: () => cameraOf(bound ?? viewOf()),
+  ahead: () => !small && gigabytes >= 8 && guard.load.beforeInFull,
+  onNews: () => card.show(),
+  // The large one is 128 MB on the graphics card, the small one 32.
+  shadowPx: small || gigabytes < 8 ? 2048 : 4096,
+  shadows: () => guard.load.beforeInFull && guard.load.shadows,
+  // Tiles are read once for both: this one asks for the full answers, which are kept.
+  stream: (own, hold) =>
+    new RingStream(
+      {
+        fetchTile: withCountry(fetchTile),
+        newWorker,
+        rules: own,
+        maxBytes: Math.max(room / 3, room - town.report().bytes),
+        detailOf: (distanceM) => (guard.load.beforeInFull ? detailOf(distanceM) : 'light'),
+        hold,
+      },
+      small ? 1 : 3,
+    ),
+});
+const card = wireCard({
+  ...{ map, town, compare, panel: element('rules'), minZoom: MIN_ZOOM },
+  features: withCountry(fetchTile),
+  told: rules.told,
+});
+
+/** While the page itself ends a movement: a flight that gives way to the next one, say. */
+let turning = false;
+let pending = 0;
+let failures: string[] = [];
+/** The view a flight ends at: its tiles are loaded on the way. */
+let bound: View | undefined;
+
+const viewOf = (): View => {
+  const { lng, lat } = map.getCenter();
+  return { lon: lng, lat, zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+};
+const cameraOf = (view: View): Camera => ({
+  lon: view.lon,
+  lat: view.lat,
+  zoom: view.zoom,
+  bearingDeg: view.bearing,
+  pitchDeg: view.pitch,
+  widthPx: map.getContainer().clientWidth,
+  heightPx: map.getContainer().clientHeight,
+  minZoom: MIN_ZOOM,
+});
+const look = () => {
+  const camera = cameraOf(bound ?? viewOf());
+  stream.setView(camera);
+  compare.setView(camera);
+};
+
+let again: ReturnType<typeof setTimeout> | undefined;
+stream.onChange = (change) => {
+  for (const tile of change.dropped) town.remove(tile);
+  for (const built of [...change.added, ...change.rebuilt]) town.add(built);
+  guard.rest(performance.now());
+  rules.heard(change);
+  compare.heard(change);
+  pending = change.pending;
+  failures = change.failed.map(({ error }) => error);
+  if (failures.length) console.warn('tiles', failures);
+  const { nextMs } = stream.failing;
+  clearTimeout(again);
+  if (nextMs !== undefined) again = setTimeout(look, nextMs + 50);
+  tell();
+};
+onSourceChange(() => (element('fallback').hidden = false));
+town.onShown = () => {
+  times.first ??= performance.now();
+  if (!pending) times.full ??= performance.now();
+};
+
+// ---------------------------------------------------------------------------------------------
+// What the page says.
+
+element('search-credits').replaceChildren(
+  ...searchCredits.flatMap(({ text, href }, i) => {
+    const link = document.createElement('a');
+    Object.assign(link, { href, textContent: text });
+    return i ? [', ', link] : [link];
+  }),
+);
+
+/** Buildings of the place are on their way and none stands yet. */
+const wait = new LongWait(tell);
+
+function tell() {
+  const near = map.getZoom() >= CHOOSING_ZOOM || bound !== undefined;
+  document.body.dataset.at = near ? 'town' : 'globe';
+  // Nearer than this the map lies under the heading, which is told apart from the dark sky only.
+  document.body.toggleAttribute('data-land', hasGrown(firstGlobe, discNow()));
+  element('place').hidden = !near;
+  element('place-name').textContent = place?.name ?? coordinates(bound ?? viewOf());
+  const { givenUp, nextMs } = stream.failing;
+  element('place-state').textContent = bound
+    ? 'On the way'
+    : nextMs !== undefined
+      ? 'Some buildings could not be loaded. Trying again.'
+      : pending
+        ? 'Buildings are going up'
+        : givenUp
+          ? 'Some buildings could not be loaded.'
+          : '';
+  element('retry').hidden = !givenUp || nextMs !== undefined || pending > 0 || !!bound;
+  wait.waiting = (pending > 0 || nextMs !== undefined) && !town.report().tiles;
+  element('slow').hidden = !wait.isLong;
+}
+
+const discNow = () =>
+  discPx({ zoom: map.getZoom(), lat: map.getCenter().lat }, map.getContainer().clientHeight);
+/** Moves the map's element, so that the globe stands beside the text while it is small. */
+function moveAside() {
+  const { clientWidth: width, clientHeight: height, style } = map.getContainer();
+  const { x, y } = movedFor(firstGlobe, discNow(), { width, height });
+  style.transform = x || y ? `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)` : '';
+}
+moveAside();
+map.on('move', moveAside);
+/** The page has another size, or its letters are there. */
+function placeAnew() {
+  // Without the headline there is nothing to stand beside.
+  if (document.body.dataset.at === 'globe' && !document.body.hasAttribute('data-land')) {
+    firstGlobe = besideText();
+    if (!start && !bound && !touched && Math.abs(map.getZoom() - firstZoom()) > 0.01) {
+      // The visitor went nowhere: the address stays as it is.
+      turning = true;
+      map.setZoom(firstZoom());
+      turning = false;
+    }
+  }
+  moveAside();
+}
+map.on('resize', placeAnew);
+void document.fonts.ready.then(placeAnew);
+// Until the style is there the map is flat, and a low window holds it larger and nearer the equator.
+map.once('style.load', () => {
+  if (start || bound || touched) return;
+  turning = true;
+  map.jumpTo({ center: [START.lon, START.lat], zoom: firstZoom() });
+  turning = false;
+  moveAside();
+});
+element('retry').addEventListener('click', () => stream.retry());
+
+const addressOf = (view: View) =>
+  writeAddress({ view, place: rules.isAway(view) ? undefined : place, rules: rules.inAddress() });
+
+wireInvitations({
+  ...{ panel: element('rules'), rules },
+  place: () => place,
+  at: () => bound ?? viewOf(),
+  link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
+});
+
+wireDrop(map);
+
+/** The globe's own slow turn, before the visitor does anything. */
+let idleTurn: Turning | undefined;
+
+function putAddress(view: View) {
+  const text = addressOf(view);
+  if (text !== location.hash) history.replaceState(null, '', text);
+  keepOwn(location.hash, place);
+}
+function keepAddress() {
+  if (!bound && !idleTurn?.on) putAddress(viewOf());
+}
+// On the way the place that was chosen is what counts.
+watchLoss(map, () => putAddress(bound ?? viewOf()));
+
+// ---------------------------------------------------------------------------------------------
+// Going to a place.
+
+const tilesUrl = () => map.getSource<VectorTileSource>(MAP_SOURCE)?.tiles?.[0];
+
+/** A link that takes longer for the first tiles (about 0.7 MB) has none to spare. */
+const SLOW_LINK_MS = 600;
+let slowLink = false;
+map.cancelPendingTileRequestsWhileZooming = false;
+/** On a fast link a tile that comes when the flight is a zoom further still fills the gap until the
+ * next is there; on a slow one it holds up the next. */
+function slowIs(slow: boolean) {
+  if (slow === slowLink) return;
+  slowLink = slow;
+  map.cancelPendingTileRequestsWhileZooming = slow;
+  for (const [layer, until] of Object.entries(farLayers(slow)))
+    map.setLayerZoomRange(layer, 0, until);
+}
+
+/** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. On a
+ * slow link the order counts: the streets under the first buildings go with those buildings' data,
+ * then comes the region they lie in, and the streets round them last. */
+async function readAhead(view: View) {
+  const url = tilesUrl();
+  if (!url) return;
+  const read = (tiles: { z: number; x: number; y: number }[], priority: RequestPriority) =>
+    Promise.allSettled(
+      tiles.map(async ({ z, x, y }) => {
+        const answer = await fetch(
+          url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`),
+          { priority },
+        );
+        await answer.arrayBuffer();
+      }),
+    );
+  const { under, round, above } = tilesOnTheWay(view, map.getZoom());
+  const { z, x, y } = tileAt(view.lon, view.lat);
+  const buildings = view.zoom >= MIN_ZOOM ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
+  slowIs(false);
+  const late = setTimeout(() => slowIs(true), SLOW_LINK_MS);
+  await Promise.all([read(under, 'high'), buildings]);
+  clearTimeout(late);
+  if (bound !== view) return;
+  const way = above.filter(({ z }) => z > map.getZoom());
+  if (!slowLink) return void read([...round, ...way], 'low');
+  // The few light ones of the way are over before the others are needed.
+  await read(
+    way.filter(({ z }) => LEVELS.some(({ level, slow }) => slow && level === z)),
+    'high',
+  );
+  if (bound === view) void read(round, 'low');
+}
+
+/** The codes that choose the regional rules, by the borders of the building data. */
+async function findCountry({ lon, lat }: View, chosen: Place) {
+  const { country, subdivision } = await countryAt(lon, lat);
+  if (place !== chosen || !country) return;
+  place = { ...chosen, country, subdivision };
+  keepAddress();
+}
+
+function goTo(view: View, chosen?: Place, link?: string) {
+  // Else the end of the flight before would be taken for this one's.
+  turning = true;
+  idleTurn?.stop();
+  map.stop();
+  turning = false;
+  place = chosen;
+  wait.end();
+  if (chosen) void findCountry(view, chosen);
+  bound = view;
+  Object.assign(times, {
+    chosen: performance.now(),
+    arrived: undefined,
+    first: undefined,
+    full: undefined,
+    features: [],
+    builds: [],
+  });
+  if (view.zoom >= MIN_ZOOM) look();
+  // After the tiles of the place before are given up, and before one of this place is built.
+  rules.choose(view, chosen, link);
+  map.flyTo({
+    center: [view.lon, view.lat],
+    zoom: view.zoom,
+    bearing: view.bearing,
+    pitch: view.pitch,
+    duration: flightMs(viewOf(), view),
+    easing: flightEase,
+    essential: !matchMedia('(prefers-reduced-motion: reduce)').matches,
+  });
+  void readAhead(view);
+  tell();
+}
+
+// A flight ends where it was bound for, or where the visitor took the camera out of it.
+map.on('moveend', () => {
+  if (turning) return;
+  if (bound && !map.isMoving()) {
+    bound = undefined;
+    slowIs(false);
+    times.arrived = performance.now();
+  }
+  look();
+  rules.moved();
+  keepAddress();
+  tell();
+});
+let looked = 0;
+map.on('move', () => {
+  if (bound || performance.now() - looked < 120) return;
+  looked = performance.now();
+  look();
+});
+map.on('resize', look);
+map.on('render', () => {
+  // What the last step took away shows in the frames once the lighter tiles are there.
+  if (stream.building) guard.rest(performance.now());
+  if (map.isMoving() && !bound && map.getZoom() >= MIN_ZOOM)
+    guard.frame(performance.now(), compare.report().state === 'on');
+  else guard.still();
+});
+map.once('idle', () => {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!start && !bound && !touched && !still) idleTurn = turnGlobe(map);
+});
+map.once('load', () => {
+  // A tile's streets are drawn when the letters of its names are there. The globe needs none of
+  // these, and on a slow link they would be asked for in the middle of the flight.
+  for (const url of LETTERS) fetch(url, { priority: 'low' }).catch(() => {});
+  if (start) times.arrived = performance.now();
+  if (start?.place || start?.rules || opening.zoom >= MIN_ZOOM)
+    rules.choose(opening, start?.place, start?.rules);
+  look();
+  tell();
+});
+window.addEventListener('hashchange', () => {
+  const address = readAddress(location.hash);
+  if (address) goTo(address.view, address.place, address.rules);
+});
+
+const choose = ({ name, country, subdivision, region, ...at }: Omit<Found, 'admin'>) =>
+  goTo(arrivalAt(at), { name, country, subdivision, region });
+
+/** The answers of the last search, the one the flight takes first and marked. The list closes when
+ * the visitor chooses, takes the map, or arrives; its button opens it again. */
+const choices = element<HTMLDetailsElement>('choices');
+let choosing = 0;
+function pick(places: Found[], at: number) {
+  const mine = ++choosing;
+  element('answers').replaceChildren(
+    ...places.map((found, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label(found);
+      if (i === at) button.ariaCurrent = 'true';
+      button.addEventListener('click', () => pick(places, i));
+      const item = document.createElement('li');
+      item.append(button);
+      return item;
+    }),
+  );
+  choices.hidden = places.length < 2;
+  choices.open = false;
+  // Most towns stay in the tile the search names: its buildings are asked for at once.
+  stream.setView(cameraOf(arrivalAt(places[at]!)));
+  rules.choose(arrivalAt(places[at]!), places[at]);
+  void atItsCentre(places[at]!, tilesUrl()).then((found) => {
+    if (mine === choosing) choose(found);
+  });
+}
+
+bindSearch(
+  element<HTMLFormElement>('search'),
+  () => element<HTMLInputElement>('words').value,
+  remembering(search),
+  {
+    asking: () => {
+      choices.hidden = true;
+      said.textContent = 'Looking for it';
+    },
+    found: (places) => {
+      said.textContent = places.length
+        ? ''
+        : 'No place of that name. Check the spelling, or add the country.';
+      if (!places.length) return;
+      element('words').blur();
+      pick(places, 0);
+    },
+    failed: () => {
+      said.textContent = 'The place search does not answer. Try again, or click the globe.';
+    },
+  },
+);
+for (const button of document.querySelectorAll<HTMLButtonElement>('[data-try]'))
+  button.addEventListener('click', () => {
+    element<HTMLInputElement>('words').value = button.dataset.try!;
+    element<HTMLFormElement>('search').requestSubmit();
+  });
+map.on('mousedown', () => (choices.open = false));
+map.on('touchstart', () => (choices.open = false));
+
+// A click on the globe chooses the town it means, or goes closer where there is none.
+map.on('click', ({ point, lngLat }) => {
+  if (map.getZoom() >= CHOOSING_ZOOM) return;
+  choices.hidden = true;
+  choosing++;
+  const towns = map
+    .querySourceFeatures(MAP_SOURCE, {
+      sourceLayer: 'place',
+      filter: ['in', ['get', 'class'], ['literal', ['city', 'town', 'village']]],
+    })
+    .flatMap(({ geometry, properties }): TownAt[] => {
+      if (geometry.type !== 'Point') return [];
+      const [lon, lat] = geometry.coordinates as [number, number];
+      const { x, y } = map.project([lon, lat]);
+      const name = String(
+        properties['name:en'] ?? properties['name:latin'] ?? properties.name ?? '',
+      );
+      return [{ name, lon, lat, rank: Number(properties.rank ?? 20), x, y }];
+    });
+  const meant = townNear(towns, point.x, point.y);
+  if (meant) return choose(meant);
+  // From the whole globe to where the map's finer tiles draw the coast.
+  const zoom = map.getZoom() + 3.6;
+  const here = { lon: lngLat.lng, lat: lngLat.lat };
+  if (zoom >= CHOOSING_ZOOM) goTo(arrivalAt(here));
+  else map.flyTo({ center: lngLat, zoom });
+});
+
+declare global {
+  interface Window {
+    earth: unknown;
+  }
+}
+window.earth = {
+  map,
+  times,
+  report: () => ({
+    ...town.report(),
+    before: compare.report(),
+    room,
+    guard: { step: guard.step, frameMs: guard.frameMs },
+    pending,
+    failures,
+    place,
+    times: { ...times },
+    net: stats(),
+  }),
+};

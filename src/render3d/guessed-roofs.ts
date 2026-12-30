@@ -1,8 +1,11 @@
+import { stream } from '../geo/seed';
 import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Material } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City, RoofShape } from '../schema';
-import type { RoofSource } from './context';
+import { isBlock, outlineM2 } from '../render/building-height';
+import { hasShapes, ruledKind, ruledShape, ruledSlope, type BuildingLook } from './building-look';
+import { addRange, type RoofSource, type SourceRange } from './context';
 import {
   ageOfStyle,
   boxCorners,
@@ -37,10 +40,8 @@ import { themes } from './themes';
 type Features = NonNullable<City['context']>['features'];
 type Area = Extract<Features[number], { kind: 'area' }>;
 
-const hash = (n: number) => {
-  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
-};
+/** TASK-593: the guesses' own stream of the building's seed; each guess has its salt. */
+const roll = stream('guessed-roof');
 
 /** Building kinds that keep a flat roof: big sheds, halls and civic buildings. */
 const flatKinds = new Set([
@@ -117,12 +118,22 @@ export function guessRoof(
   piece: Area,
   region: RoofRegion = 'neutral',
   verdict?: Pick<BuildingVerdict, 'age' | 'roof'>,
+  look?: BuildingLook,
 ) {
   if (mappedRoofShape(piece.roof) || verdict?.roof === 'flat' || verdict?.roof === 'mapped') return;
   const sub = piece.sub ?? '';
+  // The rules' shares, where they give any and the building is of a kind that follows them.
+  const block = !!look && isBlock(piece.sub, outlineM2(piece.rings));
+  const ruled =
+    look && hasShapes(look, block) && ruledKind(sub)
+      ? ruledShape(look, buildingSeed(piece), block)
+      : undefined;
+  if (ruled === 'flat') return;
   const heightM = tagTopM(piece);
   if (piece.rings.length !== 1)
-    return verdict ? courtyardRoof(piece, region, verdict.age, heightM) : undefined;
+    return verdict
+      ? courtyardRoof(piece, region, ruled ? 'old' : verdict.age, heightM, look)
+      : undefined;
   const ring = piece.rings[0]!;
   let area = 0,
     longest = 0;
@@ -133,23 +144,29 @@ export function guessRoof(
     longest = Math.max(longest, Math.hypot(b.x - a.x, b.y - a.y));
   }
   area = Math.abs(area) / 2;
-  const seed = buildingSeed(ring);
+  const seed = buildingSeed(piece);
   if (heightM < 4 && !houseLike(sub, area))
     return lowRoof(sub, area, longest, heightM, region, seed);
   // Older blocks of flats in the tile and slate regions, as `residential` ones; older sheds.
   const oldBlock =
     blockKinds.has(sub) && verdict?.age === 'old' && (region === 'tile' || region === 'slate');
   const oldShed = industrialKinds.has(sub) && verdict?.age === 'old';
+  if (ruled) {
+    if (heightM > 25 || heightM < 2.4 || area < 30 || area > 1500 || longest < 4) return;
+    const depth = Math.min(area / longest, longest);
+    const slope = (ruledSlope(look) ?? regionPitch[region]) * (0.9 + 0.2 * roll(seed, 4));
+    return { shape: ruled, roofM: ruledRise(piece, ruled, depth, slope), heightM, seed };
+  }
   if (flatKinds.has(sub) && !oldBlock && !oldShed) return;
   if (heightM > (oldBlock ? 25 : oldShed ? 15 : 20) || heightM < 2.4) return;
   if (area < 30 || area > (oldBlock ? 1500 : oldShed ? 3000 : 450) || longest < 4) return;
-  const pick = hash(seed * 0.013);
+  const pick = roll(seed, 1);
   if (pick > (oldBlock ? 0.7 : oldShed ? 0.75 : 0.85)) return;
   // The depth is the area over the longest edge, roughly; the aspect, the longest edge over it.
   const depth = Math.min(area / longest, longest);
   if (oldShed && depth > 30) return;
   const aspect = longest / depth;
-  const u = hash(seed * 0.029 + 0.5);
+  const u = roll(seed, 2);
   // A new house: flat on two in five (kept), a lean-to on a third, a low gable on the rest.
   const modern = verdict?.roof === 'modern';
   if (modern && u < 0.4) return;
@@ -165,9 +182,12 @@ export function guessRoof(
           ? 'pyramidal'
           : heightM >= 12 && area >= 150 && u < mansardShare[region]
             ? 'mansard'
-            : weighted(regionShapes[region], hash(seed * 0.041 + 0.3));
+            : weighted(regionShapes[region], roll(seed, 3));
+  const pitch = ruledKind(sub) ? ruledSlope(look) : undefined;
   const slope =
-    regionPitch[region] * (0.9 + 0.2 * hash(seed * 0.057 + 0.7)) * (modern || oldShed ? 0.6 : 1);
+    (pitch ?? regionPitch[region] * (modern || oldShed ? 0.6 : 1)) * (0.9 + 0.2 * roll(seed, 4));
+  if (pitch !== undefined)
+    return { shape, roofM: ruledRise(piece, shape, depth, slope), heightM, seed };
   // A lean-to at some 15 degrees over the whole depth; a mansard about a storey and a half; a
   // gambrel's steep lower slopes a little taller than a gable over the same depth.
   const roofM =
@@ -180,6 +200,15 @@ export function guessRoof(
             Math.max(oldShed ? 1.5 : 2, depth * slope * (shape === 'gambrel' ? 1.1 : 1)),
           );
   return { shape, roofM, heightM, seed };
+}
+
+/** The rise of a roof whose slope the rules give, m: the mapped `roof:height` where there is one. A
+ * mansard keeps its storey and a half, a lean-to half the slope over its whole depth. */
+function ruledRise(piece: Area, shape: Shape, depth: number, slope: number) {
+  if ((piece.roof?.heightM ?? 0) > 0) return piece.roof!.heightM!;
+  if (shape === 'mansard') return Math.min(4.5, Math.max(2.8, depth * 0.33));
+  if (shape === 'skillion') return Math.min(3, Math.max(0.3, depth * slope * 0.6));
+  return Math.min(9, Math.max(0.4, depth * slope * (shape === 'gambrel' ? 1.1 : 1)));
 }
 
 /** TASK-546: residential blocks, for the older ones' pitched and ring roofs. */
@@ -228,7 +257,7 @@ function lowRoof(
   seed: number,
 ) {
   if (!lowKinds.has(sub) || area < 8 || area > 120 || heightM < 2) return;
-  const u = hash(seed * 0.067 + 0.1);
+  const u = roll(seed, 5);
   const { flat, gabled } = lowShares[region];
   if (u < flat) return;
   const depth = Math.min(area / longest, longest);
@@ -247,7 +276,13 @@ function lowRoof(
  * deep or more and the block 12 m tall. Residential and untagged blocks of 6 to 25 m and up to
  * 12,000 m²; older ones on four in five, post-war ones on two in five, half as often outside the
  * tile and slate regions; none where the verdict makes the walls new. */
-function courtyardRoof(piece: Area, region: RoofRegion, age: Age, heightM: number) {
+function courtyardRoof(
+  piece: Area,
+  region: RoofRegion,
+  age: Age,
+  heightM: number,
+  look?: BuildingLook,
+) {
   if (!['apartments', 'residential', 'yes', ''].includes(piece.sub ?? '')) return;
   if (heightM < 6 || heightM > 25 || (age !== 'old' && age !== 'postwar')) return;
   let area = 0,
@@ -263,17 +298,17 @@ function courtyardRoof(piece: Area, region: RoofRegion, age: Age, heightM: numbe
     area += (r === 0 ? 1 : -1) * Math.abs(a / 2);
   });
   if (area < 200 || area > 12000) return;
-  const seed = buildingSeed(piece.rings[0]!);
+  const seed = buildingSeed(piece);
   const share = (age === 'old' ? 0.8 : 0.4) * (region === 'tile' || region === 'slate' ? 1 : 0.5);
-  if (hash(seed * 0.013) >= share) return;
+  if (roll(seed, 1) >= share) return;
   // The wings' depth: the area over half the outer and inner walls together.
   const depth = (2 * area) / perimeter;
   if (depth < 6) return;
   const shape: Shape =
-    region === 'slate' && depth >= 8 && heightM >= 12 && hash(seed * 0.029 + 0.5) < 0.45
+    region === 'slate' && depth >= 8 && heightM >= 12 && roll(seed, 2) < 0.45
       ? 'mansard'
       : 'hipped';
-  const slope = regionPitch[region] * (0.9 + 0.2 * hash(seed * 0.057 + 0.7));
+  const slope = (ruledSlope(look) ?? regionPitch[region]) * (0.9 + 0.2 * roll(seed, 4));
   const roofM =
     shape === 'mansard'
       ? Math.min(4.5, Math.max(2.8, depth * 0.33))
@@ -291,7 +326,7 @@ function weighted<T extends string>(weights: Partial<Record<T, number>>, u: numb
 /** The guessed roof over `source`'s piece, as the model city draws it (and lays snow on it), on
  * the piece's base: its roof and gable walls, or undefined where the piece keeps its flat roof. */
 export function guessedRoof(source: RoofSource, region: RoofRegion) {
-  const guess = guessRoof(source.piece, region, source.verdict);
+  const guess = guessRoof(source.piece, region, source.verdict, source.look);
   if (!guess) return undefined;
   const built = buildRoof({
     ...source.piece,
@@ -313,14 +348,15 @@ export function guessedRoof(source: RoofSource, region: RoofRegion) {
 export const finishOf = (source: RoofSource, shape: RoofShape, region: RoofRegion) =>
   // TASK-546: a penthouse's block has a roof terrace round it (as context.ts draws it).
   shape === 'flat' && penthouseAt(source)
-    ? terraceFinish(source.piece.rings[0]!, buildingSeed(source.outline.rings[0]!))
+    ? terraceFinish(source.piece.rings[0]!, buildingSeed(source.outline))
     : roofFinish(
         source.piece,
         shape,
         region,
-        buildingSeed(source.outline.rings[0]!),
+        buildingSeed(source.outline),
         source.style ? ageOfStyle(source.style[1]) : undefined,
         source.theme && themes[source.theme].roof,
+        source.look,
       );
 
 /** TASK-544: the penthouse on `source`'s roof (facade-style.ts `penthouseOf`), if it has one: a
@@ -354,7 +390,7 @@ const worship = new Set([
 export const accessoryRadiusM = 800;
 
 /** The model city's roof over `source` (TASK-541): its guessed roof where it gets one, returned;
- * and, within `accessoryRadiusM` of `centre`, the accessories on that or on its mapped pitched
+ * and, within `accessoriesM` of `centre`, the accessories on that or on its mapped pitched
  * roof, into `parts` (TASK-543: and their footprints, one list per roof, into `footprints`). */
 export function modelRoof(
   source: RoofSource,
@@ -363,15 +399,13 @@ export function modelRoof(
   parts: Parts,
   centre: { x: number; y: number },
   footprints?: { x: number; z: number }[][][],
+  accessoriesM = accessoryRadiusM,
 ) {
   const guessed = guessedRoof(source, region);
   const { piece, outline } = source;
   const sub = piece.sub ?? outline.sub;
   const corner = outline.rings[0]![0]!;
-  if (
-    worship.has(sub ?? '') ||
-    Math.hypot(corner.x - centre.x, corner.y - centre.y) > accessoryRadiusM
-  )
+  if (worship.has(sub ?? '') || Math.hypot(corner.x - centre.x, corner.y - centre.y) > accessoriesM)
     return guessed;
   let triangles: ArrayLike<number> | undefined, shape: RoofShape | undefined;
   if (guessed) {
@@ -388,7 +422,7 @@ export function modelRoof(
     built.roof.dispose();
   }
   if (triangles && shape) {
-    parts.seed = buildingSeed(piece.rings[0]!);
+    parts.seed = buildingSeed(piece);
     // TASK-546: nothing on the low roofs of huts and garages under 40 m².
     const small = !!guessed && guessed.guess.heightM < 4 && ringArea(piece.rings[0]!) < 40;
     const placed = roofAccessories(
@@ -434,8 +468,8 @@ export function sawtoothOf(piece: Area, sun: 1 | -1 = 1, age?: Age) {
   }
   area = Math.abs(area) / 2;
   if (area < 1200) return;
-  const seed = buildingSeed(ring);
-  if (hash(seed * 0.071 + 0.2) > (age === 'old' ? 0.5 : age === 'modern' ? 0.08 : 0.34)) return;
+  const seed = buildingSeed(piece);
+  if (roll(seed, 6) > (age === 'old' ? 0.5 : age === 'modern' ? 0.08 : 0.34)) return;
   const u = { x: Math.cos(angle), y: Math.sin(angle) },
     v = { x: -u.y, y: u.x };
   let u0 = Infinity,
@@ -691,9 +725,19 @@ export function guessedRoofs(
   material: Material,
   region: RoofRegion = 'neutral',
   sun: 1 | -1 = 1,
+  accessoriesM = accessoryRadiusM,
 ) {
   const geometries: BufferGeometry[] = [];
   const accessories = new Parts();
+  // Which outline made which vertices of the mesh; the accessories follow the roofs in it.
+  const sourceRanges: SourceRange[] = [],
+    accessoryRanges: SourceRange[] = [];
+  const add = (source: RoofSource, ...made: BufferGeometry[]) => {
+    for (const g of made) {
+      geometries.push(g);
+      addRange(sourceRanges, source.outline.ref, g.getAttribute('position').count);
+    }
+  };
   const roofed = new Set<object>();
   const roofInfo = new Map<string, ModelRoofInfo>();
   let count = 0;
@@ -715,7 +759,7 @@ export function guessedRoofs(
                   ringArea(source.piece.rings[0]!),
                   ageOfStyle(source.style[1]),
                   region,
-                  buildingSeed(source.outline.rings[0]!),
+                  buildingSeed(source.outline),
                 )
               : undefined,
           newer: !!source.style && ageOfStyle(source.style[1]) === 'modern',
@@ -728,15 +772,15 @@ export function guessedRoofs(
       // ribs down the slope), its glazing in panes.
       const { metal, glass, panes } = sawtoothGeometry(saw, source.base + source.topM);
       // TASK-546: a mapped roof:material is the slopes' finish; ribbed metal otherwise.
-      const finish = sawtoothFinish(source.piece, region, buildingSeed(source.outline.rings[0]!));
-      geometries.push(attributes(metal, saw.seed, finishFacade(0, finish)));
+      const finish = sawtoothFinish(source.piece, region, buildingSeed(source.outline));
+      add(source, attributes(metal, saw.seed, finishFacade(0, finish)));
       const glazing = attributes(
         glass,
         saw.seed,
         finishFacade(0, { finish: 'glass', colour: 0x2c3640, tone: 0 }),
       );
       glazing.setAttribute('windowInfo', new Float32BufferAttribute(panes, 3));
-      geometries.push(glazing);
+      add(source, glazing);
       roofed.add(source.outline);
       count++;
       continue;
@@ -744,17 +788,18 @@ export function guessedRoofs(
     if (penthouse) {
       const top = penthouseRoofFinish(
         region,
-        buildingSeed(source.outline.rings[0]!),
+        buildingSeed(source.outline),
         (penthouse.w + 0.7) * (penthouse.d + 0.7),
       );
       const finish = finishFacade(0, top);
-      geometries.push(
+      add(
+        source,
         ...penthouseGeometry(
           penthouse,
           source.base + source.topM,
           source.style!,
           finish,
-          buildingSeed(source.outline.rings[0]!),
+          buildingSeed(source.outline),
         ),
       );
       if (info) {
@@ -763,16 +808,19 @@ export function guessedRoofs(
       }
       continue;
     }
-    const roof = modelRoof(source, region, sun, accessories, focus);
+    const from = accessories.position.length;
+    const roof = modelRoof(source, region, sun, accessories, focus, undefined, accessoriesM);
+    addRange(accessoryRanges, source.outline.ref, (accessories.position.length - from) / 3);
     if (!roof) continue;
     const { built, guess } = roof;
     roofed.add(source.outline);
     count++;
     const finish = finishFacade(0, finishOf(source, built.shape, region));
-    geometries.push(attributes(built.roof, guess.seed, finish));
-    geometries.push(attributes(built.infill, guess.seed, [0, 0, 0, 0], source.style));
+    add(source, attributes(built.roof, guess.seed, finish));
+    add(source, attributes(built.infill, guess.seed, [0, 0, 0, 0], source.style));
   }
   if (accessories.position.length) geometries.push(partsGeometry(accessories));
+  for (const { ref, count } of accessoryRanges) addRange(sourceRanges, ref, count);
   const group = new Group();
   group.name = 'guessed-roofs';
   let mesh: Mesh | undefined;
@@ -782,6 +830,7 @@ export function guessedRoofs(
     if (merged) {
       mesh = new Mesh(merged, material);
       mesh.castShadow = mesh.receiveShadow = true;
+      mesh.userData.sources = sourceRanges;
       group.add(mesh);
     }
   }

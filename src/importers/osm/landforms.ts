@@ -4,6 +4,7 @@ import type { ContextFeature } from '../../schema';
 import { clipPart, contains, type Bounds } from './clip';
 import type { OsmData } from './parse';
 import { polygonCenter } from './places';
+import { osmRef } from './ref';
 
 // Landforms (query version 17): summits, saddles, rocks and stones as `landform` points; cliffs,
 // ridges and aretes as `landform` lines. The terrain already holds the hills, so a peak or saddle
@@ -58,6 +59,7 @@ export function importLandforms(
       kind: 'point',
       class: 'landform',
       pos: tenth(p),
+      ref: osmRef('node', node.id),
       sub,
       ...(name && { name }),
       ...(eleM !== undefined && { eleM }),
@@ -86,6 +88,7 @@ export function importLandforms(
         kind: 'point',
         class: 'landform',
         pos: tenth(centre),
+        ref: osmRef('way', way.id),
         sub,
         crownM,
         ...(name && { name }),
@@ -109,6 +112,7 @@ export function importLandforms(
           kind: 'line',
           class: 'landform',
           line,
+          ref: osmRef('way', way.id),
           sub,
           ...(name && { name }),
           ...(sub === 'cliff' && heightM !== undefined && { heightM }),

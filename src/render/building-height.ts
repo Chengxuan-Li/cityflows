@@ -41,3 +41,48 @@ export const mappedHeightM = (building: Tagged) =>
 export const buildingHeightM = (building: Tagged) =>
   mappedHeightM(building) ??
   (outbuildings.has(building.sub ?? '') ? OUTBUILDING_M : DEFAULT_BUILDING_M);
+
+/** Kinds without a height of a house: canopies, shafts and works' structures, and churches, which
+ * keep `DEFAULT_BUILDING_M`. */
+const ownHeight = new Set([
+  ...['roof', 'canopy', 'carport', 'elevator', 'silo', 'storage_tank', 'bridge'],
+  ...['church', 'cathedral', 'chapel', 'basilica', 'mosque', 'temple', 'synagogue', 'shrine'],
+]);
+const homes = new Set([
+  ...['house', 'detached', 'semidetached_house', 'terrace', 'dwelling_house', 'bungalow', 'farm'],
+]);
+/** An untagged building with an outline this large counts as a block, m². */
+export const BLOCK_M2 = 250;
+
+type Outlined = Tagged & { rings: readonly (readonly { x: number; y: number }[])[] };
+
+/** The area within the outer ring, m². */
+export function outlineM2([ring = []]: Outlined['rings']) {
+  let twice = 0;
+  ring.forEach((a, i) => {
+    const b = ring[(i + 1) % ring.length]!;
+    twice += a.x * b.y - b.x * a.y;
+  });
+  return Math.abs(twice) / 2;
+}
+
+/** Whether the rules (src/earth/rules) count a building as a block, which has a height and roofs of
+ * its own there; else it is a house. */
+export const isBlock = (sub: string | undefined, areaM2: number) =>
+  sub === undefined || sub === 'yes'
+    ? areaM2 >= BLOCK_M2
+    : !homes.has(sub) && !outbuildings.has(sub);
+
+/** The height that rules (src/earth/rules) give a building; undefined where the map gives one or
+ * its kind has its own. */
+export function ruleHeightM(
+  building: Outlined,
+  rules: { defaultHeightM: number; apartmentHeightM?: number },
+): number | undefined {
+  const sub = building.sub ?? 'yes';
+  if (mappedHeightM(building) !== undefined || outbuildings.has(sub)) return undefined;
+  if (ownHeight.has(sub) || sub.startsWith('structure_')) return undefined;
+  return isBlock(sub, outlineM2(building.rings))
+    ? (rules.apartmentHeightM ?? rules.defaultHeightM)
+    : rules.defaultHeightM;
+}

@@ -1,0 +1,70 @@
+/* The dropped model's box, and what is said while a file is held over the page (index.ts). */
+.drop {
+  position: fixed;
+  z-index: 1;
+  top: 122px;
+  left: 16px;
+  width: min(320px, 100vw - 32px);
+  padding: 0 14px 14px;
+  background: #ffffff;
+}
+.drop header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.drop-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drop .drop-close {
+  width: 44px;
+  margin-right: -14px;
+  padding: 0;
+  color: var(--text);
+  font-size: 22px;
+  background: none;
+}
+.drop-said {
+  margin: 0;
+  color: var(--muted);
+}
+.drop-fields {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+.drop label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.drop input {
+  flex: 0 0 120px;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--field-edge);
+  border-radius: 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.drop :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.drop-hint {
+  position: fixed;
+  z-index: 3;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: #ffffff;
+  font-size: 20px;
+  font-weight: 500;
+  text-align: center;
+  background: rgb(7 14 28 / 60%);
+  pointer-events: none;
+}

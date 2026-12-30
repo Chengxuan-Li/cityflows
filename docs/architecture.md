@@ -268,6 +268,7 @@ interface City {
   parking?: Record<ParkingId, ParkingFacility>; // Phase 2 format, see below
   walk?: { nodes: Record<WalkNodeId, WalkNode>; links: Record<WalkLinkId, WalkLink> };
   junctionGroups?: Record<JunctionGroupId, JunctionGroup>; // TASK-131, absent = none
+  sources?: Record<string, DataSource>; // TASK-579: sources other than the import, see below
   terrain?: { source: string; originM: Vec2; cellM: number; cols: number; rows: number;
               baseM: number; heights: string }; // base64 Int16 LE decimetres above baseM
   nextId: number;          // single counter for all id kinds
@@ -440,6 +441,49 @@ does. Only then does the Model city style draw a building's theme (src/render3d/
 street storey, windows, ornament and roofs from the theme's table, and the theme's own objects:
 balcony lines, chimney stacks, near the camera); Standard and the other styles never do, and
 without the opt-in the field is ignored. No schema-version bump; old files omit both fields.
+TASK-579 adds the sources of context values other than the import
+(docs/decisions/2026-12-21-data-sources.md), without a schema-version bump:
+
+~~~ts
+type DataSource = { name: string; licence: string; attribution: string; date?: string }; // ISO date
+type SourceRef = { source: string; confidence?: number }; // a key of City.sources; confidence in [0, 1]
+// on an area and on each building part:
+sources?: Partial<Record<'rings' | 'sub' | 'heightM' | 'levels' | 'roof' | 'minHeightM', SourceRef>>;
+// on a point:
+sources?: Partial<Record<'pos' | 'sub' | 'heightM' | 'crownM', SourceRef>>;
+~~~
+
+A field a feature's `sources` does not list came from the import (`geo.source`); `roof` covers the
+whole roof object. Every source a feature names must be a key of `City.sources`, and the boundary
+rejects a city where one is not. Each source's attribution joins the import's and the terrain's in
+the project manifest. Values that rules derive when drawing (the 10 m default height, guessed roofs)
+are not stored and name no source. Display-only like the rest of the context; old files omit both.
+
+TASK-593 adds the map object a context feature was made from, and widens the source contract, again
+without a schema-version bump:
+
+~~~ts
+// on an area, on each building part, on a line and on a point:
+ref?: string; // '<namespace>:<type>/<id>', optionally '#<kind>/<id>' for one piece of the object
+// DataSource also has:
+how?: 'measured' | 'mapped' | 'observed' | 'derived' | 'estimated';
+by?: string; // who made it; required when how is 'observed'
+// `sources` on an area and a part can also name 'colour', 'material', 'roof.colour', 'roof.material'
+// on an area, a part and a point, the values that lost, per field:
+others?: Partial<Record<Field, { value: V; source: string; confidence?: number }[]>>;
+~~~
+
+The OSM importer writes `osm:node/<id>` and `osm:way/<id>`, and for every ring made from a relation
+`osm:relation/<id>#node/<lowest node id of the ring>`, also when the relation gives one ring: an
+extract cut short can lack a member way, and the rings that remain keep their refs. An object with no
+id yet (0 or below) is `local:`, a generated town's features are `gen:`, and the namespaces are not a
+closed list. The runs one way is cut into share its ref; among building outlines a ref is unique and
+the boundary rejects a city where two share one. Seeds come from the ref (`featureSeed`,
+src/geo/seed.ts): a building's roof guess, wall finish and rooftop items, a tree's size, a row's
+spacing. A feature without a ref (an old file, a local edit) is seeded by its outline as before. In
+`others`, the source key `import` means the import (`geo.source`); `City.sources` may not define it.
+Nothing writes `sources` or `others` yet.
+
 TASK-106 adds tree points (`sub` is `leaf_type`, dimensions are metres) and tree-row lines
 with optional `spacingM` (minimum 2 m) from OSM `spacing` (default 8 m). This is an optional context
 extension without a schema-version bump. Only imported context is saved; generated trees

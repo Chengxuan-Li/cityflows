@@ -167,6 +167,8 @@ export function polygonSources(
   const ways = new Map(data.way.map((way) => [way.id, way]));
   const used = new Set<number>();
   const shapes: {
+    /** TASK-593: the object the shape is, for its `ref` (`osmRef`). */
+    type: 'way' | 'relation';
     id: number;
     tag: OsmTags;
     rings: { role: 'outer' | 'inner'; ids: number[] }[];
@@ -196,11 +198,16 @@ export function polygonSources(
         if (!ownInners || role === 'outer' || !accepts(w.tag)) used.add(w.id);
       });
     }
-    shapes.push({ id: relation.id, tag: relation.tag, rings });
+    shapes.push({ type: 'relation', id: relation.id, tag: relation.tag, rings });
   }
   for (const way of data.way) {
     if (!used.has(way.id) && accepts(way.tag) && way.nd.length >= 4 && way.nd[0] === way.nd.at(-1))
-      shapes.push({ id: way.id, tag: way.tag, rings: [{ role: 'outer', ids: way.nd }] });
+      shapes.push({
+        type: 'way',
+        id: way.id,
+        tag: way.tag,
+        rings: [{ role: 'outer', ids: way.nd }],
+      });
   }
   return shapes;
 }

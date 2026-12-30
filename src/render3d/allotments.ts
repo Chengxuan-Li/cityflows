@@ -1,3 +1,4 @@
+import { latticeUnit } from '../geo/seed';
 import {
   BoxGeometry,
   BufferGeometry,
@@ -178,10 +179,8 @@ interface Box {
 
 const up = new Vector3(0, 1, 0);
 const sideways = new Vector3(1, 0, 0);
-const hash = (x: number, y: number) => {
-  const h = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
-  return h - Math.floor(h);
-};
+// Keyed on a fence's or hedge's position in the project's frame, as before TASK-593.
+const hash = (x: number, y: number) => latticeUnit(x, y, 2);
 const shade = (hex: number, by: number) => new Color(hex).multiplyScalar(by).getHex();
 
 /** The sheds, fences, hedges and bed frames of every site in `layouts`, on `groundAt`; a part

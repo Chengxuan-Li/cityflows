@@ -1,0 +1,231 @@
+/* The invitations at the foot of the rules panel, and the dialog of the first (dialog.ts). */
+.invites {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--edge);
+}
+.invites button,
+.invites a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-weight: 500;
+  text-align: center;
+  text-decoration: none;
+  background: #ffffff;
+}
+.invites button:hover,
+.invites a:hover {
+  color: #ffffff;
+  background: var(--accent);
+}
+
+.fix {
+  position: fixed;
+  z-index: 2;
+  inset: 62px 328px auto auto;
+  width: min(400px, 100vw - 344px);
+  max-height: calc(100dvh - 106px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--edge);
+  color: var(--text);
+  background: #ffffff;
+}
+[data-at='globe'] .fix {
+  display: none;
+}
+.fix header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 16px;
+  border-bottom: 1px solid var(--edge);
+  background: #ffffff;
+}
+.fix h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.fix .fix-close {
+  width: 44px;
+  padding: 0;
+  color: var(--text);
+  font-size: 22px;
+  background: none;
+}
+.fix ol {
+  margin: 0;
+  padding: 0 16px;
+  list-style: none;
+  counter-reset: step;
+}
+.fix ol > li {
+  position: relative;
+  padding: 14px 0 16px 28px;
+  counter-increment: step;
+}
+.fix ol > li + li {
+  border-top: 1px solid var(--edge);
+}
+.fix ol > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+.fix h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.fix textarea {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid var(--field-edge);
+  border-radius: 0;
+  color: inherit;
+  font:
+    12px/1.45 ui-monospace,
+    Consolas,
+    monospace;
+  background: #ffffff;
+  resize: vertical;
+}
+.fix textarea[readonly] {
+  background: #f4f7fb;
+}
+.fix textarea[aria-invalid='true'] {
+  border-color: var(--warning);
+}
+.fix button:focus-visible,
+.fix a:focus-visible,
+.fix textarea:focus-visible,
+.invites :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.fix-refusal {
+  color: var(--warning);
+  overflow-wrap: anywhere;
+}
+.fix-refusal:not(:empty) {
+  margin-top: 10px;
+}
+.fix-refusal ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.fix p {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.fix-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  white-space: pre-line;
+}
+.fix-count {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.fix-count:empty {
+  display: none;
+}
+.fix-propose {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  color: #ffffff;
+  font-weight: 500;
+  text-align: center;
+  text-decoration: none;
+  background: var(--accent);
+}
+.fix-propose:hover {
+  background: var(--accent-pressed);
+}
+.fix .fix-note {
+  color: var(--muted);
+  font-size: 13px;
+}
+.fix .fix-again,
+.fix .fix-copy-body {
+  border: 1px solid var(--field-edge);
+  color: var(--text);
+  background: #ffffff;
+}
+.fix .fix-again:hover,
+.fix .fix-copy-body:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.fix-long {
+  margin-bottom: 12px;
+}
+.fix-long label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+/* Once the rules stand on the map it steps back to its last step, so that the town is seen. */
+.fix[data-done] {
+  width: min(300px, 100vw - 344px);
+}
+.fix[data-done] .fix-ask,
+.fix[data-done] .fix-answer {
+  display: none;
+}
+.fix[data-done] .fix-result {
+  border: 0;
+}
+.fix[data-done] ol {
+  counter-reset: step 2;
+}
+
+/* On a phone it fills the screen; then it leaves the town the upper half. The
+   page's credits stay below it. */
+@media (max-width: 640px) {
+  .invites {
+    grid-template-columns: 1fr 1fr;
+    padding: 8px 16px;
+  }
+  .invites button,
+  .invites a {
+    font-size: 13px;
+    line-height: 1.25;
+  }
+  .fix {
+    inset: 0 0 var(--credits, 0);
+    width: auto;
+    max-width: none;
+    height: auto;
+    max-height: none;
+    border: 0;
+  }
+  .fix[data-done] {
+    inset: auto 0 var(--credits, 0);
+    width: auto;
+    height: auto;
+    max-height: 52dvh;
+  }
+}

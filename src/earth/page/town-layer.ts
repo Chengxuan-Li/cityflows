@@ -1,0 +1,538 @@
+/** The buildings: a three.js scene drawn inside the map, in the map's own GL context. So they
+ * hide each other and stand on the map exactly, whatever the camera does, the names stay above
+ * them, and one canvas is smoothed and sent to the screen.
+ *
+ * The scene is in metres from the centre of one tile near the view, x east, y up, z south; each
+ * tile's group is placed by its frame. The map's camera comes as one matrix in 64-bit numbers;
+ * `follow` takes the camera's place out of it, so that what the GPU gets stays small. */
+import type { CustomLayerInterface, CustomRenderMethodInput, Map as GlMap } from 'maplibre-gl';
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  Fog,
+  Group,
+  type Material,
+  Matrix4,
+  Mesh,
+  PCFShadowMap,
+  PerspectiveCamera,
+  PlaneGeometry,
+  Scene,
+  ShadowMaterial,
+  Vector3,
+  Vector4,
+  WebGLRenderer,
+} from 'three';
+import {
+  TILE_Z,
+  frameOf,
+  tileAt,
+  tileKey,
+  type TileBuilt,
+  type TileId,
+  type TileMesh,
+} from '../contract';
+import { materialFor } from '../build/materials';
+import { metresPerPixel } from './footprint';
+import { HAZE, hazeOf, hazeOver, skyLight, SUN, sunLight } from './light';
+import { ask, BUILDING, buildingOfVertices, makeTint, numberTile } from './picking';
+
+const SIDE = 2 ** TILE_Z;
+/** The scene moves to a tile near the view when its own is this many tiles away. */
+const FAR_TILES = 6;
+/** How long a new tile's buildings take to rise, ms. */
+const RISE_MS = 700;
+/** How far the edge of a shadow is soft, metres. */
+const SOFT_M = 0.5;
+const SHADOW_PX = 4096;
+
+/** `b - a` round the grid, the short way. */
+const across = (a: number, b: number) => ((b - a + SIDE * 1.5) % SIDE) - SIDE / 2;
+
+/** Where a tile's group stands in a scene about another tile, metres, and its scale: a metre is
+ * another length on the map at another latitude. */
+export function placeOf(tile: TileId, origin: TileId) {
+  const { sideM } = frameOf(origin);
+  return {
+    x: across(origin.x, tile.x) * sideM,
+    z: (tile.y - origin.y) * sideM,
+    scale: sideM / frameOf(tile).sideM,
+  };
+}
+
+/** Takes a map's matrix, from the scene to the screen, apart: the camera's place, and what is left
+ * when the scene is told from there, turned to look at `target`. */
+export function cameraOf(whole: Matrix4, target: Vector3) {
+  // The camera is the one point the matrix sends to no place on the screen.
+  const eye = new Vector4(0, 0, 1, 0).applyMatrix4(whole.clone().invert());
+  const position = new Vector3(eye.x / eye.w, eye.y / eye.w, eye.z / eye.w);
+  const world = new Matrix4();
+  const ahead = target.clone().sub(position);
+  // Straight down, any level direction does for up.
+  const up =
+    Math.hypot(ahead.x, ahead.z) < 1e-3 * ahead.length()
+      ? new Vector3(0, 0, -1)
+      : new Vector3(0, 1, 0);
+  world.lookAt(position, target, up).setPosition(position);
+  return { world, projection: whole.clone().multiply(world) };
+}
+
+/** A building by its tile and its id there. */
+export interface BuildingAt {
+  tile: TileId;
+  id: string;
+}
+
+interface Shown {
+  tile: TileId;
+  ids: string[];
+  group: Group;
+  bytes: number;
+  risen: number;
+}
+
+interface TownOptions {
+  id?: string;
+  /** A layer on the same map whose renderer this one draws with, so with the same materials. It has
+   * its own scene and shadows: of two towns in one place neither shades the other. */
+  beside?: TownLayer;
+  /** The side of its shadow map. */
+  shadowPx?: number;
+  /** Whether it has shadows now; once it has none it gets no more. */
+  shadows?: () => boolean;
+}
+
+/** The meshes of a built tile that are drawn by the walls' shader. */
+const FACADES = 'facades';
+
+export class TownLayer implements CustomLayerInterface {
+  readonly id: string;
+  readonly type = 'custom' as const;
+  readonly renderingMode = '3d' as const;
+
+  private map?: GlMap;
+  private renderer?: WebGLRenderer;
+  private readonly scene = new Scene();
+  private readonly camera = new PerspectiveCamera();
+  private readonly sun = sunLight();
+  private readonly fog = new Fog(HAZE);
+  private readonly haze = hazeOver(this.fog);
+  private readonly ground: Mesh;
+  private readonly tiles = new Map<string, Shown>();
+  private origin?: TileId;
+  /** What the shadows were last drawn for. */
+  private shaded = { x: NaN, z: NaN, reach: 0 };
+  private stale = true;
+  /** Called after a frame that shows tiles which the one before did not. */
+  onShown: ((keys: string[]) => void) | null = null;
+  private news: string[] = [];
+  private readonly beside?: TownLayer;
+  private readonly shadows: () => boolean;
+  /** The part of the view's width that is drawn, 0 to 1. */
+  private clip: readonly [number, number] = [0, 1];
+  /** Tiles came since the last frame that was drawn. */
+  private fresh = false;
+  /** The chosen building, tinted, and its tile's meshes that are drawn once more for it. */
+  private chosen?: BuildingAt;
+  private readonly mark = new Group();
+  private readonly tint = makeTint();
+  private question?: { x: number; y: number; tell(building?: BuildingAt): void };
+
+  constructor({
+    id = 'town-buildings',
+    beside,
+    shadowPx = SHADOW_PX,
+    shadows = () => true,
+  }: TownOptions = {}) {
+    this.id = id;
+    this.shadows = shadows;
+    this.beside = beside;
+    this.scene.add(skyLight(), this.sun, this.sun.target);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(shadowPx, shadowPx);
+    const shade = new ShadowMaterial({
+      color: new Color('#26344a'),
+      opacity: 0.34,
+      depthWrite: false,
+      fog: false,
+    });
+    this.ground = new Mesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shade);
+    this.ground.position.y = 0.05;
+    this.ground.receiveShadow = true;
+    this.ground.onBeforeRender = this.asTheMap;
+    this.haze.onBeforeRender = this.asTheMap;
+    this.scene.fog = this.fog;
+    this.scene.add(this.ground, this.mark, this.haze);
+    this.camera.matrixAutoUpdate = false;
+  }
+
+  onAdd(map: GlMap, gl: WebGL2RenderingContext) {
+    this.map = map;
+    this.renderer = this.beside?.renderer;
+    if (this.renderer) return;
+    this.renderer = new WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
+    this.renderer.autoClear = false;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+  }
+
+  onRemove() {
+    this.waiting.clear();
+    this.answer();
+    this.tint.dispose();
+    for (const { tile } of [...this.tiles.values()]) this.remove(tile);
+    this.ground.geometry.dispose();
+    (this.ground.material as ShadowMaterial).dispose();
+    this.haze.geometry.dispose();
+    (this.haze.material as Material).dispose();
+    // With its shadow map.
+    this.sun.dispose();
+    if (!this.beside) this.renderer?.dispose();
+    this.renderer = undefined;
+  }
+
+  /** The building at a point of the view, `x` and `y` parts of it from its top left; none where
+   * something else is in front. */
+  pick(x: number, y: number): Promise<BuildingAt | undefined> {
+    this.answer();
+    if (!this.tiles.size) return Promise.resolve(undefined);
+    return new Promise((tell) => {
+      this.question = { x, y, tell };
+      this.map?.triggerRepaint();
+    });
+  }
+
+  private answer(building?: BuildingAt) {
+    this.question?.tell(building);
+    this.question = undefined;
+  }
+
+  /** Tints a building, or none. */
+  choose(building?: BuildingAt) {
+    this.chosen = building;
+    this.markChosen();
+    this.map?.triggerRepaint();
+  }
+
+  private markChosen() {
+    this.mark.clear();
+    const { chosen } = this;
+    const shown = chosen && this.tiles.get(tileKey(chosen.tile));
+    const at = shown ? shown.ids.indexOf(chosen.id) : -1;
+    if (at < 0) return;
+    this.tint.uniforms.chosen!.value = at + 1;
+    for (const { geometry } of shown!.group.children as Mesh[])
+      if (geometry.hasAttribute(BUILDING)) {
+        const mesh = new Mesh(geometry, this.tint);
+        // Over the shadows on the ground.
+        mesh.renderOrder = 1;
+        this.mark.add(mesh);
+      }
+  }
+
+  /** Draws only what is between two parts of the view's width, 0 to 1 from the left. */
+  clipTo(from: number, to: number) {
+    this.clip = [from, to];
+    this.map?.triggerRepaint();
+  }
+
+  /** The clip in the canvas's own pixels, which are the device's. What is outside keeps its colour
+   * and its depth. */
+  private cut(renderer: WebGLRenderer, { width, height }: HTMLCanvasElement) {
+    const [from, to] = this.clip.map((part) => Math.round(part * width)) as [number, number];
+    renderer.setScissor(from, 0, to - from, height);
+    renderer.setScissorTest(true);
+  }
+
+  /** The walls' shader takes seconds to compile, and drawing with it before that is done stops the
+   * picture. So it is compiled aside as soon as the map is there, and tiles that need it wait:
+   * what stood in their place goes on standing. */
+  private compiled: 'no' | 'asked' | 'yes' = 'no';
+  private readonly waiting = new Map<string, TileBuilt>();
+  private compiling?: Promise<void>;
+  private compile(renderer: WebGLRenderer) {
+    // The materials of a borrowed renderer are compiled once, by the layer that lends it.
+    this.compiling = this.beside ? this.beside.compiling : this.compileAside(renderer);
+    if (!this.compiling) return;
+    this.compiled = 'asked';
+    void this.compiling.then(() => {
+      this.compiled = 'yes';
+      const waiting = [...this.waiting.values()];
+      this.waiting.clear();
+      for (const built of waiting) this.add(built);
+    });
+  }
+  private async compileAside(renderer: WebGLRenderer) {
+    const plane = new PlaneGeometry(1, 1);
+    const each = new Group();
+    for (const name of [FACADES, 'walls', 'glass'])
+      each.add(Object.assign(new Mesh(plane, materialFor(name)), { receiveShadow: true }));
+    // Compiled for the lights of the scene it is drawn in.
+    await renderer.compileAsync(each, this.camera, this.scene);
+    plane.dispose();
+  }
+
+  /** Shows a tile, in the place of the same tile as it was. */
+  add(built: TileBuilt) {
+    const key = tileKey(built.tile);
+    this.waiting.delete(key);
+    if (this.compiled !== 'yes' && built.meshes.some(({ material }) => material === FACADES)) {
+      this.waiting.set(key, built);
+      return;
+    }
+    const before = this.tiles.get(key);
+    if (before) this.free(before);
+    const group = new Group();
+    for (const mesh of built.meshes) if (mesh.index.length) group.add(this.meshOf(mesh));
+    this.origin ??= built.tile;
+    this.place(group, built.tile);
+    this.scene.add(group);
+    // A tile built again does not rise again.
+    // Nor does the town as it was, beside the one that stands.
+    const risen = before || this.beside ? 1 : 0;
+    this.tiles.set(key, { tile: built.tile, ids: built.ids, group, bytes: built.bytes, risen });
+    if (this.chosen && tileKey(this.chosen.tile) === key) this.markChosen();
+    if (!before) this.news.push(key);
+    this.fresh = true;
+    this.repaint();
+  }
+
+  remove(tile: TileId) {
+    const key = tileKey(tile);
+    this.waiting.delete(key);
+    const shown = this.tiles.get(key);
+    if (!shown) return;
+    this.free(shown);
+    this.tiles.delete(key);
+    if (this.chosen && tileKey(this.chosen.tile) === key) this.markChosen();
+    this.repaint();
+  }
+
+  /** What is on the GPU, for the page's own numbers. */
+  report() {
+    let triangles = 0;
+    let bytes = 0;
+    for (const shown of this.tiles.values()) {
+      bytes += shown.bytes;
+      for (const mesh of shown.group.children as Mesh[])
+        triangles += mesh.geometry.index!.count / 3;
+    }
+    const geometries = this.renderer?.info.memory.geometries ?? 0;
+    return { tiles: this.tiles.size, geometries, triangles, bytes };
+  }
+
+  private repaint() {
+    this.stale = true;
+    this.map?.triggerRepaint();
+  }
+
+  private free({ group }: Shown) {
+    this.scene.remove(group);
+    for (const mesh of group.children as Mesh[]) mesh.geometry.dispose();
+  }
+
+  private place(group: Group, tile: TileId) {
+    const { x, z, scale } = placeOf(tile, this.origin!);
+    group.position.set(x, 0, z);
+    group.scale.set(scale, scale, scale);
+  }
+
+  private meshOf(built: TileMesh) {
+    const { material, positions, normals, colours, index, attributes = {} } = built;
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new BufferAttribute(normals, 3));
+    if (colours) geometry.setAttribute('color', new BufferAttribute(colours, 3, true));
+    for (const [name, { array, itemSize, normalized }] of Object.entries(attributes))
+      geometry.setAttribute(name, new BufferAttribute(array, itemSize, normalized));
+    const buildings = buildingOfVertices(built);
+    if (buildings) geometry.setAttribute(BUILDING, new BufferAttribute(buildings, 1));
+    geometry.setIndex(new BufferAttribute(index, 1));
+    geometry.computeBoundingSphere();
+    // Once on the GPU the page needs no second copy.
+    const drop = function (this: BufferAttribute) {
+      this.array = new (this.array.constructor as Uint32ArrayConstructor)(0);
+    };
+    for (const attribute of Object.values(geometry.attributes))
+      (attribute as BufferAttribute).onUpload(drop);
+    geometry.index!.onUpload(drop);
+    const mesh = new Mesh(geometry, materialFor(material));
+    mesh.receiveShadow = true;
+    // A pane casts no shadow that its wall does not.
+    mesh.castShadow = material !== 'glass';
+    mesh.onBeforeRender = (_renderer, _scene, _camera, _geometry, drawnWith) => {
+      this.asTheMap();
+      numberTile(drawnWith, mesh.parent!.userData.number as number);
+    };
+    return mesh;
+  }
+
+  render(
+    gl: WebGL2RenderingContext | WebGLRenderingContext,
+    { defaultProjectionData }: CustomRenderMethodInput,
+  ) {
+    const { map, renderer } = this;
+    if (renderer && this.compiled === 'no') this.compile(renderer);
+    // On the globe itself, far out, no building is drawn.
+    if (!map || !renderer || !this.tiles.size || defaultProjectionData.projectionTransition > 0)
+      return this.answer();
+    // Of a town that is clipped away only new tiles are drawn, so that the graphics card has them;
+    // without shadows, whose map it then needs not hold.
+    const hidden = this.clip[0] >= this.clip[1];
+    if (hidden && !this.fresh) return this.answer();
+    this.fresh = false;
+    const centre = map.getCenter();
+    this.moveOrigin(tileAt(centre.lng, centre.lat));
+    const moving = this.rise();
+    const target = this.follow(defaultProjectionData.mainMatrix as unknown as number[], centre);
+    if (!hidden) this.shade(target);
+    const chosen = this.chosen && this.tiles.get(tileKey(this.chosen.tile));
+    if (chosen) {
+      this.mark.position.copy(chosen.group.position);
+      this.mark.scale.copy(chosen.group.scale);
+    }
+    const canvas = map.getCanvas();
+    renderer.resetState();
+    renderer.setViewport(0, 0, canvas.width, canvas.height);
+    this.cut(renderer, canvas);
+    if (renderer.shadowMap.needsUpdate) {
+      this.mapRange = [...(gl.getParameter(gl.DEPTH_RANGE) as Float32Array)] as [number, number];
+      gl.depthRange(0, 1);
+    }
+    renderer.render(this.scene, this.camera);
+    renderer.setScissorTest(false);
+    if (this.question) this.answer(this.under(renderer, this.question, canvas));
+    renderer.resetState();
+    if (moving) this.repaint();
+    if (this.news.length) {
+      const { news } = this;
+      this.news = [];
+      this.onShown?.(news);
+    }
+  }
+
+  private under(renderer: WebGLRenderer, at: { x: number; y: number }, view: HTMLCanvasElement) {
+    const tiles = [...this.tiles.values()];
+    tiles.forEach(({ group }, i) => (group.userData.number = i));
+    // Without shadows the ground is not drawn before either.
+    const { visible } = this.ground;
+    this.ground.visible = this.mark.visible = this.haze.visible = false;
+    const hit = ask(renderer, this.scene, this.camera, at, view);
+    this.ground.visible = visible;
+    this.mark.visible = this.haze.visible = true;
+    const shown = hit && tiles[hit.tile];
+    const id = shown?.ids[hit!.building];
+    return id === undefined ? undefined : { tile: shown!.tile, id };
+  }
+
+  /** The map keeps a thin slice of the depth for its flat layers. The shadows need all of it: in
+   * their long reach that slice is many metres. So it is given back for the frames that draw
+   * shadows, until the first mesh is drawn into the map. */
+  private mapRange?: [number, number];
+  private readonly asTheMap = () => {
+    if (!this.mapRange) return;
+    this.renderer!.getContext().depthRange(...this.mapRange);
+    this.mapRange = undefined;
+  };
+
+  private moveOrigin(here: TileId) {
+    const { x, y } = this.origin!;
+    if (Math.abs(across(x, here.x)) <= FAR_TILES && Math.abs(here.y - y) <= FAR_TILES) return;
+    this.origin = here;
+    for (const { group, tile } of this.tiles.values()) this.place(group, tile);
+    this.stale = true;
+  }
+
+  private last = 0;
+  /** Lets new tiles rise from the ground; gives whether any still does. */
+  private rise() {
+    const now = performance.now();
+    const step = Math.min(50, now - this.last) / RISE_MS;
+    this.last = now;
+    let moving = false;
+    for (const shown of this.tiles.values()) {
+      if (shown.risen >= 1) {
+        shown.group.scale.y = shown.group.scale.x;
+        continue;
+      }
+      shown.risen = Math.min(1, shown.risen + step);
+      shown.group.scale.y = shown.group.scale.x * Math.max(0.01, 1 - (1 - shown.risen) ** 3);
+      moving = true;
+    }
+    return moving;
+  }
+
+  /** Sets the camera to the map's; gives the ground in the middle of the view. */
+  private follow(map: number[], centre: { lng: number; lat: number }) {
+    const origin = this.origin!;
+    const { sideM, lon, lat } = frameOf(origin);
+    // The map repeats round the world: the scene stands in the copy the view is in.
+    const turns = Math.round((centre.lng - lon) / 360);
+    const unit = 1 / (SIDE * sideM);
+    const [x, y] = [(origin.x + 0.5) / SIDE + turns, (origin.y + 0.5) / SIDE];
+    // The map: x east, y south, z up, the world 1 across. The scene: x east, y up, z south.
+    const toMap = new Matrix4().set(unit, 0, 0, x, 0, 0, unit, y, 0, unit, 0, 0, 0, 0, 0, 1);
+    const whole = new Matrix4().fromArray(map).multiply(toMap);
+    const mercator = (deg: number) => Math.log(Math.tan(Math.PI / 4 + (deg * Math.PI) / 360));
+    const target = new Vector3(
+      ((centre.lng - turns * 360 - lon) / 360) * SIDE * sideM,
+      0,
+      ((mercator(lat) - mercator(centre.lat)) / (2 * Math.PI)) * SIDE * sideM,
+    );
+    const { world, projection } = cameraOf(whole, target);
+    const { camera } = this;
+    camera.matrix.copy(world);
+    camera.matrixWorldNeedsUpdate = true;
+    camera.projectionMatrix.copy(projection);
+    camera.projectionMatrixInverse.copy(projection).invert();
+    const eye = new Vector3().setFromMatrixPosition(world);
+    Object.assign(this.fog, hazeOf(eye.y, eye.distanceTo(target)));
+    this.haze.position.set(target.x, 0, target.z);
+    return target;
+  }
+
+  /** Ends the shadows: an empty map of them, a small one. The light goes on casting them, for a light
+   * without shadows is another shader, and seconds pass until that is compiled. */
+  private unshade() {
+    const { sun, ground } = this;
+    if (!ground.visible) return;
+    ground.visible = false;
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+    sun.shadow.mapSize.set(16, 16);
+    // Over nothing: far from every town.
+    sun.shadow.camera.far = 2;
+    sun.shadow.camera.updateProjectionMatrix();
+    this.renderer!.shadowMap.needsUpdate = true;
+  }
+
+  /** Points the sun's shadows at what is in view, and draws them anew only when they must be. */
+  private shade(target: Vector3) {
+    const map = this.map!;
+    const canvas = map.getCanvas();
+    const pixel = metresPerPixel({ lat: map.getCenter().lat, zoom: map.getZoom() });
+    const wide = Math.max(canvas.clientWidth, canvas.clientHeight) * pixel * 1.1;
+    // In steps, so that zooming does not draw them anew each frame.
+    const reach = Math.min(3000, Math.max(250, 2 ** (Math.ceil(Math.log2(wide) * 2) / 2)));
+    const { shaded, sun, ground } = this;
+    if (!this.shadows()) return this.unshade();
+    const moved = Math.hypot(target.x - shaded.x, target.z - shaded.z);
+    if (!this.stale && reach === shaded.reach && moved < reach * 0.12) return;
+    this.stale = false;
+    this.shaded = { x: target.x, z: target.z, reach };
+    sun.target.position.copy(target);
+    sun.position.copy(target).addScaledVector(SUN, 2 * reach + 600);
+    const { camera, normalBias } = sun.shadow;
+    Object.assign(camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1 });
+    camera.far = 4 * reach + 1200;
+    camera.updateProjectionMatrix();
+    sun.shadow.radius = Math.min(3, Math.max(1, (SOFT_M * sun.shadow.mapSize.x) / (2 * reach)));
+    if (normalBias !== reach / 2000) sun.shadow.normalBias = reach / 2000;
+    ground.position.x = target.x;
+    ground.position.z = target.z;
+    ground.scale.setScalar(2 * reach);
+    this.renderer!.shadowMap.needsUpdate = true;
+  }
+}
