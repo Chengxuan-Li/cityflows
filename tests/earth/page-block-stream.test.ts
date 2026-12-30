@@ -114,3 +114,24 @@ it('rests after a failure', async () => {
   expect(fetch).toHaveBeenCalledTimes(count);
   warn.mockRestore();
 });
+
+it('asks for the coarsest a little before they are seen, alone if told so, and lets go what nobody has', async () => {
+  const fetch = vi.fn<(tile: CoarseId) => Promise<Blocks | undefined>>(({ z }) =>
+    Promise.resolve(z === 12 ? undefined : ({} as Blocks)),
+  );
+  const add = vi.fn<(tile: CoarseId) => void>();
+  const make = (far: boolean) => new BlockStream({ fetch, add, remove: () => {}, far });
+  const asked = () => new Set(fetch.mock.calls.map(([{ z }]) => z));
+  make(false).setView(camera({ zoom: 11.8 }));
+  expect(fetch).not.toHaveBeenCalled();
+  const stream = make(true);
+  stream.setView(camera({ zoom: 11.8 }), camera(), true);
+  await settled();
+  expect(asked()).toEqual(new Set([12]));
+  const count = fetch.mock.calls.length;
+  stream.setView(camera());
+  await settled();
+  expect(asked()).toEqual(new Set([12, 13]));
+  expect(fetch.mock.calls.filter(([{ z }]) => z === 12)).toHaveLength(count);
+  expect(add.mock.calls.every(([{ z }]) => z === 13)).toBe(true);
+});

@@ -1,7 +1,17 @@
 import { readFileSync } from 'node:fs';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { mean } from '../../src/earth/build/mix';
+import { onTheGround } from '../../src/earth/page/far-look';
 import { BLOCKS_FROM } from '../../src/earth/page/handover';
-import { COVER, mapStyle, TOWN_GROUND, townTint } from '../../src/earth/page/map-style';
+import {
+  COVER,
+  mapStyle,
+  TOWN_GROUND,
+  TOWNS_GROUND,
+  townTints,
+} from '../../src/earth/page/map-style';
+import { TOWN_STEPS } from '../../src/earth/tiles/coarse-form';
+import { landCoverOf, landCoverTypes } from '../../src/render/land-cover';
 
 const { layers, sources } = mapStyle();
 
@@ -13,11 +23,57 @@ it('gives no layer a colour both by zoom and by feature, which the map would fix
     }
 });
 
-it('has the town in the tone of its roofs from afar, and as the land when its blocks stand', () => {
-  const [, , , , , at, tone, , near] = townTint(0x123456) as unknown[];
-  expect([at, tone]).toEqual([BLOCKS_FROM, '#123456']);
-  const land = layers.find(({ id }) => id === 'land')!.paint as { 'background-color': unknown[] };
-  expect(near).toBe(land['background-color'].at(-1));
+/** The colour a layer ends in near the ground. */
+const near = (id: string) => {
+  const { paint } = layers.find((layer) => layer.id === id)!;
+  const colour = Object.entries(paint!).find(([key]) => key.endsWith('-color'))![1] as unknown[];
+  return parseInt((colour.at(-1) as string).slice(1), 16);
+};
+const channels = (hex: number) => [hex >> 16, (hex >> 8) & 255, hex & 255];
+
+it('has the ground in the colours that the app has for each kind of it', () => {
+  const model = (...keys: string[]) =>
+    onTheGround(mean(...keys.map((key) => [landCoverTypes[key]!.model, 1] as const)));
+  // A field without a crop takes one of several looks, by its place.
+  const fields = Array.from({ length: 4000 }, (_, i) => {
+    const rings = [
+      [
+        { x: i * 13.7, y: i * 7.1 },
+        { x: 1, y: 2 },
+        { x: 3, y: 4 },
+      ],
+    ];
+    const { type } = landCoverOf({ class: 'landuse', sub: 'farmland', rings })!;
+    return [type.model, 1] as const;
+  });
+  const app: Record<string, number> = {
+    'cover-field': onTheGround(mean(...fields)),
+    'cover-vines': model('vineyard'),
+    'cover-orchard': model('orchard'),
+    'cover-grass': model('grass'),
+    'cover-meadow': model('meadow', 'grassland'),
+    'cover-scrub': model('scrub'),
+    'cover-sand': model('sand'),
+    'cover-rock': model('rock'),
+  };
+  for (const [id, colour] of Object.entries(app))
+    channels(near(id)).forEach((c, i) =>
+      expect(Math.abs(c - channels(colour)[i]!), id).toBeLessThan(4),
+    );
+});
+
+it('has the town in the tone of its roofs from afar, and as gardens, paving or land when its blocks stand', () => {
+  const tints = townTints(false, 0x123456);
+  expect(Object.keys(tints)).toEqual([...TOWN_GROUND]);
+  for (const [id, tint] of Object.entries(tints)) {
+    const stops = tint as unknown[];
+    expect(stops.slice(5, 7)).toEqual([BLOCKS_FROM, '#123456']);
+    expect(parseInt((stops.at(-1) as string).slice(1), 16)).toBe(near(id));
+  }
+  // What goes by itself further in is the land by then.
+  expect(near('town-cover')).toBe(near('land'));
+  // Gardens lie in the shadows of their houses.
+  expect(channels(near('town'))[1]).toBeLessThan(channels(near('land'))[1]!);
 });
 
 it('tints what is built up by two sources, both under woods and water', () => {
@@ -27,6 +83,32 @@ it('tints what is built up by two sources, both under woods and water', () => {
     expect(order.indexOf(id)).toBeLessThan(order.indexOf('cover-wood'));
   }
   expect(sources[COVER.protocol]).toMatchObject({ tiles: ['cover://{z}/{x}/{y}'] });
+});
+
+describe('with an archive of towns', () => {
+  const own = mapStyle(true);
+  const only = own.layers.filter(({ id }) => !layers.some((layer) => layer.id === id));
+  it('has two layers and a source more, and nothing else is another', () => {
+    expect(only.map(({ id }) => id)).toEqual([...TOWNS_GROUND]);
+    expect(own.layers.filter((layer) => !only.includes(layer))).toEqual(layers);
+    expect(own.sources).toEqual({ ...sources, towns: own.sources.towns });
+  });
+  it('has them go without a step: to nothing where they end', () => {
+    const tints = townTints(true, 0x123456, 0x654321);
+    const ground = tints[TOWNS_GROUND[0] as keyof typeof tints] as unknown[];
+    expect(ground.slice(-2)).toEqual([only[0]!.maxzoom, 'rgba(18,52,86, 0)']);
+    expect(ground).toContain('#123456');
+    expect(tints[TOWNS_GROUND[1] as keyof typeof tints]).toBe('#654321');
+  });
+  it('has its areas, which lie in each other, together as strong as they are to be', () => {
+    const opacity = (only[0]!.paint as { 'fill-opacity': unknown[] })['fill-opacity'];
+    let open = 1;
+    TOWN_STEPS.forEach(({ tint }, i) => {
+      expect(opacity[2 + 2 * i]).toBe(i + 1);
+      open *= 1 - (opacity[3 + 2 * i] as number);
+      expect(1 - open).toBeCloseTo(tint);
+    });
+  });
 });
 
 it('draws from no source that the page does not credit, in the words its owners ask for', () => {
