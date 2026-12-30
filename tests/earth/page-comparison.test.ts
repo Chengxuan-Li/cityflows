@@ -1,0 +1,154 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  frameOf,
+  tileKey,
+  type Camera,
+  type Detail,
+  type Rules,
+  type Stream,
+  type StreamChange,
+  type TileBuilt,
+  type TileId,
+} from '../../src/earth/contract';
+import { Comparison, type Side } from '../../src/earth/page/comparison';
+import { tilesInView } from '../../src/earth/page/footprint';
+import { named, plain } from '../../src/earth/rules';
+
+const camera: Camera = {
+  ...{ lon: 7.8494, lat: 47.9961, zoom: 14.5, bearingDeg: 0, pitchDeg: 0 },
+  ...{ widthPx: 1200, heightPx: 800, minZoom: 13.5 },
+};
+const tiles = tilesInView(camera);
+const own = plain;
+const changed = named({ ...plain, defaultHeightM: 20 });
+const built = (tile: TileId, detail: Detail): TileBuilt => ({
+  ...{ tile, detail, frame: frameOf(tile), rules: '', meshes: [], bytes: 0, transfer: [] },
+  ...{ ids: [], drawn: new Uint32Array() },
+});
+const told = (change: Partial<StreamChange>): StreamChange => ({
+  ...{ added: [], rebuilt: [], dropped: [], failed: [], buildingsChanged: 0, pending: 0 },
+  ...change,
+});
+
+function setUp() {
+  const town = { clipTo: vi.fn<Side['clipTo']>() };
+  const sides: { shown: Set<string>; clip?: number[]; open: boolean; rules: Rules }[] = [];
+  const streams: (Stream & { disposed: boolean })[] = [];
+  const comparison: Comparison = new Comparison({
+    town,
+    camera: () => camera,
+    open() {
+      const side = { shown: new Set<string>(), open: true, rules: own } as (typeof sides)[number];
+      sides.push(side);
+      return {
+        add: ({ tile }) => void side.shown.add(tileKey(tile)),
+        remove: (tile) => void side.shown.delete(tileKey(tile)),
+        clipTo: (...clip) => void (side.clip = clip),
+      };
+    },
+    close: () => void (sides.at(-1)!.open = false),
+    stream(rules) {
+      sides.at(-1)!.rules = rules;
+      const stream = {
+        ...{ setView: vi.fn(), setRules: vi.fn(), onChange: null, disposed: false },
+        dispose: () => void (stream.disposed = true),
+      };
+      streams.push(stream);
+      return stream;
+    },
+    onNews: () => {},
+  });
+  /** The town on screen stands, at `town`; and the second one's loader reports. */
+  comparison.heard(told({ added: tiles.map((tile) => built(tile, 'town')) }));
+  const report = (change: Partial<StreamChange>) => streams.at(-1)!.onChange!(told(change));
+  return { comparison, town, sides, streams, report };
+}
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+describe('comparing before and after', () => {
+  it('is possible only while the rules differ from the place’s own', () => {
+    const { comparison, streams } = setUp();
+    comparison.toggle();
+    comparison.setRules(own);
+    comparison.toggle();
+    expect([comparison.possible, comparison.state, streams.length]).toEqual([false, 'off', 0]);
+    comparison.setRules(own, changed);
+    expect([comparison.possible, comparison.state, streams.length]).toEqual([true, 'off', 0]);
+  });
+
+  it('shows the town before once all its tiles stand at the level of those on screen', () => {
+    const { comparison, town, sides, streams, report } = setUp();
+    comparison.setRules(own, changed);
+    comparison.toggle();
+    expect(sides[0]!.rules).toBe(own);
+    expect(streams[0]!.setView).toHaveBeenCalledWith(camera);
+    report({ added: tiles.map((tile) => built(tile, 'light')) });
+    expect([comparison.state, sides[0]!.clip]).toEqual(['preparing', [0, 0]]);
+    report({ rebuilt: tiles.slice(1).map((tile) => built(tile, 'town')) });
+    expect(comparison.state).toBe('preparing');
+    expect(town.clipTo).not.toHaveBeenCalled();
+    report({ rebuilt: [built(tiles[0]!, 'town')] });
+    expect([comparison.state, sides[0]!.clip]).toEqual(['on', [0, 0.5]]);
+    expect(town.clipTo).toHaveBeenLastCalledWith(0.5, 1);
+    expect(sides[0]!.shown.size).toBe(tiles.length);
+  });
+
+  it('moves the divider without a word to the loader', () => {
+    const { comparison, town, sides, streams, report } = setUp();
+    comparison.setRules(own, changed);
+    comparison.toggle();
+    report({ added: tiles.map((tile) => built(tile, 'town')) });
+    const asked = vi.mocked(streams[0]!.setView).mock.calls.length;
+    for (const at of [0.2, 0.7]) {
+      comparison.divide(at);
+      expect([sides[0]!.clip, town.clipTo.mock.lastCall]).toEqual([
+        [0, at],
+        [at, 1],
+      ]);
+    }
+    expect(streams[0]!.setView).toHaveBeenCalledTimes(asked);
+    expect(streams[0]!.setRules).not.toHaveBeenCalled();
+  });
+
+  it('does not wait for ever for a tile', () => {
+    const { comparison, report } = setUp();
+    comparison.setRules(own, changed);
+    comparison.toggle();
+    const [bad, ...good] = tiles;
+    report({
+      added: good.map((tile) => built(tile, 'light')),
+      failed: [{ tile: bad!, error: 'no' }],
+    });
+    expect(comparison.state).toBe('preparing');
+    vi.advanceTimersByTime(10_000);
+    expect(comparison.state).toBe('on');
+  });
+
+  it('goes on under further changes, and ends with the button, a reset or another place', () => {
+    const ends = [
+      (c: Comparison) => c.toggle(),
+      (c: Comparison) => c.setRules(own),
+      (c: Comparison) => c.setRules(),
+      (c: Comparison) => c.setRules(named({ ...plain, roofPitchDeg: 5 }), changed),
+    ];
+    for (const end of ends) {
+      const { comparison, town, sides, streams, report } = setUp();
+      comparison.setRules(own, changed);
+      comparison.toggle();
+      report({ added: tiles.map((tile) => built(tile, 'town')) });
+      comparison.setRules(own, named({ ...changed, roofPitchDeg: 40 }));
+      expect([comparison.state, streams.length]).toEqual(['on', 1]);
+      end(comparison);
+      expect([comparison.state, sides[0]!.open, streams[0]!.disposed]).toEqual([
+        'off',
+        false,
+        true,
+      ]);
+      expect(town.clipTo).toHaveBeenLastCalledWith(0, 1);
+      vi.advanceTimersByTime(20_000);
+      expect(comparison.state).toBe('off');
+    }
+  });
+});
