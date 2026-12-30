@@ -1,8 +1,16 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Rules } from '../../src/earth/contract';
 import { firstObject, readAnswer } from '../../src/earth/invite/answer';
 import { creditLine } from '../../src/earth/invite/credit';
-import { MAX_URL, REPOSITORY, rulesFile, rulesIssue } from '../../src/earth/invite/issue';
+import {
+  MAX_URL,
+  REPOSITORY,
+  RULES_OFFER,
+  reconstructionQuestions,
+  rulesFile,
+  rulesIssue,
+} from '../../src/earth/invite/issue';
 import { limits, named, plain, validateRules } from '../../src/earth/rules';
 
 const file = { name: 'Test town', author: 'Zoë', defaultHeightM: 7, wallColours: ['#aabbcc'] };
@@ -125,5 +133,17 @@ describe('the issue that proposes rules', () => {
     expect(url.length).toBeLessThan(MAX_URL);
     expect(new URL(url).searchParams.get('body')).toContain('Paste');
     expect(paste).toContain(rulesFile(wordy));
+  });
+});
+
+describe('the forms on GitHub', () => {
+  const form = (name: string) =>
+    readFileSync(new URL(`../../.github/ISSUE_TEMPLATE/${name}.yml`, import.meta.url), 'utf8');
+
+  it("ask what the page's own links ask, on the same terms", () => {
+    const asked = [...form('reconstruction').matchAll(/^ {6}label: (.+)$/gm)].map(([, l]) => l);
+    expect(asked).toEqual([...reconstructionQuestions]);
+    const terms = /- label: (I offer .+)/.exec(form('rules'))![1]!;
+    expect(RULES_OFFER.endsWith(terms)).toBe(true);
   });
 });

@@ -179,7 +179,22 @@
   margin-bottom: 6px;
 }
 
-/* On a phone it fills the screen; once the rules stand, it leaves the town the upper half. */
+/* Once the rules stand on the map it steps back to its last step, so that the town is seen. */
+.fix[data-done] {
+  width: min(300px, 100vw - 344px);
+}
+.fix[data-done] .fix-ask,
+.fix[data-done] .fix-answer {
+  display: none;
+}
+.fix[data-done] .fix-result {
+  border: 0;
+}
+.fix[data-done] ol {
+  counter-reset: step 2;
+}
+
+/* On a phone it fills the screen; then it leaves the town the upper half. */
 @media (max-width: 640px) {
   .invites {
     grid-template-columns: 1fr 1fr;
@@ -200,17 +215,8 @@
   }
   .fix[data-done] {
     inset: auto 0 0;
+    width: auto;
     height: auto;
     max-height: 52dvh;
-  }
-  .fix[data-done] .fix-ask,
-  .fix[data-done] .fix-answer {
-    display: none;
-  }
-  .fix[data-done] .fix-result {
-    border: 0;
-  }
-  .fix[data-done] ol {
-    counter-reset: step 2;
   }
 }

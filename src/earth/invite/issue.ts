@@ -13,6 +13,10 @@ export const MAX_URL = 7800;
 const issue = (title: string, body: string) =>
   `${REPOSITORY}/issues/new?${new URLSearchParams({ title, body }).toString()}`;
 
+/** The terms of a proposal, in the issue and in the dialog; the form (rules.yml) says the same. */
+export const RULES_OFFER =
+  'By opening this issue I offer these rules under CC BY 4.0, credited to the name above.';
+
 /** A text of someone else's as code in the issue: no markup, link or mention in it is followed. */
 const inert = (text: string) => `\`${text.replace(/\s+/g, ' ').replaceAll('`', "'").trim()}\``;
 
@@ -61,7 +65,7 @@ export function rulesIssue({ place, at, rules, link }: Proposal): { url: string;
     '',
     `This view with these rules: <${link}>`,
     '',
-    'By opening this issue I offer these rules under CC BY 4.0, credited to the name above.',
+    RULES_OFFER,
   ].join('\n');
   const url = issue(title, body);
   return url.length <= MAX_URL

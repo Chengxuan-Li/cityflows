@@ -6,7 +6,7 @@ import type { Place } from '../page/address';
 import { agentPrompt } from '../rules';
 import { readAnswer } from './answer';
 import { creditLine } from './credit';
-import { rulesIssue } from './issue';
+import { RULES_OFFER, rulesIssue } from './issue';
 
 /** What it needs of the page's rules (page/rules-wire.ts). */
 export interface PageRules {
@@ -72,7 +72,7 @@ const markup = `
           <button type="button" class="fix-copy-body">Copy the text</button>
         </div>
         <a class="fix-propose" target="_blank" rel="noopener noreferrer"></a>
-        <p class="fix-note">It opens a filled-in issue on GitHub that offers the rules under CC BY 4.0. Nothing is sent until you submit it there.</p>
+        <p class="fix-note">It opens a filled-in issue on GitHub, where you need an account. Nothing is sent until you submit it there. The issue says: “${RULES_OFFER}”</p>
         <button type="button" class="fix-again">Paste another answer</button>
       </div>
     </li>
