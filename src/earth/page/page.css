@@ -84,6 +84,7 @@ body {
 .over a,
 .over form,
 .over button,
+.over summary,
 .side,
 .place {
   pointer-events: auto;
@@ -186,8 +187,7 @@ button:hover {
   margin: 10px 0 0;
   color: #c9d6e8;
 }
-.said:empty,
-.others:empty {
+.said:empty {
   display: none;
 }
 .said {
@@ -196,27 +196,36 @@ button:hover {
   padding: 6px 10px;
   background: var(--panel);
 }
-.others {
-  margin: 8px 0 0;
+.choices {
+  margin-top: 8px;
+  border: 1px solid var(--edge);
+  background: var(--panel);
+}
+.choices summary {
+  padding: 7px 12px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.choices ul {
+  margin: 0;
   padding: 0;
   list-style: none;
 }
-.others button {
+.choices button {
   display: block;
   width: 100%;
   min-height: 36px;
-  border: 1px solid var(--edge);
-  border-top-width: 0;
-  padding: 0 12px;
+  border-top: 1px solid var(--edge);
+  padding: 6px 12px;
   color: var(--text);
   font-weight: 400;
   text-align: left;
-  background: var(--panel);
+  background: none;
 }
-.others li:first-child button {
-  border-top-width: 1px;
+.choices button[aria-current='true'] {
+  font-weight: 600;
 }
-.others button:hover {
+.choices button:hover {
   color: var(--accent);
   background: #ffffff;
 }

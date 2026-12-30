@@ -26,8 +26,8 @@ export interface Address {
   place?: Place;
 }
 
-export const MAX_PITCH = 80;
-export const MAX_ZOOM = 20;
+export const MAX_PITCH = 82;
+export const MAX_ZOOM = 21;
 
 const limits = [
   [-85.0511, 85.0511],

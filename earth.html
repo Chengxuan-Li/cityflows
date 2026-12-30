@@ -53,7 +53,10 @@
         </form>
         <p class="hint">or click a place on the globe</p>
         <p id="said" class="said" role="status"></p>
-        <ul id="others" class="others" aria-label="Other places of this name"></ul>
+        <details id="choices" class="choices" hidden>
+          <summary>Another place of this name?</summary>
+          <ul id="answers"></ul>
+        </details>
       </main>
       <!-- The rules panel is mounted here. -->
       <aside id="rules" class="side" aria-label="Building rules" hidden></aside>

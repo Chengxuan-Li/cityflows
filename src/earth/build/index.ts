@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, MeshBasicMaterial, type InstancedMesh } from 'three';
 import { balconies } from '../../render3d/balconies';
+import { lookOf } from '../../render3d/building-look';
 import { buildContext, type RoofSource, type SourceRange } from '../../render3d/context';
 import { styleBits } from '../../render3d/facade-style';
 import { guessedRoofs } from '../../render3d/guessed-roofs';
@@ -8,6 +9,7 @@ import { rooftopProps } from '../../render3d/rooftops';
 import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import type { BuildTile, TileMesh } from '../contract';
+import { ruledBuildings } from '../rules/apply';
 import { churchRoof, dimmed, hexOf, kindColour, kindOf, shadeOf, unpacked } from './colour';
 import { trees } from './trees';
 import { drawWindows } from './windows';
@@ -23,15 +25,18 @@ const isBuilding = (f: ContextFeature): f is ContextAreaFeature =>
   f.kind === 'area' && f.class === 'building';
 
 /** The buildings of a tile as the app draws them in its Model city style, on flat ground, and crowns
- * in its woods. The one
- * place that hands the rules to the generator. */
+ * in its woods. The one place that hands the rules to the generator. */
 export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   // At `light`, windows are bands on plain walls, which need no shader (materials.ts).
   const light = detail === 'light';
   // In the order of their refs, so that the order the tile came in says nothing.
-  const buildings = tile.features
-    .filter(isBuilding)
-    .sort((a, b) => (a.ref! < b.ref! ? -1 : a.ref! > b.ref! ? 1 : 0));
+  const buildings = ruledBuildings(
+    tile.features
+      .filter(isBuilding)
+      .sort((a, b) => (a.ref! < b.ref! ? -1 : a.ref! > b.ref! ? 1 : 0)),
+    rules,
+    tile.roofShapeUnmapped,
+  );
   const land = tile.features.filter((f) => f.class === 'landuse');
   const ids = buildings.map(({ ref }) => ref!);
   const place = new Map(ids.map((id, i) => [id, i]));
@@ -49,6 +54,7 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   const context = buildContext(
     [...land, ...buildings],
     ...([undefined, false, undefined, undefined, false, region, false, false] as const),
+    lookOf(rules),
   );
   /** Whose each stretch of a generator's mesh is. */
   const each = (ranges: readonly SourceRange[], write: (from: number, to: number) => void) => {
@@ -126,9 +132,9 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
 type Meshes = Record<'facades' | 'walls' | 'roofs' | 'glass', MeshWriter>;
 
 /** Writes the triangles of a mesh with the building material's attributes (context.ts
- * `windowInfo`): with those attributes, for the facades' shader (materials.ts); or `plain`, each to
- * the mesh and in the colour that the shader would give it from far off. A building's walls that
- * turn a curve take smooth normals, as the Model city's do. */
+ * `windowInfo`): with those attributes, for the facades' shader (materials.ts), a building's curved
+ * walls with smooth normals as the Model city's; or `plain`, each to the mesh and in the colour that
+ * the shader would give it from far off. */
 function surfaceWriter(geometry: BufferGeometry, meshes: Meshes, plain: boolean) {
   const array = (name: string) => geometry.getAttribute(name).array as Float32Array;
   const position = array('position'),
@@ -152,8 +158,12 @@ function surfaceWriter(geometry: BufferGeometry, meshes: Meshes, plain: boolean)
     // An elevator's shaft.
     if (pitch < 0) return [meshes.glass, 0x9fb1b8];
     if (kind >= 4 && pitch <= 0 && up > 0.025) return [meshes.roofs, churchRoof(variant)];
+    // The shader tiles a pitched roof by how warm the generator painted it.
     if (up > 0.12)
-      return [meshes.roofs, hexOf(painted[i * 3]!, painted[i * 3 + 1]!, painted[i * 3 + 2]!)];
+      return [
+        meshes.roofs,
+        plain ? 0xb8b5ad : hexOf(painted[i * 3]!, painted[i * 3 + 1]!, painted[i * 3 + 2]!),
+      ];
     if (kind) return [meshes.walls, kindColour(kind, variant)];
     const shade = shadeOf(seeds[i]!);
     const tone = (shade * 3.17) % 1;
@@ -169,7 +179,7 @@ function surfaceWriter(geometry: BufferGeometry, meshes: Meshes, plain: boolean)
     return [meshes.walls, dimmed(unpacked(look), 0.96 + 0.08 * tone)];
   };
   return (from: number, to: number) => {
-    const smooth = smoothed(position, normal, from, to);
+    const smooth = plain ? normal.subarray(from * 3, to * 3) : smoothed(position, normal, from, to);
     const { next } = meshes.facades;
     let was = -1,
       mesh = meshes.walls,

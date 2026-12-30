@@ -21,7 +21,7 @@
  */
 import type { ContextFeature } from '../schema/city';
 
-export const CONTRACT = 3;
+export const CONTRACT = 4;
 
 /** The only zoom of tiles. */
 export const TILE_Z = 14;
@@ -100,6 +100,14 @@ export interface TileFeatures {
   source: BuildingSource;
   /** The data release the features were read from. */
   release: string;
+  /** The `ref`s of buildings whose `roof.shape` is not mapped (contract 4): the schema wants a
+   * shape wherever a roof's colour or material is mapped, so the reader writes `flat` there and
+   * names the building here. The rules decide such a roof's shape; its mapped colour stays. */
+  roofShapeUnmapped?: string[];
+  /** Whether more of this tile is to come (contract 4): a first, quick answer may hold only the
+   * buildings that lie wholly inside the tile, read from the tile's own data. The full answer
+   * replaces it. Absent on a full answer. */
+  partial?: boolean;
 }
 
 /** The tile's features. Rejects when the tile cannot be read; a tile without buildings resolves
@@ -112,22 +120,42 @@ export type FetchTile = (
   signal?: AbortSignal,
 ) => Promise<TileFeatures>;
 
-/** How buildings are drawn where nothing is mapped. The loader reads `version` alone and hands
- * the rest through; a mapped value always wins over a rule. Fields may be added. */
+/** The roof shapes a rule may name: all of them shapes the generator draws. */
+export type RuleRoof =
+  'flat' | 'gabled' | 'hipped' | 'half-hipped' | 'gambrel' | 'pyramidal' | 'mansard' | 'skillion';
+
+/** A colour, `#rrggbb`, and how many of the buildings take it: shares need not sum to 1. */
+export interface RuleColour {
+  colour: string;
+  share: number;
+}
+
+/** How buildings are drawn where nothing is mapped (contract 4). Plain data: it goes to a worker, a
+ * file and a link's address as it is. The loader reads `version` alone and hands the rest through;
+ * a mapped value always wins over a rule. Fields may be added. */
 export interface Rules {
-  /** Changes whenever anything below does: two rule sets with one version draw the same. */
+  /** Names the values (src/earth/rules `versionOf`): equal versions draw the same. */
   version: string;
-  /** The set these came from (`current`, `plain`, a regional pack's id), and who made it. */
+  /** The set these came from (`current`, `plain`, a regional pack's name), who made it and what
+   * from, and on what terms; `credit` is the line to show. */
   name: string;
+  author?: string;
+  source?: string;
+  licence?: string;
   credit?: string;
   /** Height of a building without a mapped height or levels, metres. */
   defaultHeightM: number;
-  /** Roof of a building without a mapped one. */
-  roofShape: 'flat' | 'gabled' | 'hipped' | 'pyramidal' | 'mansard' | 'mixed';
+  /** The same for blocks of flats and other large buildings; absent, `defaultHeightM`. */
+  apartmentHeightM?: number;
+  /** Shares of the roof shapes where none is mapped; empty keeps the generator's own. */
+  roofShapes: Partial<Record<RuleRoof, number>>;
+  /** Degrees; 0 keeps the generator's own. */
   roofPitchDeg: number;
-  /** Colours to draw from, as `#rrggbb`. An empty list keeps the generator's own. */
-  roofColours: string[];
-  wallColours: string[];
+  /** An empty list keeps the generator's own colours. */
+  roofColours: RuleColour[];
+  /** For flat roofs; absent, they take `roofColours`. */
+  flatRoofColours?: RuleColour[];
+  wallColours: RuleColour[];
 }
 
 /** One mesh of a built tile, in the tile's frame, y up: `positions` are x east, y up, z south. */
