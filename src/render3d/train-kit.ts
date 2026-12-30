@@ -307,33 +307,41 @@ export function bodyGeometry(v: TrainVariant) {
       part,
       (p) => new Vector3(p.x, c, 0),
     );
+    const hardware = (geometry: BoxGeometry, id: number) => {
+      const p = geometry.getAttribute('position'),
+        n = geometry.getAttribute('normal');
+      const first = mesh.part.length;
+      const normal = new Vector3();
+      for (let i = 0; i < p.count; i++) {
+        vertex(mesh, corner(p.getX(i), p.getY(i), p.getZ(i)), normal.fromBufferAttribute(n, i), id);
+      }
+      for (const index of geometry.index!.array) mesh.index.push(first + index);
+      geometry.dispose();
+    };
+    if (v.cabStyle && v.cabStyle !== 'express') {
+      for (const [x, dy, w, h] of [
+        [0.78, 0, 0.48, 0.27],
+        [0.92, 0.14, 0.4, 0.087],
+        [0.93, -0.12, 0.33, 0.07],
+      ] as const)
+        hardware(new BoxGeometry(0.14, h, w).translate(x, c + dy, 0), part);
+    }
     if (v.nose.buffers) {
       const { halfSpacingM, reachM } = v.nose.buffers;
       const bufferPart = anchor > 0 ? bodyParts.frontBuffers : bodyParts.rearBuffers;
       for (const side of [-1, 1])
         for (const [from, to, height, width] of [
-          [-0.12, reachM - 0.1, 0.14, 0.14],
-          [reachM - 0.1, reachM, 0.24, 0.34],
-        ] as const) {
-          const box = new BoxGeometry(to - from, height, width).translate(
-            (anchor * (from + to)) / 2,
-            c,
-            side * halfSpacingM,
+          [-0.12, reachM - 0.1, 0.21, 0.21],
+          [reachM - 0.1, reachM, 0.34, 0.47],
+        ] as const)
+          hardware(
+            new BoxGeometry(to - from, height, width).translate(
+              (anchor * (from + to)) / 2,
+              c,
+              side * halfSpacingM,
+            ),
+            bufferPart,
           );
-          const p = box.getAttribute('position'),
-            n = box.getAttribute('normal');
-          const first = mesh.position.length / 3;
-          const normal = new Vector3();
-          for (let i = 0; i < p.count; i++)
-            vertex(
-              mesh,
-              corner(p.getX(i), p.getY(i), p.getZ(i)),
-              normal.fromBufferAttribute(n, i),
-              bufferPart,
-            );
-          for (const index of box.index!.array) mesh.index.push(first + index);
-          box.dispose();
-        }
     }
   }
   // Noses: the front one, and the rear one turned round (x and z negated).
@@ -705,7 +713,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
           if (part >= 9) transformed.x += aAnchor * (aCar.x + cab * reach);
           else if (part >= 7) {
             float end = uBufferReachM > 0.0 ? uBufferReachM + cab * reach : min(aCar.w + 0.02, ${defaultCouplerMaxM});
-            transformed.x = aAnchor * (position.x > 0.5 ? aCar.x + end : aCar.x - 0.3);
+            transformed.x = aAnchor * (aCar.x + mix(-0.3,end,position.x));
           } else transformed.x += aAnchor * (aCar.x - cab * (uCar.w - reach));
           bool shown = part < 3 || (part == 3 && (f & 4) != 0) || (part == 4 && (f & 8) != 0)
             || (part == 5 && (f & 1) != 0) || (part == 6 && (f & 2) != 0)
@@ -718,6 +726,12 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
           if(aDesign > 0.5 && loco != (aDesign > 1.5)) shown=false;
           ${v.windows.upper ? 'if(loco) transformed.y = 1.2 + (position.y-1.2)*0.86;' : ''}
           `
+              : ''
+          }
+          ${
+            cabStyle && cabStyle !== 'express' && cabStyle !== 'street'
+              ? `
+          if(part>=7 && (f & (aAnchor>0.0 ? 48 : 192))!=0) shown=true;`
               : ''
           }
           if (!shown) transformed = vec3(0.0);
@@ -852,7 +866,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
             : ''
         }
         if (part == 3 || part == 4) return vec3(0.17) * (0.8 + 0.4 * step(0.5, fract(p.x * 14.0)));
-        if (part >= 7) return vec3(0.14);
+        if (part >= 7) return vec3(abs(n.x)>.8 ? .058 : .034);
         if (part == 1 || part == 2) {
           bool front = part == 1;
           if ((f & (front ? 2048 : 4096)) != 0) {
@@ -1108,7 +1122,7 @@ export function placedX(
   if (part >= 7) {
     const end =
       bufferReachM > 0 ? bufferReachM + cab * reach : Math.min(gapM + 0.02, defaultCouplerMaxM);
-    return anchor * (x > 0.5 ? halfM + end : halfM - 0.3);
+    return anchor * (halfM - 0.3 + x * (end + 0.3));
   }
   return x + anchor * (halfM - cab * (noseM - reach));
 }

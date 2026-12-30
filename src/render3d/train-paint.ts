@@ -62,15 +62,18 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
             c=pane(glass,(y-low)/(high-low),x);
             if(!loco && glass<-.055) glow=.68*cabinGlow;
           }
-          if(abs(dx-(twin?.105:w-.12))<.026 && abs(y-base-.88)<.135)
+          if(abs(dx-(twin?.067:w-.12))<.026 && abs(y-base-.88)<.135)
             c=vec3(.58,.61,.63);
-          if(twin && abs(length(vec2(dx-.14,y-base-.99))-.049)<.017) c=vec3(.42,.78,.12);
+          if(twin && abs(length(vec2(dx-.099,y-base-.96))-.049)<.017) c=vec3(.42,.78,.12);
         }
       }
       if(y<base-.03 && dx<w) c=vec3(.14);
       return;
     }
   }
+  #ifdef TRAIN_COMMUTER
+    if(!selected && y>3.09 && y<3.205) c=vec3(.78);
+  #endif
   if(loco) return;
   float sill=uWindows.x, head=uWindows.y;
   #ifdef TRAIN_REGIONAL
@@ -155,11 +158,15 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
       c=vec3(.005);
       return;
     }
+    #ifdef TRAIN_COMMUTER
+      if(y>3.55 && az<.128 && y<3.72) {c=vec3(.64);if(head) glow=vec3(2.);return;}
+      if(y>1.71 && y<1.96 && az<.99) c=vec3(.08,.094,.111);
+    #endif
     if(loco && y>1.78 && y<2.08 && az<1.19) c=vec3(.82);
     if(abs(y-lamp.x+.37)<.018) c*=.4;
     if(y<lamp.x-.29 && az<.39 && y>.5) c=rubber;
-    if(y<lamp.x-.39 && az<.23 && y>.72) c=vec3(.1);
-    if(az<.123 && abs(y-glass.x+.098)<.059) {
+    
+    if(loco && az<.123 && abs(y-glass.x+.098)<.059) {
       c=vec3(.65); if(head)glow=vec3(2.);return;
     }
   #endif
