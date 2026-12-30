@@ -30,6 +30,11 @@ describe('trees', () => {
     expect(colours!.length).toBe(positions.length);
     expect(index.length).toBeGreaterThan(3 * 25 * 300);
     expect(Math.max(...index)).toBe(positions.length / 3 - 1);
+    // No part of a crown is over the building.
+    for (let i = 0; i < positions.length; i += 3) {
+      const [x, z] = [positions[i]!, positions[i + 2]!];
+      expect(x > -300 && x < -270 && z > -300 && z < -270).toBe(false);
+    }
     // The tips, over the middles of the crowns.
     for (let i = 0; i < positions.length; i += 3) {
       if (normals[i + 1] !== 1) continue;

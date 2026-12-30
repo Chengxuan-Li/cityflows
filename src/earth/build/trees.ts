@@ -7,6 +7,8 @@ import type { TileFrame, TileMesh } from '../contract';
 
 /** The lattice's step, metres. */
 const STEP_M = { full: 11, town: 11, light: 16 };
+/** The radius of the widest crown, in steps. */
+const WIDEST = 0.75;
 const SIDES = 5;
 /** A crown from the ground up: height, radius, and how light it is; the last is its tip. */
 const RINGS = [
@@ -31,12 +33,17 @@ export function trees(
   const cells = Math.round(frame.sideM / STEP_M[detail]),
     step = frame.sideM / cells;
   const cellOf = (m: number) => Math.floor(m / step + cells / 2);
-  const box = (ring: readonly { x: number; y: number }[]) => {
+  const box = (ring: readonly { x: number; y: number }[], margin = 0) => {
     let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const { x, y } of ring)
       [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
     const inside = (cell: number) => Math.max(0, Math.min(cells - 1, cell));
-    return [x0, y0, x1, y1].map((m) => inside(cellOf(m))) as [number, number, number, number];
+    return [x0 - margin, y0 - margin, x1 + margin, y1 + margin].map((m) => inside(cellOf(m))) as [
+      number,
+      number,
+      number,
+      number,
+    ];
   };
   const taken = new Uint8Array(cells * cells);
   const woods = areas.filter(
@@ -44,7 +51,7 @@ export function trees(
   );
   if (!woods.length) return undefined;
   for (const { rings } of buildings) {
-    const [x0, y0, x1, y1] = box(rings[0]!);
+    const [x0, y0, x1, y1] = box(rings[0]!, WIDEST * step);
     for (let y = y0; y <= y1; y++) taken.fill(1, y * cells + x0, y * cells + x1 + 1);
   }
   const crowns: { x: number; z: number; cx: number; cy: number; needles: boolean }[] = [];
@@ -75,7 +82,7 @@ export function trees(
     t = 0;
   for (const { x, z, cx, cy, needles } of crowns) {
     const roll = (salt: number) => latticeUnit(cx, cy, salt);
-    const radius = step * (0.55 + 0.2 * roll(3)) * (needles ? 0.8 : 1),
+    const radius = step * (WIDEST - 0.2 * roll(3)) * (needles ? 0.8 : 1),
       height = (needles ? 13 : 9) + 6 * roll(4),
       turn = roll(5) * Math.PI;
     const palette = needles ? needleGreens : greens;
