@@ -29,7 +29,8 @@ export const MOST_PLACE = 1e5;
 /** The most that a number may be: the ids of OpenStreetMap have some 1e10. */
 const MOST = 2 ** 53;
 /** The most lists, records, places, and values in JSON or of a feature that are made of a summary: 3.7 times
- * those of central Tokyo, which has the most of the tiles that were built. They come to some 300 MB. */
+ * those of central Tokyo, which has the most of the tiles that were built. They come to up to 370 MB that are
+ * held, and to 0.9 GB while they are read. */
 const MOST_THINGS = 2 ** 22;
 /** The longest that a line or a ring may be, and all of a summary together, metres: 13 times the longest that
  * was met, and 4.4 times what central Tokyo has. */

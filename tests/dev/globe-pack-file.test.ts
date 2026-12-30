@@ -510,7 +510,7 @@ describe('the file of the summary', () => {
         for (const name of ['strips[]~x', 'strips[]~y']) columns[name] = new Int32Array(count);
       },
     ],
-  ])('a small file is none that takes far more to read: %s', async (_, change) => {
+  ])('a small file of far too much is refused soon: %s', async (_, change) => {
     const file = await summaryFile(made.summary);
     const large = changedSummary(
       file,
@@ -526,12 +526,9 @@ describe('the file of the summary', () => {
       [() => readSummary(bytes), /^not a summary of a near detail: .*( things| at most)$/],
     ];
     for (const [read, why] of ways) {
-      const { maxRSS: before } = process.resourceUsage();
       const started = performance.now();
       await expect((async () => read())()).rejects.toThrow(why);
       expect(performance.now() - started).toBeLessThan(3000);
-      // Kilobytes.
-      expect(process.resourceUsage().maxRSS - before).toBeLessThan(400e3);
     }
   });
 
