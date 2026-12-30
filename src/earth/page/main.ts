@@ -124,6 +124,7 @@ const compare = wireCompare({
   town,
   panel: element('rules'),
   camera: () => cameraOf(bound ?? viewOf()),
+  ahead: !small && gigabytes >= 8,
   // The large one is 128 MB on the graphics card, the small one 32.
   shadowPx: small || gigabytes < 8 ? 2048 : 4096,
   // Tiles are read once for both: this one asks for the full answers, which are kept.
@@ -135,6 +136,7 @@ const compare = wireCompare({
         rules: own,
         maxBytes: Math.max(room / 3, room - town.report().bytes),
         detailOf,
+        settle: 'direct',
       },
       small ? 1 : 3,
     ),

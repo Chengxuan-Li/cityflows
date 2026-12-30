@@ -117,6 +117,8 @@ export class TownLayer implements CustomLayerInterface {
   private readonly beside?: TownLayer;
   /** The part of the view's width that is drawn, 0 to 1. */
   private clip: readonly [number, number] = [0, 1];
+  /** Tiles came since the last frame that was drawn. */
+  private fresh = false;
 
   constructor({ id = 'town-buildings', beside, shadowPx = SHADOW_PX }: TownOptions = {}) {
     this.id = id;
@@ -221,6 +223,7 @@ export class TownLayer implements CustomLayerInterface {
     const risen = before || this.beside ? 1 : 0;
     this.tiles.set(key, { tile: built.tile, group, bytes: built.bytes, risen });
     if (!before) this.news.push(key);
+    this.fresh = true;
     this.repaint();
   }
 
@@ -296,11 +299,16 @@ export class TownLayer implements CustomLayerInterface {
     // On the globe itself, far out, no building is drawn.
     if (!map || !renderer || !this.tiles.size || defaultProjectionData.projectionTransition > 0)
       return;
+    // Of a town that is clipped away only new tiles are drawn, so that the graphics card has them;
+    // without shadows, whose map it then needs not hold.
+    const hidden = this.clip[0] >= this.clip[1];
+    if (hidden && !this.fresh) return;
+    this.fresh = false;
     const centre = map.getCenter();
     this.moveOrigin(tileAt(centre.lng, centre.lat));
     const moving = this.rise();
     const target = this.follow(defaultProjectionData.mainMatrix as unknown as number[], centre);
-    this.shade(target);
+    if (!hidden) this.shade(target);
     const canvas = map.getCanvas();
     renderer.resetState();
     renderer.setViewport(0, 0, canvas.width, canvas.height);

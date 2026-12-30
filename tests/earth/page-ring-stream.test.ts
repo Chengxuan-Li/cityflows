@@ -71,6 +71,7 @@ function setUp({
   maxBytes = 1e9,
   workers = 1,
   detailOf,
+  settle,
   heedsDetail = true,
   late,
 }: {
@@ -79,6 +80,7 @@ function setUp({
   maxBytes?: number;
   workers?: number;
   detailOf?: (distanceM: number) => Detail;
+  settle?: 'direct';
   heedsDetail?: boolean;
 } = {}) {
   const asked: BuildRequest[] = [];
@@ -108,6 +110,7 @@ function setUp({
       rules: rules('r'),
       maxBytes,
       detailOf,
+      settle,
       ...(late !== undefined && { fetchTileFirst }),
     },
     workers,
@@ -282,6 +285,16 @@ describe('the ring stream', () => {
       ...Array.from({ length: count }, () => 'light'),
       ...Array.from({ length: count }, () => 'town'),
     ]);
+  });
+
+  it('builds each tile once, at its own level, where nobody waits to see it', async () => {
+    const { stream, all, asked } = setUp({ detailOf: far, settle: 'direct' });
+    stream.setView(camera());
+    await all();
+    const order = levels(asked);
+    expect(order.length).toBe(tilesInView(camera()).length);
+    for (const [key, detail] of order)
+      expect(detail, key).toBe(far(distanceTo(tileOf(key), camera())));
   });
 
   it('keeps a level until a tile is well past the limit', async () => {

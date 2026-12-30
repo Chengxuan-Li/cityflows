@@ -55,24 +55,16 @@
 }
 .compare-name {
   position: absolute;
+  /* Over the divider's line, where a side is narrower than its word. */
+  z-index: 1;
   top: 16px;
   margin: 0;
   padding: 6px 10px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   background: var(--panel);
 }
 .compare-name strong {
   font-weight: 600;
-}
-.compare-before {
-  right: calc(100% - var(--at) + 10px);
-  max-width: calc(var(--at) - 20px);
-}
-.compare-after {
-  left: calc(var(--at) + 10px);
-  max-width: calc(100% - var(--at) - 20px);
 }
 .compare[data-low] .compare-name {
   top: 164px;
@@ -90,5 +82,9 @@
   }
   .compare-handle {
     top: 38%;
+  }
+  .compare-name {
+    padding: 6px 8px;
+    font-size: 13px;
   }
 }
