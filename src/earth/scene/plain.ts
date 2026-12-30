@@ -1,7 +1,7 @@
 /** A tile of the town round the full piece, plain: the app's own ground and buildings, its streets as
  * flat bands and its trees, without a network, markings or kerbs. No DOM, no network: it runs in a worker
  * (plain.worker.ts). In the tile's frame: x east, y up, z south, metres from its middle. */
-import type { InstancedMesh } from 'three';
+import { Color, Matrix4, type InstancedMesh } from 'three';
 import { distance } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import { createGeoReference, lonLatToLocal } from '../../geo/projection';
@@ -22,7 +22,13 @@ import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import { roofRegion } from '../../render3d/roof-finish';
 import { triangulate } from '../../render3d/terrain';
 import { buildVegetation } from '../../render3d/vegetation';
-import { waterBodies } from '../../render3d/water';
+import { modelShrub, valueNoise } from '../../render3d/ground-cover';
+import { waterBodies, waterLevels } from '../../render3d/water';
+import {
+  buildWaterPlants,
+  waterPlantSpots,
+  type WaterPlantSpots,
+} from '../../render3d/water-plants';
 import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import type { Rules, TileFeatures, TileId } from '../contract';
 import { ruledBuildings } from '../rules/apply';
@@ -43,8 +49,9 @@ export interface PlainTile {
   roads: Float32Array;
   buildings: Arrays;
   stretches: Stretches;
-  /** Crowns: a matrix each, and a colour. */
-  trees: { matrices: Float32Array; colours: Float32Array };
+  /** Trees and the shrubs of the banks: a matrix each, from a tree one high on a crown of radius one, and
+   * a colour. The conifers come last. */
+  trees: { matrices: Float32Array; colours: Float32Array; conifers: number };
   /** How built up the ground is, a byte a cell, and where the cells lie (built-density.ts). */
   built?: {
     bytes: Uint8Array;
@@ -212,6 +219,20 @@ export function plainTile(tile: TileFeatures, osm: OsmData, rules: Rules): Plain
       [...trees, ...woodTrees(woods, tile.tile)].filter(({ pos, crownM }) =>
         clear(pos, crownM / 4),
       ),
+      // As the app plants the banks. A cut at the tile's edge is no bank.
+      waterPlantSpots(
+        waterLevels(features),
+        { x: 0, y: 0 },
+        sideM,
+        (p, radius) => inside(p) && clear(p, radius),
+        () => 0,
+        features.flatMap((f) =>
+          f.kind === 'area' && (f.class === 'water' || f.sub === 'pier')
+            ? [{ class: f.class, ...(f.sub && { sub: f.sub }), rings: f.rings }]
+            : [],
+        ),
+        density?.at,
+      ),
       { lon, lat },
     ),
   };
@@ -247,18 +268,24 @@ function planted(features: readonly ContextFeature[]) {
   return { few, woods };
 }
 
+/** The share of conifers the app plants in a wood of this kind. */
+function needleOf(wood: ContextAreaFeature) {
+  const cover = landCoverOf(wood)?.type.cover;
+  return cover?.kind === 'scatter' ? cover.plant.needle : 0;
+}
+
 /** Trees of the woods of a tile, at most. */
 const WOOD_TREES = 14_000;
 /** Between two of them, metres: the crowns meet, though there are fewer than the app plants. */
 const WOOD_STEP_M = 8;
 function woodTrees(woods: readonly ContextAreaFeature[], { x, y }: TileId): Tree[] {
-  const areas = woods.map(({ rings }) => ({
-    rings,
-    needle: 0.2,
-    minX: Math.min(...rings[0]!.map((p) => p.x)),
-    maxX: Math.max(...rings[0]!.map((p) => p.x)),
-    minY: Math.min(...rings[0]!.map((p) => p.y)),
-    maxY: Math.max(...rings[0]!.map((p) => p.y)),
+  const areas = woods.map((wood) => ({
+    rings: wood.rings,
+    needle: needleOf(wood),
+    minX: Math.min(...wood.rings[0]!.map((p) => p.x)),
+    maxX: Math.max(...wood.rings[0]!.map((p) => p.x)),
+    minY: Math.min(...wood.rings[0]!.map((p) => p.y)),
+    maxY: Math.max(...wood.rings[0]!.map((p) => p.y)),
   }));
   const m2 = areas.reduce(
     (sum, { rings }) => sum + Math.abs(rings.reduce((a, r) => a + areaM2(r), 0)),
@@ -305,17 +332,41 @@ const areaM2 = (ring: readonly Vec2[]) =>
     return sum + (a.x * b.y - b.x * a.y) / 2;
   }, 0);
 
-/** The trees as the app draws them from afar, in the kits and colours of the place and the season. */
-function crownsOf(trees: readonly Tree[], at: { lon: number; lat: number }): PlainTile['trees'] {
+/** The trees and the plants of the banks, in the kits and colours of the place and the season. */
+function crownsOf(
+  trees: readonly Tree[],
+  banks: WaterPlantSpots,
+  at: { lon: number; lat: number },
+): PlainTile['trees'] {
+  const season = foliageSeason(firstVisual, at);
   const { group } = buildVegetation(trees, undefined, {
     weights: mixWeights(firstVisual, at),
-    season: foliageSeason(firstVisual, at),
+    season,
     colour: firstVisual.foliageColour,
     variation: firstVisual.colourVariation,
     castShadow: false,
     seasonal: firstVisual.seasonalTrees,
   });
-  const blobs = group.children.map((part) => part.children[1]!.children[0] as InstancedMesh);
+  const kits = group.children.flatMap((part) => part.children[0]!.children as InstancedMesh[]);
+  const conifer = ({ name }: InstancedMesh) => name === 'tree-cone' || name === 'tree-cypress';
+  const conifers = kits.filter(conifer);
+  // The reeds and the lilies are too small to be seen from where the plain town is.
+  const willows = buildWaterPlants({ ...banks, pads: [], reeds: [], shrubs: [] }, season).group
+    .children as InstancedMesh[];
+  const { shrubs } = banks;
+  const matrix = new Matrix4();
+  const shrubColours = shrubs.flatMap(({ pos }) =>
+    new Color(
+      modelShrub(season, valueNoise(pos.x * 0.37 + 1.7, pos.y * 0.41 - 3.3)).colour,
+    ).toArray(),
+  );
+  const shrubMatrices = shrubs.flatMap(({ pos, r }) =>
+    matrix
+      .makeScale(r * 0.75, r * 1.6, r * 0.75)
+      .setPosition(pos.x, 0, pos.y)
+      .toArray(),
+  );
+  const all = [...kits.filter((kit) => !conifer(kit)), ...willows];
   const joined = (parts: (ArrayLike<number> | undefined)[]) => {
     const out = new Float32Array(parts.reduce((sum, part) => sum + (part?.length ?? 0), 0));
     let at = 0;
@@ -326,8 +377,17 @@ function crownsOf(trees: readonly Tree[], at: { lon: number; lat: number }): Pla
     return out;
   };
   return {
-    matrices: joined(blobs.map((blob) => blob.instanceMatrix.array)),
-    colours: joined(blobs.map((blob) => blob.instanceColor?.array)),
+    matrices: joined([
+      ...all.map((mesh) => mesh.instanceMatrix.array),
+      shrubMatrices,
+      ...conifers.map((mesh) => mesh.instanceMatrix.array),
+    ]),
+    colours: joined([
+      ...all.map((mesh) => mesh.instanceColor?.array),
+      shrubColours,
+      ...conifers.map((mesh) => mesh.instanceColor?.array),
+    ]),
+    conifers: conifers.reduce((sum, { count }) => sum + count, 0),
   };
 }
 

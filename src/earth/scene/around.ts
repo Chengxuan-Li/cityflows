@@ -5,8 +5,10 @@ import {
   BufferAttribute,
   type BufferGeometry,
   CircleGeometry,
+  ConeGeometry,
   DataTexture,
   DoubleSide,
+  Float32BufferAttribute,
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
@@ -25,8 +27,8 @@ import { lonLatToLocal, type GeoReference } from '../../geo/projection';
 import type { Vec2 } from '../../geo/vec2';
 import { mapPalettes, style } from '../../render/style';
 import { buildingMaterial, groundMaterial } from '../../render3d/context';
+import { leafy } from '../../render3d/crowns';
 import { groundTier, setGroundTier } from '../../render3d/ground-depth';
-
 import { lightBreeze, setWaterWind, waterMaterial } from '../../render3d/water-shader';
 import { geometryOf } from './arrays';
 import type { Drawing, Standing } from './outskirts';
@@ -51,7 +53,8 @@ const HEIGHT = { plain: -0.04, water: -0.02, walks: -0.01, roads: 0 };
 interface Shown extends Standing {
   group: Group;
   buildings: Mesh;
-  trees: InstancedMesh;
+  /** The broadleaves and the conifers. */
+  trees: InstancedMesh[];
 }
 
 export class Around implements Drawing {
@@ -64,8 +67,15 @@ export class Around implements Drawing {
     'ground' | 'water' | 'walks' | 'roads' | 'buildings',
     Material
   >;
-  private readonly crown = new SphereGeometry(1, 7, 4);
-  private readonly leaves = new MeshLambertMaterial();
+  /** Crown and conifer, one high on a radius of one, in the outline, the shades and the leaves of the
+   * app's (render3d/crowns.ts). */
+  private readonly crowns = [
+    shaded(new SphereGeometry(1, 7, 4).scale(1.4, 0.36, 1.4).translate(0, 0.64, 0)),
+    shaded(new ConeGeometry(1.05, 0.9, 7).translate(0, 0.55, 0)),
+  ] as const;
+  private readonly leaves = [false, true].map((needle) =>
+    leafy(new MeshLambertMaterial({ vertexColors: true }), needle, false),
+  );
   private readonly plain: Mesh;
   private readonly grid = new DataTexture(
     new Uint8Array(GRID * GRID),
@@ -147,10 +157,13 @@ export class Around implements Drawing {
     add(flatOf(made.roads), roads, 'road', HEIGHT.roads);
     const houses = add(geometryOf(made.buildings), buildings, 'building');
     houses.castShadow = true;
-    const trees = new InstancedMesh(this.crown, this.leaves, 0);
-    trees.castShadow = trees.receiveShadow = true;
-    trees.userData.element = 'tree';
-    group.add(trees);
+    const trees = this.crowns.map((crown, i) => {
+      const mesh = new InstancedMesh(crown, this.leaves[i], 0);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.userData.element = 'tree';
+      group.add(mesh);
+      return mesh;
+    });
     const shown = { made, frame, group, buildings: houses, trees };
     this.tiles.set(key, shown);
     this.into.add(group);
@@ -176,8 +189,9 @@ export class Around implements Drawing {
     this.tiles.delete(key);
     const { group, trees } = shown;
     group.removeFromParent();
-    trees.dispose();
-    for (const child of group.children) if (child !== trees) (child as Mesh).geometry.dispose();
+    for (const mesh of trees) mesh.dispose();
+    for (const child of group.children)
+      if (!trees.includes(child as InstancedMesh)) (child as Mesh).geometry.dispose();
   }
 
   /** Puts a tile where it lies in the piece's frame, and leaves out what the piece has itself. */
@@ -206,22 +220,29 @@ export class Around implements Drawing {
     buildings.geometry.setIndex(
       n === total ? null : new BufferAttribute(n ? index.slice(0, n) : new Uint32Array(3), 1),
     );
-    const { matrices, colours } = made.trees;
-    const kept: number[] = [];
-    for (let i = 0; i < matrices.length / 16; i++)
-      if (!inside(matrices[16 * i + 12]!, matrices[16 * i + 14]!)) kept.push(i);
-    const some = (list: Float32Array, size: number) => {
-      if (kept.length === matrices.length / 16) return list;
-      const out = new Float32Array(kept.length * size);
-      kept.forEach((from, to) => out.set(list.subarray(from * size, (from + 1) * size), to * size));
-      return out;
-    };
-    trees.dispose();
-    trees.instanceMatrix = new InstancedBufferAttribute(some(matrices, 16), 16);
-    trees.instanceColor = new InstancedBufferAttribute(some(colours, 3), 3);
-    trees.count = kept.length;
-    trees.visible = kept.length > 0;
-    trees.computeBoundingSphere();
+    const { matrices, colours, conifers } = made.trees;
+    const count = matrices.length / 16;
+    const broad = count - conifers;
+    for (const [mesh, from, to] of [
+      [trees[0]!, 0, broad],
+      [trees[1]!, broad, count],
+    ] as const) {
+      const kept: number[] = [];
+      for (let i = from; i < to; i++)
+        if (!inside(matrices[16 * i + 12]!, matrices[16 * i + 14]!)) kept.push(i);
+      const some = (list: Float32Array, size: number) => {
+        if (kept.length === count) return list;
+        const out = new Float32Array(kept.length * size);
+        kept.forEach((i, at) => out.set(list.subarray(i * size, (i + 1) * size), at * size));
+        return out;
+      };
+      mesh.dispose();
+      mesh.instanceMatrix = new InstancedBufferAttribute(some(matrices, 16), 16);
+      mesh.instanceColor = new InstancedBufferAttribute(some(colours, 3), 3);
+      mesh.count = kept.length;
+      mesh.visible = kept.length > 0;
+      mesh.computeBoundingSphere();
+    }
   }
 
   /** The tiles' grids of how built up the ground is, as one round the piece. */
@@ -295,4 +316,14 @@ function flatOf(positions: Float32Array) {
     position: { array: positions, itemSize: 3 },
     normal: { array: up, itemSize: 4, normalized: true },
   });
+}
+
+/** Darker underneath and light on top, as the app's crowns are. */
+function shaded(geometry: BufferGeometry) {
+  const position = geometry.getAttribute('position');
+  const colours = Array.from({ length: position.count }, (_, i) => {
+    const top = Math.min(1, Math.max(0, (position.getY(i) - 0.35) / 0.6));
+    return Array<number>(3).fill(0.55 + 0.55 * top);
+  });
+  return geometry.setAttribute('color', new Float32BufferAttribute(colours.flat(), 3));
 }
