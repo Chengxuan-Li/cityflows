@@ -79,6 +79,12 @@ const nothing = (): StreamChange => ({
   failed: [],
 });
 
+/** This loader's own options, beside the contract's. */
+interface RingOptions extends StreamOptions {
+  /** `direct`: each tile is built once, at its own level, for tiles nobody waits to see. */
+  settle?: 'direct';
+}
+
 export class RingStream implements Stream {
   onChange: ((change: StreamChange) => void) | null = null;
   private readonly entries = new Map<string, Entry>();
@@ -97,7 +103,7 @@ export class RingStream implements Stream {
   private over = false;
 
   constructor(
-    private readonly options: StreamOptions,
+    private readonly options: RingOptions,
     private readonly workers = poolSize(),
   ) {
     this.rules = options.rules;
@@ -227,8 +233,10 @@ export class RingStream implements Stream {
         void this.fetch(entry);
       }
     const ready = inOrder.filter(({ features, job }) => features && !job);
+    const { detailOf, settle } = this.options;
+    const light = detailOf && settle !== 'direct';
     for (const entry of ready)
-      if (!entry.shown) this.build(entry, this.options.detailOf ? FIRST_LEVEL : entry.detail);
+      if (!entry.shown) this.build(entry, light ? FIRST_LEVEL : entry.detail);
     for (const entry of ready)
       if (entry.shown && entry.shown.rules !== this.rulesCount) this.build(entry, entry.detail);
     if (inOrder.some(({ rank, shown }) => rank < ASIDE && !shown)) return;

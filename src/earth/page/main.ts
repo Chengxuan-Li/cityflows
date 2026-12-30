@@ -9,8 +9,9 @@ import { wireDrop } from '../drop';
 import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
-import { retryMap } from './map-retry';
+import { wireCard } from './building-card';
 import { wireCompare } from './compare';
+import { retryMap } from './map-retry';
 import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
 import { createStream, RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
@@ -127,6 +128,8 @@ const compare = wireCompare({
   town,
   panel: element('rules'),
   camera: () => cameraOf(bound ?? viewOf()),
+  ahead: !small && gigabytes >= 8,
+  onNews: () => card.show(),
   // The large one is 128 MB on the graphics card, the small one 32.
   shadowPx: small || gigabytes < 8 ? 2048 : 4096,
   // Tiles are read once for both: this one asks for the full answers, which are kept.
@@ -138,9 +141,15 @@ const compare = wireCompare({
         rules: own,
         maxBytes: Math.max(room / 3, room - town.report().bytes),
         detailOf,
+        settle: 'direct',
       },
       small ? 1 : 3,
     ),
+});
+const card = wireCard({
+  ...{ map, town, compare, panel: element('rules'), minZoom: MIN_ZOOM },
+  features: withCountry(fetchTile),
+  told: rules.told,
 });
 
 let pending = 0;

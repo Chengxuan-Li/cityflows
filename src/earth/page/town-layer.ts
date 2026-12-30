@@ -35,6 +35,7 @@ import {
 } from '../contract';
 import { materialFor } from '../build/materials';
 import { metresPerPixel } from './footprint';
+import { ask, BUILDING, buildingOfVertices, makeTint, numberTile } from './picking';
 
 const SIDE = 2 ** TILE_Z;
 /** The scene moves to a tile near the view when its own is this many tiles away. */
@@ -76,8 +77,15 @@ export function cameraOf(whole: Matrix4, target: Vector3) {
   return { world, projection: whole.clone().multiply(world) };
 }
 
+/** A building by its tile and its id there. */
+export interface BuildingAt {
+  tile: TileId;
+  id: string;
+}
+
 interface Shown {
   tile: TileId;
+  ids: string[];
   group: Group;
   bytes: number;
   risen: number;
@@ -117,6 +125,13 @@ export class TownLayer implements CustomLayerInterface {
   private readonly beside?: TownLayer;
   /** The part of the view's width that is drawn, 0 to 1. */
   private clip: readonly [number, number] = [0, 1];
+  /** Tiles came since the last frame that was drawn. */
+  private fresh = false;
+  /** The chosen building, tinted, and its tile's meshes that are drawn once more for it. */
+  private chosen?: BuildingAt;
+  private readonly mark = new Group();
+  private readonly tint = makeTint();
+  private question?: { x: number; y: number; tell(building?: BuildingAt): void };
 
   constructor({ id = 'town-buildings', beside, shadowPx = SHADOW_PX }: TownOptions = {}) {
     this.id = id;
@@ -133,7 +148,7 @@ export class TownLayer implements CustomLayerInterface {
     this.ground.position.y = 0.05;
     this.ground.receiveShadow = true;
     this.ground.onBeforeRender = this.asTheMap;
-    this.scene.add(this.ground);
+    this.scene.add(this.ground, this.mark);
     this.camera.matrixAutoUpdate = false;
   }
 
@@ -150,6 +165,8 @@ export class TownLayer implements CustomLayerInterface {
 
   onRemove() {
     this.waiting.clear();
+    this.answer();
+    this.tint.dispose();
     for (const { tile } of [...this.tiles.values()]) this.remove(tile);
     this.ground.geometry.dispose();
     (this.ground.material as ShadowMaterial).dispose();
@@ -157,6 +174,45 @@ export class TownLayer implements CustomLayerInterface {
     this.sun.dispose();
     if (!this.beside) this.renderer?.dispose();
     this.renderer = undefined;
+  }
+
+  /** The building at a point of the view, `x` and `y` parts of it from its top left; none where
+   * something else is in front. */
+  pick(x: number, y: number): Promise<BuildingAt | undefined> {
+    this.answer();
+    if (!this.tiles.size) return Promise.resolve(undefined);
+    return new Promise((tell) => {
+      this.question = { x, y, tell };
+      this.map?.triggerRepaint();
+    });
+  }
+
+  private answer(building?: BuildingAt) {
+    this.question?.tell(building);
+    this.question = undefined;
+  }
+
+  /** Tints a building, or none. */
+  choose(building?: BuildingAt) {
+    this.chosen = building;
+    this.markChosen();
+    this.map?.triggerRepaint();
+  }
+
+  private markChosen() {
+    this.mark.clear();
+    const { chosen } = this;
+    const shown = chosen && this.tiles.get(tileKey(chosen.tile));
+    const at = shown ? shown.ids.indexOf(chosen.id) : -1;
+    if (at < 0) return;
+    this.tint.uniforms.chosen!.value = at + 1;
+    for (const { geometry } of shown!.group.children as Mesh[])
+      if (geometry.hasAttribute(BUILDING)) {
+        const mesh = new Mesh(geometry, this.tint);
+        // Over the shadows on the ground.
+        mesh.renderOrder = 1;
+        this.mark.add(mesh);
+      }
   }
 
   /** Draws only what is between two parts of the view's width, 0 to 1 from the left. */
@@ -219,8 +275,10 @@ export class TownLayer implements CustomLayerInterface {
     // A tile built again does not rise again.
     // Nor does the town as it was, beside the one that stands.
     const risen = before || this.beside ? 1 : 0;
-    this.tiles.set(key, { tile: built.tile, group, bytes: built.bytes, risen });
+    this.tiles.set(key, { tile: built.tile, ids: built.ids, group, bytes: built.bytes, risen });
+    if (this.chosen && tileKey(this.chosen.tile) === key) this.markChosen();
     if (!before) this.news.push(key);
+    this.fresh = true;
     this.repaint();
   }
 
@@ -231,6 +289,7 @@ export class TownLayer implements CustomLayerInterface {
     if (!shown) return;
     this.free(shown);
     this.tiles.delete(key);
+    if (this.chosen && tileKey(this.chosen.tile) === key) this.markChosen();
     this.repaint();
   }
 
@@ -263,13 +322,16 @@ export class TownLayer implements CustomLayerInterface {
     group.scale.set(scale, scale, scale);
   }
 
-  private meshOf({ material, positions, normals, colours, index, attributes = {} }: TileMesh) {
+  private meshOf(built: TileMesh) {
+    const { material, positions, normals, colours, index, attributes = {} } = built;
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(positions, 3));
     geometry.setAttribute('normal', new BufferAttribute(normals, 3));
     if (colours) geometry.setAttribute('color', new BufferAttribute(colours, 3, true));
     for (const [name, { array, itemSize, normalized }] of Object.entries(attributes))
       geometry.setAttribute(name, new BufferAttribute(array, itemSize, normalized));
+    const buildings = buildingOfVertices(built);
+    if (buildings) geometry.setAttribute(BUILDING, new BufferAttribute(buildings, 1));
     geometry.setIndex(new BufferAttribute(index, 1));
     geometry.computeBoundingSphere();
     // Once on the GPU the page needs no second copy.
@@ -283,7 +345,10 @@ export class TownLayer implements CustomLayerInterface {
     mesh.receiveShadow = true;
     // A pane casts no shadow that its wall does not.
     mesh.castShadow = material !== 'glass';
-    mesh.onBeforeRender = this.asTheMap;
+    mesh.onBeforeRender = (_renderer, _scene, _camera, _geometry, drawnWith) => {
+      this.asTheMap();
+      numberTile(drawnWith, mesh.parent!.userData.number as number);
+    };
     return mesh;
   }
 
@@ -295,12 +360,22 @@ export class TownLayer implements CustomLayerInterface {
     if (renderer && this.compiled === 'no') this.compile(renderer);
     // On the globe itself, far out, no building is drawn.
     if (!map || !renderer || !this.tiles.size || defaultProjectionData.projectionTransition > 0)
-      return;
+      return this.answer();
+    // Of a town that is clipped away only new tiles are drawn, so that the graphics card has them;
+    // without shadows, whose map it then needs not hold.
+    const hidden = this.clip[0] >= this.clip[1];
+    if (hidden && !this.fresh) return this.answer();
+    this.fresh = false;
     const centre = map.getCenter();
     this.moveOrigin(tileAt(centre.lng, centre.lat));
     const moving = this.rise();
     const target = this.follow(defaultProjectionData.mainMatrix as unknown as number[], centre);
-    this.shade(target);
+    if (!hidden) this.shade(target);
+    const chosen = this.chosen && this.tiles.get(tileKey(this.chosen.tile));
+    if (chosen) {
+      this.mark.position.copy(chosen.group.position);
+      this.mark.scale.copy(chosen.group.scale);
+    }
     const canvas = map.getCanvas();
     renderer.resetState();
     renderer.setViewport(0, 0, canvas.width, canvas.height);
@@ -311,6 +386,7 @@ export class TownLayer implements CustomLayerInterface {
     }
     renderer.render(this.scene, this.camera);
     renderer.setScissorTest(false);
+    if (this.question) this.answer(this.under(renderer, this.question, canvas));
     renderer.resetState();
     if (moving) this.repaint();
     if (this.news.length) {
@@ -318,6 +394,17 @@ export class TownLayer implements CustomLayerInterface {
       this.news = [];
       this.onShown?.(news);
     }
+  }
+
+  private under(renderer: WebGLRenderer, at: { x: number; y: number }, view: HTMLCanvasElement) {
+    const tiles = [...this.tiles.values()];
+    tiles.forEach(({ group }, i) => (group.userData.number = i));
+    this.ground.visible = this.mark.visible = false;
+    const hit = ask(renderer, this.scene, this.camera, at, view);
+    this.ground.visible = this.mark.visible = true;
+    const shown = hit && tiles[hit.tile];
+    const id = shown?.ids[hit!.building];
+    return id === undefined ? undefined : { tile: shown!.tile, id };
   }
 
   /** The map keeps a thin slice of the depth for its flat layers. The shadows need all of it: in

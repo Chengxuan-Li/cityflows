@@ -12,6 +12,8 @@ interface Shown {
   /** As it was before the change. */
   before: Drawn;
   changed: number;
+  /** The change came with another level: how many buildings it drew otherwise is not known. */
+  unknown?: boolean;
   /** The rules it could not be built with. */
   failed?: string;
 }
@@ -32,7 +34,9 @@ export class ChangeCount {
 
   /** A change begins: what stands now is what it is compared with. */
   begin() {
-    for (const tile of this.tiles.values()) Object.assign(tile, { before: tile.now, changed: 0 });
+    for (const tile of this.tiles.values()) {
+      Object.assign(tile, { before: tile.now, changed: 0, unknown: false });
+    }
   }
 
   /** The rules of the change so far. */
@@ -54,8 +58,9 @@ export class ChangeCount {
     }
   }
 
-  /** The buildings changed in these tiles, and whether some are still to be built again. */
-  in(view: TileId[]): { changed: number; counting: boolean } | undefined {
+  /** The buildings changed in these tiles, whether some are still to be built again, and whether
+   * there may be more than could be counted. */
+  in(view: TileId[]): { changed: number; counting: boolean; atLeast?: true } | undefined {
     if (this.wanted === undefined) return;
     const shown = view.flatMap((tile) => this.tiles.get(tileKey(tile)) ?? []);
     return {
@@ -63,6 +68,7 @@ export class ChangeCount {
       counting: shown.some(
         ({ now, failed }) => now.rules !== this.wanted && failed !== this.wanted,
       ),
+      ...(shown.some(({ unknown }) => unknown) && { atLeast: true as const }),
     };
   }
 
@@ -75,7 +81,9 @@ export class ChangeCount {
       return;
     }
     // Another level draws every building otherwise: it is compared from here on.
-    if (shown.now.rules === rules || levelOf(shown.before) !== levelOf(now)) shown.before = now;
+    const otherLevel = levelOf(shown.before) !== levelOf(now);
+    if (otherLevel && shown.now.rules !== rules) shown.unknown = true;
+    if (shown.now.rules === rules || otherLevel) shown.before = now;
     else shown.changed = changedIn(shown.before, now);
     shown.now = now;
   }
