@@ -424,6 +424,151 @@ describe('the network', () => {
   });
 });
 
+describe('the quick first answer', () => {
+  const roofless = { roof_color: '#112233' };
+  const world: World = {
+    building: [
+      { id: 'inside', rings: [box(1000, 1000, 60, 40)], props: { height: 9, ...roofless } },
+      // Over the edge, and whole in the tile's margin.
+      { id: 'margin', rings: [box(4060, 2000, 60, 30)] },
+      { id: 'cut', rings: [box(3900, 3000, 300, 50)], props: roofless },
+      { id: 'cut-part', rings: [box(4000, 500, 150, 50)] },
+      { id: 'theirs', rings: [box(4090, 2500, 60, 30)] },
+    ],
+    building_part: [
+      { id: 'p', rings: [box(1000, 1000, 30, 40)], props: { building_id: 'inside', height: 12 } },
+      { id: 'q', rings: [box(4100, 500, 61, 50)], props: { building_id: 'cut-part' } },
+    ],
+    division_area: [{ rings: [box(0, 0, 4096, 4096)], props: { country: 'DE', region: 'DE-BW' } }],
+    free: {
+      building: [
+        { rings: [box(1000, 1000, 60, 40)], props: { render_height: 9, render_min_height: 0 } },
+        { rings: [box(4060, 2000, 60, 30)], props: { render_height: 7, render_min_height: 0 } },
+        { rings: [box(3900, 3000, 300, 50)], props: { render_height: 8, render_min_height: 0 } },
+      ],
+      landcover: [{ rings: [box(100, 100, 200, 300)], props: { class: 'wood' } }],
+    },
+  };
+  const first = ({ fetchTileFirst }: Opened, signal?: AbortSignal) =>
+    fetchTileFirst(14, HOME.x, HOME.y, signal);
+  const refs = (tile: TileFeatures) => buildingsOf(tile).map(({ ref }) => ref);
+  const paths = ({ seen }: Opened) => seen.asked.map((url) => url.split('/').at(-1));
+
+  it('holds the whole buildings only, as the full answer has them', async () => {
+    const tiles = open(world, undefined, { woods: true });
+    const quickly = await first(tiles);
+    expect(quickly.partial).toBe(true);
+    expect('country' in quickly).toBe(false);
+    expect(refs(quickly)).toEqual(['overture:building/inside', 'overture:building/margin']);
+    expect(quickly.features).toHaveLength(2);
+    expect(quickly.roofShapeUnmapped).toEqual(['overture:building/inside']);
+
+    const full = await at(tiles);
+    expect('partial' in full).toBe(false);
+    expect(refs(full).sort()).toEqual(
+      ['cut', 'cut-part', 'inside', 'margin'].map((id) => `overture:building/${id}`),
+    );
+    const byRef = new Map(buildingsOf(full).map((feature) => [feature.ref, feature]));
+    for (const feature of buildingsOf(quickly)) expect(byRef.get(feature.ref)).toEqual(feature);
+    expect([...full.roofShapeUnmapped!].sort()).toEqual([
+      'overture:building/cut',
+      'overture:building/inside',
+    ]);
+    // The full answer, once it is here, is the quickest.
+    expect(await first(tiles)).toBe(full);
+  });
+
+  it('reads the header, then the tile, and the full answer reads neither again', async () => {
+    const tiles = open(world);
+    await first(tiles);
+    expect(paths(tiles)).toEqual(['buildings.pmtiles', 'buildings.pmtiles']);
+    await at(tiles);
+    // Eight neighbours, and the borders: header and tile.
+    expect(tiles.seen.asked).toHaveLength(2 + 8 + 2);
+    expect(tiles.seen.twice).toBe(0);
+  });
+
+  it('needs one request after a warm start', async () => {
+    const tiles = open(world);
+    await tiles.warm();
+    expect(paths(tiles).sort()).toEqual(['buildings.pmtiles', 'divisions.pmtiles']);
+    await tiles.warm();
+    await first(tiles);
+    expect(tiles.seen.asked).toHaveLength(3);
+    await at(tiles);
+    expect(tiles.seen.asked).toHaveLength(3 + 8 + 1);
+    expect(tiles.seen.twice).toBe(0);
+  });
+
+  it('goes before a full answer that is asked for at the same time', async () => {
+    const tiles = open(world);
+    let sent = 0;
+    const quickly = first(tiles).then((tile) => {
+      sent = tiles.seen.asked.length;
+      return tile;
+    });
+    const full = at(tiles);
+    expect((await quickly).partial).toBe(true);
+    // Its own two alone until it was there.
+    expect(sent).toBe(2);
+    expect(buildingsOf(await full)).toHaveLength(4);
+    expect(tiles.seen.twice).toBe(0);
+  });
+
+  it('says the country where it is known already', async () => {
+    const tiles = open(world);
+    const { lon, lat } = frameOf(HOME);
+    await tiles.countryAt(lon, lat);
+    expect(await first(tiles)).toMatchObject({ country: 'DE', subdivision: 'DE-BW' });
+  });
+
+  it('can be given up, and leaves the full answer be', async () => {
+    const tiles = open(world);
+    const stop = new AbortController();
+    const quickly = first(tiles, stop.signal),
+      full = at(tiles);
+    stop.abort();
+    await expect(quickly).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(first(tiles, stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(buildingsOf(await full)).toHaveLength(4);
+  });
+
+  it('comes from OpenFreeMap too, with the same names', async () => {
+    const tiles = open(world, (url) =>
+      url.includes('overturemaps') ? new Response('', { status: 410 }) : undefined,
+    );
+    await expect(tiles.warm()).resolves.toBeUndefined();
+    const quickly = await first(tiles);
+    expect([quickly.source, quickly.partial]).toEqual(['openfreemap', true]);
+    expect(tiles.buildingSource().source).toBe('openfreemap');
+    expect(buildingsOf(quickly)).toHaveLength(2);
+    const full = await at(tiles);
+    expect(buildingsOf(full)).toHaveLength(3);
+    // It gives no roofs, so it fills none in.
+    expect('roofShapeUnmapped' in full).toBe(false);
+    for (const feature of buildingsOf(quickly)) expect(full.features).toContainEqual(feature);
+  });
+
+  it('names a building for a part whose roof was filled in, and none that says its shape', async () => {
+    const roof = { roof_shape: 'flat', roof_color: '#112233' };
+    const tiles = open({
+      building: [
+        { id: 'flat', rings: [box(1000, 1000, 60, 40)], props: roof },
+        { id: 'plain', rings: [box(1500, 1000, 60, 40)] },
+        { id: 'parted', rings: [box(2000, 1000, 60, 40)], props: roof },
+      ],
+      building_part: [
+        {
+          id: 'p',
+          rings: [box(2000, 1000, 30, 40)],
+          props: { building_id: 'parted', roof_material: 'slate' },
+        },
+      ],
+    });
+    expect((await at(tiles)).roofShapeUnmapped).toEqual(['overture:building/parted']);
+  });
+});
+
 describe('the country', () => {
   it('comes from the borders round the tile', async () => {
     const tiles = open({

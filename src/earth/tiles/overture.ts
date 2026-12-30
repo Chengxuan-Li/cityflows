@@ -63,6 +63,17 @@ export class Archive {
     }
   }
 
+  /** Reads the header and the root directory, which are one request, before a tile is asked for. */
+  async warm() {
+    const tiles = (this.tiles ??= new PMTiles(this.source()));
+    try {
+      await tiles.getHeader();
+    } catch (error) {
+      if (this.tiles === tiles) this.tiles = undefined;
+      throw error;
+    }
+  }
+
   private source(): Source {
     const { host, url } = this;
     return {
@@ -308,7 +319,7 @@ const KEPT = 64;
 /** Reads tiles of the archive. */
 export class OvertureTiles {
   private readonly kept = new Kept<Read>(KEPT);
-  private readonly archive: Archive;
+  readonly archive: Archive;
   readonly leftOut: LeftOut = { underground: 0, tooSmall: 0 };
 
   constructor(
@@ -318,25 +329,33 @@ export class OvertureTiles {
     this.archive = new Archive(host, archiveUrl('buildings', release));
   }
 
+  /** A tile's data; `dx` and `dy` tiles east and south of `tile`. */
+  private at(tile: TileId, dx: number, dy: number, signal?: AbortSignal): Promise<Read> {
+    const side = 2 ** TILE_Z;
+    const y = tile.y + dy;
+    const other: TileId = { z: TILE_Z, x: (((tile.x + dx) % side) + side) % side, y };
+    if (y < 0 || y >= side) return Promise.resolve(readTile(undefined, other));
+    return this.kept.get(
+      `${other.x}/${y}`,
+      async (stop) => readTile(await this.archive.read(TILE_Z, other.x, y, stop), other),
+      signal,
+    );
+  }
+
+  /** Those of the buildings a tile owns that its own data hold whole: one tile is read. They are
+   * the very features that `read` gives. */
+  async readFirst(tile: TileId, signal?: AbortSignal): Promise<ContextAreaFeature[]> {
+    return [...(await this.at(tile, 0, 0, signal)).done];
+  }
+
   /** The buildings a tile owns, whole. */
   async read(tile: TileId, signal?: AbortSignal): Promise<ContextAreaFeature[]> {
-    const side = 2 ** TILE_Z;
-    const at = (dx: number, dy: number): Promise<Read> => {
-      const y = tile.y + dy;
-      const other: TileId = { z: TILE_Z, x: (((tile.x + dx) % side) + side) % side, y };
-      if (y < 0 || y >= side) return Promise.resolve(readTile(undefined, other));
-      return this.kept.get(
-        `${other.x}/${y}`,
-        async (stop) => readTile(await this.archive.read(TILE_Z, other.x, y, stop), other),
-        signal,
-      );
-    };
     // Its own tile is asked for first.
-    const own = at(0, 0);
+    const own = this.at(tile, 0, 0, signal);
     const leftOut = { underground: 0, tooSmall: 0 };
     const joined = await joinShared(
       metresPerUnit(tile),
-      (dx, dy) => (dx || dy ? at(dx, dy) : own),
+      (dx, dy) => (dx || dy ? this.at(tile, dx, dy, signal) : own),
       leftOut,
     );
     const { done, leftOut: left } = await own;

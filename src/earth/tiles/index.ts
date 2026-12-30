@@ -3,7 +3,9 @@
  * in node. */
 import { TILE_Z, frameOf, type BuildingSource, type FetchTile, type TileId } from '../contract';
 import type { TileFeatures } from '../contract';
+import type { ContextAreaFeature } from '../../schema/city';
 import { Countries, type Where } from './country';
+import { hasFilledShape } from './facts';
 import { Host, Kept, netDefaults, type NetOptions } from './net';
 import { OpenFreeMapTiles } from './openfreemap';
 import { OVERTURE_RELEASE, OvertureTiles, type LeftOut } from './overture';
@@ -28,6 +30,14 @@ export interface TilesStats {
 }
 export interface Tiles {
   fetchTile: FetchTile;
+  /** A quick answer from the tile's own data alone: those of its buildings that lie wholly in
+   * them, just as `fetchTile` gives them, with `partial` set; no woods, and the country only if it
+   * is known already. Where the full answer is here already, that one. `fetchTile` may be called
+   * at the same time: it lets this one go first, and reads nothing again. */
+  fetchTileFirst: FetchTile;
+  /** Makes ready for the first tile, before a place is known: one request to each of Overture's two
+   * archives. For the page's start. Never rejects. */
+  warm: () => Promise<void>;
   /** The source of the tiles fetched from now on. It changes once at most, to OpenFreeMap. */
   buildingSource: () => SourceState;
   /** Told when the source changes. The result ends that. */
@@ -48,6 +58,13 @@ const KEPT = 32;
 /** So many tiles one after the other that cannot be read end the use of Overture, though its
  * archive answers. */
 const FAILURES = 3;
+/** The longest that full answers wait for the first ones that were asked for before them. */
+const FIRST_MS = 3000;
+
+const shapesFilled = (buildings: ContextAreaFeature[]): Partial<TileFeatures> => {
+  const refs = buildings.filter(hasFilledShape).map(({ ref }) => ref!);
+  return refs.length ? { roofShapeUnmapped: refs } : {};
+};
 
 /** A session's reader. The page uses the one below; tests make their own. */
 export function createTiles(options: TilesOptions = {}): Tiles {
@@ -62,6 +79,8 @@ export function createTiles(options: TilesOptions = {}): Tiles {
   const listeners = new Set<(state: SourceState) => void>();
   let failures = 0,
     fellBack: string | undefined;
+  /** Quick answers on their way. */
+  const firsts = new Set<Promise<unknown>>();
 
   const buildingSource = (): SourceState =>
     fellBack === undefined
@@ -75,23 +94,24 @@ export function createTiles(options: TilesOptions = {}): Tiles {
       return other;
     });
 
-  async function buildings(tile: TileId, signal: AbortSignal) {
+  async function buildings(tile: TileId, how: 'read' | 'readFirst', signal?: AbortSignal) {
     if (fellBack === undefined) {
       try {
-        const features = await overture.read(tile, signal);
+        const features = await overture[how](tile, signal);
         failures = 0;
         return { features, source: 'overture', release: overture.release } as const;
       } catch (error) {
-        signal.throwIfAborted();
-        failures++;
+        signal?.throwIfAborted();
+        // The full answer fails with the first, and is counted.
+        if (how === 'read') failures++;
         // One tile that fails while the archive is there is asked for again by who wants it.
         if (failures < FAILURES && (await overture.isThere())) throw error;
         let features;
         try {
-          features = await free.read(tile, signal);
+          features = await free[how](tile, signal);
         } catch {
           // Neither can be read: it is this side's connection, and says nothing of Overture.
-          signal.throwIfAborted();
+          signal?.throwIfAborted();
           throw error;
         }
         if (fellBack === undefined) {
@@ -102,25 +122,62 @@ export function createTiles(options: TilesOptions = {}): Tiles {
         return { features, source: 'openfreemap', release: free.release } as const;
       }
     }
-    const features = await free.read(tile, signal);
+    const features = await free[how](tile, signal);
     return { features, source: 'openfreemap', release: free.release } as const;
   }
 
   async function load(tile: TileId, signal: AbortSignal): Promise<TileFeatures> {
+    // Neighbours, borders and woods would share the line with a quick answer.
+    if (firsts.size) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise((done) => (timer = setTimeout(done, FIRST_MS)));
+      await Promise.race([Promise.allSettled(firsts), late]);
+      clearTimeout(timer);
+      signal.throwIfAborted();
+    }
     const frame = frameOf(tile);
     const [{ features, source, release }, where, woods] = await Promise.all([
-      buildings(tile, signal),
+      buildings(tile, 'read', signal),
       orElse<Where>(countries.at(frame.lon, frame.lat, signal), {}, signal),
       withWoods ? orElse(free.woods(tile, signal), [], signal) : [],
     ]);
-    return { tile, frame, features: [...features, ...woods], ...where, source, release };
+    return {
+      ...{ tile, frame, features: [...features, ...woods], ...where, source, release },
+      ...shapesFilled(features),
+    };
   }
+
+  async function first(tile: TileId, signal?: AbortSignal): Promise<TileFeatures> {
+    const { features, source, release } = await buildings(tile, 'readFirst', signal);
+    const frame = frameOf(tile);
+    return {
+      ...{ tile, frame, features, ...countries.known(frame.lon, frame.lat), source, release },
+      ...shapesFilled(features),
+      partial: true,
+    };
+  }
+
+  const wrongZoom = (z: number) =>
+    Promise.reject(new Error(`tiles are of zoom ${TILE_Z}, not ${z}`));
 
   return {
     fetchTile: (z, x, y, signal) =>
       z === TILE_Z
         ? kept.get(`${x}/${y}`, (stop) => load({ z, x, y }, stop), signal)
-        : Promise.reject(new Error(`tiles are of zoom ${TILE_Z}, not ${String(z)}`)),
+        : wrongZoom(z),
+    fetchTileFirst(z, x, y, signal) {
+      if (z !== TILE_Z) return wrongZoom(z);
+      const full = signal?.aborted ? undefined : kept.peek(`${x}/${y}`);
+      if (full) return Promise.resolve(full);
+      const answer = first({ z, x, y }, signal);
+      const done = () => void firsts.delete(answer);
+      firsts.add(answer);
+      answer.then(done, done);
+      return answer;
+    },
+    warm: async () => {
+      await Promise.allSettled([overture.archive.warm(), countries.warm()]);
+    },
     buildingSource,
     onSourceChange(heard) {
       listeners.add(heard);
@@ -140,4 +197,5 @@ export function createTiles(options: TilesOptions = {}): Tiles {
 }
 
 /** The session's own. */
-export const { fetchTile, buildingSource, onSourceChange, countryAt, stats } = createTiles();
+export const { fetchTile, fetchTileFirst, warm, buildingSource, onSourceChange, countryAt, stats } =
+  createTiles();
