@@ -12,8 +12,10 @@ import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View }
 import { arrivalAt, flightEase, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { wireCard } from './building-card';
 import { wireCompare } from './compare';
+import { discPx, globeBeside, hasGrown, movedFor, zoomFor } from './first-globe';
 import { LoadGuard, rememberedStep, rememberStep } from './load-guard';
 import { retryMap } from './map-retry';
+import { LongWait } from './long-wait';
 import { farLayers, FIRST_NAMES, LETTERS, MAP_SOURCE, mapStyle } from './map-style';
 import { RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
@@ -51,10 +53,21 @@ let place = start?.place;
 let touched = false;
 for (const name of ['pointerdown', 'keydown', 'wheel'])
   window.addEventListener(name, () => (touched = true), { once: true });
-const opening = start?.view ?? START;
+/** The globe beside the text of the first page, for the page's size now. */
+function besideText() {
+  const { clientWidth: width, clientHeight: height } = element('map');
+  const text = document.querySelector('.ask')!.getBoundingClientRect();
+  const foot = document.querySelector<HTMLElement>('.credits')!.offsetHeight;
+  return globeBeside(text, { width, height }, foot, discPx(START, height));
+}
+let firstGlobe = besideText();
+const firstZoom = () => zoomFor(firstGlobe.radius, START.lat, element('map').clientHeight);
+const opening = start?.view ?? { ...START, zoom: firstZoom() };
 
 const map = new GlMap({
   container: 'map',
+  // In a low window the globe of the first page is smaller than zoom 0 draws it.
+  minZoom: -2,
   style: mapStyle(),
   center: [opening.lon, opening.lat],
   zoom: opening.zoom,
@@ -129,7 +142,11 @@ const rules = wireRules({
   keepAddress,
   link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
   onRules: (own, changed) => compare.setRules(own, changed),
-  onLeft: () => (place = undefined),
+  onLeft: () => {
+    place = undefined;
+    element<HTMLInputElement>('words').value = '';
+    choices.hidden = true;
+  },
 });
 const detailOf = (distanceM: number) =>
   small || distanceM > guard.load.townReachM ? ('light' as const) : ('town' as const);
@@ -174,6 +191,8 @@ const card = wireCard({
   told: rules.told,
 });
 
+/** While the page itself ends a movement: a flight that gives way to the next one, say. */
+let turning = false;
 let pending = 0;
 let failures: string[] = [];
 /** The view a flight ends at: its tiles are loaded on the way. */
@@ -231,11 +250,14 @@ element('search-credits').replaceChildren(
   }),
 );
 
+/** Buildings of the place are on their way and none stands yet. */
+const wait = new LongWait(tell);
+
 function tell() {
   const near = map.getZoom() >= CHOOSING_ZOOM || bound !== undefined;
   document.body.dataset.at = near ? 'town' : 'globe';
   // Nearer than this the map lies under the heading, which is told apart from the dark sky only.
-  document.body.toggleAttribute('data-land', map.getZoom() > START.zoom + 0.5);
+  document.body.toggleAttribute('data-land', hasGrown(firstGlobe, discNow()));
   element('place').hidden = !near;
   element('place-name').textContent = place?.name ?? coordinates(bound ?? viewOf());
   const { givenUp, nextMs } = stream.failing;
@@ -249,7 +271,44 @@ function tell() {
           ? 'Some buildings could not be loaded.'
           : '';
   element('retry').hidden = !givenUp || nextMs !== undefined || pending > 0 || !!bound;
+  wait.waiting = (pending > 0 || nextMs !== undefined) && !town.report().tiles;
+  element('slow').hidden = !wait.isLong;
 }
+
+const discNow = () =>
+  discPx({ zoom: map.getZoom(), lat: map.getCenter().lat }, map.getContainer().clientHeight);
+/** Moves the map's element, so that the globe stands beside the text while it is small. */
+function moveAside() {
+  const { clientWidth: width, clientHeight: height, style } = map.getContainer();
+  const { x, y } = movedFor(firstGlobe, discNow(), { width, height });
+  style.transform = x || y ? `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)` : '';
+}
+moveAside();
+map.on('move', moveAside);
+/** The page has another size, or its letters are there. */
+function placeAnew() {
+  // Without the headline there is nothing to stand beside.
+  if (document.body.dataset.at === 'globe' && !document.body.hasAttribute('data-land')) {
+    firstGlobe = besideText();
+    if (!start && !bound && !touched && Math.abs(map.getZoom() - firstZoom()) > 0.01) {
+      // The visitor went nowhere: the address stays as it is.
+      turning = true;
+      map.setZoom(firstZoom());
+      turning = false;
+    }
+  }
+  moveAside();
+}
+map.on('resize', placeAnew);
+void document.fonts.ready.then(placeAnew);
+// Until the style is there the map is flat, and a low window holds it larger and nearer the equator.
+map.once('style.load', () => {
+  if (start || bound || touched) return;
+  turning = true;
+  map.jumpTo({ center: [START.lon, START.lat], zoom: firstZoom() });
+  turning = false;
+  moveAside();
+});
 element('retry').addEventListener('click', () => stream.retry());
 
 const addressOf = (view: View) =>
@@ -339,9 +398,6 @@ async function findCountry({ lon, lat }: View, chosen: Place) {
   keepAddress();
 }
 
-/** While a flight gives way to the next one. */
-let turning = false;
-
 function goTo(view: View, chosen?: Place, link?: string) {
   // Else the end of the flight before would be taken for this one's.
   turning = true;
@@ -349,6 +405,7 @@ function goTo(view: View, chosen?: Place, link?: string) {
   map.stop();
   turning = false;
   place = chosen;
+  wait.end();
   if (chosen) void findCountry(view, chosen);
   bound = view;
   Object.assign(times, {
