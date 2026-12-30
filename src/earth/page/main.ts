@@ -1,8 +1,8 @@
 /** The preview's page (earth.html): a globe, a search box, the flight down, and the town. */
 import { Map as GlMap, setWorkerUrl, type VectorTileSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import type { Camera, FetchTile } from '../contract';
+import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import { tileKey, type BuildReply, type Camera, type FetchTile } from '../contract';
 import { current } from '../rules';
 import { countryAt, fetchTile, onSourceChange, stats } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
@@ -60,22 +60,47 @@ map.on('load', () => map.addLayer(town, FIRST_NAMES));
 // ---------------------------------------------------------------------------------------------
 // The tiles round the view.
 
+interface Mark {
+  at: number;
+  tile: string;
+}
+/** What the pictures and the timings read (bench/earth-shots.mjs); ms since the page opened. */
+const times: {
+  chosen?: number;
+  arrived?: number;
+  first?: number;
+  /** Every tile in view stands; and the last change of what is drawn, windows and all. */
+  full?: number;
+  last?: number;
+  /** When each tile's features were there, and when it came back from its worker. */
+  features: Mark[];
+  builds: (Mark & { ms: number; detail?: string; bytes: number })[];
+} = { features: [], builds: [] };
+
 /** The country chooses the regional rules; where a tile does not say its own, the place does. */
 const fetchWithCountry: FetchTile = async (z, x, y, signal) => {
   const features = await fetchTile(z, x, y, signal);
+  times.features.push({ at: performance.now(), tile: tileKey({ z, x, y }) });
   if (features.country || !place?.country) return features;
   return { ...features, country: place.country, subdivision: place.subdivision };
 };
+const newWorker = () => {
+  const worker = new Worker(new URL('../build.worker.ts', import.meta.url), { type: 'module' });
+  worker.addEventListener('message', ({ data }: MessageEvent<BuildReply>) => {
+    if (data.type !== 'built') return;
+    const { tile, detail, bytes } = data.built;
+    times.builds.push({ at: performance.now(), tile: tileKey(tile), ms: data.ms, detail, bytes });
+  });
+  return worker;
+};
 const stream = createStream({
   fetchTile: fetchWithCountry,
-  newWorker: () => new Worker(new URL('../build.worker.ts', import.meta.url), { type: 'module' }),
+  newWorker,
   rules: current,
   maxBytes: room,
   detailOf: (distanceM) => (small || distanceM > TOWN_REACH_M ? 'light' : 'town'),
 });
 
-/** What the pictures and the timings read (bench/earth-shots.mjs); ms since the page opened. */
-const times: { chosen?: number; arrived?: number; first?: number; full?: number } = {};
 let pending = 0;
 let failures: string[] = [];
 /** The view a flight ends at: its tiles are loaded on the way. */
@@ -114,6 +139,7 @@ onSourceChange(() => (element('fallback').hidden = false));
 town.onShown = () => {
   times.first ??= performance.now();
   if (!pending) times.full ??= performance.now();
+  times.last = performance.now();
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -162,7 +188,9 @@ function readAhead(view: View) {
   const url = tilesUrl();
   if (!url) return;
   for (const { z, x, y } of tilesOnTheWay(view, map.getZoom()))
-    fetch(url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`)).catch(() => {});
+    fetch(url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`), {
+      priority: 'low',
+    }).catch(() => {});
 }
 
 /** The codes that choose the regional rules, by the borders of the building data. */
@@ -182,6 +210,8 @@ function goTo(view: View, chosen?: Place) {
     arrived: undefined,
     first: undefined,
     full: undefined,
+    features: [],
+    builds: [],
   });
   map.flyTo({
     center: [view.lon, view.lat],
@@ -246,6 +276,8 @@ function pick(places: Found[], at: number) {
   );
   choices.hidden = places.length < 2;
   choices.open = false;
+  // Most towns stay in the tile the search names: its buildings are asked for at once.
+  stream.setView(cameraOf(arrivalAt(places[at]!)));
   void atItsCentre(places[at]!, tilesUrl()).then((found) => {
     if (mine === choosing) choose(found);
   });

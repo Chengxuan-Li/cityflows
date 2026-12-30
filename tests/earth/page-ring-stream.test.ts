@@ -241,11 +241,12 @@ describe('the ring stream', () => {
     const { stream, all, asked, changes } = setUp({ detailOf: far });
     stream.setView(camera());
     await all();
-    const first = levels(asked);
-    expect(first[0]![1]).toBe('town');
+    // The last level each tile was asked for.
+    const first = new Map(levels(asked));
+    expect([...first.values()]).toContain('town');
     for (const [key, detail] of first)
       expect(detail, key).toBe(far(distanceTo(tileOf(key), camera())));
-    const light = first.filter(([, detail]) => detail === 'light').map(([key]) => key);
+    const light = [...first].filter(([, detail]) => detail === 'light').map(([key]) => key);
     expect(light.length).toBeGreaterThan(0);
     changes.length = 0;
     stream.setView(camera({ lon: 7.87 }));
@@ -253,6 +254,19 @@ describe('the ring stream', () => {
     const rebuilt = changes.flatMap((change) => change.rebuilt);
     expect(rebuilt.map(({ tile }) => tileKey(tile)).some((key) => light.includes(key))).toBe(true);
     expect(changes.reduce((sum, { buildingsChanged }) => sum + buildingsChanged, 0)).toBe(0);
+  });
+
+  it('fetches the nearest tile alone, and shows every tile light before any is built again', async () => {
+    const { stream, all, asked, fetchTile } = setUp({ detailOf: () => 'town' });
+    stream.setView(camera());
+    expect(fetchTile).toHaveBeenCalledTimes(1);
+    await all();
+    const count = tilesInView(camera()).length;
+    const order = levels(asked).map(([, detail]) => detail);
+    expect(order).toEqual([
+      ...Array.from({ length: count }, () => 'light'),
+      ...Array.from({ length: count }, () => 'town'),
+    ]);
   });
 
   it('keeps a level until a tile is well past the limit', async () => {
@@ -276,11 +290,14 @@ describe('the ring stream', () => {
 
   it('does not build for ever with a build that does not heed the level', async () => {
     const { stream, all, asked } = setUp({ detailOf: far, heedsDetail: false });
+    stream.setView(camera());
+    await all();
+    const count = levels(asked).length;
     for (let i = 0; i < 3; i++) {
       stream.setView(camera());
       await all();
     }
-    expect(levels(asked)).toHaveLength(tilesInView(camera()).length);
+    expect(levels(asked)).toHaveLength(count);
   });
 
   it('says nothing after it was ended', async () => {

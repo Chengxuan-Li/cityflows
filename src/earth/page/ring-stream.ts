@@ -24,8 +24,12 @@ const KEPT_MARGIN = 0.5;
 /** A loaded tile keeps its level until it is this far past the limit, metres: a camera on the
  * limit does not have it built to and fro. */
 const LEVEL_MARGIN_M = 200;
-/** Tiles fetched at once. */
+/** Tiles fetched at once. The first goes alone: on a slow link others beside it only delay the
+ * first buildings. */
 const FETCHES = 4;
+/** What a tile is first built at where levels are asked for: a quarter of the work, so that
+ * something stands soon. Its own level follows when all tiles in view are shown. */
+const FIRST_LEVEL: Detail = 'light';
 /** After a failure a tile is left alone this long, and each time twice as long. */
 const REST_MS = 4000;
 
@@ -92,6 +96,8 @@ export class RingStream implements Stream {
     private readonly workers = poolSize(),
   ) {
     this.rules = options.rules;
+    // Its script is loaded with the page, not once the first tile is there.
+    this.addWorker();
   }
 
   setView(camera: Camera) {
@@ -153,10 +159,10 @@ export class RingStream implements Stream {
     const { detailOf } = this.options;
     if (!detailOf) return 'town';
     const far = distanceTo(tile, camera);
-    const shown = this.entries.get(tileKey(tile))?.shown?.asked;
-    return shown &&
-      [-LEVEL_MARGIN_M, LEVEL_MARGIN_M].some((more) => detailOf(Math.max(0, far + more)) === shown)
-      ? shown
+    const had = this.entries.get(tileKey(tile))?.detail;
+    return had &&
+      [-LEVEL_MARGIN_M, LEVEL_MARGIN_M].some((more) => detailOf(Math.max(0, far + more)) === had)
+      ? had
       : detailOf(far);
   }
 
@@ -202,20 +208,25 @@ export class RingStream implements Stream {
     entry.job = undefined;
   }
 
-  /** Starts what can be started: the nearest tiles first, new ones and those out of date alike. */
+  /** Starts what can be started, the nearest tiles first: those not shown yet, those of earlier
+   * rules, and when every tile in view is shown those of another level. */
   private work() {
     const inOrder = [...this.entries.values()].sort((a, b) => a.rank - b.rank);
     let fetching = inOrder.filter((entry) => entry.fetching).length;
-    for (const entry of inOrder) {
-      if (entry.features) {
-        const { shown, detail } = entry;
-        const fits = shown?.rules === this.rulesCount && shown.asked === detail;
-        if (!entry.job && !fits) this.build(entry);
-      } else if (!entry.fetching && fetching < FETCHES) {
+    const atOnce = inOrder.some(({ features }) => features) ? FETCHES : 1;
+    for (const entry of inOrder)
+      if (!entry.features && !entry.fetching && fetching < atOnce) {
         fetching++;
         void this.fetch(entry);
       }
-    }
+    const ready = inOrder.filter(({ features, job }) => features && !job);
+    for (const entry of ready)
+      if (!entry.shown) this.build(entry, this.options.detailOf ? FIRST_LEVEL : entry.detail);
+    for (const entry of ready)
+      if (entry.shown && entry.shown.rules !== this.rulesCount) this.build(entry, entry.detail);
+    if (inOrder.some(({ rank, shown }) => rank < ASIDE && !shown)) return;
+    for (const entry of ready)
+      if (!entry.job && entry.shown!.asked !== entry.detail) this.build(entry, entry.detail);
   }
 
   private async fetch(entry: Entry) {
@@ -234,24 +245,27 @@ export class RingStream implements Stream {
     this.tell();
   }
 
-  private build(entry: Entry) {
+  private build(entry: Entry, detail: Detail) {
     const free = this.freeWorker();
     if (!free) return;
     const id = ++this.jobs;
     free.job = id;
-    entry.job = { worker: free, id, rules: this.rulesCount, detail: entry.detail };
+    entry.job = { worker: free, id, rules: this.rulesCount, detail };
     free.worker.postMessage({
       type: 'build',
       job: id,
       features: entry.features!,
       rules: this.rules,
-      options: { detail: entry.detail },
+      options: { detail },
     } satisfies BuildRequest);
   }
 
   private freeWorker(): PoolWorker | undefined {
     const free = this.pool.find(({ job }) => job === undefined);
-    if (free || this.pool.length >= this.workers) return free;
+    return free || this.pool.length >= this.workers ? free : this.addWorker();
+  }
+
+  private addWorker() {
     const made: PoolWorker = { worker: this.options.newWorker() };
     made.worker.onmessage = ({ data }: MessageEvent<BuildReply>) => this.answered(made, data);
     // A worker that cannot run at all says so here, without a job's number.
