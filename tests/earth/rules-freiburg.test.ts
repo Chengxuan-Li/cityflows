@@ -2,7 +2,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { buildTile } from '../../src/earth/build';
 import { changedBetween, type Rules, type TileFeatures } from '../../src/earth/contract';
 import { current, named, plain } from '../../src/earth/rules';
-import { isBlock, outlineM2 } from '../../src/render/building-height';
+import { ruledBuildings } from '../../src/earth/rules/apply';
+import { isBlock, outlineM2, ruleHeightM } from '../../src/render/building-height';
+import { storeysM } from '../../src/render3d/building-look';
+import { facadeLayout } from '../../src/render3d/facade-style';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { freiburgTile, pictureHash } from './freiburg-tile';
 
@@ -91,6 +94,28 @@ describe('rules on Freiburg', () => {
     );
     expect(houses.length).toBeGreaterThan(500);
     expect(houses.filter((f) => moved.has(f.ref!))).toEqual([]);
+  });
+
+  it('draws whole storeys: a mean between one and two is some of each', () => {
+    const houses = areas().filter(
+      (f) =>
+        f.class === 'building' &&
+        !f.parts?.length &&
+        !isBlock(f.sub, outlineM2(f.rings)) &&
+        ruleHeightM(f, current) !== undefined,
+    );
+    const heights = (defaultHeightM: number) =>
+      ruledBuildings(houses, with_({ defaultHeightM })).map(({ heightM }) => heightM!);
+    expect(heights(5).length).toBeGreaterThan(50);
+    expect(new Set(heights(5).map((m) => m.toFixed(1)))).toEqual(new Set(['3.1', '5.9']));
+    const mean = heights(5).reduce((a, b) => a + b, 0) / heights(5).length;
+    expect(Math.abs(mean - 5)).toBeLessThan(0.2);
+    // Who has two keeps them as the mean goes up.
+    expect(heights(5.4).every((m, i) => m >= heights(5)[i]!)).toBe(true);
+    expect(new Set(heights(2))).toEqual(new Set([storeysM(1)]));
+    expect(new Set(heights(7.3))).toEqual(new Set([7.3]));
+    for (const n of [1, 2])
+      expect(facadeLayout(storeysM(n), undefined, false, 3, 0).storeys).toBe(n);
   });
 
   it.each([
