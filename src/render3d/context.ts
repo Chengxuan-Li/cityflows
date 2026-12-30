@@ -665,11 +665,30 @@ export interface RoofSource {
    * office's (context.ts facadeKind), for its balconies. */
   wallM?: number;
   office?: boolean;
+  /** Its facade kind and variant, as the walls' `facade.x` carries them (`outlineFacts`). */
+  kind?: number;
   /** TASK-546: the verdict its walls were drawn by (facade-style.ts `buildingVerdict`), which its
    * guessed roof reads too. */
   verdict?: BuildingVerdict;
   /** TASK-570: its design theme (themes/index.ts), where the city draws themes. */
   theme?: BuildingTheme;
+}
+
+/** What a stretch of a merged mesh was made from: `count` vertices (instances, in an instanced mesh)
+ * from `start` belong to the map object `ref`, or to none where it is absent. A mesh's ranges are in
+ * order and leave nothing out. */
+export interface SourceRange {
+  ref?: string;
+  start: number;
+  count: number;
+}
+
+/** Adds the next `count` of a mesh to its ranges. */
+export function addRange(ranges: SourceRange[], ref: string | undefined, count: number) {
+  if (!count) return;
+  const last = ranges.at(-1);
+  if (last && last.ref === ref) last.count += count;
+  else ranges.push({ ...(ref && { ref }), start: last ? last.start + last.count : 0, count });
 }
 
 function merged(geometries: BufferGeometry[]) {
@@ -699,6 +718,8 @@ export function buildContext(
   aerodrome = false,
   region: RoofRegion = 'neutral',
   themed = false,
+  /** Whether `buildings`, the plain blocks, are made too; off, that mesh is empty. */
+  blocks = true,
 ) {
   const start = performance.now();
   // The buildings of weirs, dams and lock gates take the works look (water-barriers.ts).
@@ -708,7 +729,23 @@ export function buildContext(
     ground: BufferGeometry[] = [];
   const roofs: RoofSource[] = [];
   const drawnAsStructure = structureOutlines(features);
-  const plinths = { positions: [] as number[], seeds: [] as number[] };
+  const plinths = {
+    positions: [] as number[],
+    seeds: [] as number[],
+    sources: [] as SourceRange[],
+  };
+  // Which feature made which vertices of `buildings` and `detailed`.
+  const sources = { buildings: [] as SourceRange[], detailed: [] as SourceRange[] };
+  const named = { buildings: 0, detailed: 0 };
+  /** What was added since the last call is `ref`'s. */
+  const nameSource = (ref?: string) => {
+    for (const [key, list] of [
+      ['buildings', buildings],
+      ['detailed', detailed],
+    ] as const)
+      for (; named[key] < list.length; named[key]++)
+        addRange(sources[key], ref, list[named[key]]!.getAttribute('position').count);
+  };
   const roofStats = {
     shapes: {} as Record<string, number>,
     fallbacks: {} as Record<string, number>,
@@ -743,6 +780,7 @@ export function buildContext(
       elevatorShaft(shaft.rings, 0, shaft.topM, shaft.landings, palette).translate(0, base, 0),
     );
   }
+  nameSource();
   const ordered = contextDrawOrder(features);
   // The land cover's edges (cover-edges.ts): each soft-edged area's band over its neighbours.
   const edges = groundMeshes && !terrain?.grid ? finish(coverEdgesSteps(ordered)) : undefined;
@@ -756,6 +794,7 @@ export function buildContext(
         buildings.push(piece.clone());
         detailed.push(windowInfo(piece));
       }
+      nameSource(feature.ref);
       continue;
     }
     if (feature.kind === 'area' && feature.class === 'building') {
@@ -807,14 +846,16 @@ export function buildContext(
             : roof.wallHeightM + roof.roofHeightM;
         // An outline extrudes from the ground; a part from its own minimum height.
         const low = piece === feature ? 0 : Math.min(minimum, total);
-        const geometry = new ExtrudeGeometry(shape(piece.rings), {
-          depth: total - low || 0.2,
-          bevelEnabled: false,
-          steps: 1,
-          curveSegments: 1,
-        }).rotateX(-Math.PI / 2);
-        if (terrain?.grid || low) geometry.translate(0, base + low, 0);
-        buildings.push(paint(geometry, palette.context.building, palette.context.buildingEdge));
+        if (blocks) {
+          const geometry = new ExtrudeGeometry(shape(piece.rings), {
+            depth: total - low || 0.2,
+            bevelEnabled: false,
+            steps: 1,
+            curveSegments: 1,
+          }).rotateX(-Math.PI / 2);
+          if (terrain?.grid || low) geometry.translate(0, base + low, 0);
+          buildings.push(paint(geometry, palette.context.building, palette.context.buildingEdge));
+        }
         // Where the base stands over the ground, the walls of a piece standing on it go on down to
         // the ground as a plain plinth, all of them one geometry (`plinths`).
         if (terrain?.grid && !canopy && minimum <= 0) {
@@ -822,6 +863,7 @@ export function buildContext(
           plinthWalls(piece.rings, base, terrain, plinths.positions);
           plinths.seeds.length = plinths.positions.length / 3;
           plinths.seeds.fill(buildingSeed(feature), from / 3);
+          addRange(plinths.sources, feature.ref, (plinths.positions.length - from) / 3);
         }
         if (!roof) {
           detailed.push(
@@ -910,6 +952,7 @@ export function buildContext(
           ...(flats && { flats }),
           wallM: roof.wallHeightM,
           office: fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
+          kind,
           verdict,
           ...(theme && { theme: theme.id }),
         });
@@ -918,6 +961,7 @@ export function buildContext(
           roofStats.fallbacks[roof.fallbackReason] =
             (roofStats.fallbacks[roof.fallbackReason] ?? 0) + 1;
       }
+      nameSource(feature.ref);
       continue;
     }
     groundCount++;
@@ -982,12 +1026,19 @@ export function buildContext(
     windowInfo(plinth, undefined, 0, [0, 0, 0, 1], plinthStyle);
     plinth.setAttribute('windowSeed', new Float32BufferAttribute(plinths.seeds, 1));
     detailed.push(plinth);
+    for (const { ref, count } of plinths.sources) {
+      addRange(sources.buildings, ref, count);
+      addRange(sources.detailed, ref, count);
+    }
   }
   const legacy = windowInfo(merged(buildings)),
     details = merged(detailed);
   return {
     buildings: legacy,
     detailedBuildings: details,
+    /** The outline each vertex of `buildings` and of `detailedBuildings` was made from (a part's
+     * vertices are its outline's). */
+    sources,
     roofs,
     roofStats,
     buildMs: performance.now() - start,

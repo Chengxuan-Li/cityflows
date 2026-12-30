@@ -21,7 +21,7 @@
  */
 import type { ContextFeature } from '../schema/city';
 
-export const CONTRACT = 1;
+export const CONTRACT = 2;
 
 /** The only zoom of tiles. */
 export const TILE_Z = 14;
@@ -142,6 +142,18 @@ export interface TileMesh {
   /** For a click: `owner[i]` is the place in `TileBuilt.ids` of the building that triangle `i`
    * belongs to. Absent on meshes that are of no building. */
   owner?: Uint32Array;
+  /** Further values a vertex that the material's shader reads (the facades' windows), by the
+   * attribute's name. The loader hands them through; their buffers are in `transfer`. */
+  attributes?: Record<string, TileAttribute>;
+}
+
+/** One further vertex attribute of a mesh (contract 2). */
+export interface TileAttribute {
+  array: Float32Array | Uint8Array | Uint16Array | Int16Array;
+  /** Numbers a vertex. */
+  itemSize: number;
+  /** Whether whole numbers stand for 0 to 1 (or -1 to 1). */
+  normalized?: boolean;
 }
 
 /** A tile as built. All its typed arrays are in `transfer`. */

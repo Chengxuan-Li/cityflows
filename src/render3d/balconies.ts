@@ -216,6 +216,7 @@ export function balconies(
       sun,
     );
     const solid = colours.solid[Math.floor(facadeHash(seed, 25) * colours.solid.length)]!;
+    batch.owner = source.outline.ref;
     for (const p of plan) {
       lay(batch, p, kind, source.base + low, solid);
       count++;
