@@ -3,12 +3,17 @@ import {
   decodeTile3d,
   encodeTile3d,
   FAR3D_KIND,
+  FAR_STEP_M,
+  fromSteps,
+  indexFromSteps,
   indexSteps,
+  indexToSteps,
   paletteOf,
   planes,
   rangesOf,
   refAt,
   TILE3D_KIND,
+  toSteps,
   unindexSteps,
   unplanes,
   welded,
@@ -276,5 +281,109 @@ describe('3D tiles', () => {
     expect([...unindexSteps(stored, 70_000)]).toEqual([...index]);
     expect(unindexSteps(indexSteps([1, 2, 255]), 256)).toBeInstanceOf(Uint8Array);
     expect([...unindexSteps(indexSteps([1, 2, 255]), 256)]).toEqual([1, 2, 255]);
+  });
+
+  it('TASK-728: stores a far mesh by steps: positions and middles to the step, the rest exactly', () => {
+    const values = Float32Array.from([1.03, 1e5 + 7.51, -3.2, 2.5, 1e5 + 7.49, -3.21]);
+    expect([...fromSteps(toSteps(values, 3, 0), 3, 0)]).toEqual([...values]);
+    expect([...fromSteps(toSteps(values, 3, 0.25), 3, 0.25)]).toEqual([
+      1,
+      1e5 + 7.5,
+      -3.25,
+      2.5,
+      1e5 + 7.5,
+      -3.25,
+    ]);
+    const index = Uint16Array.from([0, 1, 2, 2, 1, 3, 0, 4, 3]);
+    expect([...unplanes(indexToSteps(index), 4)]).toEqual([0, 0, 0, 2, 4, 0, 8, 0, 4]);
+    expect([...indexFromSteps(indexToSteps(index), 5)]).toEqual([...index]);
+    expect(indexFromSteps(indexToSteps([0, 1, 2]), 70_000)).toBeInstanceOf(Uint32Array);
+
+    const origin = { x: 1000, z: 2000 };
+    const building = quad(1000.04, 2000.01);
+    building.attributes.farCentre = {
+      array: Float32Array.from(
+        { length: 24 },
+        (_, i) => [1005.03, 2005.01, -1.3, 1e5 + 112.2][i % 4]!,
+      ),
+      itemSize: 4,
+      normalized: false,
+    };
+    building.attributes.windowSeed = {
+      array: new Float32Array(6).fill(12345678),
+      itemSize: 1,
+      normalized: false,
+    };
+    const plain = encodeTile3d(FAR3D_KIND, [0, 0], origin, { farBuildings: building });
+    const stepped = encodeTile3d(
+      FAR3D_KIND,
+      [0, 0],
+      origin,
+      { farBuildings: building },
+      [],
+      undefined,
+      undefined,
+      FAR_STEP_M,
+    );
+    const a = decodeTile3d(plain.bytes).meshes.farBuildings!,
+      b = decodeTile3d(stepped.bytes).meshes.farBuildings!;
+    expect(stepped.meta.meshes.farBuildings!.steps).toBe(true);
+    expect([...b.index]).toEqual([...a.index]);
+    expect(b.index).toBeInstanceOf(Uint16Array);
+    const round = (v: number) => Math.round(v / FAR_STEP_M) * FAR_STEP_M;
+    expect([...b.attributes.position!.array]).toEqual([...a.attributes.position!.array].map(round));
+    expect([...b.attributes.farCentre!.array]).toEqual(
+      [...a.attributes.farCentre!.array].map(round),
+    );
+    for (const name of ['normal', 'color', 'windowSeed'])
+      expect([...b.attributes[name]!.array]).toEqual([...a.attributes[name]!.array]);
+    expect(b.attributes.normal!.array).toBeInstanceOf(Int8Array);
+    // A decoded tile stored again by steps comes back the same.
+    const again = encodeTile3d(
+      FAR3D_KIND,
+      [0, 0],
+      origin,
+      {
+        farBuildings: {
+          attributes: {
+            ...b.attributes,
+            position: {
+              array: Float64Array.from(
+                b.attributes.position!.array,
+                (v, i) => v + (i % 3 === 0 ? 1000 : i % 3 === 2 ? 2000 : 0),
+              ),
+              itemSize: 3,
+              normalized: false,
+            },
+          },
+          index: { array: b.index },
+        },
+      },
+      [],
+      undefined,
+      undefined,
+      FAR_STEP_M,
+    );
+    expect(again.bytes).toEqual(stepped.bytes);
+    // On the world's grid: a vertex comes back the same from a tile whose corner is on no grid of
+    // the step (two tiles' shared edge stays closed).
+    const odd = { x: 1000.3, z: 1999.71 };
+    const c = decodeTile3d(
+      encodeTile3d(
+        FAR3D_KIND,
+        [0, 0],
+        odd,
+        { farBuildings: building },
+        [],
+        undefined,
+        undefined,
+        FAR_STEP_M,
+      ).bytes,
+    ).meshes.farBuildings!;
+    const world = (m: typeof b, o: { x: number; z: number }) =>
+      [...m.attributes.position!.array].map(
+        (v, i) => v + (i % 3 === 0 ? o.x : i % 3 === 2 ? o.z : 0),
+      );
+    world(c, odd).forEach((v, i) => expect(v).toBeCloseTo(world(b, origin)[i]!, 3));
   });
 });

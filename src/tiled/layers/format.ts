@@ -1,5 +1,5 @@
 import { decodeTiled, encodeTiled, type TiledArray } from '../format';
-import { planes, unplanes, welded, type PlainMesh } from '../geometry3d';
+import { readMesh, storedMesh, welded, type PlainMesh, type StoredAttribute } from '../geometry3d';
 import type { LayerTile, LayerTileContent } from './tile';
 
 /**
@@ -22,7 +22,9 @@ export interface LayerTileMeta {
       vertices: number;
       triangles: number;
       indexBytes: number;
-      attributes: { name: string; itemSize: number; normalized: boolean }[];
+      /** TASK-728: stored by steps (geometry3d.ts `storedMesh`). */
+      steps?: boolean;
+      attributes: StoredAttribute[];
     }
   >;
   instances: Record<string, { count: number; attributes: { name: string; itemSize: number }[] }>;
@@ -30,21 +32,25 @@ export interface LayerTileMeta {
   box?: { min: [number, number, number]; max: [number, number, number] };
 }
 
-/** A layer tile's file (before gzip), or null when the content holds nothing. */
+/** A layer tile's file (before gzip), or null when the content holds nothing; with `stepM`
+ * (TASK-728: the far water, the terrain ground: geometry3d.ts `FAR_STEP_M`, `GROUND_STEP_M`), its
+ * meshes stored by steps. */
 export function encodeLayerTile(
   layer: string,
   key: string,
   origin: { x: number; z: number },
   content: LayerTileContent,
-): { bytes: Uint8Array; meta: LayerTileMeta } | null {
+  stepM?: number,
+): { bytes: Uint8Array; meta: LayerTileMeta; decoded: number } | null {
   const arrays: Record<string, TiledArray> = {};
+  let decodedExtra = 0;
   const meta: LayerTileMeta = { layer, key, origin, meshes: {}, instances: {} };
   const min: [number, number, number] = [Infinity, Infinity, Infinity],
     max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   let any = false;
   for (const [name, source] of Object.entries(content.meshes ?? {})) {
     if (!source?.attributes.position?.array.length) continue;
-    const mesh = welded(source, origin);
+    const mesh = welded(source, origin, stepM);
     const p = mesh.attributes.position!.array;
     for (let i = 0; i < p.length; i += 3)
       for (let k = 0; k < 3; k++) {
@@ -52,19 +58,16 @@ export function encodeLayerTile(
         if (v < min[k]!) min[k] = v;
         if (v > max[k]!) max[k] = v;
       }
+    const stored = storedMesh(mesh, `m:${name}:`, origin, stepM);
     meta.meshes[name] = {
       vertices: p.length / 3,
       triangles: mesh.index.length / 3,
       indexBytes: mesh.index.BYTES_PER_ELEMENT,
-      attributes: Object.entries(mesh.attributes).map(([attribute, a]) => ({
-        name: attribute,
-        itemSize: a.itemSize,
-        normalized: a.normalized,
-      })),
+      ...(stored.steps && { steps: true }),
+      attributes: stored.attributes,
     };
-    for (const [attribute, a] of Object.entries(mesh.attributes))
-      arrays[`m:${name}:${attribute}`] = a.array;
-    arrays[`m:${name}:index`] = planes(mesh.index);
+    Object.assign(arrays, stored.arrays);
+    decodedExtra += stored.extra;
     any = true;
   }
   for (const [set, attributes] of Object.entries(content.instances ?? {})) {
@@ -90,7 +93,9 @@ export function encodeLayerTile(
   }
   if (!any) return null;
   if (min[0] <= max[0]) meta.box = { min, max };
-  return { bytes: encodeTiled(LAYER_KIND, meta, arrays), meta };
+  const bytes = encodeTiled(LAYER_KIND, meta, arrays);
+  // TASK-728: about its size as decoded (geometry3d.ts `encodeTile3d`).
+  return { bytes, meta, decoded: bytes.length + decodedExtra };
 }
 
 /** A layer tile from its file (after gunzip); the arrays are views on its bytes. */
@@ -99,17 +104,8 @@ export function decodeLayerTile(bytes: Uint8Array): LayerTile {
   if (tiled.kind !== LAYER_KIND) throw new Error(`Not a layer tile: ${tiled.kind}`);
   const meta = tiled.meta;
   const meshes: Record<string, PlainMesh> = {};
-  for (const [name, { attributes, indexBytes }] of Object.entries(meta.meshes)) {
-    const index = tiled.arrays[`m:${name}:index`];
-    if (!(index instanceof Uint8Array)) throw new Error(`layer tile: no index for ${name}`);
-    const mesh: PlainMesh = { attributes: {}, index: unplanes(index, indexBytes) };
-    for (const { name: attribute, itemSize, normalized } of attributes) {
-      const array = tiled.arrays[`m:${name}:${attribute}`];
-      if (!array) throw new Error(`layer tile: no ${name} ${attribute}`);
-      mesh.attributes[attribute] = { array, itemSize, normalized };
-    }
-    meshes[name] = mesh;
-  }
+  for (const [name, m] of Object.entries(meta.meshes))
+    meshes[name] = readMesh(tiled.arrays, `m:${name}:`, m, meta.origin, 'layer tile');
   const instances: LayerTile['instances'] = {};
   for (const [set, { attributes }] of Object.entries(meta.instances)) {
     const out: LayerTile['instances'][string] = {};

@@ -7,7 +7,8 @@ import { CELLS, GROUND_TEX, srgb } from './coarse';
  * Large regions: a coarse tile's picture of its ground (coarse.ts `CoarseTile.ground`), what the
  * detailed levels draw there seen from straight above: the ground's classes in their colours
  * (the `ground-raster` layer's), the water's surface (`water-far`), the far layer's roads in
- * theirs and its buildings' roofs in the style's roof colours (`far`), each over the one before.
+ * theirs and its buildings' roofs in the style's roof colours (`far`), each over the one before;
+ * TASK-728: each roof the join's far tiles found in its own colour (tiles-pack.ts `farRoofsSeen`).
  * `GROUND_TEX` texels a side, each the mean of `SUB` by `SUB` points; a texel none of them covers
  * (a rail cutting, past the ground) takes its neighbours' colour, else its cell's (`cells`). The
  * join paints the z13 tiles from the packs' tiles (bench/tiles-pack.ts `joinCoarse`) and takes them
@@ -61,8 +62,16 @@ export interface GroundTriangles {
   /** The water's surface: its texels' share of it is kept (the picture's alpha). */
   water?: boolean;
   /** Only the faces turned up at least this much (a roof, not a wall), each in the colour of its
-   * slope: flat at or above `flat` (the style's flat roof), else pitched. */
-  roofs?: { up: number; flat: number; flatColour: readonly number[]; pitched: readonly number[] };
+   * slope: flat at or above `flat` (the style's flat roof), else pitched; or (TASK-728) its roof's
+   * own where `found` has one (four values a vertex: the colour as seen, linear, and 1 where
+   * found). */
+  roofs?: {
+    up: number;
+    flat: number;
+    flatColour: readonly number[];
+    pitched: readonly number[];
+    found?: ArrayLike<number>;
+  };
 }
 
 /** A ground-raster tile's classes over its square (raster-format.ts). */
@@ -170,7 +179,13 @@ export function paintGround(
             nz = ux * vy - uy * vx;
           const up = Math.abs(ny) / (Math.hypot(nx, ny, nz) || 1);
           if (up < tri.roofs.up) continue;
-          const roof = up >= tri.roofs.flat ? tri.roofs.flatColour : tri.roofs.pitched;
+          const found = tri.roofs.found;
+          const roof =
+            found && found[4 * a + 3]! > 0
+              ? [found[4 * a]!, found[4 * a + 1]!, found[4 * a + 2]!]
+              : up >= tri.roofs.flat
+                ? tri.roofs.flatColour
+                : tri.roofs.pitched;
           [red, green, blue] = [roof[0]!, roof[1]!, roof[2]!];
         } else if (shared) [red, green, blue] = [tri.colours[0]!, tri.colours[1]!, tri.colours[2]!];
         else {

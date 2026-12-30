@@ -58,6 +58,12 @@ export const linearOf = (hex: number) =>
  * the coarse levels' boxes with the roofs' too. */
 export const ROAD_GAIN = [0.725, 0.761, 0.503] as const;
 export const ROOF_SEEN = { flat: [0.354, 0.365, 0.295], pitched: [0.329, 0.266, 0.189] } as const;
+/** TASK-728: a roof's own colour (linear) as the picture and the boxes show it: by the gain the flat
+ * roof's took (`ROOF_SEEN.flat` against the model city's flat roof as the far tier draws it, the
+ * mean of its two greys, style-looks.ts `modelBuilding`). */
+export const ROOF_LIGHT = ROOF_SEEN.flat.map(
+  (seen, k) => seen / ((linearOf(0xa9a6a0)[k]! + linearOf(0xc8c4bc)[k]!) / 2),
+) as unknown as readonly [number, number, number];
 
 /** What a unit's build puts in its z12 tiles (coarse-build.ts): buildings at least `areaM2` or
  * `heightM` tall. The join thins them to each level's (`keepsBox`). */
@@ -123,6 +129,9 @@ export interface CoarseTile {
     colour: Uint8Array;
     /** Footprint area, m² (for the thinning). */
     area: Float32Array;
+    /** TASK-728: its roof's colour as the far tier draws it (the join's far roofs, far-roofs.ts
+     * `roofColourOf`), sRGB, and 255 where one was found, else 0 (a tile before them: all 0). */
+    roof: Uint8Array;
   };
   roads: {
     /** Each road's first point and its class (an index into ROAD_CLASSES). */
@@ -151,6 +160,10 @@ export function coarseContent(tile: CoarseTile): LayerTileContent {
               rise: { array: b.rise, itemSize: 2 },
               colour: { array: b.colour, itemSize: 3 },
               area: { array: b.area, itemSize: 1 },
+              // (Only where a roof was found: a tile without is stored as before it.)
+              ...(b.roof.some((v, k) => k % 4 === 3 && v > 0) && {
+                roof: { array: b.roof, itemSize: 4 },
+              }),
             },
           }
         : {}),
@@ -182,6 +195,8 @@ export function coarseTile(tile: LayerTile): CoarseTile {
       rise: (set('buildings', 'rise') ?? new Float32Array(0)) as Float32Array,
       colour: (set('buildings', 'colour') ?? new Uint8Array(0)) as Uint8Array,
       area: (set('buildings', 'area') ?? new Float32Array(0)) as Float32Array,
+      roof: (set('buildings', 'roof') ??
+        new Uint8Array(4 * (set('buildings', 'turn')?.length ?? 0))) as Uint8Array,
     },
     roads: {
       first: (set('roads', 'first') ?? new Uint32Array(0)) as Uint32Array,
@@ -232,6 +247,7 @@ class Parts {
   rise: number[] = [];
   colour: number[] = [];
   area: number[] = [];
+  roof: number[] = [];
   first: number[] = [];
   cls: number[] = [];
   points: number[] = [];
@@ -259,6 +275,7 @@ class Parts {
       this.rise.push(b.rise[2 * i]!, b.rise[2 * i + 1]!);
       this.colour.push(b.colour[3 * i]!, b.colour[3 * i + 1]!, b.colour[3 * i + 2]!);
       this.area.push(b.area[i]!);
+      for (let k = 0; k < 4; k++) this.roof.push(b.roof[4 * i + k]!);
     }
     const r = from.roads;
     for (let i = 0; i < r.cls.length; i++) {
@@ -285,6 +302,7 @@ class Parts {
         rise: Float32Array.from(this.rise),
         colour: Uint8Array.from(this.colour),
         area: Float32Array.from(this.area),
+        roof: Uint8Array.from(this.roof),
       },
       roads: {
         first: Uint32Array.from(this.first),
@@ -316,6 +334,7 @@ export function thinCoarse(tile: CoarseTile): CoarseTile {
       rise: pick(b.rise, 2),
       colour: pick(b.colour, 3),
       area: pick(b.area, 1),
+      roof: pick(b.roof, 4),
     },
   };
 }

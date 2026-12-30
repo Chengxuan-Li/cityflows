@@ -254,6 +254,8 @@ export function buildCoarse(
         bs.flatMap((b) => [(b.colour >> 16) & 255, (b.colour >> 8) & 255, b.colour & 255]),
       ),
       area: Float32Array.from(bs.map((b) => b.area)),
+      // The join finds the roofs (tiles-pack.ts `paintTile`).
+      roof: new Uint8Array(4 * bs.length),
     },
     roads: {
       first: Uint32Array.from(first),

@@ -27,8 +27,10 @@ import {
   linearOf,
   mergeCoarse,
   ROAD_GAIN,
+  ROOF_LIGHT,
   ROOF_SEEN,
   shrinkGround,
+  srgb,
   splitCoarse,
   thinCoarse,
   type CoarseTile,
@@ -82,6 +84,7 @@ import {
   type PackFile,
   type ReleaseFile,
 } from '../src/tiled/release';
+import { addFarRoofFaces, roofColourOf, roofFaces, roofLookup } from '../src/tiled/far-roofs';
 import { deriveFarJoin, type FarDerived } from './tiles-far-derive';
 import { globalPlan, shardKeys, zoomOfGrid, type PlaceInfo } from './tiles-plan';
 import {
@@ -157,6 +160,21 @@ type PaintFiles = {
   far?: string;
   heights?: string;
 };
+/** A painter's job: a pack's z12 tile, and (TASK-728) the join's far archive. */
+interface PaintJob {
+  dir: string;
+  files: PaintFiles;
+  x: number;
+  y: number;
+  farJoin?: string;
+}
+/** TASK-728: the join's far tiles with their roofs (tiles-far-derive.ts), read before a pack's own
+ * where the release has them: a painter thread's, opened once. */
+let farJoin: { path: string; open: Promise<Ranged> } | null = null;
+const farJoinOf = (path: string) => {
+  if (farJoin?.path !== path) farJoin = { path, open: openRanged(path) };
+  return farJoin.open;
+};
 type Ranged = Awaited<ReturnType<typeof openRanged>>;
 
 /** A painter thread's open packs (the last two: the queue hands out a pack's tiles in a row). */
@@ -183,6 +201,27 @@ function packArchives(dir: string, files: PaintFiles) {
   return open;
 }
 
+/** TASK-728: a far tile's buildings' roofs as the picture paints them: each vertex's roof colour
+ * as the far tier draws it (far-roofs.ts `roofColourOf`, linear) by `ROOF_LIGHT`, and a fourth
+ * value 1 where its roof was found (0: the style's roof colours by the slope, as before). */
+function farRoofsSeen(mesh: ReturnType<typeof decodeTile3d>['meshes']['farBuildings'] & object) {
+  const roof = mesh.attributes.farRoof!.array,
+    colour = mesh.attributes.farRoofColour!.array;
+  const n = roof.length / 4;
+  const out = new Float32Array(4 * n);
+  const one = roofFaces();
+  for (let v = 0; v < n; v++) {
+    if (colour[4 * v + 3]! >= 128) continue;
+    one.info.length = 0;
+    for (let k = 0; k < 4; k++) one.info.push(roof[4 * v + k]!);
+    for (let k = 0; k < 3; k++) one.info.push(colour[4 * v + k]!);
+    const c = roofColourOf(one, 0);
+    for (let k = 0; k < 3; k++) out[4 * v + k] = c[k]! * ROOF_LIGHT[k]!;
+    out[4 * v + 3] = 1;
+  }
+  return out;
+}
+
 /** A pack's z12 tile (`x`, `y`) as the pack has it, and its four quarters' (the z13 tiles') corner
  * heights from the pack's terrain-heights tiles and pictures of the ground (src/tiled/coarse-ground.ts
  * `paintGround`) from its ground-raster, water-far and far tiles (where it has the ground-raster
@@ -193,12 +232,49 @@ async function paintTile(
   grid: PackFile['grid'],
   x: number,
   y: number,
+  farJoinPath?: string,
 ) {
-  const roofs = { up: 0.12, flat: 0.97, flatColour: ROOF_SEEN.flat, pitched: ROOF_SEEN.pitched };
   const water = linearOf(WATER_SEEN);
   const { coarse, raster, waterFar, far, heights } = await packArchives(dir, files);
   const gz = (await coarse!.archive.tile(12, x, y))!;
   const tile = coarseTile(decodeLayerTile(new Uint8Array(gunzipSync(gz))));
+  // TASK-728: its far tiles, the join's (with their roofs' colours) where it has them; each
+  // building's box takes the roof found under it (its middle, else a point of its box's four
+  // quarters: a block round a courtyard), as the far tier draws that roof.
+  const joined = farJoinPath ? await farJoinOf(farJoinPath) : null;
+  const farTiles = new Map<string, ReturnType<typeof decodeTile3d>>();
+  const faces = roofFaces();
+  for (let ty = 4 * y; ty < 4 * y + 4; ty++)
+    for (let tx = 4 * x; tx < 4 * x + 4; tx++) {
+      const f = (await joined?.archive.tile(14, tx, ty)) ?? (await far?.archive.tile(14, tx, ty));
+      if (!f) continue;
+      const t = decodeTile3d(new Uint8Array(gunzipSync(f)));
+      farTiles.set(`${tx}-${ty}`, t);
+      if (t.meshes.farBuildings) addFarRoofFaces(t.meshes.farBuildings, t.meta.origin, faces);
+    }
+  const roofAt = roofLookup(faces);
+  const b = tile.buildings;
+  for (let i = 0; i < b.turn.length; i++) {
+    const mx = b.at[2 * i]! + tile.corner.x,
+      mz = b.at[2 * i + 1]! + tile.corner.z;
+    const cos = Math.cos(b.turn[i]!),
+      sin = Math.sin(b.turn[i]!);
+    let k = roofAt(mx, mz);
+    for (const [u, v] of [
+      [0.25, 0.25],
+      [-0.25, 0.25],
+      [-0.25, -0.25],
+      [0.25, -0.25],
+    ] as const) {
+      if (k >= 0) break;
+      const du = u * b.sides[2 * i]!,
+        dv = v * b.sides[2 * i + 1]!;
+      k = roofAt(mx + du * cos - dv * sin, mz + du * sin + dv * cos);
+    }
+    if (k < 0) continue;
+    const c = roofColourOf(faces, k);
+    b.roof.set([srgb(c[0]), srgb(c[1]), srgb(c[2]), 255], 4 * i);
+  }
   const z13: ReturnType<typeof encodeCoarse>[] = [];
   const pictures: { i: number; j: number; ground: Uint8Array }[] = [];
   const z14 = sizeAt(grid, 14);
@@ -249,11 +325,10 @@ async function paintTile(
                 water: true,
               });
           }
-          const f = await far?.archive.tile(14, tx, ty);
-          if (f) {
-            const t = decodeTile3d(new Uint8Array(gunzipSync(f)));
-            const origin = t.meta.origin;
-            const r = t.meshes.farRoads;
+          const ft = farTiles.get(`${tx}-${ty}`);
+          if (ft) {
+            const origin = ft.meta.origin;
+            const r = ft.meshes.farRoads;
             if (r)
               roads.push({
                 origin,
@@ -264,14 +339,20 @@ async function paintTile(
                   (v, k) => (v / 255) * ROAD_GAIN[k % 3]!,
                 ),
               });
-            const b = t.meshes.farBuildings;
-            if (b)
+            const fb = ft.meshes.farBuildings;
+            if (fb)
               roofTops.push({
                 origin,
-                positions: b.attributes.position!.array,
-                index: b.index,
+                positions: fb.attributes.position!.array,
+                index: fb.index,
                 colours: [0, 0, 0],
-                roofs,
+                roofs: {
+                  up: 0.12,
+                  flat: 0.97,
+                  flatColour: ROOF_SEEN.flat,
+                  pitched: ROOF_SEEN.pitched,
+                  ...(fb.attributes.farRoof && { found: farRoofsSeen(fb) }),
+                },
               });
           }
         }
@@ -336,10 +417,17 @@ const PAINT_THREADS = Math.max(1, Math.min(32, availableParallelism() - 4));
  * from z12 two by two, z10 from z12 four by four, z9 from z10 two by two, z8 from z10 four by four
  * (`mergeCoarse`). Every level's geometric error goes into the release (`levels`).
  */
-async function joinCoarse(root: string, packs: { path: string }[], files: PackFile[]) {
+export async function joinCoarse(
+  root: string,
+  packs: { path: string }[],
+  files: PackFile[],
+  farJoin?: string,
+  paintThreads = PAINT_THREADS,
+) {
   const grid = files[0]!.grid;
   const t0 = performance.now();
-  const jobs: { dir: string; files: PaintFiles; x: number; y: number }[] = [];
+  const farJoinPath = farJoin && `${root}/${farJoin}`;
+  const jobs: PaintJob[] = [];
   for (const [k, file] of files.entries()) {
     const name = (layer: string) => file.archives[layer]?.file;
     const coarse = name(COARSE_LAYER);
@@ -359,6 +447,7 @@ async function joinCoarse(root: string, packs: { path: string }[], files: PackFi
         },
         x,
         y,
+        ...(farJoinPath && { farJoin: farJoinPath }),
       });
     }
     archive.close();
@@ -366,7 +455,7 @@ async function joinCoarse(root: string, packs: { path: string }[], files: PackFi
   if (!jobs.length) return null;
   const results: Awaited<ReturnType<typeof paintTile>>[] = new Array(jobs.length);
   let next = 0;
-  const threads = Math.min(PAINT_THREADS, jobs.length);
+  const threads = Math.min(paintThreads, jobs.length);
   await Promise.all(
     Array.from({ length: threads }, async () => {
       const worker = new Worker(new URL(import.meta.url), {
@@ -923,7 +1012,7 @@ async function release(
     })),
     join: {
       traffic,
-      coarse: await joinCoarse(root, packs, files),
+      coarse: await joinCoarse(root, packs, files, joinLayers ? joinLayers.far?.path : undefined),
       // TASK-712: the facts, an extension the page registers (fetched on a click only).
       ...(factsDir && { ext: { facts: joinFacts(root, factsDir) } }),
       ...(joinLayers && Object.keys(joinLayers).length ? { layers: joinLayers } : {}),
@@ -993,8 +1082,8 @@ async function main() {
 
 if (!isMainThread && (workerData as { kind?: string } | null)?.kind === 'coarse-paint') {
   const { grid } = workerData as { grid: PackFile['grid'] };
-  parentPort!.on('message', (job: { dir: string; files: PaintFiles; x: number; y: number }) => {
-    void paintTile(job.dir, job.files, grid, job.x, job.y).then((out) =>
+  parentPort!.on('message', (job: PaintJob) => {
+    void paintTile(job.dir, job.files, grid, job.x, job.y, job.farJoin).then((out) =>
       parentPort!.postMessage(out, [
         ...out.z13.map((t) => t.data.buffer as ArrayBuffer),
         ...(out.z12.ground ? [out.z12.ground.buffer as ArrayBuffer] : []),

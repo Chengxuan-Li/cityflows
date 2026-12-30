@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { addRoofFaces, farRoofAttributes, roofFaces } from './far-roofs';
+import {
+  addFarRoofFaces,
+  addRoofFaces,
+  farRoofAttributes,
+  roofColourOf,
+  roofFaces,
+  roofLookup,
+} from './far-roofs';
 import type { PlainMesh } from './geometry3d';
 
 /** A near building mesh of quads (corners from `origin`): each its four corners at a height, its
@@ -92,5 +99,51 @@ describe('far roofs', () => {
     expect(Array.from(colour.slice(4, 8))).toEqual([200, 200, 200, 0]);
     // None found: the last byte says so.
     expect(Array.from(colour.slice(8, 12))).toEqual([0, 0, 0, 255]);
+  });
+
+  it('TASK-728: read a near tile palette colours; give the coarse boxes the far roofs found', () => {
+    const mesh = near([{ x0: 0, z0: 0, x1: 20, z1: 20, y: 10, fin: 0, rgb: 0, c: 0 }]);
+    delete mesh.attributes.color;
+    mesh.attributes.colourIndex = {
+      array: new Uint16Array(7).fill(1),
+      itemSize: 1,
+      normalized: false,
+    };
+    const faces = roofFaces();
+    addRoofFaces(mesh, { x: 0, z: 0 }, faces, Uint8Array.from([0, 0, 0, 0, 51, 102, 153, 255]));
+    expect(faces.info.slice(4, 7)).toEqual([51, 102, 153]);
+    // No finish: the vertex colour, linear bytes.
+    expect(roofColourOf(faces, 0)).toEqual([0.2, 0.4, 0.6]);
+    // A far building (a flat top at 5 m) with its roof found, finish 1 in sRGB #ffffff, and one
+    // without: only the first's faces count.
+    const top = (x: number) => [x, 5, 0, x + 10, 5, 0, x + 10, 5, 10, x, 5, 10];
+    const fb: PlainMesh = {
+      attributes: {
+        position: {
+          array: Float32Array.from([...top(0), ...top(20)]),
+          itemSize: 3,
+          normalized: false,
+        },
+        farRoof: {
+          array: Uint8Array.from([
+            ...Array(4).fill([1, 255, 255, 255]).flat(),
+            ...Array(16).fill(0),
+          ]),
+          itemSize: 4,
+          normalized: false,
+        },
+        farRoofColour: {
+          array: Uint8Array.from([...Array(16).fill(0), ...Array(4).fill([0, 0, 0, 255]).flat()]),
+          itemSize: 4,
+          normalized: true,
+        },
+      },
+      index: Uint16Array.from([0, 2, 1, 0, 3, 2, 4, 6, 5, 4, 7, 6]),
+    };
+    const coarse = roofFaces();
+    addFarRoofFaces(fb, { x: 100, z: 0 }, coarse);
+    const at = roofLookup(coarse);
+    expect(roofColourOf(coarse, at(105, 5))).toEqual([1, 1, 1]);
+    expect(at(125, 5)).toBe(-1);
   });
 });
