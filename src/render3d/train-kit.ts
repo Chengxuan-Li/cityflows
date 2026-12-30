@@ -1070,7 +1070,7 @@ function layoutOf(f: FormationOf, n: number) {
 const position = (p: CarPosition, halfM: number) => p[0] * halfM + p[1];
 
 /** Writes car `j` of `n` (counted from the route's forward end): `aCar` (drawn half-length, car
- * type, `carFlags`, distance from the drawn end to the pose joint) at `car[c..c+3]`, the gear
+ * type plus four times the atlas slot (set by the layer), `carFlags`, distance from the drawn end to the pose joint) at `car[c..c+3]`, the gear
  * slots at `gear[g..g+6]` and the body shift at `gear[g+7]`, in the car's own frame. `reversed`: the train runs
  * towards the route's start (after a terminal's turn), so its head lamps are at the route's rear
  * end. Returns whether the car's front faces against the direction of travel. Allocates nothing

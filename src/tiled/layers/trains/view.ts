@@ -25,7 +25,12 @@ import {
   gearSlots,
   type FormationOf,
 } from '../../../render3d/train-kit';
-import { builtVariant, type TrainVariantId } from '../../../render3d/train-variants';
+import { TrainAtlas } from '../../../render3d/train-atlas';
+import {
+  builtVariant,
+  regionalVariant,
+  type TrainVariantId,
+} from '../../../render3d/train-variants';
 import {
   describedTrain,
   wordsOf as followWords,
@@ -152,6 +157,7 @@ function create(ctx: LayerViewContext): LayerView {
   ctx.scene.add(group);
   ctx.tag?.(group, 'vehicle');
   const lights = { value: 0 };
+  const atlas = new TrainAtlas();
   const variants = new Map<string, VariantMeshes>();
   let model: TrainsModel | null = null;
   const loading = new Map<string, Promise<void>>();
@@ -178,7 +184,7 @@ function create(ctx: LayerViewContext): LayerView {
     let m = variants.get(id);
     if (m) return m;
     const variant = builtVariant(id as TrainVariantId);
-    const material = bodyMaterial(variant, lights);
+    const material = bodyMaterial(variant, lights, atlas);
     if (lights.value > 0) material.defines = { CABIN_LIGHTS: '' };
     m = {
       formation: formationOf(variant),
@@ -264,12 +270,14 @@ function create(ctx: LayerViewContext): LayerView {
   const rotation = new Euler(0, 0, 0, 'YXZ');
   const carData = new Float32Array(4);
   const gearData = new Float32Array(8);
+  const frontGear = gearData.subarray(0, 4),
+    rearGear = gearData.subarray(4, 8);
   const head: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
   /** TASK-710: the trains of the last frame (the region's), and the drawn cars' middles (trip, x, y,
    * z), for picking and following. */
   let lastTrains: TrainAt[] = [];
   let lastTime: number | null = null;
-  let drawnCars: number[] = [];
+  const drawnCars: number[] = [];
   const middle: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
   const front: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
   const rear: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
@@ -331,7 +339,8 @@ function create(ctx: LayerViewContext): LayerView {
     const trains = model.trainsAt(time);
     lastTrains = trains;
     lastTime = time;
-    drawnCars = [];
+    drawnCars.length = 0;
+    atlas.beginFrame();
     trainsStats.running = trains.length;
     let posed = 0,
       nearCars = 0,
@@ -350,7 +359,11 @@ function create(ctx: LayerViewContext): LayerView {
       seen.add(train.trip);
       heads.push([Math.round(head.x), Math.round(head.z), train.category]);
       const run = categoryRuns[train.category];
-      const meshes = meshesOf(run.variant);
+      const words = wordsOf(train.trip, train.category);
+      const meshes = meshesOf(
+        run.variant === 'doubledeck' ? regionalVariant(words.line) : run.variant,
+      );
+      let display = -1;
       const n = run.cars;
       const halfM = (run.pitchM - 0.7) * 0.4;
       const nearMask = wasNear.get(train.trip) ?? 0;
@@ -410,7 +423,7 @@ function create(ctx: LayerViewContext): LayerView {
         drawnCars.push(train.trip, middle.x, middle.y, middle.z);
         if (j === n >> 1)
           trainLabelAnchors.push({
-            ...wordsOf(train.trip, train.category),
+            ...words,
             key: `train:${train.trip}`,
             x: middle.x,
             y: middle.y + 4,
@@ -426,14 +439,13 @@ function create(ctx: LayerViewContext): LayerView {
         const aCar = mesh.geometry.getAttribute('aCar').array as Float32Array;
         aCar.set(carData, at * 4);
         if (isNear) {
+          if (display < 0) display = atlas.display(words.line, words.destination);
+          aCar[at * 4 + 1]! += display * 4;
           (meshes.gear.geometry.getAttribute('aGear0').array as Float32Array).set(
-            gearData.subarray(0, 4),
+            frontGear,
             at * 4,
           );
-          (meshes.gear.geometry.getAttribute('aGear1').array as Float32Array).set(
-            gearData.subarray(4, 8),
-            at * 4,
-          );
+          (meshes.gear.geometry.getAttribute('aGear1').array as Float32Array).set(rearGear, at * 4);
           nearCars++;
         } else {
           // The far box has no noses: its ends are its fronts.
@@ -515,6 +527,7 @@ function create(ctx: LayerViewContext): LayerView {
       disposed = true;
       trainLabelAnchors.length = 0;
       setBoardSource(null);
+      atlas.texture.dispose();
       for (const m of variants.values()) {
         for (const mesh of [m.body, m.gear, m.far]) {
           mesh.geometry.dispose();
