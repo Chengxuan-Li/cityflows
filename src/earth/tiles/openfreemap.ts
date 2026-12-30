@@ -4,6 +4,7 @@ import { VectorTile, type VectorTileLayer } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import type { ContextAreaFeature } from '../../schema/city';
 import { TILE_Z, type TileId } from '../contract';
+import type { CoarseId } from '../page/footprint';
 import { heightOf } from './facts';
 import { Kept, type Host } from './net';
 import {
@@ -30,6 +31,13 @@ const TILE_JSON = 'https://tiles.openfreemap.org/planet';
 const LEAST_M2 = 1;
 /** What OpenMapTiles gives a building of which no height and no floors are mapped, metres. */
 const UNMAPPED_M = 5;
+
+/** Something built, seen from afar. */
+export interface Built {
+  polygon: Polygon;
+  /** Where it is mapped. */
+  heightM?: number;
+}
 
 interface Look {
   heightM?: number;
@@ -217,11 +225,8 @@ export class OpenFreeMapTiles {
 
   constructor(private readonly host: Host) {}
 
-  private async at(tile: TileId, dx: number, dy: number, signal?: AbortSignal): Promise<Read> {
-    const side = 2 ** TILE_Z;
-    const x = (((tile.x + dx) % side) + side) % side,
-      y = tile.y + dy;
-    if (y < 0 || y >= side) return readTile(new ArrayBuffer(0));
+  /** A tile's bytes. */
+  private async load({ z, x, y }: CoarseId, signal?: AbortSignal) {
     const address = await this.index.get(
       '',
       async (stop) => {
@@ -232,20 +237,34 @@ export class OpenFreeMapTiles {
       },
       signal,
     );
+    const url = address
+      .replace('{z}', String(z))
+      .replace('{x}', String(x))
+      .replace('{y}', String(y));
+    return this.host.read(url, signal);
+  }
+
+  private async at(tile: TileId, dx: number, dy: number, signal?: AbortSignal): Promise<Read> {
+    const side = 2 ** TILE_Z;
+    const x = (((tile.x + dx) % side) + side) % side,
+      y = tile.y + dy;
+    if (y < 0 || y >= side) return readTile(new ArrayBuffer(0));
     return this.kept.get(
       `${x}/${y}`,
-      async (stop) =>
-        readTile(
-          await this.host.read(
-            address
-              .replace('{z}', String(TILE_Z))
-              .replace('{x}', String(x))
-              .replace('{y}', String(y)),
-            stop,
-          ),
-        ),
+      async (stop) => readTile(await this.load({ z: TILE_Z, x, y }, stop)),
       signal,
     );
+  }
+
+  /** What is built on in a tile, cut at its edges. At zoom 13 the tiles hold the buildings without
+   * heights, those near each other as one; at zoom 14 one by one, with the heights that are mapped.
+   * The page's map has the tile already, or wants it next, so the browser fetches it once for both. */
+  async builtGround(tile: CoarseId, signal?: AbortSignal): Promise<Built[]> {
+    const { layers } = new VectorTile(new PbfReader(new Uint8Array(await this.load(tile, signal))));
+    return outlinesOf(layers.building).flatMap(({ polygons, box, look: { heightM } }): Built[] => {
+      const within = box.minX >= 0 && box.minY >= 0 && box.maxX <= EXTENT && box.maxY <= EXTENT;
+      return (within ? polygons : clipTo(polygons, 0)).map((polygon) => ({ polygon, heightM }));
+    });
   }
 
   /** Those of the buildings a tile owns that its own data hold whole, as `read` gives them. */

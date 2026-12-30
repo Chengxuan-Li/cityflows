@@ -1,6 +1,7 @@
-/** The flat map: OpenFreeMap's vector tiles (the OpenMapTiles schema) and its fonts, in quiet
- * colours. Land, water, woods and roads as plain shapes, few names, and no buildings: those are
- * ours (town-layer.ts). */
+/** The flat map: OpenFreeMap's vector tiles (the OpenMapTiles schema) and its fonts. Land, water, woods
+ * and roads as plain shapes, few names, and no buildings: those are ours (town-layer.ts). From far off
+ * it is a globe in quiet colours; on the way down it takes those of the app's own scene, in which the
+ * way ends. */
 import type {
   ExpressionSpecification,
   FillLayerSpecification,
@@ -8,7 +9,10 @@ import type {
   LineLayerSpecification,
   StyleSpecification,
 } from 'maplibre-gl';
-import { HAZE, SKY } from './light';
+import { between } from '../build/mix';
+import { COVER_LAYER } from '../tiles/cover';
+import { BLOCKS_FROM, BLOCKS_WHOLE, HOUSES_FROM } from './handover';
+import { FAR_HAZE, HAZE, SKY } from './light';
 import { LEVELS } from './tile-levels';
 
 const HOST = 'https://tiles.openfreemap.org';
@@ -29,7 +33,15 @@ export const farLayers = (slow: boolean) => ({
 });
 /** The first layer of names: the buildings are drawn below it. */
 export const FIRST_NAMES = 'water-names';
+/** Where people live, as one tint: from afar it stands for the town, in the tone of its roofs
+ * (far-look.ts). */
+export const TOWN_GROUND = ['town', 'town-cover'] as const;
+/** Overture's land cover (../tiles/cover.ts), which the page reads itself, by this protocol. Of one
+ * zoom: coarser tiles are 0.4 to 1.6 MB each, and of finer ones a view that zooms out needs too many
+ * at once. */
+export const COVER = { protocol: 'cover', minzoom: 11, maxzoom: 11 };
 
+/** From far off. */
 const colours = {
   land: '#eeebe3',
   town: '#e8e4db',
@@ -42,7 +54,6 @@ const colours = {
   water: '#a0c7d8',
   road: '#ffffff',
   edge: '#d5cfc3',
-  major: '#fbf3df',
   /** Main roads from far off, where they have no edges. */
   farMajor: '#dcb98a',
   rail: '#c4beb4',
@@ -50,6 +61,29 @@ const colours = {
   text: '#3f4b5b',
   halo: 'rgba(255, 255, 255, 0.85)',
 };
+
+/** Near the ground: what the app's scene makes of its own ground in daylight. */
+const near = {
+  land: '#869b4b',
+  town: '#869b4b',
+  field: '#9c9c58',
+  grass: '#7c9446',
+  wood: '#718a3b',
+  sand: '#c6b78f',
+  rock: '#a39d90',
+  ice: '#e4e8e8',
+  water: '#6b7e84',
+  road: '#b09a85',
+  edge: '#c4b09b',
+  farMajor: '#b09a85',
+  rail: '#86796c',
+} satisfies Partial<typeof colours>;
+/** Between these zooms the one colours become the others. */
+const TURNS = [11, 12.5] as const;
+const turned = (from: string | ExpressionSpecification, to: string | ExpressionSpecification) =>
+  ['interpolate', ['linear'], ['zoom'], TURNS[0], from, TURNS[1], to] as ExpressionSpecification;
+/** A colour of the ground at every zoom. */
+const ground = (name: keyof typeof near) => turned(colours[name], near[name]);
 
 const zoomed = (base: number, ...stops: number[]) =>
   ['interpolate', ['exponential', base], ['zoom'], ...stops] as unknown as ExpressionSpecification;
@@ -66,7 +100,11 @@ function road(id: string, classes: string[], minzoom: number, metres: number, th
   const width = (more: number) =>
     zoomed(2, minzoom, thin + more / 2, 15, Math.max(thin, wide(15)) + more, 20, wide(20) + more);
   const major = classes.includes('motorway') || classes.includes('primary');
-  const line = (part: 'edge' | 'road', colour: string, more: number): LayerSpecification => ({
+  const line = (
+    part: 'edge' | 'road',
+    colour: ExpressionSpecification,
+    more: number,
+  ): LayerSpecification => ({
     id: `${id}-${part}`,
     type: 'line',
     source,
@@ -75,16 +113,13 @@ function road(id: string, classes: string[], minzoom: number, metres: number, th
     filter: ['all', classIs(...classes), overGround],
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
-      'line-color':
-        major && part === 'road'
-          ? ['interpolate', ['linear'], ['zoom'], 10.5, colours.farMajor, 13, colour]
-          : colour,
+      'line-color': colour,
       'line-width': width(more),
     },
   });
   return [
-    line('edge', colours.edge, 1.6),
-    line('road', major ? colours.major : colours.road, 0),
+    line('edge', ground('edge'), 1.6),
+    line('road', major ? ground('farMajor') : ground('road'), 0),
   ] as const;
 }
 
@@ -143,23 +178,52 @@ const borders = (id: string, from: string): LineLayerSpecification => ({
   paint: { 'line-color': colours.border, 'line-width': zoomed(1, 0, 0.4, 8, 1.4) },
 });
 
+const TINT_TO = BLOCKS_WHOLE + 0.2;
+/** The tint of the built-up ground by zoom: a town's tone from afar, `0xrrggbb`, which gives way to the
+ * ground between its blocks as they come (handover.ts). As one colour and not as a thin one, so that
+ * areas that lie over each other are not seen. */
+export function townTint(tone?: number): ExpressionSpecification {
+  const css = (hex: number) => `#${hex.toString(16).padStart(6, '0')}`;
+  const from =
+    tone === undefined
+      ? colours.town
+      : css(between(parseInt(colours.land.slice(1), 16), tone, 0.85));
+  const to = tone === undefined ? near.town : css(tone);
+  return [
+    ...['interpolate', ['linear'], ['zoom'], TURNS[0], from],
+    ...[BLOCKS_FROM, to, TINT_TO, near.town],
+  ] as ExpressionSpecification;
+}
+
 /** The letters of most names' labels, Latin and its accents. */
 export const LETTERS = ['0-255', '256-511'].map((range) =>
   GLYPHS.replace('{fontstack}', encodeURIComponent(FONT)).replace('{range}', range),
 );
 
+/** What grows or lies on the ground: a layer for each kind, not one with a colour by class. Of such a
+ * layer the map fixes the colours by zoom tile by tile, and a tile that stays while finer or coarser
+ * ones come would stand out. */
+const COVERS: [name: keyof typeof near, classes: string[]][] = [
+  ['field', ['farmland']],
+  ['grass', ['grass', 'wetland']],
+  ['wood', ['wood']],
+  ['sand', ['sand']],
+  ['rock', ['rock']],
+  ['ice', ['ice']],
+];
+
 export function mapStyle(): StyleSpecification {
   const roads = [
     road('path', ['path', 'track'], 14.5, 2.2, 0.6),
     road('service', ['service'], 13.5, 4, 0.5),
-    road('street', ['minor'], 12, 7, 0.5),
+    road('street', ['minor'], 12, 7, 0.8),
     road('collector', ['tertiary', 'secondary'], 9, 10, 0.5),
     road('main', ['primary', 'trunk'], 7, 13, 0.6),
     road('motorway', ['motorway'], 5, 20, 0.6),
   ];
   const far = farLayers(false);
   const layers: LayerSpecification[] = [
-    { id: 'land', type: 'background', paint: { 'background-color': colours.land } },
+    { id: 'land', type: 'background', paint: { 'background-color': ground('land') } },
     {
       id: 'relief',
       type: 'raster',
@@ -170,42 +234,41 @@ export function mapStyle(): StyleSpecification {
         'raster-saturation': 0.15,
       },
     },
+    // Under the woods and fields: the bounds of a suburb take in what lies round it.
+    {
+      ...fill(
+        TOWN_GROUND[1],
+        COVER_LAYER,
+        townTint(),
+        ['==', ['get', 'subtype'], 'urban'],
+        zoomed(1, COVER.minzoom, 0, COVER.minzoom + 0.4, 1),
+      ),
+      source: COVER.protocol,
+      minzoom: COVER.minzoom,
+      // It is as green as the land by then, but whoever zooms out from a town needs it in a moment.
+      maxzoom: HOUSES_FROM,
+    },
     fill(
-      'cover',
-      'landcover',
-      [
-        'match',
-        ['get', 'class'],
-        'wood',
-        colours.wood,
-        'grass',
-        colours.grass,
-        'farmland',
-        colours.field,
-        'sand',
-        colours.sand,
-        'rock',
-        colours.rock,
-        'ice',
-        colours.ice,
-        'wetland',
-        colours.grass,
-        colours.land,
-      ],
-      undefined,
-      zoomed(1, 6, 0.6, 9, 1),
-    ),
-    fill(
-      'town',
+      TOWN_GROUND[0],
       'landuse',
-      colours.town,
-      classIs('residential', 'suburb', 'neighbourhood', 'commercial', 'retail', 'industrial'),
-      zoomed(1, 6, 0.4, 10, 0.8),
+      townTint(),
+      // Not the bounds of suburbs and quarters: some towns have them and others none.
+      classIs('residential', 'commercial', 'retail', 'industrial'),
+      zoomed(1, 6, 0.5, 8, 0.95),
+    ),
+    ...COVERS.map(([name, classes]) =>
+      fill(
+        `cover-${name}`,
+        'landcover',
+        ground(name),
+        classIs(...classes),
+        zoomed(1, 6, 0.6, 9, 1),
+      ),
     ),
     fill(
       'green',
       'landuse',
-      colours.grass,
+      ground('grass'),
       classIs('cemetery', 'pitch', 'stadium', 'zoo', 'playground', 'track'),
     ),
     {
@@ -214,11 +277,11 @@ export function mapStyle(): StyleSpecification {
       source,
       'source-layer': 'waterway',
       filter: overGround,
-      paint: { 'line-color': colours.water, 'line-width': zoomed(1.5, 8, 0.5, 14, 2, 18, 14) },
+      paint: { 'line-color': ground('water'), 'line-width': zoomed(1.5, 8, 0.5, 14, 2, 18, 14) },
     },
     { ...fill('world-water', 'water', colours.water), source: WORLD, maxzoom: far['world-water'] },
-    fill('water', 'water', colours.water, overGround),
-    fill('squares', 'transportation', colours.road, ['==', ['geometry-type'], 'Polygon']),
+    fill('water', 'water', ground('water'), overGround),
+    fill('squares', 'transportation', ground('road'), ['==', ['geometry-type'], 'Polygon']),
     ...roads.map(([edge]) => edge),
     ...roads.map(([, surface]) => surface),
     {
@@ -228,7 +291,7 @@ export function mapStyle(): StyleSpecification {
       'source-layer': 'transportation',
       minzoom: 11,
       filter: ['all', classIs('rail', 'transit'), overGround],
-      paint: { 'line-color': colours.rail, 'line-width': zoomed(1.5, 11, 0.5, 15, 1.4, 19, 5) },
+      paint: { 'line-color': ground('rail'), 'line-width': zoomed(1.5, 11, 0.5, 15, 1.4, 19, 5) },
     },
     {
       id: 'region-borders',
@@ -273,8 +336,8 @@ export function mapStyle(): StyleSpecification {
     projection: { type: 'globe' },
     sky: {
       'sky-color': SKY,
-      'horizon-color': HAZE,
-      'fog-color': HAZE,
+      'horizon-color': turned(FAR_HAZE, HAZE),
+      'fog-color': turned(FAR_HAZE, HAZE),
       'sky-horizon-blend': 0.7,
       'horizon-fog-blend': 0.6,
       'fog-ground-blend': 0.85,
@@ -286,6 +349,12 @@ export function mapStyle(): StyleSpecification {
       // more. So the globe is drawn from the four tiles of zoom 1, a tenth of a MB each.
       [WORLD]: { type: 'vector', url: `${HOST}/planet`, maxzoom: 1 },
       [source]: { type: 'vector', url: `${HOST}/planet`, minzoom: LEVELS[0].level },
+      [COVER.protocol]: {
+        type: 'vector',
+        tiles: [`${COVER.protocol}://{z}/{x}/{y}`],
+        minzoom: COVER.minzoom,
+        maxzoom: COVER.maxzoom,
+      },
       // Natural Earth's shaded relief, for the look of the whole globe.
       relief: {
         type: 'raster',

@@ -1,40 +1,79 @@
 /** The preview's page (earth.html): a globe, a search box, the flight down, and the town. */
-import { Map as GlMap, setWorkerUrl, type VectorTileSource } from 'maplibre-gl';
+import { addProtocol, Map as GlMap, setWorkerUrl, type VectorTileSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import { tileAt, tileKey, type BuildReply, type Camera, type FetchTile } from '../contract';
+import {
+  tileAt,
+  tileKey,
+  type BuildReply,
+  type Camera,
+  type FetchTile,
+  type Rules,
+  type TileFeatures,
+} from '../contract';
 import { plain } from '../rules';
 import { wireInvitations } from '../invite/dialog';
 import { watchLoss } from '../fallback/trouble';
 import { wireDrop } from '../drop';
-import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
+import {
+  countryAt,
+  fetchBlocks,
+  fetchBuilding,
+  fetchCover,
+  fetchTile,
+  fetchTileFirst,
+  onSourceChange,
+  stats,
+  warm,
+} from '../tiles/remote';
+import { Ahead } from './ahead';
 import { MAX_PITCH, MAX_ZOOM, readAddress, wantsScene, writeAddress } from './address';
 import type { Place, View } from './address';
 import { arrivalAt, flightEase, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
+import { BlockStream } from './block-stream';
+import { BlocksLayer } from './blocks-layer';
 import { wireCard } from './building-card';
+import { farLook } from './far-look';
+import { coarseInView, furthestBlocksM } from './footprint';
+import { BLOCKS_FROM, BLOCKS_Z, HOUSES_FROM, NEAR_ZOOM } from './handover';
 import { wireCompare } from './compare';
 import { discPx, globeBeside, hasGrown, movedFor, zoomFor } from './first-globe';
 import { LoadGuard, rememberedStep, rememberStep } from './load-guard';
 import { retryMap } from './map-retry';
 import { LongWait } from './long-wait';
-import { farLayers, FIRST_NAMES, LETTERS, MAP_SOURCE, mapStyle } from './map-style';
+import {
+  COVER,
+  farLayers,
+  FIRST_NAMES,
+  LETTERS,
+  MAP_SOURCE,
+  mapStyle,
+  TOWN_GROUND,
+  townTint,
+} from './map-style';
+import { Region } from './region';
 import { RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
 import { keepOwn, withOwn } from './own-place';
 import { coordinates, label } from './place-words';
-import { wireRules } from './rules-wire';
+import { RULES_ZOOM, wireRules } from './rules-wire';
 import { turnGlobe, type Turning } from './idle-turn';
 import { bindSearch, remembering } from './search';
-import { LEVELS, sparing } from './tile-levels';
+import { LEVELS, nearOnly, sparing } from './tile-levels';
 import { atItsCentre } from './town-centre';
 import { TownLayer } from './town-layer';
+import { warmPrograms } from './warm-programs';
 import { WhoDraws } from './who-draws';
 import type { AppView } from '../scene';
 
 setWorkerUrl(mapWorkerUrl);
+addProtocol(COVER.protocol, async ({ url }, { signal }) => {
+  const [z, x, y] = url.split('://')[1]!.split('/').map(Number) as [number, number, number];
+  return { data: await fetchCover({ z, x, y }, signal) };
+});
 
-/** Below this zoom the town is a flat map. */
-const MIN_ZOOM = 13.5;
+/** Below this zoom the town is drawn in blocks. */
+const MIN_ZOOM = NEAR_ZOOM;
 /** Above this one a click no longer chooses a place. */
 const CHOOSING_ZOOM = 12.5;
 /** The whole globe. */
@@ -58,9 +97,9 @@ let place = start?.place;
 /** The switch of the address: the town opens in the app's own scene (../scene). */
 const inApp = wantsScene(location.hash);
 /** The town in the app's scene, or this page's own. */
-const draws = new WhoDraws<AppView, Camera>(
+const draws = new WhoDraws<AppView, { camera: Camera; soon?: Camera }>(
   inApp,
-  (camera) => stream.setView(camera),
+  ({ camera, soon }) => stream.setView(camera, soon),
   () => {
     look();
     tell();
@@ -111,9 +150,19 @@ const guard = new LoadGuard(({ keep }) => {
 /** What the guard leaves for the tiles, bytes. */
 let spared = Infinity;
 
-const town = new TownLayer({ shadows: () => guard.load.shadows });
-map.on('load', () => map.addLayer(town, FIRST_NAMES));
-map.once('load', () => sparing(map, MAP_SOURCE, () => bound && { slow: slowLink }));
+const town = new TownLayer({ shadows: () => guard.load.shadows, reachOf: furthestBlocksM });
+const blocks = new BlocksLayer(town);
+map.on('load', () => {
+  map.addLayer(town, FIRST_NAMES);
+  map.addLayer(blocks, town.id);
+  coverBlocks();
+});
+map.once('load', () => {
+  sparing(map, MAP_SOURCE, () => bound && { slow: slowLink });
+  nearOnly(map, COVER.protocol, () => !!bound);
+});
+let compiledAhead = () => 0;
+map.once('load', () => (compiledAhead = warmPrograms(map)));
 
 // ---------------------------------------------------------------------------------------------
 // The tiles round the view.
@@ -137,13 +186,16 @@ const times: {
 void warm();
 
 /** The country chooses the regional rules; where a tile does not say its own, the place does. */
+const inCountry = (features: TileFeatures): TileFeatures =>
+  features.country || !place?.country
+    ? features
+    : { ...features, country: place.country, subdivision: place.subdivision };
 const withCountry =
   (fetchIt: FetchTile): FetchTile =>
   async (z, x, y, signal) => {
     const features = await fetchIt(z, x, y, signal);
     times.features.push({ at: performance.now(), tile: tileKey({ z, x, y }) });
-    if (features.country || !place?.country) return features;
-    return { ...features, country: place.country, subdivision: place.subdivision };
+    return inCountry(features);
   };
 const newWorker = () => {
   const worker = new Worker(new URL('../build.worker.ts', import.meta.url), { type: 'module' });
@@ -157,7 +209,10 @@ const newWorker = () => {
 const rules = wireRules({
   element: element('rules'),
   camera: () => cameraOf(bound ?? viewOf()),
-  setRules: (next) => stream.setRules(next),
+  setRules: (next) => {
+    stream.setRules(next);
+    lookFromAfar();
+  },
   keepAddress,
   link: () => linkNow(),
   onRules: (own, changed) => compare.setRules(own, changed),
@@ -178,7 +233,45 @@ const stream = new RingStream({
     return Math.min(room, spared);
   },
   detailOf,
+  stays: true,
 });
+/** What stands for the towns that are too far for buildings. */
+const blockStream = new BlockStream({
+  fetch: fetchBlocks,
+  add: (tile, made) => blocks.add(tile, made),
+  remove: (tile) => blocks.remove(tile),
+  // On a slow link not before the map wants the same tiles.
+  from: () => (slowLink ? BLOCKS_Z : BLOCKS_FROM),
+  stands: (tile) => town.hasRisen(tile),
+});
+blocks.onSpent = (tile) => blockStream.drop(tile);
+/** The blocks under the app's scene are neither drawn nor loaded; as it goes they are there again. */
+function coverBlocks() {
+  if (!map.getLayer(blocks.id)) return;
+  map.setLayoutProperty(blocks.id, 'visibility', draws.covered ? 'none' : 'visible');
+  if (draws.covered) blockStream.rest();
+  else if (draws.byApp) look();
+}
+let regional: Rules | undefined;
+const region = new Region({
+  countryAt,
+  regional: () => import('../rules/regional'),
+  onRules(found) {
+    regional = found;
+    lookFromAfar();
+  },
+});
+let farRules: Rules | undefined;
+/** The towns from afar in the tones of the rules: the place's or the visitor's, else the region's. */
+function lookFromAfar() {
+  const own = rules.isAway(bound ?? viewOf()) ? undefined : rules.shown();
+  const now = own ?? regional ?? plain;
+  if (now.version === farRules?.version || !map.getLayer(TOWN_GROUND[0])) return;
+  farRules = now;
+  blocks.setRules(now);
+  const tint = townTint(farLook(now).ground);
+  for (const layer of TOWN_GROUND) map.setPaintProperty(layer, 'fill-color', tint);
+}
 /** The town under the place's own rules beside it, while the visitor compares. */
 const compare = wireCompare({
   map,
@@ -205,7 +298,7 @@ const compare = wireCompare({
 });
 const card = wireCard({
   ...{ map, town, compare, panel: element('rules'), minZoom: MIN_ZOOM },
-  features: withCountry(fetchTile),
+  featureOf: ({ tile, id }) => fetchBuilding(tile, id).then(inCountry),
   told: rules.told,
 });
 
@@ -230,10 +323,26 @@ const cameraOf = (view: View): Camera => ({
   heightPx: map.getContainer().clientHeight,
   minZoom: MIN_ZOOM,
 });
+const ahead = new Ahead();
+/** Has the ground cover round a view read that begins to zoom out of a town: the map asks for it too
+ * late, and piece by piece. */
+function coverRound(camera: Camera) {
+  for (const tile of coarseInView({ ...camera, zoom: BLOCKS_FROM }, COVER.maxzoom).slice(0, 4))
+    fetchCover(tile).catch(() => {});
+}
 const look = () => {
   const camera = cameraOf(bound ?? viewOf());
-  draws.see(camera);
+  if (bound || !map.isMoving()) ahead.rest();
+  const soon = bound ? camera : ahead.of(camera, performance.now());
+  draws.see({ camera, soon });
+  // In a flight they come after the first buildings (`readAhead`).
+  if (!bound && !draws.covered) {
+    if (camera.zoom >= HOUSES_FROM && soon.zoom < HOUSES_FROM) coverRound(soon);
+    blockStream.setView(camera, soon);
+  }
+  if (!bound) region.look(viewOf());
   if (!draws.byApp) compare.setView(camera);
+  lookFromAfar();
 };
 
 let again: ReturnType<typeof setTimeout> | undefined;
@@ -242,6 +351,7 @@ stream.onChange = (change) => {
   for (const built of [...change.added, ...change.rebuilt]) town.add(built);
   guard.rest(performance.now());
   rules.heard(change);
+  lookFromAfar();
   compare.heard(change);
   pending = change.pending;
   failures = change.failed.map(({ error }) => error);
@@ -365,6 +475,7 @@ if (inApp) {
       look: { shadowPx, shadows: () => guard.load.shadows },
       place: () => (rules.isAway(bound ?? viewOf()) ? undefined : place),
       onNews: tell,
+      onCover: coverBlocks,
       toGlobe: () => goTo({ ...START, ...middleOf(viewOf()), zoom: firstZoom() }),
       giveUp: () => draws.own(),
     });
@@ -409,6 +520,12 @@ function slowIs(slow: boolean) {
     map.setLayerZoomRange(layer, 0, until);
 }
 
+/** In a flight the ground cover, which is only a tint, waits until the link has shown that it is fast. A
+ * layer that is not shown asks for no tiles. */
+const showCover = (shown: boolean) =>
+  map.getLayer(TOWN_GROUND[1]) &&
+  map.setLayoutProperty(TOWN_GROUND[1], 'visibility', shown ? 'visible' : 'none');
+
 /** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. On a
  * slow link the order counts: the streets under the first buildings go with those buildings' data,
  * then comes the region they lie in, and the streets round them last. */
@@ -431,9 +548,16 @@ async function readAhead(view: View) {
     view.zoom >= MIN_ZOOM && !draws.byApp ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
   slowIs(false);
   const late = setTimeout(() => slowIs(true), SLOW_LINK_MS);
-  await Promise.all([read(under, 'high'), buildings]);
+  const streets = read(under, 'high').then(() => {
+    if (!slowLink && bound === view) showCover(true);
+  });
+  await Promise.all([streets, buildings]);
   clearTimeout(late);
   if (bound !== view) return;
+  const end = cameraOf(view);
+  // On the way down the view is wider than where it ends.
+  if (!draws.covered)
+    blockStream.setView(end, slowLink ? end : { ...end, zoom: Math.min(view.zoom, BLOCKS_Z) });
   const way = above.filter(({ z }) => z > map.getZoom());
   if (!slowLink) return void read([...round, ...way], 'low');
   // The few light ones of the way are over before the others are needed.
@@ -461,7 +585,9 @@ function goTo(view: View, chosen?: Place, link?: string) {
   place = chosen;
   wait.end();
   if (chosen) void findCountry(view, chosen);
+  if (view.zoom >= BLOCKS_FROM) region.goTo(view, chosen);
   bound = view;
+  showCover(false);
   Object.assign(times, {
     chosen: performance.now(),
     arrived: undefined,
@@ -494,6 +620,7 @@ map.on('moveend', () => {
   if (bound && !map.isMoving()) {
     bound = undefined;
     slowIs(false);
+    showCover(true);
     times.arrived = performance.now();
     landed = true;
   }
@@ -526,7 +653,7 @@ map.once('load', () => {
   // these, and on a slow link they would be asked for in the middle of the flight.
   for (const url of LETTERS) fetch(url, { priority: 'low' }).catch(() => {});
   if (start) times.arrived = performance.now();
-  if (start?.place || start?.rules || opening.zoom >= MIN_ZOOM)
+  if (start?.place || start?.rules || opening.zoom >= RULES_ZOOM)
     rules.choose(opening, start?.place, start?.rules);
   look();
   if (start) draws.app?.rested(true);
@@ -563,7 +690,7 @@ function pick(places: Found[], at: number) {
   choices.hidden = places.length < 2;
   choices.open = false;
   // Most towns stay in the tile the search names: its buildings are asked for at once.
-  draws.see(cameraOf(arrivalAt(places[at]!)));
+  draws.see({ camera: cameraOf(arrivalAt(places[at]!)) });
   rules.choose(arrivalAt(places[at]!), places[at]);
   void atItsCentre(places[at]!, tilesUrl()).then((found) => {
     if (mine === choosing) choose(found);
@@ -639,6 +766,8 @@ window.earth = {
   report: () => ({
     ...town.report(),
     before: compare.report(),
+    blocks: blocks.report(),
+    compiledAhead: compiledAhead(),
     room,
     guard: { step: guard.step, frameMs: guard.frameMs },
     pending,

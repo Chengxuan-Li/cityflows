@@ -3,7 +3,7 @@
 import './building-card.css';
 import type { Map as GlMap } from 'maplibre-gl';
 import type { AreaSourced, ContextAreaFeature } from '../../schema/city';
-import type { FetchTile, Rules, TileFeatures } from '../contract';
+import type { Rules, TileFeatures } from '../contract';
 import type { Explained, From } from '../rules/explain';
 import type { BuildingAt, TownLayer } from './town-layer';
 import type { Whose } from './whose';
@@ -128,8 +128,8 @@ interface Parts {
     choose(building?: BuildingAt): void;
     readonly on: boolean;
   };
-  /** The tile's features, which are kept from when it was built. */
-  features: FetchTile;
+  /** The tile with this building, which is kept from when it was built. */
+  featureOf(at: BuildingAt): Promise<TileFeatures>;
   /** The rules on screen or the place's own, and whose they are. */
   told(before: boolean): { rules: Rules; whose: Whose } | undefined;
   /** The rules panel, on a phone a sheet that is closed for the card. */
@@ -159,7 +159,7 @@ const make = <K extends keyof HTMLElementTagNameMap>(
 /** Between the card and a building that would lie under it, CSS pixels. */
 const CLEAR_PX = 50;
 
-export function wireCard({ map, town, compare, features, told, panel, minZoom }: Parts) {
+export function wireCard({ map, town, compare, featureOf, told, panel, minZoom }: Parts) {
   const card = make('section', 'card');
   card.ariaLabel = 'The chosen building';
   card.hidden = true;
@@ -193,9 +193,8 @@ export function wireCard({ map, town, compare, features, told, panel, minZoom }:
     if (mine !== turn) return;
     if (!at) return close();
     choose(at);
-    const { z, x: column, y: row } = at.tile;
     const [tile, read] = await Promise.all([
-      features(z, column, row).catch(() => undefined),
+      featureOf(at).catch(() => undefined),
       import('../rules/explain').catch(() => undefined),
     ]);
     if (mine !== turn) return;

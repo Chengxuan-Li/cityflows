@@ -1,5 +1,5 @@
 /** Who draws the town: the app's own scene (../scene) while it can be had, else this page. */
-export class WhoDraws<App, Asked> {
+export class WhoDraws<App extends { readonly covers: boolean }, Asked> {
   /** The app's scene, once its script is there. */
   app: App | undefined;
 
@@ -15,6 +15,12 @@ export class WhoDraws<App, Asked> {
   /** The app's scene draws, or will: this page's own buildings are not loaded. */
   get byApp() {
     return this.inApp;
+  }
+
+  /** The app's scene is all that is seen of the ground: what stands for the town from afar, the page's
+   * blocks, is not needed under it. */
+  get covered() {
+    return !!this.app?.covers;
   }
 
   /** The visitor looks there, or will. */

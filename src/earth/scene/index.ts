@@ -61,6 +61,8 @@ interface Parts extends BarParts {
   giveUp(): void;
   /** Told as `failing` may have changed. */
   onNews(): void;
+  /** Told as `covers` changes. */
+  onCover(): void;
 }
 
 /** What the timings read; ms since the page opened. */
@@ -141,6 +143,8 @@ export function openAppView(parts: Parts) {
     if (over) return;
     over = true;
     last++;
+    clearTimeout(covering);
+    covers = false;
     building = false;
     map.off('move', moved);
     map.setMaxPitch(lowest);
@@ -162,9 +166,25 @@ export function openAppView(parts: Parts) {
     parts.giveUp();
   };
 
+  /** When the scene has faded in over the ground, and the wait for that. */
+  let covers = false;
+  let covering: ReturnType<typeof setTimeout> | undefined;
+  const hidden = () => {
+    front?.hide();
+    clearTimeout(covering);
+    covering = undefined;
+    if (!covers) return;
+    covers = false;
+    parts.onCover();
+  };
   const showing = () => {
-    if (map.getZoom() < LEAST_ZOOM) front?.hide();
-    else if (standing) front?.show();
+    if (map.getZoom() < LEAST_ZOOM) return hidden();
+    if (!standing || !front) return;
+    front.show();
+    covering ??= setTimeout(() => {
+      covers = true;
+      parts.onCover();
+    }, FADE_MS);
   };
 
   /** The tiles for the view as it is, or as the flight will end, nearest its middle first. */
@@ -379,7 +399,7 @@ export function openAppView(parts: Parts) {
     near = [];
     bar.say('');
     endPiece();
-    front?.hide();
+    hidden();
     outskirts?.want([]);
     faded = Promise.all([faded, afterFade()]).then(async () => {
       if (at || over) return;
@@ -416,7 +436,7 @@ export function openAppView(parts: Parts) {
     goingTo(view: View) {
       bound = view;
       if (metresTo(view) > STAY_M || view.zoom < LEAST_ZOOM) {
-        front?.hide();
+        hidden();
         standing = false;
       }
       if (view.zoom >= LEAST_ZOOM) return void ask(view);
@@ -457,6 +477,10 @@ export function openAppView(parts: Parts) {
     /** What the tiles hold, bytes. */
     get bytes() {
       return outskirts?.bytes ?? 0;
+    },
+    /** The scene hides the map's own ground whole. */
+    get covers() {
+      return covers;
     },
     close,
     report: () => ({ ...marks, at, standing, warmed, outskirts: outskirts?.report() }),

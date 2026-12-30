@@ -106,6 +106,7 @@ async function open(options: { weak?: boolean } = {}) {
   const heard: Record<string, (() => void)[]> = {};
   const giveUp = vi.fn();
   const widened = vi.fn();
+  const onCover = vi.fn();
   const map = {
     getZoom: () => view.zoom,
     getMaxPitch: () => 82,
@@ -135,6 +136,7 @@ async function open(options: { weak?: boolean } = {}) {
     toGlobe() {},
     giveUp,
     onNews() {},
+    onCover,
   });
   opened.app = app;
   const move = (to: Partial<View>) => {
@@ -145,6 +147,7 @@ async function open(options: { weak?: boolean } = {}) {
     app,
     giveUp,
     widened,
+    onCover,
     move,
     listens: () => (heard.move ?? []).length,
     async land(at: View) {
@@ -267,6 +270,19 @@ describe('the town in the app’s scene', () => {
     await quiet();
     expect(app.report().outskirts?.tiles).toBe(0);
     expect(shown()).toBe(0);
+  });
+
+  it('covers the ground once it has faded in, and no more as it goes', async () => {
+    const { app, land, move, onCover } = await open();
+    app.goingTo(FREIBURG);
+    await quiet();
+    expect(app.covers).toBe(false);
+    await land(FREIBURG);
+    expect(app.covers).toBe(true);
+    expect(onCover).toHaveBeenCalledOnce();
+    move({ zoom: 13 });
+    expect(app.covers).toBe(false);
+    expect(onCover).toHaveBeenCalledTimes(2);
   });
 
   it('has its origin where the visitor is, where there is no full piece', async () => {

@@ -3,6 +3,7 @@
 import type { Vec2 } from '../../geo/vec2';
 import { TILE_Z, frameOf, type Camera, type TileFeatures, type TileId } from '../contract';
 import { footprint, middleOf } from './footprint';
+import { mappedRoofs } from './mapped-roofs';
 
 const SIDE = 2 ** TILE_Z;
 
@@ -25,22 +26,41 @@ export function groundInView(camera: Camera) {
     // The copy of the world that the camera is over.
     x += Math.round((near - x) / SIDE) * SIDE;
     // Inside a convex outline a point is on the same side of every edge.
-    const sides = outline.map((a, i) => {
-      const b = outline[(i + 1) % outline.length]!;
-      return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
-    });
-    return sides.every((side) => side >= 0) || sides.every((side) => side <= 0);
+    let [left, right] = [false, false];
+    for (let i = 0; i < outline.length; i++) {
+      const a = outline[i]!,
+        b = outline[(i + 1) % outline.length]!;
+      const side = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+      left ||= side > 0;
+      right ||= side < 0;
+    }
+    return !(left && right);
   };
 }
 
-export type Middles = ReadonlyMap<string, Vec2>;
+/** The buildings of a tile, as far as the page's counts need them. */
+export interface Buildings {
+  refs: string[];
+  /** The middle of each: east and south in the tile's frame, metres. */
+  middles: Float32Array;
+  /** Whether its roof's shape is mapped. */
+  mapped: Uint8Array;
+}
 
-/** The middle of each building of a tile, by its ref. */
-export const middlesOf = ({ features }: TileFeatures): Middles =>
-  new Map(
-    features.flatMap((feature) =>
-      feature.kind === 'area' && feature.class === 'building' && feature.ref && feature.rings[0]
-        ? [[feature.ref, middleOfRing(feature.rings[0])] as const]
-        : [],
-    ),
-  );
+export function buildingsOf(tile: TileFeatures): Buildings {
+  const roofs = mappedRoofs(tile);
+  const refs: string[] = [],
+    middles: number[] = [];
+  for (const feature of tile.features) {
+    if (feature.kind !== 'area' || feature.class !== 'building') continue;
+    if (!feature.ref || !feature.rings[0]) continue;
+    const { x, y } = middleOfRing(feature.rings[0]);
+    refs.push(feature.ref);
+    middles.push(x, y);
+  }
+  return {
+    refs,
+    middles: Float32Array.from(middles),
+    mapped: Uint8Array.from(refs, (ref) => (roofs.has(ref) ? 1 : 0)),
+  };
+}
