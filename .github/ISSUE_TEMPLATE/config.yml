@@ -1,0 +1,2 @@
+# The preview page (src/earth/invite/issue.ts) opens issues by title and body, without a form.
+blank_issues_enabled: true

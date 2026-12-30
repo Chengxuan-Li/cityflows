@@ -1,0 +1,86 @@
+name: Bring your reconstruction
+description: Offer a 3D model of a real place, to be shown in place of the generated buildings.
+title: 'Reconstruction: '
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        This issue is public. Please link to the files instead of attaching them, and leave out
+        private contact details.
+  - type: input
+    id: project
+    attributes:
+      label: Project
+      description: What the model or the project is called.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where it is
+      description: Town and country, and latitude and longitude if you have them.
+    validations:
+      required: true
+  - type: textarea
+    id: covers
+    attributes:
+      label: What it covers
+      description: One building, a street, a whole town; roughly how large, and of which year.
+    validations:
+      required: true
+  - type: input
+    id: format
+    attributes:
+      label: Format
+      description: And its coordinate system, if you know it.
+      placeholder: CityJSON, EPSG:25832
+    validations:
+      required: true
+  - type: input
+    id: size
+    attributes:
+      label: Size
+      description: Of the files, and the number of triangles if you know it.
+  - type: input
+    id: link
+    attributes:
+      label: Link to the files or to a viewer
+  - type: textarea
+    id: made
+    attributes:
+      label: How it was made
+      description: Photogrammetry, laser scan, by hand, from which sources.
+  - type: input
+    id: authors
+    attributes:
+      label: Authors, as they should be credited
+    validations:
+      required: true
+  - type: input
+    id: publication
+    attributes:
+      label: Publication
+      description: A paper or a page to link to, if there is one.
+  - type: input
+    id: licence
+    attributes:
+      label: Licence
+      description: On what terms may the model be shown and changed? Name the licences of its sources too.
+      placeholder: CC BY 4.0
+    validations:
+      required: true
+  - type: dropdown
+    id: integration
+    attributes:
+      label: Who should prepare it for the page
+      options:
+        - I would like you to do it
+        - I do it, by myself or with my agent
+        - I do not know yet
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: Contact
+      description: Your GitHub name is enough. No private address, please.
