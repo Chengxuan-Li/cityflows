@@ -1,10 +1,13 @@
-/** The built ground of a coarse tile, raised into low blocks: what stands for a town from afar, and
- * under its buildings until they are there. The map's tiles give the ground with neighbouring houses
- * grown together and without heights, so a block carries only what its shape tells; how high it is and
- * its colours are the rules' and are worked out as it is drawn (../page/blocks-layer.ts). */
+/** The built ground of a tile, raised into plain blocks: what stands for a town from afar, and under its
+ * buildings until they are there. The map's tiles of zoom 13 give neighbouring houses grown together
+ * and without heights, those of zoom 14 each house and some heights. So a block carries what its shape
+ * tells; its colours, and its height where none is mapped, are the rules' and are worked out as it is
+ * drawn (../page/blocks-layer.ts). */
 import { ShapeUtils, Vector2 } from 'three';
+import { TILE_Z } from '../contract';
 import type { CoarseId } from '../page/footprint';
-import { EXTENT, areaOf, type Polygon, type Unit } from '../tiles/shapes';
+import type { Built } from '../tiles/openfreemap';
+import { EXTENT, areaOf, type Unit } from '../tiles/shapes';
 
 /** A vertex is three groups of numbers, 12 bytes. All arrays are its own. */
 export interface Blocks {
@@ -13,16 +16,16 @@ export interface Blocks {
   /** The way it faces: x, y up, z, each 127 to 1; and 1 at the top, 0 on the ground. */
   facing: Int8Array;
   /** Of its block, each 0 to 255: how much it is a large building's rather than a house's; the way
-   * its longest wall runs, in a quarter turn; and its own number. */
+   * its longest wall runs, in a quarter turn; its own number; and its height in metres, 0 where it
+   * is not known. */
   block: Uint8Array;
   index: Uint32Array;
 }
 
-/** What is smaller is not drawn, square metres. */
-const LEAST_M2 = 30;
-/** Ground to a metre of wall: rows of houses have the first, halls and blocks of flats the second. */
-const HOUSES = 5.5;
-const LARGE = 11;
+/** Of tiles with houses grown together, and of those with each: what is smaller is not drawn, square
+ * metres; and the ground to a metre of wall that houses have, and that halls and blocks of flats. */
+const GROWN = { leastM2: 30, houses: 5.5, large: 11 };
+const EACH = { leastM2: 12, houses: 3, large: 6 };
 
 /** Metres to a unit of a tile at its middle. */
 export function unitOf({ z, y }: CoarseId) {
@@ -52,11 +55,12 @@ function alongOf(ring: Unit[]) {
   return (((angle % quarter) + quarter) % quarter) / quarter;
 }
 
-export function raiseBlocks(polygons: readonly Polygon[], tile: CoarseId): Blocks {
+export function raiseBlocks(ground: readonly Built[], tile: CoarseId): Blocks {
   const metres = unitOf(tile);
-  const drawn = polygons.filter((polygon) => areaOf(polygon) * metres ** 2 >= LEAST_M2);
+  const is = tile.z < TILE_Z ? GROWN : EACH;
+  const drawn = ground.filter(({ polygon }) => areaOf(polygon) * metres ** 2 >= is.leastM2);
   const corners = drawn.reduce(
-    (sum, polygon) => sum + polygon.reduce((n, r) => n + r.length, 0),
+    (sum, { polygon }) => sum + polygon.reduce((n, r) => n + r.length, 0),
     0,
   );
   const place = new Int16Array(corners * 5 * 2),
@@ -64,19 +68,20 @@ export function raiseBlocks(polygons: readonly Polygon[], tile: CoarseId): Block
     block = new Uint8Array(corners * 5 * 4),
     index: number[] = [];
   let at = 0;
-  let its: [number, number, number] = [0, 0, 0];
+  let its = [0, 0, 0, 0];
   const put = ([x, y]: Unit, nx: number, ny: number, nz: number, up: number) => {
     place.set([x - EXTENT / 2, y - EXTENT / 2], at * 2);
     facing.set([Math.round(nx * 127), Math.round(ny * 127), Math.round(nz * 127), up], at * 4);
     block.set(its, at * 4);
     return at++;
   };
-  drawn.forEach((polygon, number) => {
+  drawn.forEach(({ polygon, heightM = 0 }, number) => {
     const [outer, ...holes] = polygon as [Unit[], ...Unit[][]];
     const deep =
       (areaOf(polygon) / polygon.reduce((sum, ring) => sum + lengthOf(ring), 0)) * metres;
-    const large = Math.max(0, Math.min(1, (deep - HOUSES) / (LARGE - HOUSES)));
-    its = [Math.round(large * 255), Math.round(alongOf(outer) * 255), (number * 97) % 256];
+    const large = Math.max(0, Math.min(1, (deep - is.houses) / (is.large - is.houses)));
+    its = [large * 255, alongOf(outer) * 255, (number * 97) % 256, Math.min(255, heightM)];
+    its = its.map(Math.round);
     const flat = (ring: Unit[]) => ring.map(([x, y]) => new Vector2(x, y));
     const first = at;
     for (const ring of polygon) for (const corner of ring) put(corner, 0, 1, 0, 1);

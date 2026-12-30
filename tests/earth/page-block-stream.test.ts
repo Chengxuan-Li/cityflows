@@ -2,7 +2,12 @@ import { expect, it, vi } from 'vitest';
 import type { Blocks } from '../../src/earth/build/blocks';
 import type { Camera } from '../../src/earth/contract';
 import { BlockStream } from '../../src/earth/page/block-stream';
-import { coarseInView, coarseKey, type CoarseId } from '../../src/earth/page/footprint';
+import {
+  coarseInView,
+  coarseKey,
+  tilesInView,
+  type CoarseId,
+} from '../../src/earth/page/footprint';
 
 const camera = (more: Partial<Camera> = {}): Camera => ({
   ...{ lon: 7.85, lat: 47.99, zoom: 13.2, bearingDeg: 0, pitchDeg: 0 },
@@ -74,6 +79,28 @@ it('drops the tiles that were seen longest ago', async () => {
   for (const tile of coarseInView(camera({ lon: 26.85 }), 13))
     expect(there.has(coarseKey(tile))).toBe(true);
   expect(there.size).toBeLessThan(45);
+});
+
+it('fetches the single houses near the ground, but not where buildings stand', async () => {
+  const at = camera({ zoom: 14.6 });
+  const [first, second] = tilesInView(at);
+  const fetch = vi.fn<(tile: CoarseId) => Promise<Blocks>>(() => Promise.resolve({} as Blocks));
+  const remove = vi.fn();
+  const stands = (tile: CoarseId) => coarseKey(tile) === coarseKey(first!);
+  const stream = new BlockStream({ fetch, add: () => {}, remove, stands });
+  stream.setView(at);
+  await settled();
+  const keys = fetch.mock.calls.map(([tile]) => coarseKey(tile));
+  expect(keys).toContain(coarseKey(second!));
+  expect(keys).not.toContain(coarseKey(first!));
+  stream.drop(second!);
+  expect(remove).toHaveBeenCalledWith(second);
+  // Further out there are none.
+  fetch.mockClear();
+  stream.setView(camera({ zoom: 13.6, lon: 8.5 }));
+  await settled();
+  expect(fetch.mock.calls.length).toBeGreaterThan(0);
+  expect(fetch.mock.calls.every(([tile]) => tile.z === 13)).toBe(true);
 });
 
 it('rests after a failure', async () => {

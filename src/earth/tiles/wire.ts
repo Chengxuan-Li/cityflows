@@ -14,6 +14,8 @@ export interface Asked {
   building: { give: { tile: TileId; ref: string }; get: PackedFeatures };
   /** The built ground of a coarse tile, raised. */
   blocks: { give: CoarseId; get: Blocks };
+  /** The land cover of a tile, as a vector tile. */
+  cover: { give: CoarseId; get: ArrayBuffer };
   country: { give: { lon: number; lat: number }; get: Where };
   warm: { give: undefined; get: undefined };
 }

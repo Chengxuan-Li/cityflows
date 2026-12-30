@@ -23,9 +23,10 @@ import {
 import { unitOf, type Blocks } from '../build/blocks';
 import { frameOf, tileAt, type Rules, type TileId } from '../contract';
 import { EXTENT } from '../tiles/shapes';
+import { mean } from '../build/mix';
 import { farLook, type Tone } from './far-look';
 import { coarseKey, furthestBlocksM, type CoarseId } from './footprint';
-import { blocksAt, Handover } from './handover';
+import { BLOCKS_Z, blocksAt, Handover } from './handover';
 import { HAZE, hazeOf, hazeOver, skyLight, sunLight } from './light';
 import { lookFrom, viewFrom, type TownLayer } from './town-layer';
 
@@ -38,6 +39,7 @@ const uniforms = () => ({
   whole: { value: 0 },
   heights: { value: [8, 14] as [number, number] },
   wall: { value: new Color() },
+  middle: { value: new Color() },
   houses: { value: tonesOf([]) },
   large: { value: tonesOf([]) },
 });
@@ -54,11 +56,18 @@ function tonesOf(tones: readonly Tone[]): Vector4[] {
   return list;
 }
 
-/** One a tile, for its covers; three compiles them once. */
-function blocksMaterial(own: ReturnType<typeof uniforms>, covers = new Vector4()) {
+/** One a tile, for its covers, and for whether each block is one house; three compiles them once. */
+function blocksMaterial(
+  own: ReturnType<typeof uniforms>,
+  covers = new Vector4(),
+  { z }: Pick<CoarseId, 'z'> = { z: BLOCKS_Z },
+) {
   const material = new MeshLambertMaterial();
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, own, { covers: { value: covers } });
+    Object.assign(shader.uniforms, own, {
+      covers: { value: covers },
+      each: { value: z === BLOCKS_Z ? 0 : 1 },
+    });
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -74,8 +83,10 @@ function blocksMaterial(own: ReturnType<typeof uniforms>, covers = new Vector4()
         '#include <begin_vertex>',
         `float many = fract(block.z * 7.0 + 0.13);
         vec3 transformed = vec3(position.x, 0.0, position.y);
-        transformed.y = step(0.001, facing.w) * ${UNDER.toFixed(2)}
-          * mix(heights.x, heights.y, block.x) * (0.86 + 0.28 * many);
+        float high = block.w > 0.0
+          ? block.w * 255.0
+          : mix(heights.x, heights.y, block.x) * (0.86 + 0.28 * many);
+        transformed.y = step(0.001, facing.w) * ${UNDER.toFixed(2)} * high;
         vBlock = vec4(block.xyz, step(0.5, facing.y));
         vPlace = vec3(position.x * length(modelMatrix[0].xyz), transformed.y,
           position.y * length(modelMatrix[2].xyz));
@@ -87,7 +98,9 @@ function blocksMaterial(own: ReturnType<typeof uniforms>, covers = new Vector4()
         `#include <common>
         uniform vec4 covers;
         uniform float whole;
+        uniform float each;
         uniform vec3 wall;
+        uniform vec3 middle;
         uniform vec4 houses[${TONES}];
         uniform vec4 large[${TONES}];
         varying vec4 vBlock;
@@ -114,8 +127,9 @@ function blocksMaterial(own: ReturnType<typeof uniforms>, covers = new Vector4()
         `vec4 side = vQuarter.x > 0.0 ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 1.0, 0.0);
         side *= vQuarter.y > 0.0 ? vec4(0.0, 0.0, 1.0, 1.0) : vec4(1.0, 1.0, 0.0, 0.0);
         if (sieve(gl_FragCoord.xy) >= dot(side, covers) * whole) discard;
-        // A row is drawn as the houses it stands for: along its longest wall, each a roof with a
-        // light and a dark side.
+        // A house is a plain one, of one tone. A row is drawn as the houses it stands for: along its
+        // longest wall, each a roof with a light and a dark side; close up, where that would be a
+        // pattern, it is one block of one tone too.
         float turn = vBlock.y * 1.5707963;
         vec2 across = vec2(cos(turn), sin(turn));
         vec2 at = vec2(dot(vPlace.xz, across), dot(vPlace.xz, vec2(-across.y, across.x)));
@@ -128,12 +142,17 @@ function blocksMaterial(own: ReturnType<typeof uniforms>, covers = new Vector4()
         float fine = max(length(dFdx(vPlace.xz)), length(dFdy(vPlace.xz)));
         float lane = (1.0 - smoothstep(0.5, 0.5 + max(0.2, fine), min(edge.x, edge.y)))
           * clamp(1.6 - fine, 0.0, 1.0);
+        float rows = (1.0 - each) * smoothstep(1.2, 2.4, fine);
         vec3 roof = roofOf(drawn(vec3(cell, number)), drawn(vec3(cell.yx, number + 3.0)) < vBlock.x);
         float slope = (fract(at.y / size.y) < 0.5 ? 1.07 : 0.9);
         roof *= mix(slope, 1.0, vBlock.x) * (0.94 + 0.12 * drawn(vec3(cell, number + 9.0)));
         roof *= 1.0 - 0.5 * lane;
-        // Rows of windows are a darker wall from here.
-        vec3 side_ = wall * (0.72 + 0.12 * drawn(vec3(cell, number + 5.0)));
+        vec3 one = roofOf(drawn(vec3(number, 4.0, 1.0)), drawn(vec3(1.0, number, 7.0)) < vBlock.x);
+        // From afar the houses of a town are nearer to one tone than single roofs are.
+        roof = mix(middle, mix(one, roof, rows), each > 0.5 ? 0.8 : 0.55);
+        // Rows of windows are a darker wall from afar.
+        float shade = 0.76 + 0.12 * drawn(vec3(number, 5.0, 3.0));
+        vec3 side_ = wall * mix(shade + 0.1, shade, rows);
         diffuseColor.rgb = mix(side_, roof, vBlock.w);`,
       );
   };
@@ -157,6 +176,9 @@ export class BlocksLayer implements CustomLayerInterface {
   private compiled: 'no' | 'asked' | 'yes' = 'no';
   private last = 0;
 
+  /** Told of the blocks that are not needed any more, the buildings of their tile being there. */
+  onSpent?: (tile: CoarseId) => void;
+
   constructor(private readonly town: TownLayer) {
     this.scene.add(skyLight(), sunLight(), this.haze);
     this.scene.fog = this.fog;
@@ -176,9 +198,10 @@ export class BlocksLayer implements CustomLayerInterface {
 
   setRules(rules: Rules) {
     const look = farLook(rules);
-    const { heights, wall, houses, large } = this.own;
+    const { heights, wall, middle, houses, large } = this.own;
     heights.value = [look.houseM, look.largeM];
     wall.value.set(look.wall);
+    middle.value.set(mean(...look.houses));
     houses.value = tonesOf(look.houses);
     large.value = tonesOf(look.large);
     this.map?.triggerRepaint();
@@ -200,7 +223,7 @@ export class BlocksLayer implements CustomLayerInterface {
     for (const attribute of [...Object.values(geometry.attributes), geometry.index!])
       (attribute as BufferAttribute).onUpload(drop);
     const covers = new Vector4();
-    const mesh = new Mesh(geometry, blocksMaterial(this.own, covers));
+    const mesh = new Mesh(geometry, blocksMaterial(this.own, covers, tile));
     const key = coarseKey(tile);
     this.scene.add(mesh);
     this.tiles.set(key, { tile, mesh, covers });
@@ -256,6 +279,7 @@ export class BlocksLayer implements CustomLayerInterface {
     const zoom = map.getZoom();
     const changes = this.handover.step(zoom, ms, town.standing(), (key, up) => town.setUp(key, up));
     if (changes) map.triggerRepaint();
+    for (const tile of this.handover.spent) this.onSpent?.(tile);
     this.own.whole.value = blocksAt(zoom);
     if (this.compiled !== 'yes' || !this.own.whole.value) return;
     const seen = [...this.tiles].filter(([key, { mesh, covers }]) => {

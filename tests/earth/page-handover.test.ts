@@ -29,6 +29,8 @@ describe('the hand-over between blocks and buildings', () => {
   it('takes the blocks away once the buildings stand, and only in their quarter', () => {
     const { handover, state, step, cover } = town(0);
     handover.has(parent);
+    // They come themselves first.
+    for (let i = 0; i < 10; i++) step(13.5);
     while (state.risen < 1) {
       step(14.5);
       expect(cover()).toBe(1);
@@ -63,7 +65,9 @@ describe('the hand-over between blocks and buildings', () => {
     expect(state.risen).toBe(0);
     handover.has(parent, false);
     for (let i = 0; i < 20; i++) step(13);
-    expect(state.risen).toBe(1);
+    // What sank does not come up again for that.
+    expect(state.risen).toBe(0);
+    state.risen = 1;
     // Too far for buildings and blocks both.
     for (let i = 0; i < 20; i++) step(12.9);
     expect(state.risen).toBe(0);
@@ -77,7 +81,41 @@ describe('the hand-over between blocks and buildings', () => {
   });
 
   it('has the blocks come by zoom', () => {
-    expect([12, 12.7, 13, 16].map(blocksAt)).toEqual([0, 0, 1, 1]);
-    expect(blocksAt(12.85)).toBeCloseTo(0.5);
+    expect([12, 12.5, 13, 16].map(blocksAt)).toEqual([0, 0, 1, 1]);
+    expect(blocksAt(12.75)).toBeCloseTo(0.5);
+  });
+
+  it('puts single houses between the two, and never nothing', () => {
+    const { handover, state, step, cover } = town(0);
+    const houses = () => handover.covers(coarseKey(tile))[0]!;
+    /** Every frame has one of the three in full. */
+    const steps = (zoom: number, n = 20) => {
+      for (let i = 0; i < n; i++) {
+        step(zoom);
+        expect(Math.max(cover(), houses(), state.risen)).toBe(1);
+      }
+    };
+    handover.has(parent);
+    for (let i = 0; i < 10; i++) step(14.1);
+    handover.has(tile);
+    steps(14.1);
+    expect([cover(), houses(), state.risen]).toEqual([0, 1, 0]);
+    expect(handover.spent).toEqual([]);
+    steps(14.5);
+    expect([cover(), houses(), state.risen]).toEqual([0, 0, 1]);
+    expect(handover.spent).toEqual([tile]);
+    // Those still there on the way out go when the coarse ones are.
+    handover.has(tile, false);
+    const other = town(0);
+    other.handover.has(parent);
+    other.handover.has(tile);
+    for (let i = 0; i < 20; i++) other.step(14.1);
+    for (let i = 0; i < 20; i++) {
+      other.step(13.7);
+      const there = other.handover.covers(coarseKey(tile))[0]!;
+      expect(other.cover() === 1 || there === 1).toBe(true);
+    }
+    expect(other.cover()).toBe(1);
+    expect(other.handover.covers(coarseKey(tile))[0]).toBe(0);
   });
 });

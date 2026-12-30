@@ -32,6 +32,13 @@ const LEAST_M2 = 1;
 /** What OpenMapTiles gives a building of which no height and no floors are mapped, metres. */
 const UNMAPPED_M = 5;
 
+/** Something built, seen from afar. */
+export interface Built {
+  polygon: Polygon;
+  /** Where it is mapped. */
+  heightM?: number;
+}
+
 interface Look {
   heightM?: number;
   minHeightM?: number;
@@ -249,23 +256,15 @@ export class OpenFreeMapTiles {
     );
   }
 
-  /** What is built on in a tile of zoom 13, cut at its edges: there the tiles hold the buildings
-   * without heights, those near each other as one. The page's map has the tile already, or wants it
-   * next, so the browser fetches it once for both. */
-  async builtGround(tile: CoarseId, signal?: AbortSignal): Promise<Polygon[]> {
+  /** What is built on in a tile, cut at its edges. At zoom 13 the tiles hold the buildings without
+   * heights, those near each other as one; at zoom 14 one by one, with the heights that are mapped.
+   * The page's map has the tile already, or wants it next, so the browser fetches it once for both. */
+  async builtGround(tile: CoarseId, signal?: AbortSignal): Promise<Built[]> {
     const { layers } = new VectorTile(new PbfReader(new Uint8Array(await this.load(tile, signal))));
-    const polygons: Polygon[] = [];
-    const layer = layers.building;
-    for (let i = 0; i < (layer?.length ?? 0); i++) {
-      const feature = layer!.feature(i);
-      if (feature.type === 3) polygons.push(...polygonsOf(ringsOf(feature)));
-    }
-    const within = ([outer]: Polygon) => {
-      const { minX, minY, maxX, maxY } = boxOf([outer!]);
-      return minX >= 0 && minY >= 0 && maxX <= EXTENT && maxY <= EXTENT;
-    };
-    const cut = polygons.filter((polygon) => !within(polygon));
-    return [...polygons.filter(within), ...(cut.length ? clipTo(cut, 0) : [])];
+    return outlinesOf(layers.building).flatMap(({ polygons, box, look: { heightM } }): Built[] => {
+      const within = box.minX >= 0 && box.minY >= 0 && box.maxX <= EXTENT && box.maxY <= EXTENT;
+      return (within ? polygons : clipTo(polygons, 0)).map((polygon) => ({ polygon, heightM }));
+    });
   }
 
   /** Those of the buildings a tile owns that its own data hold whole, as `read` gives them. */

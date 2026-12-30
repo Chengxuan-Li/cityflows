@@ -8,9 +8,9 @@ import { Countries, type Where } from './country';
 import { filledShapes } from './facts';
 import { Host, Kept, netDefaults, type NetOptions } from './net';
 import type { CoarseId } from '../page/footprint';
-import { OpenFreeMapTiles } from './openfreemap';
+import { LandCover } from './cover';
+import { OpenFreeMapTiles, type Built } from './openfreemap';
 import { OVERTURE_RELEASE, OvertureTiles, type LeftOut } from './overture';
-import type { Polygon } from './shapes';
 
 export { OVERTURE_RELEASE } from './overture';
 export type { LeftOut } from './overture';
@@ -46,8 +46,10 @@ export interface Tiles {
   onSourceChange: (heard: (state: SourceState) => void) => () => void;
   /** The country a place lies in, by Overture's borders; empty where it is not known. */
   countryAt: (lon: number, lat: number, signal?: AbortSignal) => Promise<Where>;
-  /** The built ground of a tile of zoom 13, from OpenFreeMap (openfreemap.ts). */
-  builtGround: (tile: CoarseId, signal?: AbortSignal) => Promise<Polygon[]>;
+  /** What is built on in a tile of zoom 13 or 14, from OpenFreeMap (openfreemap.ts). */
+  builtGround: (tile: CoarseId, signal?: AbortSignal) => Promise<Built[]>;
+  /** The land cover of a tile, as a vector tile of that one layer (cover.ts). */
+  landCover: (tile: CoarseId, signal?: AbortSignal) => Promise<ArrayBuffer>;
   stats: () => TilesStats;
 }
 
@@ -78,6 +80,7 @@ export function createTiles(options: TilesOptions = {}): Tiles {
     freeHost = new Host(net);
   const overture = new OvertureTiles(overtureHost, options.release ?? OVERTURE_RELEASE),
     countries = new Countries(overtureHost, overture.release),
+    cover = new LandCover(overtureHost, overture.release),
     free = new OpenFreeMapTiles(freeHost);
   const kept = new Kept<TileFeatures>(KEPT);
   const listeners = new Set<(state: SourceState) => void>();
@@ -193,6 +196,7 @@ export function createTiles(options: TilesOptions = {}): Tiles {
         return {};
       }),
     builtGround: (tile, signal) => free.builtGround(tile, signal),
+    landCover: (tile, signal) => cover.read(tile, signal),
     stats: () => ({
       requests: overtureHost.requests + freeHost.requests,
       bytes: overtureHost.bytes + freeHost.bytes,

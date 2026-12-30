@@ -370,6 +370,11 @@ export class TownLayer implements CustomLayerInterface {
     for (const [key, { tile, risen }] of this.tiles) yield { key, tile, risen };
   }
 
+  /** Whether a tile's buildings stand in their full height. */
+  hasRisen(tile: TileId) {
+    return this.tiles.get(tileKey(tile))?.risen === 1;
+  }
+
   /** Whether any of it is seen. */
   get isSeen() {
     return [...this.tiles.values()].some(({ risen, up }) => risen > 0 || up);

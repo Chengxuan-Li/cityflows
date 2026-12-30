@@ -1,6 +1,6 @@
 /** What a town looks like from afar under a set of rules: the colours of its roofs with their
  * shares, of its walls, and of the ground it stands on. sRGB, `0xrrggbb`. Pure numbers. */
-import { between, dimmed, mean } from '../build/mix';
+import { between, dimmed, hexOf, linear, mean } from '../build/mix';
 import type { RuleColour, Rules } from '../contract';
 
 export type Tone = readonly [colour: number, share: number];
@@ -46,6 +46,22 @@ function roofs(rules: Rules, flat: number): Tone[] {
   });
 }
 
+/** A colour of the rules as the app's scene shows it: its daylight is warm, and its film takes some of
+ * the strength out of a colour. */
+const WARMTH = [1.03, 0.89, 0.71] as const;
+const STRENGTH = 0.85;
+export function inTheApp(colour: number): number {
+  const [r, g, b] = [colour >> 16, (colour >> 8) & 255, colour & 255].map((c) => linear[c]!) as [
+    number,
+    number,
+    number,
+  ];
+  const grey = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const lit = (c: number, warmth: number) => (grey + (c - grey) * STRENGTH) * warmth;
+  return hexOf(lit(r, WARMTH[0]), lit(g, WARMTH[1]), lit(b, WARMTH[2]));
+}
+const shown = (list: Tone[]) => list.map(([colour, share]) => [inTheApp(colour), share] as const);
+
 export interface FarLook {
   /** The roofs of houses, and of blocks of flats and halls. */
   houses: Tone[];
@@ -57,15 +73,18 @@ export interface FarLook {
   ground: number;
 }
 
-/** In a town seen from above, how much of what is between its roofs is seen with them: walls,
- * streets and gardens. */
-const BETWEEN = 0.3;
-const STREETS = 0xd9d5c8;
+/** In a town seen from above, how much of what is between its roofs is seen with them: walls, streets
+ * and gardens, these two as the app's scene has them (map-style.ts). */
+const BETWEEN = 0.45;
+const STREETS = 0x978677;
+const GARDENS = 0x84984c;
 
 export function farLook(rules: Rules): FarLook {
-  const houses = roofs(rules, flatShare(rules.roofShapes, FLAT.houses));
-  const large = roofs(rules, flatShare(rules.apartmentRoofShapes ?? rules.roofShapes, FLAT.large));
-  const wall = mean(...tones(rules.wallColours, [[OWN_WALL, 1]]));
+  const houses = shown(roofs(rules, flatShare(rules.roofShapes, FLAT.houses)));
+  const large = shown(
+    roofs(rules, flatShare(rules.apartmentRoofShapes ?? rules.roofShapes, FLAT.large)),
+  );
+  const wall = inTheApp(mean(...tones(rules.wallColours, [[OWN_WALL, 1]])));
   return {
     ...{ houses, large, wall },
     houseM: rules.defaultHeightM,
@@ -75,7 +94,7 @@ export function farLook(rules: Rules): FarLook {
         ...houses.map(([c, s]) => [c, s * 0.75] as const),
         ...large.map(([c, s]) => [c, s * 0.25] as const),
       ),
-      mean([wall, 0.4], [STREETS, 0.6]),
+      mean([wall, 0.2], [STREETS, 0.35], [GARDENS, 0.45]),
       BETWEEN,
     ),
   };

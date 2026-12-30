@@ -1,5 +1,5 @@
 /** The preview's page (earth.html): a globe, a search box, the flight down, and the town. */
-import { Map as GlMap, setWorkerUrl, type VectorTileSource } from 'maplibre-gl';
+import { addProtocol, Map as GlMap, setWorkerUrl, type VectorTileSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import {
@@ -19,6 +19,7 @@ import {
   countryAt,
   fetchBlocks,
   fetchBuilding,
+  fetchCover,
   fetchTile,
   fetchTileFirst,
   onSourceChange,
@@ -32,14 +33,15 @@ import { BlockStream } from './block-stream';
 import { BlocksLayer } from './blocks-layer';
 import { wireCard } from './building-card';
 import { farLook } from './far-look';
-import { furthestBlocksM } from './footprint';
-import { BLOCKS_FROM, BLOCKS_Z, NEAR_ZOOM } from './handover';
+import { coarseInView, coarseKey, furthestBlocksM } from './footprint';
+import { BLOCKS_FROM, BLOCKS_Z, HOUSES_FROM, NEAR_ZOOM } from './handover';
 import { wireCompare } from './compare';
 import { discPx, globeBeside, hasGrown, movedFor, zoomFor } from './first-globe';
 import { LoadGuard, rememberedStep, rememberStep } from './load-guard';
 import { retryMap } from './map-retry';
 import { LongWait } from './long-wait';
 import {
+  COVER,
   farLayers,
   FIRST_NAMES,
   LETTERS,
@@ -62,6 +64,10 @@ import { TownLayer } from './town-layer';
 import { warmPrograms } from './warm-programs';
 
 setWorkerUrl(mapWorkerUrl);
+addProtocol(COVER.protocol, async ({ url }, { signal }) => {
+  const [z, x, y] = url.split('://')[1]!.split('/').map(Number) as [number, number, number];
+  return { data: await fetchCover({ z, x, y }, signal) };
+});
 
 /** Below this zoom the town is drawn in blocks. */
 const MIN_ZOOM = NEAR_ZOOM;
@@ -213,7 +219,9 @@ const blockStream = new BlockStream({
   remove: (tile) => blocks.remove(tile),
   // On a slow link not before the map wants the same tiles.
   from: () => (slowLink ? BLOCKS_Z : BLOCKS_FROM),
+  stands: (tile) => town.hasRisen(tile),
 });
+blocks.onSpent = (tile) => blockStream.drop(tile);
 let regional: Rules | undefined;
 const region = new Region({
   countryAt,
@@ -228,10 +236,11 @@ let farRules: Rules | undefined;
 function lookFromAfar() {
   const own = rules.isAway(bound ?? viewOf()) ? undefined : rules.shown();
   const now = own ?? regional ?? plain;
-  if (now.version === farRules?.version || !map.getLayer(TOWN_GROUND)) return;
+  if (now.version === farRules?.version || !map.getLayer(TOWN_GROUND[0])) return;
   farRules = now;
   blocks.setRules(now);
-  map.setPaintProperty(TOWN_GROUND, 'fill-color', townTint(farLook(now).ground));
+  const tint = townTint(farLook(now).ground);
+  for (const layer of TOWN_GROUND) map.setPaintProperty(layer, 'fill-color', tint);
 }
 /** The town under the place's own rules beside it, while the visitor compares. */
 const compare = wireCompare({
@@ -527,10 +536,23 @@ map.on('moveend', () => {
     times.arrived = performance.now();
   }
   look();
+  coverRound();
   rules.moved();
   keepAddress();
   tell();
 });
+/** Has the ground of the way out read while the visitor looks at the town. */
+function coverRound() {
+  const view = viewOf();
+  if (bound || slowLink || view.zoom < HOUSES_FROM) return;
+  const wide = { ...cameraOf(view), zoom: BLOCKS_FROM };
+  for (const tile of coarseInView(wide, COVER.maxzoom).slice(0, 4))
+    if (!covered.has(coarseKey(tile))) {
+      covered.add(coarseKey(tile));
+      fetchCover(tile).catch(() => {});
+    }
+}
+const covered = new Set<string>();
 let looked = 0;
 map.on('move', () => {
   if (bound || performance.now() - looked < 120) return;
@@ -557,6 +579,7 @@ map.once('load', () => {
   if (start?.place || start?.rules || opening.zoom >= RULES_ZOOM)
     rules.choose(opening, start?.place, start?.rules);
   look();
+  coverRound();
   tell();
 });
 window.addEventListener('hashchange', () => {

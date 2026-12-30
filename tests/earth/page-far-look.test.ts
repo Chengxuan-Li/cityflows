@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Map as GlMap } from 'maplibre-gl';
-import { farLook } from '../../src/earth/page/far-look';
+import { farLook, inTheApp } from '../../src/earth/page/far-look';
 import { Region } from '../../src/earth/page/region';
 import { warmPrograms } from '../../src/earth/page/warm-programs';
 import { plain } from '../../src/earth/rules';
@@ -21,7 +21,15 @@ describe('a town from afar', () => {
     }
     const shapes = { roofShapes: { flat: 1 }, apartmentRoofShapes: undefined };
     const flat = [{ colour: '#112233', share: 3 }];
-    expect(farLook({ ...plain, ...shapes, flatRoofColours: flat }).houses).toEqual([[0x112233, 1]]);
+    expect(farLook({ ...plain, ...shapes, flatRoofColours: flat }).houses).toEqual([
+      [inTheApp(0x112233), 1],
+    ]);
+  });
+  it('is in the warm light of the app, a red less strong and a grey not cool', () => {
+    const [grey, roof] = [inTheApp(0xa9a798), inTheApp(0xb85032)];
+    expect(red(grey)).toBeGreaterThan(red(0xa9a798));
+    expect(red(roof)).toBeLessThan(red(0xb85032));
+    expect(red(roof)).toBeGreaterThan(80);
   });
   it('is red where the roofs are, and grey where they are', () => {
     expect(red(farLook(freiburg).ground)).toBeGreaterThan(red(farLook(tokyo).ground) + 10);

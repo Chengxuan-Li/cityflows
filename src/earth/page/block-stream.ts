@@ -1,14 +1,15 @@
-/** Which coarse tiles of blocks are there: those in view, nearest the middle first, from the zoom at
- * which they begin; and those seen before, up to a number, so that who comes back finds them. */
-import type { Camera } from '../contract';
+/** Which tiles of blocks are there: the coarse ones in view, nearest the middle first, from the zoom at
+ * which they begin; near the ground those of single houses, where no buildings stand yet; and those
+ * seen before, up to a number, so that who comes back finds them. */
+import type { Camera, TileId } from '../contract';
 import type { Blocks } from '../build/blocks';
-import { coarseInView, coarseKey, type CoarseId } from './footprint';
-import { BLOCKS_FROM, BLOCKS_Z } from './handover';
+import { coarseInView, coarseKey, tilesInView, type CoarseId } from './footprint';
+import { BLOCKS_FROM, BLOCKS_Z, HOUSES_FROM, HOUSES_Z } from './handover';
 
 const FETCHES = 4;
-/** In one view, and kept in all: a town's is 0.2 to 1 MB. */
-const MOST = 20;
-const KEPT = 32;
+/** In one view, and kept in all: of the coarse a town's is 0.2 to 3 MB, of the others up to 8. */
+const MOST = { coarse: 20, houses: 12 };
+const KEPT = { coarse: 32, houses: 16 };
 /** After a failure a tile is left alone this long, ms; after so many it is given up. */
 const REST_MS = 5000;
 const TRIES = 3;
@@ -19,6 +20,8 @@ interface Options {
   remove(tile: CoarseId): void;
   /** The zoom from which they are asked for: a slow link has other things to do before. */
   from?: () => number;
+  /** Whether a tile's own buildings stand already. */
+  stands?: (tile: TileId) => boolean;
 }
 
 export class BlockStream {
@@ -34,10 +37,15 @@ export class BlockStream {
   setView(camera: Camera, soon = camera) {
     const from = this.options.from?.() ?? BLOCKS_FROM;
     const views = [camera, soon].filter(({ zoom }) => zoom >= from);
-    const found = new Map(
-      views
-        .flatMap((view) => coarseInView(view, BLOCKS_Z).slice(0, MOST))
-        .map((tile) => [coarseKey(tile), tile]),
+    const { stands = () => false } = this.options;
+    const near = views.flatMap((view) =>
+      tilesInView({ ...view, minZoom: HOUSES_FROM })
+        .filter((tile) => !stands(tile))
+        .slice(0, MOST.houses),
+    );
+    const coarse = views.flatMap((view) => coarseInView(view, BLOCKS_Z).slice(0, MOST.coarse));
+    const found = new Map<string, CoarseId>(
+      [...coarse.slice(0, 1), ...near, ...coarse].map((tile) => [coarseKey(tile), tile]),
     );
     this.wanted = [...found.values()];
     for (const [key, stop] of this.fetching)
@@ -46,13 +54,20 @@ export class BlockStream {
         this.fetching.delete(key);
       }
     for (const [key, tile] of found) if (this.there.delete(key)) this.there.set(key, tile);
-    for (const [key, tile] of this.there) {
-      if (this.there.size <= KEPT) break;
-      if (found.has(key)) break;
-      this.there.delete(key);
-      this.options.remove(tile);
+    for (const [z, most] of [
+      [BLOCKS_Z, KEPT.coarse],
+      [HOUSES_Z, KEPT.houses],
+    ] as const) {
+      const its = [...this.there].filter(([, tile]) => tile.z === z);
+      for (const [key, tile] of its.slice(0, Math.max(0, its.length - most)))
+        if (!found.has(key)) this.drop(tile);
     }
     this.work();
+  }
+
+  /** Nobody needs a tile any more. */
+  drop(tile: CoarseId) {
+    if (this.there.delete(coarseKey(tile))) this.options.remove(tile);
   }
 
   private work() {

@@ -84,6 +84,7 @@ export class Reader {
   readonly fetchBuilding = async (tile: Asked['tile']['give'], ref: string) =>
     unpack(await this.ask('building', { tile, ref }));
   readonly fetchBlocks = (tile: CoarseId, signal?: AbortSignal) => this.ask('blocks', tile, signal);
+  readonly fetchCover = (tile: CoarseId, signal?: AbortSignal) => this.ask('cover', tile, signal);
   readonly countryAt = (lon: number, lat: number, signal?: AbortSignal) =>
     this.ask('country', { lon, lat }, signal);
   /** Never rejects. */
@@ -95,16 +96,11 @@ export class Reader {
   };
 }
 
-/** The page's own. */
-export const {
-  fetchTile,
-  fetchTileFirst,
-  fetchBuilding,
-  fetchBlocks,
-  countryAt,
-  warm,
-  stats,
-  onSourceChange,
-} = new Reader(
-  () => new Worker(new URL('../tiles.worker.ts', import.meta.url), { type: 'module' }),
-);
+const newWorker = () =>
+  new Worker(new URL('../tiles.worker.ts', import.meta.url), { type: 'module' });
+
+/** The page's own: one for the buildings, and one for what a town is from afar, which else would wait
+ * while a large tile is taken apart. */
+export const { fetchBlocks, fetchCover } = new Reader(newWorker);
+export const { fetchTile, fetchTileFirst, fetchBuilding, countryAt, warm, stats, onSourceChange } =
+  new Reader(newWorker);

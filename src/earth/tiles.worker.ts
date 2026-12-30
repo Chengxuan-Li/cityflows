@@ -25,6 +25,10 @@ const answers: {
     const value = raiseBlocks(await tiles.builtGround(tile, signal), tile);
     return { value, transfer: Object.values(value).map(({ buffer }) => buffer as ArrayBuffer) };
   },
+  cover: async (tile, signal) => {
+    const value = await tiles.landCover(tile, signal);
+    return { value, transfer: [value] };
+  },
   country: async ({ lon, lat }, signal) => ({ value: await tiles.countryAt(lon, lat, signal) }),
   warm: async () => ({ value: (await tiles.warm()) as undefined }),
 };
