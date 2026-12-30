@@ -3,8 +3,6 @@
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as GlMap } from 'maplibre-gl';
 import {
   Box3,
-  DirectionalLight,
-  HemisphereLight,
   Matrix4,
   Mesh,
   PerspectiveCamera,
@@ -14,6 +12,7 @@ import {
   WebGLRenderer,
   type Object3D,
 } from 'three';
+import { skyLight, SUN, sunLight } from '../page/light';
 import { cameraOf } from '../page/town-layer';
 import { standingMatrix, type Standing } from './standing';
 
@@ -32,9 +31,9 @@ export class ModelLayer implements CustomLayerInterface {
   private at = { lng: 0, lat: 0 };
 
   constructor() {
-    const sun = new DirectionalLight('#fff0d8', 1.9);
-    sun.position.set(-0.5, 0.85, 0.8);
-    this.scene.add(new HemisphereLight('#eef3fb', '#d9d0c2', 2.6), sun);
+    const sun = sunLight();
+    sun.position.copy(SUN);
+    this.scene.add(skyLight(), sun);
     this.camera.matrixAutoUpdate = false;
   }
 

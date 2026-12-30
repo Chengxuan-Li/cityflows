@@ -43,7 +43,7 @@
             id="words"
             name="words"
             type="search"
-            placeholder="Type a town or village"
+            placeholder="Type your home town"
             autocomplete="off"
             enterkeyhint="search"
             maxlength="80"
@@ -51,6 +51,12 @@
           />
           <button type="submit">Go</button>
         </form>
+        <p class="tries">
+          Try
+          <button type="button" data-try="Freiburg">Freiburg</button>
+          <button type="button" data-try="Cádiz">Cádiz</button>
+          <button type="button" data-try="Kanazawa">Kanazawa</button>
+        </p>
         <p class="hint">or click a place on the globe</p>
         <p id="said" class="said" role="status"></p>
         <details id="choices" class="choices" hidden>
@@ -76,9 +82,8 @@
       <a href="https://openfreemap.org/">OpenFreeMap</a>
       <a href="https://docs.overturemaps.org/attribution/">Overture Maps Foundation</a>
       <span
-        >3DGeo-Tiles building style library (<a href="https://creativecommons.org/licenses/by/4.0/"
-          >CC BY 4.0</a
-        >)</span
+        ><a href="https://github.com/MatthewDWilson/3DGeo-Tiles">3DGeo-Tiles</a> building style
+        library (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)</span
       >
       <span>Place search: <span id="search-credits"></span></span>
       <a href="./earth-bring.html">Bring your reconstruction</a>

@@ -10,9 +10,9 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
-  DirectionalLight,
+  Fog,
   Group,
-  HemisphereLight,
+  type Material,
   Matrix4,
   Mesh,
   PCFShadowMap,
@@ -35,6 +35,7 @@ import {
 } from '../contract';
 import { materialFor } from '../build/materials';
 import { metresPerPixel } from './footprint';
+import { HAZE, hazeOf, hazeOver, skyLight, SUN, sunLight } from './light';
 import { ask, BUILDING, buildingOfVertices, makeTint, numberTile } from './picking';
 
 const SIDE = 2 ** TILE_Z;
@@ -42,8 +43,8 @@ const SIDE = 2 ** TILE_Z;
 const FAR_TILES = 6;
 /** How long a new tile's buildings take to rise, ms. */
 const RISE_MS = 700;
-/** Where the sun stands: from the south-west, x east, y up, z south. */
-const SUN = new Vector3(-0.5, 0.85, 0.8).normalize();
+/** How far the edge of a shadow is soft, metres. */
+const SOFT_M = 0.5;
 const SHADOW_PX = 4096;
 
 /** `b - a` round the grid, the short way. */
@@ -114,7 +115,9 @@ export class TownLayer implements CustomLayerInterface {
   private renderer?: WebGLRenderer;
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera();
-  private readonly sun = new DirectionalLight('#fff0d8', 1.9);
+  private readonly sun = sunLight();
+  private readonly fog = new Fog(HAZE);
+  private readonly haze = hazeOver(this.fog);
   private readonly ground: Mesh;
   private readonly tiles = new Map<string, Shown>();
   private origin?: TileId;
@@ -145,19 +148,22 @@ export class TownLayer implements CustomLayerInterface {
     this.id = id;
     this.shadows = shadows;
     this.beside = beside;
-    this.scene.add(new HemisphereLight('#eef3fb', '#d9d0c2', 2.6), this.sun, this.sun.target);
+    this.scene.add(skyLight(), this.sun, this.sun.target);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(shadowPx, shadowPx);
     const shade = new ShadowMaterial({
       color: new Color('#26344a'),
-      opacity: 0.3,
+      opacity: 0.34,
       depthWrite: false,
+      fog: false,
     });
     this.ground = new Mesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shade);
     this.ground.position.y = 0.05;
     this.ground.receiveShadow = true;
     this.ground.onBeforeRender = this.asTheMap;
-    this.scene.add(this.ground, this.mark);
+    this.haze.onBeforeRender = this.asTheMap;
+    this.scene.fog = this.fog;
+    this.scene.add(this.ground, this.mark, this.haze);
     this.camera.matrixAutoUpdate = false;
   }
 
@@ -179,6 +185,8 @@ export class TownLayer implements CustomLayerInterface {
     for (const { tile } of [...this.tiles.values()]) this.remove(tile);
     this.ground.geometry.dispose();
     (this.ground.material as ShadowMaterial).dispose();
+    this.haze.geometry.dispose();
+    (this.haze.material as Material).dispose();
     // With its shadow map.
     this.sun.dispose();
     if (!this.beside) this.renderer?.dispose();
@@ -410,10 +418,10 @@ export class TownLayer implements CustomLayerInterface {
     tiles.forEach(({ group }, i) => (group.userData.number = i));
     // Without shadows the ground is not drawn before either.
     const { visible } = this.ground;
-    this.ground.visible = this.mark.visible = false;
+    this.ground.visible = this.mark.visible = this.haze.visible = false;
     const hit = ask(renderer, this.scene, this.camera, at, view);
     this.ground.visible = visible;
-    this.mark.visible = true;
+    this.mark.visible = this.haze.visible = true;
     const shown = hit && tiles[hit.tile];
     const id = shown?.ids[hit!.building];
     return id === undefined ? undefined : { tile: shown!.tile, id };
@@ -479,6 +487,9 @@ export class TownLayer implements CustomLayerInterface {
     camera.matrixWorldNeedsUpdate = true;
     camera.projectionMatrix.copy(projection);
     camera.projectionMatrixInverse.copy(projection).invert();
+    const eye = new Vector3().setFromMatrixPosition(world);
+    Object.assign(this.fog, hazeOf(eye.y, eye.distanceTo(target)));
+    this.haze.position.set(target.x, 0, target.z);
     return target;
   }
 
@@ -517,6 +528,7 @@ export class TownLayer implements CustomLayerInterface {
     Object.assign(camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1 });
     camera.far = 4 * reach + 1200;
     camera.updateProjectionMatrix();
+    sun.shadow.radius = Math.min(3, Math.max(1, (SOFT_M * sun.shadow.mapSize.x) / (2 * reach)));
     if (normalBias !== reach / 2000) sun.shadow.normalBias = reach / 2000;
     ground.position.x = target.x;
     ground.position.z = target.z;

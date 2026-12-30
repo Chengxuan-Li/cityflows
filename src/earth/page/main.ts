@@ -19,6 +19,7 @@ import { RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
 import { label } from './place-words';
 import { wireRules } from './rules-wire';
+import { turnGlobe, type Turning } from './idle-turn';
 import { bindSearch, remembering } from './search';
 import { LEVELS, sparing } from './tile-levels';
 import { atItsCentre } from './town-centre';
@@ -45,6 +46,10 @@ const said = element('said');
 
 const start = readAddress(location.hash);
 let place = start?.place;
+/** Whether the visitor did anything before the globe was there. */
+let touched = false;
+for (const name of ['pointerdown', 'keydown', 'wheel'])
+  window.addEventListener(name, () => (touched = true), { once: true });
 const opening = start?.view ?? START;
 
 const map = new GlMap({
@@ -253,8 +258,11 @@ wireInvitations({
 
 wireDrop(map);
 
+/** The globe's own slow turn, before the visitor does anything. */
+let turning: Turning | undefined;
+
 function keepAddress() {
-  if (bound) return;
+  if (bound || turning?.on) return;
   const text = addressOf(viewOf());
   if (text !== location.hash) history.replaceState(null, '', text);
 }
@@ -323,6 +331,7 @@ async function findCountry({ lon, lat }: View, chosen: Place) {
 }
 
 function goTo(view: View, chosen?: Place, link?: string) {
+  turning?.stop();
   place = chosen;
   if (chosen) void findCountry(view, chosen);
   bound = view;
@@ -374,6 +383,10 @@ map.on('render', () => {
   if (map.isMoving() && !bound && map.getZoom() >= MIN_ZOOM)
     guard.frame(performance.now(), compare.report().state === 'on');
   else guard.still();
+});
+map.once('idle', () => {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!start && !bound && !touched && !still) turning = turnGlobe(map);
 });
 map.once('load', () => {
   // A tile's streets are drawn when the letters of its names are there. The globe needs none of
@@ -443,6 +456,11 @@ bindSearch(
     },
   },
 );
+for (const button of document.querySelectorAll<HTMLButtonElement>('[data-try]'))
+  button.addEventListener('click', () => {
+    element<HTMLInputElement>('words').value = button.dataset.try!;
+    element<HTMLFormElement>('search').requestSubmit();
+  });
 map.on('mousedown', () => (choices.open = false));
 map.on('touchstart', () => (choices.open = false));
 
