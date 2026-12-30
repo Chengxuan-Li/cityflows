@@ -223,6 +223,9 @@ const NEAR_LAYER_SHARE: Readonly<Record<string, number>> = {
  * over this share of the threshold (lod.ts), about twice as far as the near tier reaches. */
 const GROUND_NEAR_LAYERS: Readonly<Record<string, number>> = { rail: 0.5 };
 const UPLOAD_BYTES = 6e6;
+/** TASK-727: the longest a building mesh draws with the quick stand-in while its own program
+ * compiles (`standIn`), ms: a compile that never ends (its program deleted) gives it back then. */
+const STAND_IN_MS = 60_000;
 /** Requests a loader keeps waiting in the source's queue (release.ts: at most 8 in flight in all,
  * by priority). */
 const IN_FLIGHT = 16;
@@ -800,7 +803,11 @@ export function createView3d(
         for (const m of waiting.get(key) ?? []) if (quickMeshes.delete(m)) m.material = full;
         waiting.delete(key);
       };
-      look.prepare([stand]).then(swap, swap);
+      // TASK-727: until that program is ready, not the tiles' 2 s (look.ts `PREPARE_MS`): under
+      // ANGLE's Direct3D 11 the Model buildings' program takes 11 to 15 s to compile, and meshes
+      // given it back at 2 s drew with it unready, which held the main thread till it was linked
+      // (2 to 3 s at a time; the loads stood still meanwhile).
+      look.prepare([stand], STAND_IN_MS).then(swap, swap);
     }
   }
   /**
