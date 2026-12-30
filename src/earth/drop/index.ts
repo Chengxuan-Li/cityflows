@@ -2,6 +2,7 @@
  * the browser, and goes nowhere. What it takes to read and draw it is loaded with the first file. */
 import './drop.css';
 import type { Map as GlMap } from 'maplibre-gl';
+import { FIRST_NAMES } from '../page/map-style';
 import type { Standing } from './standing';
 import type { ModelLayer } from './layer';
 
@@ -86,7 +87,7 @@ export function wireDrop(map: GlMap) {
       ]);
       const model = await readModel(file);
       if (mine !== turn) return;
-      if (!layer) map.addLayer((layer = new ModelLayer()));
+      if (!layer) map.addLayer((layer = new ModelLayer()), FIRST_NAMES);
       ({ extent, triangles } = layer.show(model));
       standing = start;
       here();
