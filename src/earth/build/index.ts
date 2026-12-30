@@ -1,5 +1,6 @@
 import { MeshBasicMaterial, type BufferGeometry, type InstancedMesh } from 'three';
 import { balconies } from '../../render3d/balconies';
+import { lookOf } from '../../render3d/building-look';
 import { buildContext, type RoofSource, type SourceRange } from '../../render3d/context';
 import { styleBits } from '../../render3d/facade-style';
 import { guessedRoofs } from '../../render3d/guessed-roofs';
@@ -7,6 +8,7 @@ import { finishes, roofRegion } from '../../render3d/roof-finish';
 import { rooftopProps } from '../../render3d/rooftops';
 import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import type { BuildTile, TileMesh } from '../contract';
+import { ruledBuildings } from '../rules/apply';
 import { churchRoof, dimmed, hexOf, kindColour, kindOf, shadeOf, unpacked } from './colour';
 import { drawWindows } from './windows';
 import { Hashes, MeshWriter } from './writer';
@@ -25,9 +27,13 @@ const isBuilding = (f: ContextFeature): f is ContextAreaFeature =>
 export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   const light = detail === 'light';
   // In the order of their refs, so that the order the tile came in says nothing.
-  const buildings = tile.features
-    .filter(isBuilding)
-    .sort((a, b) => (a.ref! < b.ref! ? -1 : a.ref! > b.ref! ? 1 : 0));
+  const buildings = ruledBuildings(
+    tile.features
+      .filter(isBuilding)
+      .sort((a, b) => (a.ref! < b.ref! ? -1 : a.ref! > b.ref! ? 1 : 0)),
+    rules,
+    tile.roofShapeUnmapped,
+  );
   const land = tile.features.filter((f) => f.class === 'landuse');
   const ids = buildings.map(({ ref }) => ref!);
   const place = new Map(ids.map((id, i) => [id, i]));
@@ -44,6 +50,7 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   const context = buildContext(
     [...land, ...buildings],
     ...([undefined, false, undefined, undefined, false, region, false, false] as const),
+    lookOf(rules),
   );
   /** Whose each stretch of a generator's mesh is. */
   const each = (ranges: readonly SourceRange[], write: (from: number, to: number) => void) => {
