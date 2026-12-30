@@ -1,8 +1,14 @@
-import { BufferAttribute, BufferGeometry, MeshBasicMaterial, type InstancedMesh } from 'three';
+import {
+  BufferAttribute,
+  BufferGeometry,
+  MeshBasicMaterial,
+  Vector3,
+  type InstancedMesh,
+} from 'three';
 import { balconies } from '../../render3d/balconies';
+import { buildingSeed } from '../../render/lighting';
 import { lookOf } from '../../render3d/building-look';
 import { buildContext, type RoofSource, type SourceRange } from '../../render3d/context';
-import { styleBits } from '../../render3d/facade-style';
 import { guessedRoofs } from '../../render3d/guessed-roofs';
 import { finishes, roofRegion } from '../../render3d/roof-finish';
 import { rooftopProps } from '../../render3d/rooftops';
@@ -10,11 +16,15 @@ import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import type { BuildTile, TileMesh } from '../contract';
 import { ruledBuildings } from '../rules/apply';
-import { finishColour, has, hexOf, mean, roofColour, shadeOf, wallColour } from './colour';
+import { finishColour, hexOf, roofColour, seedOf, shadeOf, wallColour } from './colour';
 import { trees } from './trees';
-import { drawWindows } from './windows';
-import { Hashes, MeshWriter } from './writer';
+import { drawWindows, gridOf, type Grid } from './windows';
+import { Hashes, MeshWriter, facadeAttributes, gridAttributes } from './writer';
 
+/** Short of `full`, what is thinner than this in two directions is left out, metres: the pipes on the
+ * roofs, their caps, and the edging of low roofs. In a town of flat roofs they are three triangles in
+ * five, and most are under a pixel wide beyond some 300 m. */
+const THIN_M = 0.35;
 /** The app draws small things on roofs and walls near the camera only; a tile has them all. */
 const EVERYWHERE = Infinity;
 const middle = { x: 0, y: 0 };
@@ -27,7 +37,7 @@ const isBuilding = (f: ContextFeature): f is ContextAreaFeature =>
 /** The buildings of a tile as the app draws them in its Model city style, on flat ground, and crowns
  * in its woods. The one place that hands the rules to the generator. */
 export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
-  // At `light`, windows are bands on plain walls, which need no shader (materials.ts).
+  // At `light` the walls have plain windows, and the roofs nothing on them (materials.ts, windows.ts).
   const light = detail === 'light';
   // In the order of their refs, so that the order the tile came in says nothing.
   const buildings = ruledBuildings(
@@ -43,8 +53,8 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   const drawn = new Uint32Array(ids.length);
   const hashes = new Hashes(drawn);
   const meshes = {
-    facades: new MeshWriter('facades', hashes, 0x40000000, true),
-    walls: new MeshWriter('walls', hashes, 0x10000000),
+    facades: new MeshWriter('facades', hashes, 0x40000000, facadeAttributes),
+    walls: new MeshWriter('walls', hashes, 0x10000000, gridAttributes),
     roofs: new MeshWriter('roofs', hashes, 0x20000000),
     glass: new MeshWriter('glass', hashes, 0x30000000),
   };
@@ -56,6 +66,12 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
     ...([undefined, false, undefined, undefined, false, region, false, false] as const),
     lookOf(rules),
   );
+  /** The seeds that differ from the generator's own (colour.ts `seedOf`). */
+  const seeds = new Map(
+    (context.roofs as RoofSource[])
+      .map((source) => [buildingSeed(source.piece), seedOf(source)] as const)
+      .filter(([own, drawnBy]) => own !== drawnBy),
+  );
   /** Whose each stretch of a generator's mesh is. */
   const each = (ranges: readonly SourceRange[], write: (from: number, to: number) => void) => {
     for (const { ref, start, count } of ranges) {
@@ -66,14 +82,18 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
     }
   };
   const surfaces = (geometry: BufferGeometry, ranges: readonly SourceRange[]) => {
-    if (ranges.length) each(ranges, surfaceWriter(geometry, meshes, light));
+    if (ranges.length) each(ranges, surfaceWriter(geometry, meshes, light, seeds));
   };
   const props = (group: { children: unknown[] }, standing: boolean) => {
     for (const mesh of group.children as InstancedMesh[])
-      each(mesh.userData.sources as SourceRange[], instanceWriter(mesh, meshes.roofs, standing));
+      each(
+        mesh.userData.sources as SourceRange[],
+        instanceWriter(mesh, meshes.roofs, standing, detail === 'full' ? 0 : THIN_M),
+      );
   };
 
   surfaces(context.detailedBuildings, context.sources.detailed);
+  meshes.walls.next.fill(0);
   for (const source of light ? (context.roofs as RoofSource[]) : []) {
     const owner = place.get(source.outline.ref!)!;
     meshes.glass.of(owner);
@@ -135,15 +155,22 @@ type Meshes = Record<'facades' | 'walls' | 'roofs' | 'glass', MeshWriter>;
  * `windowInfo`): with those attributes, for the facades' shader (materials.ts), a building's curved
  * walls with smooth normals as the Model city's; or `plain`, each to the mesh and in the colour that
  * the shader would give it from far off. */
-function surfaceWriter(geometry: BufferGeometry, meshes: Meshes, plain: boolean) {
+function surfaceWriter(
+  geometry: BufferGeometry,
+  meshes: Meshes,
+  plain: boolean,
+  otherSeeds: ReadonlyMap<number, number>,
+) {
   const array = (name: string) => geometry.getAttribute(name).array as Float32Array;
   const position = array('position'),
     normal = array('normal'),
     painted = array('color'),
     info = array('windowInfo'),
-    seeds = array('windowSeed'),
+    seeds = array('windowSeed').map((seed) => otherSeeds.get(seed) ?? seed),
     facade = array('facade'),
     style = array('uv');
+  /** The windows of the wall that `colourAt` saw last. */
+  let grid: Grid | undefined;
   const colourAt = (i: number): [MeshWriter, number] => {
     const pitch = info[i * 3 + 2]!,
       up = normal[i * 3 + 1]!,
@@ -159,10 +186,18 @@ function surfaceWriter(geometry: BufferGeometry, meshes: Meshes, plain: boolean)
     const shade = shadeOf(seeds[i]!);
     if (up > 0.12 || (Math.floor(x + 0.01) >= 4 && pitch <= 0 && up > 0.025))
       return [meshes.roofs, roofColour(x, shade, up, painted[i * 3]! - painted[i * 3 + 2]!)];
-    const colour = wallColour(x, shade, style[i * 2]!, code, !pitch && facade[i * 4 + 3]! > 0);
-    // Glazed nearly all along.
-    if (has(code, styleBits.penthouse) && pitch > 0)
-      return [meshes.glass, mean([0x3a4652, 0.77], [colour, 0.23])];
+    const look = style[i * 2]!,
+      runL = facade[i * 4 + 3]!;
+    const colour = wallColour(x, shade, look, code, !pitch && runL > 0);
+    const wall = { heightM: facade[i * 4 + 1]!, pitchM: pitch, runL, colour };
+    grid = gridOf(x, shade, [look, code], wall);
+    const { next } = meshes.walls;
+    next.fill(0);
+    if (grid) {
+      const { glass, wide, street, based, sill, head, storeys } = grid;
+      const rgb = (hex: number) => [hex >> 16, (hex >> 8) & 255, hex & 255].map((c) => c / 255);
+      next.set([...rgb(glass), wide, ...rgb(street), +based, sill, head, storeys / 255], 2);
+    }
     return [meshes.walls, colour];
   };
   return (from: number, to: number) => {
@@ -188,6 +223,10 @@ function surfaceWriter(geometry: BufferGeometry, meshes: Meshes, plain: boolean)
         }
         const k = v * 3,
           n = k - from * 3;
+        if (mesh === meshes.walls && grid) {
+          mesh.next[0] = ((info[k]! - facade[v * 4 + 2]!) / facade[v * 4 + 3]!) * grid.bays;
+          mesh.next[1] = (info[k + 1]! - grid.streetH) / grid.pitch;
+        }
         mesh.corner(
           ...([position[k]!, position[k + 1]!, position[k + 2]!] as const),
           ...([smooth[n]!, smooth[n + 1]!, smooth[n + 2]!, colour] as const),
@@ -218,8 +257,11 @@ function smoothed(position: Float32Array, normal: Float32Array, from: number, to
 }
 
 /** Writes the copies of an instanced mesh out, each in its own colour. `standing`: they stand on
- * something, so what faces down is left out. */
-function instanceWriter(copies: InstancedMesh, mesh: MeshWriter, standing: boolean) {
+ * something, so what faces down is left out. Those that are thinner than `thinM` in two directions
+ * are not drawn. */
+function instanceWriter(copies: InstancedMesh, mesh: MeshWriter, standing: boolean, thinM: number) {
+  copies.geometry.computeBoundingBox();
+  const size = copies.geometry.boundingBox!.getSize(new Vector3()).toArray();
   const position = copies.geometry.getAttribute('position').array,
     normal = copies.geometry.getAttribute('normal').array;
   const index: number[] = [];
@@ -236,6 +278,8 @@ function instanceWriter(copies: InstancedMesh, mesh: MeshWriter, standing: boole
   return (from: number, to: number) => {
     for (let i = from; i < to; i++) {
       const m = matrices.subarray(i * 16, i * 16 + 16);
+      const thin = size.filter((s, k) => s * Math.hypot(...m.subarray(k * 4, k * 4 + 3)) < thinM);
+      if (thin.length > 1) continue;
       // A normal goes by the inverse transpose: each axis over the square of its length.
       const over = [0, 4, 8].map((k) => 1 / (m[k]! ** 2 + m[k + 1]! ** 2 + m[k + 2]! ** 2));
       kept.forEach((v, k) => {

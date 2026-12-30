@@ -1,4 +1,7 @@
 import { latticeUnit, mix32 } from '../../geo/seed';
+import { outlineM2 } from '../../render/building-height';
+import { buildingSeed } from '../../render/lighting';
+import type { RoofSource } from '../../render3d/context';
 import { styleBits } from '../../render3d/facade-style';
 import { finishes } from '../../render3d/roof-finish';
 
@@ -76,13 +79,31 @@ export function unpacked(x: number) {
 
 export const has = (code: number, bit: number) => Math.floor(code / bit) % 2 === 1;
 
+/** The shade from which the shader draws a home all of glass. */
+const GLASS_FROM = 9.55;
+
 /** Whether the shader makes a home's walls all of glass. `bare`: a wall without windows. */
 export function isGlass(shade: number, code: number, bare = false) {
   const { material, mappedFinish, apartment, bigBox } = styleBits;
   const styled = Math.floor(code / material) % 8;
   if (styled === 7) return true;
   const own = styled && [mappedFinish, apartment, bigBox].some((bit) => has(code, bit));
-  return !own && !bare && shade >= 9.55;
+  return !own && !bare && shade >= GLASS_FROM;
+}
+
+/** The least ground and wall height of a building that the shader's draw may make all glass: four
+ * storeys on more ground than a house has. The app draws it for about one plain building in twenty, a shed
+ * as soon as a tower. */
+const GLASS_FRONT = { groundM2: 400, wallM: 12 };
+
+/** The seed that a building piece is drawn by: its own, or the next that does not draw glass where
+ * the building is too small for it. */
+export function seedOf({ piece, outline, wallM = 0, kind = 0, style }: RoofSource) {
+  let seed = buildingSeed(piece);
+  if (kindOf(kind).kind || !isGlass(shadeOf(seed), style?.[1] ?? 0)) return seed;
+  if (wallM >= GLASS_FRONT.wallM && outlineM2(outline.rings) >= GLASS_FRONT.groundM2) return seed;
+  while (shadeOf(seed) >= GLASS_FROM) seed++;
+  return seed;
 }
 
 /** The finishes of walls without a style, each up to a shade. */
@@ -146,7 +167,7 @@ export function roofColour(x: number, shade: number, up: number, warm: number) {
   const [tone, other] = [(shade * 7.31) % 1, (shade * 3.17) % 1];
   if (up > 0.97) {
     if (kind === 2) return 0x6a6d72;
-    return !kind && shade >= 9.55 ? 0x41454b : between(0xa9a6a0, 0xc8c4bc, tone);
+    return !kind && shade >= GLASS_FROM ? 0x41454b : between(0xa9a6a0, 0xc8c4bc, tone);
   }
   if (kind >= 4) return dimmed(toneOf(x) < 0.55 ? 0x6d9583 : 0x4a4f57, 0.96);
   const tiles = other < 0.3 ? 0x6e4536 : between(0x94503a, 0xa9603f, (other - 0.3) / 0.7);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildTile } from '../../src/earth/build';
+import { shadeOf } from '../../src/earth/build/colour';
 import { answer } from '../../src/earth/build/queue';
 import {
   changedBetween,
@@ -131,6 +132,54 @@ describe('buildTile', () => {
           positions[i + 2]! > 11 &&
           positions[i + 2]! < 19,
       ).toBe(false);
+  });
+
+  it('gives a wall at `light` its storeys and whole bays', () => {
+    const { attributes, positions } = mesh(
+      buildTile(tile([building('b', 0, 0, 12, 10, { heightM: 14, levels: 4 })]), current, {
+        detail: 'light',
+      }),
+      'walls',
+    );
+    const { windowAt, windowRows } = attributes!;
+    expect(windowAt!.array.every(Number.isFinite)).toBe(true);
+    const windowed = [...Array(positions.length / 3).keys()].filter(
+      (v) => windowRows!.array[v * 4 + 2]! > 0,
+    );
+    expect(windowed.length).toBeGreaterThan(0);
+    for (const v of windowed) {
+      expect(windowRows!.array[v * 4 + 2]).toBe(4);
+      // A wall's corner is at the start or the end of its bays.
+      expect(windowAt!.array[v * 2]! % 1).toBeCloseTo(0, 3);
+    }
+  });
+
+  it('never draws a small building all of glass by chance, and a large one sometimes', () => {
+    const row = (side: number, heightM: number) =>
+      tile(
+        Array.from({ length: 200 }, (_, i) =>
+          building(`p${i}`, (i % 20) * 40 - 400, Math.floor(i / 20) * 40, side, side, { heightM }),
+        ),
+      );
+    const glassy = (features: TileFeatures) => {
+      const { attributes, index, owner } = mesh(buildTile(features, current), 'facades');
+      const shades = new Map<number, number>();
+      for (const [t, i] of owner!.entries())
+        shades.set(i, shadeOf(attributes!.windowSeed!.array[index[t * 3]!]!));
+      expect(shades.size).toBe(200);
+      return [...shades.values()].filter((shade) => shade >= 9.55).length;
+    };
+    expect(glassy(row(10, 15))).toBe(0);
+    expect(glassy(row(25, 8))).toBe(0);
+    expect(glassy(row(25, 15))).toBeGreaterThan(0);
+  });
+
+  it('leaves the thin things on roofs to `full`', () => {
+    const low = tile([building('low', 0, 0, 12, 10, { heightM: 4, roof: { shape: 'flat' } })]);
+    const count = (detail: 'town' | 'full') =>
+      buildTile(low, current, { detail }).meshes.reduce((n, m) => n + m.index.length / 3, 0);
+    // The edging of its four sides, five faces each.
+    expect(count('full') - count('town')).toBeGreaterThanOrEqual(4 * 10);
   });
 
   it('gives an empty tile without meshes', () => {

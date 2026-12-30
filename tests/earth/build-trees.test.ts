@@ -66,4 +66,21 @@ describe('trees', () => {
       buildTile(features, current, { detail }).meshes.at(-1)!.index.length;
     expect(count('light')).toBeLessThan(0.6 * count('town'));
   });
+
+  it('thin out evenly where the woods are large', () => {
+    const whole: ContextAreaFeature = { ...wood('wood'), rings: [square(-750, -750, 1500)] };
+    for (const [detail, most] of [
+      ['town', 5000],
+      ['light', 4000],
+    ] as const) {
+      const { positions, normals } = buildTile(tile([whole]), current, { detail }).meshes[0]!;
+      const quarters = [0, 0, 0, 0];
+      for (let i = 0; i < positions.length; i += 3)
+        if (normals[i + 1] === 1) quarters[+(positions[i]! > 0) + 2 * +(positions[i + 2]! > 0)]!++;
+      const crowns = quarters.reduce((a, b) => a + b);
+      expect(crowns).toBeGreaterThan(0.9 * most);
+      expect(crowns).toBeLessThan(1.1 * most);
+      for (const quarter of quarters) expect(quarter / crowns).toBeCloseTo(0.25, 1);
+    }
+  });
 });
