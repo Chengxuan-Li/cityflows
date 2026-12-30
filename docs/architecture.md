@@ -4496,7 +4496,7 @@ comes up, taxi lights while taxiing (not holding). In 3D (`render3d/airfield-lig
 `render3d/aircraft.ts`) the lights are additive camera-facing glows never under a pixel radius,
 shown with the scene's artificial light (aircraft lights also by day, dimmer), with beacon and
 strobe flashes, ground beams for taxi and near-ground landing lights and floodlight pools.
-Aircraft carry a per-registration accent colour, a one-pixel dark outline, propellers and rotors
+Aircraft carry a per-registration livery, a one-pixel dark outline, propellers and rotors
 that spin up with the engines, and, off the ground, a shadow straight below with a drop line;
 positions run on between snapshots at the last two snapshots' velocity, and animation stands still
 while the run is paused. The camera follows the selected aircraft (`Scene3D.follow`; inspector
@@ -4506,20 +4506,30 @@ shows the same lights steadily (`render/layers/airfield-lights.ts`).
 TASK-318: real aircraft models in 3D. `bench/aircraft-models.ts` prepares Flightradar24's
 GPL-2.0 glTF set (FlightGear FGMEMBERS models; NOTICE) offline into `fixtures/aircraft`: per
 mapped catalogue type two glTF 2.0 files, LOD0 (at most 15,000 triangles) and LOD1 (at most
-2,000), with flat part colours (`hull`, `tail`, `engine` take the flight's livery; `wing`,
-`glass` and `c<rrggbb>` parts keep theirs), spinning parts as `mount-<kind>-<n>` nodes turning
+2,000), with flat part colours (`hull`, `tail`, `engine` and `wing` parts are painted as below; `glass`
+and `c<rrggbb>` parts keep theirs), spinning parts as `mount-<kind>-<n>` nodes turning
 about their local +y, and `models.json` (files, triangles, bytes, scale, a fuselage profile every
 2.5% of the length, light mounts on the model). Each model is turned to +x forward, +y up, +z
 starboard, scaled to the catalogue length and span (the wings outside the fuselage stretched to
 the span, the fuselage section scaled no more than the length), and set with its belly on the
 procedural body's so that TASK-307's procedural landing gear, drawn with every level, reaches it.
 `render3d/aircraft-models.ts` fetches a file the first time an aircraft of its type needs that
-level and shares each level's geometry, merged and coloured per livery, between aircraft.
+level and shares each level's geometry, merged, between aircraft of the type in any livery.
 `Aircraft3D.setDetail` picks the level by the aircraft's on-screen size across its length and
 span (`lodPixels`: LOD0 from 260 px down to 210, LOD1 from 8 px down to 6, else TASK-315's
 procedural mesh, which also stands in while a file loads and for types without a model). The
 real levels use the model's light mounts, the model's own skids on a helicopter, and
 `boardingDoor` docks jet bridges at the real fuselage side (`modelSection`).
+
+Aircraft liveries are data (`AircraftLivery`, `render/livery-schemes.ts`) painted per pixel from
+the aircraft's own coordinates (`render3d/aircraft-paint.ts`), so no edge follows a mesh's
+triangles. `paintAt` states the rule and the fragment shader mirrors it with edges one pixel wide.
+A vertex carries only its part (`paintPart`); on a real model the place decides among fuselage,
+bare wing, fin, nacelle and winglet by the type's `PaintPlan` (measured on the near level: crown
+under the fin, winglet feet, nacelles), and doors are painted too, so the files' `band-*` strips
+and door panels are not drawn. Schemes and plans are rows of one float texture (`PaintTable`); an
+instance carries two row numbers (`paintRows`), so a type and level is one draw in any number of
+liveries (TASK-359). The procedural mesh marks its own parts and takes the same paint.
 
 TASK-331: an airliner's cabin windows are placed by the preparation, not taken from the source:
 the source's cabin glass and black window decals between the first and last door become skin,
@@ -4527,7 +4537,9 @@ and one row of panes per deck (A380 both decks, 747-8 upper deck on the hump) is
 skin at the real size and frame pitch (`cabinWindows`), straight along the cabin and clear of the
 doors (LOD1: one band per row and side); a business jet keeps its source's glass. The landing
 gear of a type with a real model is `buildAircraftGear` (`render3d/aircraft-mesh.ts`): a table
-of real tracks, bogies and tyres (`gearTable`) at TASK-307's stations and ground contact, legs
+of real tracks, bogies and tyres (`gearTable`) at the sim's stations (`fixedWingGearStations`:
+per type, the main and body gear after the real wheelbase, moved where a model has no wing or
+nacelle there; the nose gear by its distance from the nose, which towbars pivot on), legs
 reaching the level's own underside (`modelGear` casts up from the ground), near (oleos, links,
 braces, bogies, tyres with hubs, doors, within 4,000 triangles) and middle (struts and wheel
 blocks) versions built once per type and level and drawn in the aircraft's existing gear

@@ -2451,7 +2451,7 @@ export function createGroundVehicles(
     vehicle.detachedS = nowS;
     const visual = pose.visual ?? { ...pose, steering: 0 };
     const type = typeById.get(pose.typeId)!;
-    const { noseX } = fixedWingGearStations(type.lengthM);
+    const { noseX } = fixedWingGearStations(type);
     const f = { x: Math.cos(visual.heading), y: Math.sin(visual.heading) };
     const g = {
       x: Math.cos(visual.heading + visual.steering),
@@ -2964,7 +2964,7 @@ export function createGroundVehicles(
     if (!pose) return;
     const visual = pose.visual ?? { ...pose, steering: 0 };
     const type = typeById.get(pose.typeId)!;
-    const { noseX } = fixedWingGearStations(type.lengthM);
+    const { noseX } = fixedWingGearStations(type);
     const g = visual.heading + visual.steering;
     const reach = type.lengthM / 2 - noseX + 0.85 + groundVehicleSizes.tug.lengthM / 2;
     vehicle.pos = {

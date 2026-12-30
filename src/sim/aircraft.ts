@@ -7251,7 +7251,7 @@ export function createAircraftFleet(
         const ground = groundAttitude(
           path,
           craft.stationM,
-          craft.lengthM,
+          craft.type,
           mode === 'pushback',
           stop ? { pos: stop.position, heading: stop.headingRad, centreM: stopM } : undefined,
         );

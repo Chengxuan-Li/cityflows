@@ -30,7 +30,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { aircraftTypes, type AircraftType } from '../schema/aircraft';
 import { fixedWingGearStations } from '../sim/aircraft-motion';
 import { aircraftLayout, buildAircraftOutline } from '../render/aircraft-outline';
-import { aircraftLivery, type AircraftLivery } from '../render/aircraft-livery';
+import { aircraftLivery, type AircraftLivery } from '../render/livery-schemes';
 import { AircraftPoseTrack, pushbackDrawbarM } from '../render/aircraft-pose';
 import { aircraftFlash, aircraftLights, type AircraftLightState } from '../render/airfield-lights';
 import type { AircraftPose, Pick } from '../render/types';
@@ -45,23 +45,20 @@ import {
 } from './aircraft-mesh';
 import { placeAircraft } from './aircraft-attitude';
 import {
-  liveryDepthMaterial,
-  liveryMaterial,
-  liveryOutline,
-  liveryValues,
   modelGear,
   modelInfo,
   modelLodObject,
   selectLod,
   type AircraftModels,
 } from './aircraft-models';
+import { liveryMaterial, PaintTable } from './aircraft-paint';
 import { beamTexture } from './lights';
 import { pointHalos } from './airfield-lights';
 
 // TASK-298: TASK-307's aircraft models placed from the sim's poses: on the airside, and on the
 // approaches and climbs over the empty surround beyond the map. Heights are above the airfield's
 // elevation, with rotation and flare pivoting at the main wheels.
-// TASK-301: driven by the same poses: a per-flight accent colour, propellers and rotors spinning
+// TASK-301: driven by the same poses: a livery per flight, propellers and rotors spinning
 // up while the engines run, gear by the sim, navigation, beacon, strobe, landing and taxi lights,
 // and, to read against the near-white surround, a thin dark outline and, off the ground, a
 // shadow straight below with a drop line.
@@ -89,7 +86,8 @@ interface Model {
   lights: AircraftLightState;
   /** 0 to 1: how far the propellers and rotors have spun up. */
   spin: number;
-  livery: AircraftLivery;
+  /** The scheme's row in the paint table. */
+  scheme: number;
   /** TASK-318: the procedural mesh, drawn as the far level and for types without a model. */
   far: Group;
   /** The real model's levels once built, with their spinning parts and discs. */
@@ -181,14 +179,14 @@ const outlineVertex = `
     gl_Position = projectionMatrix * mv;
   }`;
 
-function outlineMaterial(vertexShader = outlineVertex, uniforms?: ShaderMaterial['uniforms']) {
+function outlineMaterial() {
   const material = new ShaderMaterial({
-    uniforms: uniforms ?? {
+    uniforms: {
       pixelScale: { value: 0.001 },
       widthPx: { value: 1.1 },
       color: { value: new Color(0x2f3a46) },
     },
-    vertexShader,
+    vertexShader: outlineVertex,
     fragmentShader: `
       uniform vec3 color;
       void main() {
@@ -205,17 +203,14 @@ export class Aircraft3D {
   readonly group = new Group();
   private readonly models = new Map<number, Model>();
   private readonly outline = outlineMaterial();
-  /** TASK-359: the batches' materials: real-model bodies in their liveries and their outline,
-   * TASK-307's procedural parts, and the folding gear. */
-  private readonly livery = liveryMaterial();
-  private readonly liveryOutline = outlineMaterial(
-    liveryOutline(outlineVertex),
-    this.outline.uniforms,
-  );
+  private readonly paint = new PaintTable();
+  /** TASK-359: the batches' materials: airframes in their liveries, TASK-307's sliding gear, and
+   * the folding gear. */
+  private readonly livery = liveryMaterial(this.paint);
   private readonly plain = new MeshLambertMaterial({ vertexColors: true });
   private readonly gearFold = gearFoldMaterial();
   private readonly batches = new AircraftBatches();
-  /** The procedural meshes' geometry by type and livery, shared by every aircraft wearing it. */
+  /** The procedural meshes' geometry by type, shared by every aircraft of it. */
   private readonly procedural = new Map<string, Mesh[]>();
   private readonly halos = pointHalos(512, 1.6, 2);
   private readonly beams: InstancedMesh;
@@ -236,11 +231,15 @@ export class Aircraft3D {
   });
   private readonly requested = new Set<string>();
   /** TASK-318: `loader` loads the real models (null: procedural meshes only); `onLoad` asks
-   * for a frame when a model file has arrived. */
+   * for a frame when a model file has arrived; `liveryOf` picks each aircraft's scheme. */
   constructor(
     private readonly elevationM: number,
     private readonly loader: AircraftModels | null = null,
     private readonly onLoad: () => void = () => {},
+    private readonly liveryOf: (
+      registration: string,
+      typeId: string,
+    ) => AircraftLivery = aircraftLivery,
   ) {
     this.group.name = 'aircraft';
     this.halos.mesh.name = 'aircraft-lights';
@@ -263,8 +262,6 @@ export class Aircraft3D {
     this.beams.instanceMatrix.setUsage(DynamicDrawUsage);
     this.group.matrixAutoUpdate = false;
     this.beams.matrixAutoUpdate = false;
-    const depth = liveryDepthMaterial();
-    this.livery.userData.depth = this.liveryOutline.userData.depth = depth;
     this.group.add(this.halos.mesh, this.beams, this.batches.group);
     this.setLight(0);
   }
@@ -286,12 +283,12 @@ export class Aircraft3D {
 
   private build(pose: AircraftPose, timeS: number): Model {
     const type = aircraftTypes.find((t) => t.id === pose.typeId)!;
-    const livery = aircraftLivery(pose.registration);
-    const mesh = buildAircraftMesh(type, livery);
+    const mesh = buildAircraftMesh(type);
+    const scheme = this.paint.scheme(this.liveryOf(pose.registration, type.id));
     mesh.root.userData.aircraft = pose.id;
     const discs = spinnerDiscs([...mesh.propellers, ...mesh.rotors]);
     const batched = batchAircraftMesh(mesh, this.outline);
-    this.shareProcedural(`${type.id}:${JSON.stringify(livery)}`, mesh.root);
+    this.shareProcedural(type.id, mesh.root);
     // Everything but the landing gear is the far level; the real model's levels share the gear.
     const far = new Group();
     far.name = 'procedural';
@@ -316,15 +313,20 @@ export class Aircraft3D {
       const folds = gear.length > 0 && frame !== mesh.root;
       parts.push({
         mesh: batch,
-        materials: [folds ? this.gearFold : this.plain],
-        values: folds ? gearValues : undefined,
+        materials: [frame === mesh.root ? this.livery : folds ? this.gearFold : this.plain],
+        values:
+          frame === mesh.root
+            ? { paintRows: [scheme, this.paint.type(type, false)] }
+            : folds
+              ? gearValues
+              : undefined,
       });
       if (contour) parts.push({ mesh: contour, materials: [this.outline] });
     }
     for (const part of parts) part.mesh.layers.set(batchedLayer);
     const { bodyY, radius } = aircraftLayout(type);
-    const { noseX, mainX } = fixedWingGearStations(type.lengthM);
-    const tug = mesh.noseGear ? pushbackTug(noseX, pushbackDrawbarM(type.lengthM)) : null;
+    const { noseX, mainX } = fixedWingGearStations(type);
+    const tug = mesh.noseGear ? pushbackTug(noseX, pushbackDrawbarM(type)) : null;
     if (tug) mesh.root.add(tug);
     const shadow = new Mesh(
       this.shadowShape(type),
@@ -365,7 +367,7 @@ export class Aircraft3D {
       tug,
       lights: aircraftLights(pose),
       spin: pose.enginesRunning ? 1 : 0,
-      livery,
+      scheme,
       far,
       levels: [null, null],
       lod: 2,
@@ -375,8 +377,8 @@ export class Aircraft3D {
     };
   }
 
-  /** Gives an aircraft's procedural meshes the geometry of the first aircraft of its type and
-   * livery, so that the batches draw them together; the trees are alike, mesh for mesh. */
+  /** Gives an aircraft's procedural meshes the geometry of the first aircraft of its type, so
+   * that the batches draw them together; the trees are alike, mesh for mesh. */
   private shareProcedural(key: string, root: Object3D) {
     const meshes: Mesh[] = [];
     root.traverse((object) => {
@@ -608,8 +610,8 @@ export class Aircraft3D {
       level.contour.layers.set(batchedLayer);
       model.parts.push({
         mesh: level.body,
-        materials: [this.livery, this.liveryOutline],
-        values: liveryValues(model.livery),
+        materials: [this.livery, this.outline],
+        values: { paintRows: [model.scheme, this.paint.type(model.type, true)] },
       });
       model.mesh.root.add(level.group);
       if (this.casting) castShadows(level.group, true);
