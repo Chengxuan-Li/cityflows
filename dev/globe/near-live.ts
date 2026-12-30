@@ -26,6 +26,7 @@ import { cityMarkingTheme } from '../../src/schema/marking-theme';
 import type { ContextFeature } from '../../src/schema/city';
 import type { Ground, RoadProfile, SummaryRoad, Told, WalkLink, WalkNode } from './near-summary';
 import { cliffBox } from './near-buildings';
+import { isLand, sound } from './near-summary';
 import { toStep } from './near-columns';
 import { boxOf, meets, type Region } from './units';
 
@@ -227,9 +228,9 @@ function profileOf({ reference, stations }: CRoad, heights: Heights['roads'][num
 
 /** The plots as the ground has them, which is drawn without a house; to the centimetre, and without what the
  * ground alone draws. */
-function plotsOf(source: CityGeometry): Told['plots'] {
-  const land = source.context?.features ?? [];
-  return [...allotmentLayouts(source)].map(([site, layout]) => {
+function plotsOf(source: CityGeometry, land: readonly ContextFeature[]): Told['plots'] {
+  const sites = [...allotmentLayouts(source)].filter(([site]) => land.includes(site));
+  return sites.map(([site, layout]) => {
     const said = JSON.stringify(layout, (name, value: unknown) => {
       if (OF_THE_GROUND.has(name)) return undefined;
       return name === 'x' || name === 'y' ? toStep(value as number) : value;
@@ -244,14 +245,16 @@ const OF_THE_GROUND = new Set(['paths', 'beds', 'crops', 'terraces']);
  * of the road which has the other way of theirs. */
 const planted = new Set(['residential', 'tertiary', 'secondary', 'primary']);
 
-/** `land`: as it is drawn (detail.ts). */
+/** `land`: as it is drawn (detail.ts). Whatever an importer gives, its reader takes what is written of it: of
+ * the land it has what a summary may have, and `leftOut` hears what else is not of the form (`sound`). */
 export function summaryOf(
   { city, land: source, waters, heights, cuttings, trenches, signals, placed }: Streets,
   region: Region,
+  leftOut: (what: string) => void = () => undefined,
 ): Told {
   const { origin, scale } = source.geo!;
   const { terrain } = heights;
-  const land = source.context?.features ?? [];
+  const land = (source.context?.features ?? []).filter(isLand);
   const { walkNodes, walkLinks, isMet, isBeside } = pathsRound(city, source, heights);
   // A path ends where a road begins, and the canopy over a footbridge is a building that goes by both.
   const drawn = (outline: Vec2[], to = rounded) => (isBeside(outline) ? outline : to(outline));
@@ -269,13 +272,13 @@ export function summaryOf(
     lot.kind === 'lot' && lot.shape?.kind === 'polygon' ? [lot.shape.ring] : [],
   );
   const { tracks = [], platforms = [], tramStops = [] } = city.rail ?? {};
-  return {
+  const told: Told = {
     geo: { origin, scale },
     ...(source.country && { country: source.country }),
     ...{ region, rail: !!city.rail },
     mappedTracks: Object.keys(source.rail?.tracks ?? {}).length,
     ground: groundOf(city, terrain),
-    ...{ land: [...land], waters: [...waters] },
+    ...{ land, waters: waters.filter(isLand) },
     nodes: city.nodes.map(({ pos, grade, outline }, i) => ({
       ...{ pos, grade, outline: drawn(outline), heightM: heights.nodes[i]! },
     })),
@@ -301,7 +304,7 @@ export function summaryOf(
         ...(node !== undefined && { node }),
       };
     }),
-    plots: plotsOf(source),
+    plots: plotsOf(source, land),
     strips: (city.strips ?? []).map(({ polygon }) => rounded(polygon)),
     shut: [...lots, ...stripes].map(rounded),
     entrances: city.connectors.flatMap(({ parking, lane: idx, positionM }) => {
@@ -348,6 +351,7 @@ export function summaryOf(
     ...(source.airport && { airport: said(source.airport) }),
     ...(city.airside && { airside: said(city.airside) }),
   };
+  return sound(told, leftOut);
 }
 
 /** What only the import has a use for. */

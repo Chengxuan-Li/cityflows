@@ -472,7 +472,8 @@ function* coreOf(
       { ...none, landCover: [], water },
       { landCover: false, box: read },
     );
-    return landOf(round.data, city.geo!);
+    // Neither has a building here: a covered reservoir is one, as the importer reads it.
+    return landOf(round.data, city.geo!).filter((feature) => !isBuilding(feature));
   });
   return { ...notes, region, city, compiled: viewOf(compiled), waters };
 }
@@ -605,8 +606,9 @@ function* blockParts(
   }
   const streets = yield* streetsWork(bench, core, heightAt, options);
   const { region } = core;
-  const told = bench.attempt('core: what the local half needs', () => {
-    const summary = summaryBytes(summaryOf(streets, region));
+  const told = bench.attempt(NEEDS, () => {
+    const leftOut = (what: string) => void errors.push(`${NEEDS}: ${what}`);
+    const summary = summaryBytes(summaryOf(streets, region, leftOut));
     return { summary, read: readOwn(summary) };
   });
   yield;
@@ -627,6 +629,7 @@ function* blockParts(
   return true;
 }
 const READ = 'core: the summary, read';
+const NEEDS = 'core: what the local half needs';
 
 /** Makes the parts of a block that will be hosted: the streets, the ground, the railways, and of the bridges
  * the tunnels, slabs and piers. THESE STAGES GET NO BUILDING, nor does the import or the compile before

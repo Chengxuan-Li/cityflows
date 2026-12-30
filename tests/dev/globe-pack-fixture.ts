@@ -51,6 +51,10 @@ export function built(tile: TileId) {
  * zebra crossing, two streets with a sign at their entry, a hedge, a turbine, a power line, a cliff, a car
  * park with its drive, and an airport. Not with one: only the United Kingdom has beacons. */
 export function full(tile: TileId) {
+  const { facts, own, deep } = fullFacts(tile);
+  return { ...builtOf(tile, facts, deep), own };
+}
+export function fullFacts(tile: TileId) {
   const { facts, own } = town(tile);
   const at = (x: number, y: number): Unit => [tile.x * EXTENT + x, tile.y * EXTENT + y];
   const box = (x: number, y: number, w: number, h: number) => [
@@ -179,7 +183,7 @@ export function full(tile: TileId) {
     const [x, y] = [ux - tile.x * EXTENT - 1500, uy - tile.y * EXTENT - 2850];
     return heightAt(ux, uy) - 25 * Math.max(0, 1 - Math.abs(x / 250) - Math.abs(y / 600));
   };
-  return { ...builtOf(tile, { ...facts, waterRound: round }, deep), own };
+  return { facts: { ...facts, waterRound: round } satisfies TileFacts, own, deep };
 }
 
 function builtOf(tile: TileId, facts: TileFacts, heights = heightAt) {

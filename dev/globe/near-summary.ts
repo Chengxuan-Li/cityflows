@@ -67,7 +67,7 @@ import {
   type OfAreas,
   type Within,
 } from './near-limits';
-import { isAbout, isAirport, isAirside, isLayout } from './near-shapes';
+import { isAbout, isAirport, isAirside, isLayout, type InJson, type Is } from './near-shapes';
 import { triesOf } from './near-tries';
 import { boxOf, type Box, type Region } from './units';
 
@@ -231,6 +231,15 @@ const isPlaced = ({ kind }: Partial<ContextFeature>, rings: readonly Vec2[][]) =
   !!rings[0]?.length &&
   (kind === 'area' || rings.length === 1) &&
   (kind !== 'point' || rings[0].length === 1);
+/** Whether a feature of a city is one that a summary may have. The importer gives others: a covered reservoir
+ * is a building to it. Nothing is made of those in the page's half, which has its own buildings. */
+export function isLand(value: ContextFeature) {
+  const { about, rings } = apart(value);
+  const told = parsed(JSON.stringify(about));
+  return wrongOf(told) === undefined && isPlaced(told!, rings) && rings.flat().every(isNear);
+}
+const isNear = (p: Vec2) =>
+  isPlace(p) && Math.abs(p.x) <= MOST_PLACE && Math.abs(p.y) <= MOST_PLACE;
 
 /** All but its place and its ref many have alike: that is said once, as JSON. */
 const plain = record({ about: text, ref: maybe(text), rings: list(line) });
@@ -279,6 +288,28 @@ const feature: Field<ContextFeature> = {
     });
   },
 };
+
+/** The same of what goes as JSON: why a summary may not have it. */
+const wrongIn = <T>(value: T | undefined, is: Is<InJson<T>>) =>
+  value === undefined ? undefined : (is(value) ?? (valuesIn(value) < Infinity ? undefined : ''));
+/** Leaves out of what an importer made what no summary may have, and says what that is: it is to cost a tile no
+ * more than what hangs on it. */
+export function sound(
+  { plots, airport, airside, ...told }: Told,
+  leftOut: (what: string) => void,
+): Told {
+  const isSound = (what: string, wrong: string | undefined) => {
+    if (wrong !== undefined) leftOut(`its ${what}${wrong} is wrong: left out`);
+    return wrong === undefined;
+  };
+  return {
+    ...told,
+    plots: plots.filter(({ layout }) => isSound('plots[].layout', wrongIn(layout, isLayout))),
+    ...(airport && isSound('airport', wrongIn(airport, isAirport)) && { airport }),
+    ...(airside &&
+      isSound('airside', wrongIn(airside, isAirside) ?? wrongLine(airside)) && { airside }),
+  };
+}
 
 const said = record({
   nodes: list(node),
