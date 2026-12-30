@@ -90,6 +90,8 @@ interface TownOptions {
   beside?: TownLayer;
   /** The side of its shadow map. */
   shadowPx?: number;
+  /** Whether it has shadows now; once it has none it gets no more. */
+  shadows?: () => boolean;
 }
 
 /** The meshes of a built tile that are drawn by the walls' shader. */
@@ -115,11 +117,18 @@ export class TownLayer implements CustomLayerInterface {
   onShown: ((keys: string[]) => void) | null = null;
   private news: string[] = [];
   private readonly beside?: TownLayer;
+  private readonly shadows: () => boolean;
   /** The part of the view's width that is drawn, 0 to 1. */
   private clip: readonly [number, number] = [0, 1];
 
-  constructor({ id = 'town-buildings', beside, shadowPx = SHADOW_PX }: TownOptions = {}) {
+  constructor({
+    id = 'town-buildings',
+    beside,
+    shadowPx = SHADOW_PX,
+    shadows = () => true,
+  }: TownOptions = {}) {
     this.id = id;
+    this.shadows = shadows;
     this.beside = beside;
     this.scene.add(new HemisphereLight('#eef3fb', '#d9d0c2', 2.6), this.sun, this.sun.target);
     this.sun.castShadow = true;
@@ -383,6 +392,21 @@ export class TownLayer implements CustomLayerInterface {
     return target;
   }
 
+  /** Ends the shadows: an empty map of them, a small one. The light goes on casting them, for a light
+   * without shadows is another shader, and seconds pass until that is compiled. */
+  private unshade() {
+    const { sun, ground } = this;
+    if (!ground.visible) return;
+    ground.visible = false;
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+    sun.shadow.mapSize.set(16, 16);
+    // Over nothing: far from every town.
+    sun.shadow.camera.far = 2;
+    sun.shadow.camera.updateProjectionMatrix();
+    this.renderer!.shadowMap.needsUpdate = true;
+  }
+
   /** Points the sun's shadows at what is in view, and draws them anew only when they must be. */
   private shade(target: Vector3) {
     const map = this.map!;
@@ -392,6 +416,7 @@ export class TownLayer implements CustomLayerInterface {
     // In steps, so that zooming does not draw them anew each frame.
     const reach = Math.min(3000, Math.max(250, 2 ** (Math.ceil(Math.log2(wide) * 2) / 2)));
     const { shaded, sun, ground } = this;
+    if (!this.shadows()) return this.unshade();
     const moved = Math.hypot(target.x - shaded.x, target.z - shaded.z);
     if (!this.stale && reach === shaded.reach && moved < reach * 0.12) return;
     this.stale = false;

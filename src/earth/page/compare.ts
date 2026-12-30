@@ -25,8 +25,9 @@ interface Parts {
   panel: HTMLElement;
   camera(): Camera;
   stream(own: Rules): Stream;
-  /** The side of the second shadow map. */
+  /** The side of the second shadow map, and whether it has shadows now. */
   shadowPx: number;
+  shadows(): boolean;
 }
 
 const markup = `
@@ -35,7 +36,7 @@ const markup = `
   <div class="compare-divider" role="slider" tabindex="0" aria-label="Before and after"
     aria-valuemin="0" aria-valuemax="100"><span class="compare-handle"></span></div>`;
 
-export function wireCompare({ map, town, panel, camera, stream, shadowPx }: Parts) {
+export function wireCompare({ map, town, panel, camera, stream, shadowPx, shadows }: Parts) {
   const box = document.createElement('div');
   box.className = 'compare';
   box.hidden = true;
@@ -52,7 +53,7 @@ export function wireCompare({ map, town, panel, camera, stream, shadowPx }: Part
     camera,
     stream,
     open() {
-      before = new TownLayer({ id: 'town-before', beside: town, shadowPx });
+      before = new TownLayer({ id: 'town-before', beside: town, shadowPx, shadows });
       map.addLayer(before, FIRST_NAMES);
       return before;
     },

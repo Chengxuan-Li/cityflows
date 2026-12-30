@@ -13,6 +13,7 @@ import { retryMap } from './map-retry';
 import { wireCompare } from './compare';
 import { FIRST_NAMES, LETTERS, MAP_SOURCE, mapStyle } from './map-style';
 import { createStream, RingStream } from './ring-stream';
+import { LoadGuard } from './load-guard';
 import { search, searchCredits, type Found } from './place-service';
 import { wireRules } from './rules-wire';
 import { bindSearch, remembering } from './search';
@@ -32,8 +33,6 @@ const gigabytes = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
 /** A phone, or a machine as small: fewer tiles, and buildings without their small parts. */
 const small =
   gigabytes < 4 || matchMedia('(pointer: coarse), (max-width: 640px), (max-height: 480px)').matches;
-/** Tiles this near the middle of the view have every window, and what stands on the roofs. */
-const TOWN_REACH_M = 1200;
 /** What the tiles may hold, bytes. */
 const room = (small ? 200 : gigabytes < 8 ? 500 : 900) * 2 ** 20;
 
@@ -60,7 +59,21 @@ const map = new GlMap({
 map.on('error', ({ error }) => console.warn('map', error.message));
 retryMap(map);
 
-const town = new TownLayer();
+/** What a weak graphics card is spared, remembered while the page's tab is open. */
+const GUARD_KEY = 'earth-load';
+const guard = new LoadGuard(
+  ({ keep }) => {
+    sessionStorage.setItem(GUARD_KEY, `${guard.step}`);
+    if (keep < 1) spared = Math.min(spared, town.report().bytes) * keep;
+    look();
+    map.triggerRepaint();
+  },
+  Number(sessionStorage.getItem(GUARD_KEY)),
+);
+/** What the guard leaves for the tiles, bytes. */
+let spared = Infinity;
+
+const town = new TownLayer({ shadows: () => guard.load.shadows });
 map.on('load', () => map.addLayer(town, FIRST_NAMES));
 
 // ---------------------------------------------------------------------------------------------
@@ -112,13 +125,15 @@ const rules = wireRules({
   onRules: (own, changed) => compare.setRules(own, changed),
 });
 const detailOf = (distanceM: number) =>
-  small || distanceM > TOWN_REACH_M ? ('light' as const) : ('town' as const);
+  small || distanceM > guard.load.townReachM ? ('light' as const) : ('town' as const);
 const stream = createStream({
   fetchTile: rules.first(withCountry(fetchTile)),
   fetchTileFirst: rules.first(withCountry(fetchTileFirst)),
   newWorker,
   rules: plain,
-  maxBytes: room,
+  get maxBytes() {
+    return Math.min(room, spared);
+  },
   detailOf,
 });
 /** The town under the place's own rules beside it, while the visitor compares. */
@@ -129,6 +144,7 @@ const compare = wireCompare({
   camera: () => cameraOf(bound ?? viewOf()),
   // The large one is 128 MB on the graphics card, the small one 32.
   shadowPx: small || gigabytes < 8 ? 2048 : 4096,
+  shadows: () => guard.load.beforeInFull && guard.load.shadows,
   // Tiles are read once for both: this one asks for the full answers, which are kept.
   stream: (own) =>
     new RingStream(
@@ -137,7 +153,7 @@ const compare = wireCompare({
         newWorker,
         rules: own,
         maxBytes: Math.max(room / 3, room - town.report().bytes),
-        detailOf,
+        detailOf: (distanceM) => (guard.load.beforeInFull ? detailOf(distanceM) : 'light'),
       },
       small ? 1 : 3,
     ),
@@ -172,6 +188,7 @@ let again: ReturnType<typeof setTimeout> | undefined;
 stream.onChange = (change) => {
   for (const tile of change.dropped) town.remove(tile);
   for (const built of [...change.added, ...change.rebuilt]) town.add(built);
+  guard.rest(performance.now());
   rules.heard(change);
   compare.heard(change);
   pending = change.pending;
@@ -327,6 +344,11 @@ map.on('move', () => {
   look();
 });
 map.on('resize', look);
+map.on('render', () => {
+  if (map.isMoving() && !bound && map.getZoom() >= MIN_ZOOM)
+    guard.frame(performance.now(), compare.report().state === 'on');
+  else guard.still();
+});
 map.once('load', () => {
   // A tile's streets are drawn when the letters of its names are there. The globe needs none of
   // these, and on a slow link they would be asked for in the middle of the flight.
@@ -437,6 +459,7 @@ window.earth = {
     ...town.report(),
     before: compare.report(),
     room,
+    guard: { step: guard.step, frameMs: guard.frameMs },
     pending,
     failures,
     place,
