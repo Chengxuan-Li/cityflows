@@ -45,6 +45,7 @@
   }
   .ask {
     position: absolute;
+    z-index: 1;
     grid-area: 1 / 1 / -1 / -1;
     top: 9px;
     left: 262px;
@@ -62,9 +63,16 @@
   .place {
     margin: 12px;
   }
+  /* A name of one long word breaks: past the edge it widens a phone's page. */
+  .place,
+  .choices button {
+    overflow-wrap: anywhere;
+  }
   .tools {
     display: flex;
     gap: 8px;
+    /* Beside the search box: longer words take two lines. */
+    max-width: calc(100% - 522px);
     margin-left: auto;
   }
   .tool {
@@ -73,6 +81,7 @@
     border: 1px solid var(--field-edge);
     color: var(--text);
     font-size: 13px;
+    line-height: 1.2;
     background: #ffffff;
   }
   .tool:hover {
@@ -86,53 +95,93 @@
   .tool.primary:hover {
     background: var(--accent-pressed);
   }
+  /* Under the search box: what the search says, the other places of the name, the town's news. The
+     list opens over whatever lies there. */
+  .choices {
+    background: #ffffff;
+  }
+  .choices ul {
+    max-height: 40dvh;
+    overflow-y: auto;
+  }
   .scene-news {
-    position: absolute;
-    grid-area: 1 / 1 / -1 / -1;
-    top: 64px;
-    left: 50%;
     display: block;
-    margin: 0;
+    width: fit-content;
+    margin: 8px 0 0;
     padding: 6px 12px;
     background: var(--panel);
-    transform: translateX(-50%);
   }
   .scene-news:empty {
     display: none;
   }
+  .short {
+    display: none;
+  }
 }
-/* In a narrow window the bar has three rows: the name, the search box, the buttons. */
-@media (max-width: 900px) {
+/* In a narrow window the bar has three rows: the name, the search box, the buttons. What stands under
+   the search box begins under the bar. */
+@media (max-width: 1000px) {
   [data-scene='app'][data-at='town'] {
+    --row: 40px;
     .over {
-      grid-template-rows: 134px 1fr auto;
+      grid-template-rows: calc(2 * var(--row) + 64px) 1fr auto;
     }
     .bar {
-      flex-wrap: wrap;
-      align-content: space-between;
-      padding: 9px 12px;
+      display: grid;
+      grid-template: 24px var(--row) var(--row) / auto 1fr;
+      align-content: center;
+      gap: 9px 12px;
     }
     .ask {
-      top: 45px;
+      top: 42px;
       right: 12px;
       left: 12px;
+      justify-self: stretch;
       width: auto;
+      margin-top: 0;
+    }
+    form {
+      height: var(--row);
+      margin-bottom: calc(var(--row) + 30px);
+    }
+    /* Smaller letters make a phone zoom in when the box is tapped. */
+    input {
+      font-size: 16px;
     }
     .tools {
-      flex-basis: 100%;
-      gap: 4px;
+      grid-area: 3 / 1 / 4 / 3;
+      max-width: none;
       margin: 0;
     }
     .tool {
-      padding: 0 6px;
-      font-size: 12px;
-      line-height: 1.2;
+      min-height: var(--row);
     }
     .tool.primary {
       margin-left: auto;
     }
-    .scene-news {
-      top: 146px;
+  }
+}
+/* The dialog of the third button stands under the bar; in a narrower window it takes all (invite.css). */
+@media (min-width: 641px) and (max-width: 1000px) {
+  [data-scene='app'][data-at='town'] .fix {
+    inset: 156px 12px auto auto;
+    max-height: calc(100dvh - 236px);
+  }
+}
+@media (max-width: 480px) {
+  [data-scene='app'][data-at='town'] {
+    .tools {
+      gap: 6px;
+    }
+    .tool {
+      padding: 0 8px;
+      font-size: 12px;
+    }
+    .long {
+      display: none;
+    }
+    .short {
+      display: inline;
     }
   }
 }
