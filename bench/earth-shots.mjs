@@ -84,17 +84,31 @@ for (const text of places) {
     };
   });
   await page.screenshot({ path: `${out}/${name}-town.png` });
+  // Frames a second while the view turns: what a visitor who looks round gets.
+  const framesS = await page.evaluate(async () => {
+    const { map } = window.earth;
+    const bearing = map.getBearing();
+    const from = performance.now();
+    let frames = 0;
+    while (performance.now() - from < 2000) {
+      map.setBearing(bearing + (performance.now() - from) / 200);
+      await new Promise(requestAnimationFrame);
+      frames++;
+    }
+    map.setBearing(bearing);
+    return frames / 2;
+  });
   const [lat, lon, bearing = 30] = street?.split(',').map(Number) ?? [];
   await page.evaluate(
     ([lat, lon, bearing]) => {
       const { map } = window.earth;
-      map.jumpTo({ center: lat ? [lon, lat] : map.getCenter(), zoom: 18.6, pitch: 76, bearing });
+      map.jumpTo({ center: lat ? [lon, lat] : map.getCenter(), zoom: 19.6, pitch: 79, bearing });
     },
     [lat, lon, bearing],
   );
   await settled(page);
   await page.screenshot({ path: `${out}/${name}-street.png` });
-  results.push({ name, ...report });
+  results.push({ name, framesS, ...report });
   console.log(JSON.stringify(results.at(-1)));
   await page.close();
 }

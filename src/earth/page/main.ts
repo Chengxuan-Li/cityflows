@@ -30,7 +30,6 @@ const room = (small ? 200 : gigabytes < 8 ? 500 : 900) * 2 ** 20;
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const said = element('said');
-const others = element('others');
 
 const start = readAddress(location.hash);
 let place = start?.place;
@@ -104,11 +103,13 @@ stream.onChange = (change) => {
     clearTimeout(again);
     again = setTimeout(look, 5000);
   }
-  if (!pending && town.report().tiles) times.full ??= performance.now();
   tell();
 };
 onSourceChange(() => (element('fallback').hidden = false));
-town.onShown = () => (times.first ??= performance.now());
+town.onShown = () => {
+  times.first ??= performance.now();
+  if (!pending) times.full ??= performance.now();
+};
 
 // ---------------------------------------------------------------------------------------------
 // What the page says.
@@ -149,9 +150,11 @@ function keepAddress() {
 // ---------------------------------------------------------------------------------------------
 // Going to a place.
 
+const tilesUrl = () => map.getSource<VectorTileSource>(MAP_SOURCE)?.tiles?.[0];
+
 /** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. */
 function readAhead(view: View) {
-  const url = map.getSource<VectorTileSource>(MAP_SOURCE)?.tiles?.[0];
+  const url = tilesUrl();
   if (!url) return;
   for (const { z, x, y } of tilesOnTheWay(view, map.getZoom()))
     fetch(url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`)).catch(() => {});
@@ -215,10 +218,33 @@ window.addEventListener('hashchange', () => {
   if (address) goTo(address.view, address.place);
 });
 
-const choose = ({ name, country, subdivision, region, ...at }: Omit<Found, 'admin'>) => {
-  others.replaceChildren();
+const choose = ({ name, country, subdivision, region, ...at }: Omit<Found, 'admin'>) =>
   goTo(arrivalAt(at), { name, country, subdivision, region });
-};
+
+/** The answers of the last search, the one the flight takes first and marked. The list closes when
+ * the visitor chooses, takes the map, or arrives; its button opens it again. */
+const choices = element<HTMLDetailsElement>('choices');
+let choosing = 0;
+function pick(places: Found[], at: number) {
+  const mine = ++choosing;
+  element('answers').replaceChildren(
+    ...places.map((found, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label(found);
+      if (i === at) button.ariaCurrent = 'true';
+      button.addEventListener('click', () => pick(places, i));
+      const item = document.createElement('li');
+      item.append(button);
+      return item;
+    }),
+  );
+  choices.hidden = places.length < 2;
+  choices.open = false;
+  void atItsCentre(places[at]!, tilesUrl()).then((found) => {
+    if (mine === choosing) choose(found);
+  });
+}
 
 bindSearch(
   element<HTMLFormElement>('search'),
@@ -226,40 +252,30 @@ bindSearch(
   remembering(search),
   {
     asking: () => {
-      others.replaceChildren();
+      choices.hidden = true;
       said.textContent = 'Looking for it';
     },
     found: (places) => {
-      const [first, ...rest] = places;
-      if (!first) {
-        said.textContent = 'No place of that name. Check the spelling, or add the country.';
-        return;
-      }
-      said.textContent = '';
+      said.textContent = places.length
+        ? ''
+        : 'No place of that name. Check the spelling, or add the country.';
+      if (!places.length) return;
       element('words').blur();
-      choose(first);
-      others.replaceChildren(
-        ...rest.map((found) => {
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.textContent = label(found);
-          button.addEventListener('click', () => choose(found));
-          const item = document.createElement('li');
-          item.append(button);
-          return item;
-        }),
-      );
+      pick(places, 0);
     },
     failed: () => {
       said.textContent = 'The place search does not answer. Try again, or click the globe.';
     },
   },
 );
+map.on('mousedown', () => (choices.open = false));
+map.on('touchstart', () => (choices.open = false));
 
 // A click on the globe chooses the town it means, or goes closer where there is none.
 map.on('click', ({ point, lngLat }) => {
   if (map.getZoom() >= CHOOSING_ZOOM) return;
-  others.replaceChildren();
+  choices.hidden = true;
+  choosing++;
   const towns = map
     .querySourceFeatures(MAP_SOURCE, {
       sourceLayer: 'place',
@@ -290,5 +306,13 @@ declare global {
 window.earth = {
   map,
   times,
-  report: () => ({ ...town.report(), pending, failures, place, times: { ...times }, net: stats() }),
+  report: () => ({
+    ...town.report(),
+    room,
+    pending,
+    failures,
+    place,
+    times: { ...times },
+    net: stats(),
+  }),
 };
