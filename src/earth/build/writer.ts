@@ -1,3 +1,5 @@
+import type { TileMesh } from '../contract';
+
 /** A list of numbers that grows; `cut` gives what it holds in an array of just that size, which can
  * be handed from a worker to the page. */
 class Grown<T extends Float32Array | Uint32Array | Uint8Array> {
@@ -30,6 +32,12 @@ export class Hashes {
  * neighbouring ones share corners within it. */
 const REACH = 10;
 
+/** What the facades' shader reads at a vertex beside its place, normal and colour, by attribute:
+ * the numbers of context.ts `windowInfo`, with the walls' style under a name of its own (there it
+ * stands in `uv`). `materials.ts` declares the same. */
+export const facadeAttributes = { windowInfo: 3, windowSeed: 1, facade: 4, wallStyle: 2 } as const;
+const EXTRAS = 10;
+
 /** One mesh as it is written: triangles, each of one building, vertices shared where they are the
  * same. What is written is mixed into the building's hash. */
 export class MeshWriter {
@@ -44,11 +52,17 @@ export class MeshWriter {
   /** The vertex as 32-bit floats, and their bits. */
   private readonly v = new Float32Array(6);
   private readonly bits = new Uint32Array(this.v.buffer);
+  /** With `facades`: the facade attributes of the vertex that `corner` writes next, one after the
+   * other, and of all vertices written. */
+  readonly next = new Float32Array(EXTRAS);
+  private readonly nextBits = new Uint32Array(this.next.buffer);
+  private readonly extras = new Grown(new Float32Array(1));
 
   constructor(
     readonly material: string,
     private readonly hashes: Hashes,
     private readonly salt: number,
+    private readonly facades = false,
   ) {}
 
   /** What follows is of this building. */
@@ -60,7 +74,7 @@ export class MeshWriter {
 
   /** A corner of the next triangle: place, normal and colour (`0xrrggbb`, sRGB). */
   corner(x: number, y: number, z: number, nx: number, ny: number, nz: number, colour: number) {
-    const { v, bits, positions, normals, colours, index } = this;
+    const { v, bits, positions, normals, colours } = this;
     v[0] = x;
     v[1] = y;
     v[2] = z;
@@ -85,7 +99,8 @@ export class MeshWriter {
         n[at + 2] === v[5] &&
         c[at] === red &&
         c[at + 1] === green &&
-        c[at + 2] === blue
+        c[at + 2] === blue &&
+        (!this.facades || this.sameExtras(i))
       ) {
         this.point(i);
         return;
@@ -105,8 +120,20 @@ export class MeshWriter {
     colours.size += 3;
     for (const word of bits) this.hashes.mix(this.owner, word);
     this.hashes.mix(this.owner, colour);
-    index.room(1);
+    if (this.facades) {
+      this.extras.room(EXTRAS);
+      this.extras.array.set(this.next, this.extras.size);
+      this.extras.size += EXTRAS;
+      for (const word of this.nextBits) this.hashes.mix(this.owner, word);
+    }
     this.point(count);
+  }
+
+  private sameExtras(vertex: number) {
+    const { next } = this,
+      { array } = this.extras;
+    for (let k = 0; k < EXTRAS; k++) if (array[vertex * EXTRAS + k] !== next[k]) return false;
+    return true;
   }
 
   private point(vertex: number) {
@@ -153,8 +180,23 @@ export class MeshWriter {
     this.hashes.mix(this.owner, colour + this.salt);
   }
 
+  private attributes() {
+    const { array, size } = this.extras,
+      count = size / EXTRAS;
+    let from = 0;
+    return Object.fromEntries(
+      Object.entries(facadeAttributes).map(([name, itemSize]) => {
+        const own = new Float32Array(count * itemSize);
+        for (let i = 0; i < count; i++)
+          for (let k = 0; k < itemSize; k++) own[i * itemSize + k] = array[i * EXTRAS + from + k]!;
+        from += itemSize;
+        return [name, { array: own, itemSize }];
+      }),
+    );
+  }
+
   /** The mesh, or undefined where nothing was written. */
-  mesh() {
+  mesh(): TileMesh | undefined {
     if (!this.index.size) return undefined;
     return {
       material: this.material,
@@ -163,6 +205,7 @@ export class MeshWriter {
       colours: this.colours.cut(),
       index: this.index.cut(),
       owner: this.owners.cut(),
+      ...(this.facades && { attributes: this.attributes() }),
     };
   }
 }

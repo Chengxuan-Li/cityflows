@@ -1,0 +1,104 @@
+import { MeshLambertMaterial, type Material, type MeshLambertMaterialParameters } from 'three';
+import { head, looks } from '../../render3d/style-looks';
+import { facadeAttributes } from './writer';
+
+// How the page draws the meshes of a built tile, by their `material`. `facades` are the walls and
+// roofs with the numbers the app's building shader reads: its windows, shopfronts, doors, brick and
+// tiles are drawn by the Model city's own code (src/render3d/style-looks.ts), and lit by the
+// page's lights as any other surface. The other meshes are plain, in the colours of their vertices.
+
+/** The vertices' colours come as they are written (sRGB); light is reckoned in linear ones. */
+const linearColours = `#include <color_vertex>
+  vColor.rgb = mix(pow((vColor.rgb + 0.055) / 1.055, vec3(2.4)), vColor.rgb / 12.92,
+    vec3(lessThanEqual(vColor.rgb, vec3(0.04045))));`;
+
+const put = (code: string, chunk: string, by: string) => {
+  if (!code.includes(chunk)) throw new Error(`three's Lambert shader has no ${chunk}`);
+  return code.replace(chunk, by);
+};
+
+function painted(parameters: MeshLambertMaterialParameters = {}) {
+  const material = new MeshLambertMaterial({ vertexColors: true, ...parameters });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = put(shader.vertexShader, '#include <color_vertex>', linearColours);
+  };
+  return material;
+}
+
+/** What the Model city's code sets for a surface: the `base` colour of its wall or roof, and of a
+ * window its share of the pixel (`pane`), its glass, and whether and how it is lit. */
+const modelCity = looks.model.base.building!(looks.model.palette, {
+  ...{ e: 'building', lambert: true, coloured: true, windowed: true },
+});
+
+const varyings = `
+flat varying float vDioramaSeed;
+flat varying vec4 vFacade;
+flat varying vec2 vStyle;
+varying vec3 vWindowInfo, vPlace, vFacing;
+`;
+
+function facades() {
+  const material = new MeshLambertMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    // The style's uniforms that its building code reads: by day, in its own colours, no themes.
+    Object.assign(shader.uniforms, {
+      styleNight: { value: 0 },
+      styleBuildingSat: { value: 1 },
+      styleBuildingHue: { value: 0 },
+      styleThemes: { value: null },
+    });
+    const declared = Object.entries(facadeAttributes).map(
+      ([name, size]) => `attribute ${size === 1 ? 'float' : `vec${size}`} ${name};\n`,
+    );
+    shader.vertexShader =
+      declared.join('') +
+      varyings +
+      put(
+        put(shader.vertexShader, '#include <color_vertex>', linearColours),
+        '#include <begin_vertex>',
+        // Places are the tile's own, so that a pattern stays where it is however the page moves
+        // the tile.
+        `#include <begin_vertex>
+        vDioramaSeed = windowSeed; vFacade = facade; vStyle = wallStyle;
+        vWindowInfo = windowInfo; vPlace = position; vFacing = normal;`,
+      );
+    shader.fragmentShader =
+      head +
+      varyings +
+      put(
+        put(
+          shader.fragmentShader,
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          vec3 litWindow = vec3(0.0);
+          {
+            vec3 sw = normalize(vFacing), wp = vPlace, base = diffuseColor.rgb;
+            vec3 litCol = vec3(1.0), winCol = vec3(0.2);
+            float sh = 0.0, pane = 0.0, litw = 0.0;
+            vec2 q = abs(sw.y) > 0.6 ? wp.xz
+              : vec2(dot(wp.xz, normalize(vec2(-sw.z, sw.x) + 1e-5)), wp.y);
+            ${modelCity}
+            float lit = clamp(pane * litw, 0.0, 1.0);
+            diffuseColor.rgb = max(mix(base, winCol, pane) * (1.0 - lit), 0.0);
+            litWindow = litCol * 0.9 * lit;
+          }`,
+        ),
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n  totalEmissiveRadiance += litWindow;',
+      );
+  };
+  return material;
+}
+
+// Bands of windows lie on their walls: from afar the depth cannot tell the two apart.
+const panes = { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 };
+const made: Record<string, Material> = {};
+const makers: Record<string, () => Material> = {
+  facades,
+  glass: () => painted(panes),
+};
+
+/** The material of the built meshes with this `material` name, one for all tiles; every one of
+ * them brings the colours of its vertices. */
+export const materialFor = (name: string): Material => (made[name] ??= (makers[name] ?? painted)());
