@@ -9,8 +9,10 @@ import { clearSky, fairWeather, type CieSky, type Weather } from './effects';
 //   2 km, poor 2 to 4 km, moderate 4 to 10 km, good 10 to 20 km);
 // - the light: a clearness index kt per sky, which gives the diffuse share of the daylight
 //   (Erbs, Klein and Duffie 1982) and its level;
-// - the cloud layer: the genus's usual base and depth (WMO International Cloud Atlas);
-// - the wind: the Beaufort force such a day has, from the mid-latitudes' prevailing west-south-west.
+// - the cloud layers: each genus's usual base and depth in the mid-latitudes, in its étage (WMO
+//   International Cloud Atlas: low clouds below 2 km, middle 2 to 7 km, high 5 to 13 km);
+// - the wind: the Beaufort force such a day has, from the mid-latitudes' prevailing west-south-west;
+//   aloft it strengthens and veers with height (`windAt`).
 
 /** CIE standard general sky types (ISO 15469:2004): the gradation (a, b) and indicatrix (c, d, e)
  * parameters. Type 12 is 510's clear sky. */
@@ -43,6 +45,12 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     // about 125 m per kelvin of dew-point spread: 8 K gives 1 km. Humilis to mediocris are a few
     // hundred metres to about a kilometre deep.
     clouds: { genus: 'cumulus', cover: 3.5 / 8, baseM: 1_000, thicknessM: 700 },
+    aloft: [
+      // Patches of altocumulus in the middle étage, a few hundred metres thick; and cirrus near
+      // the top of the troposphere (some 11 km in the mid-latitudes), a kilometre or so deep.
+      { genus: 'altocumulus', cover: 2 / 8, baseM: 3_800, thicknessM: 300 },
+      { genus: 'cirrus', cover: 2 / 8, baseM: 8_500, thicknessM: 1_200 },
+    ],
     // Beaufort 3, a gentle breeze.
     windMs: 5,
   },
@@ -56,6 +64,8 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     // Stratocumulus, 8 oktas: a low cloud, its base mostly 600 to 1,500 m, its layer a few
     // hundred metres deep.
     clouds: { genus: 'stratocumulus', cover: 1, baseM: 700, thicknessM: 400 },
+    // A broken altocumulus layer above the deck, seen from above it.
+    aloft: [{ genus: 'altocumulus', cover: 5 / 8, baseM: 3_200, thicknessM: 500 }],
     windMs: 4,
   },
   rain: {
@@ -68,6 +78,8 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     // Nimbostratus: a low base (often near 600 m) and a layer several kilometres deep; 2 km of it
     // already leave its base dark.
     clouds: { genus: 'nimbostratus', cover: 1, baseM: 600, thicknessM: 2_000 },
+    // The front's cirrostratus shield, high over its rain.
+    aloft: [{ genus: 'cirrus', cover: 7 / 8, baseM: 7_000, thicknessM: 1_500 }],
     precipitation: 'rain',
     // Beaufort 5, a fresh breeze, as with a front's rain.
     windMs: 8,
@@ -80,6 +92,8 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     blue: 0,
     clearness: 0.2,
     clouds: { genus: 'nimbostratus', cover: 1, baseM: 500, thicknessM: 1_500 },
+    // Winter's tropopause is lower: the shield lies lower too.
+    aloft: [{ genus: 'cirrus', cover: 6 / 8, baseM: 6_500, thicknessM: 1_200 }],
     precipitation: 'snow',
     windMs: 3,
     snowCover: 1,
@@ -98,6 +112,24 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     windMs: 1,
   },
 };
+
+/** The weather's cloud layers, lowest first: the low layer and those aloft. */
+export const cloudLayers = (weather: Weather) =>
+  weather.clouds ? [weather.clouds, ...weather.aloft] : weather.aloft;
+
+/** The wind at `heightM` above the ground, m/s and the direction it blows from, degrees clockwise
+ * from north, given the weather's wind at roof height (taken as 10 m):
+ * - through the boundary layer (to 1 km) it strengthens by the power law with Hellmann's exponent
+ *   1/7, to about twice the surface wind, and veers 25 degrees clockwise (the Ekman spiral of the
+ *   northern hemisphere, as surface friction fades);
+ * - above, it strengthens by 3 m/s per km, the mid-latitudes' thermal wind, toward the jet stream
+ *   near the tropopause (some 35 m/s at 9 km on a fresh day). */
+export function windAt(weather: Weather, heightM: number) {
+  const boundary = Math.min(Math.max(heightM, 10), 1_000);
+  const speedMs =
+    weather.windMs * (boundary / 10) ** (1 / 7) + Math.max(0, heightM - 1_000) * 0.003;
+  return { speedMs, fromDeg: (weather.windFromDeg + (25 * (boundary - 10)) / 990) % 360 };
+}
 
 /** Whether the rain or snow falls at the height `heightM`, m: below the top of the cloud it falls
  * from (anywhere, without a layer), so a camera that climbs out of the deck leaves it behind. */

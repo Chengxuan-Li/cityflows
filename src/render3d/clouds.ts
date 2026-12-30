@@ -19,6 +19,7 @@ import {
   SrcAlphaFactor,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderTarget,
   ZeroFactor,
   type PerspectiveCamera,
@@ -27,11 +28,13 @@ import {
 import { hexToLinear, mix32, type DrawnMapStyle, type SceneLight } from '../render/lighting';
 import { fairWeather, skyUniforms, type CloudLayer, type Weather } from './effects';
 import { looks } from './style-looks';
-import { diffuseFraction, weatherBalance } from './weather';
+import { cloudLayers, diffuseFraction, weatherBalance, windAt } from './weather';
 
-// TASK-511's cloud layer, drawn as volumes (docs/findings/2026-12-10-clouds).
-// - The layer lies at its genus's height (weather.ts), whatever the camera's: the camera can look
-//   up at it, climb into it and look down on it over the city.
+// TASK-511's cloud layers, drawn as volumes (docs/findings/2026-12-10-clouds).
+// - Each layer lies at its genus's height (weather.ts), whatever the camera's: the camera can look
+//   up at it, climb into it and look down on it over the city. A weather has a low layer and up to
+//   three aloft; the march goes through them in the order the ray meets them (up: lowest first,
+//   down: highest first), and each layer shades the ones below it from the sun.
 // - Two passes, each a triangle over the whole screen. The march follows each pixel's ray through
 //   the layer's slab at half the screen's width and height, without the scene's depth, into a
 //   target of four numbers a pixel: the sunlight and the skylight the cloud sends toward the eye,
@@ -43,7 +46,8 @@ import { diffuseFraction, weatherBalance } from './weather';
 //   meters of the camera, so the view is not a wall of white, and it does so at every height, so
 //   nothing pops as the camera crosses the base or the top.
 // - Shape: a low-frequency coverage field over the ground, thresholded at its (1 − cover)
-//   quantile so the share of sky covered is the layer's oktas. Cumulus: the noise survives where
+//   quantile so the share of sky covered is the layer's oktas (altocumulus: the same, over a
+//   quarter of the scale; cirrus: filaments along the wind aloft, optically thin). Cumulus: the noise survives where
 //   the field is deep, more of it lower down, so each cloud is a dome on a flat base, taller where
 //   the field is deeper; Worley noise (round cells, inverted) erodes the edges into billows, the
 //   cauliflower of a cumulus. Stratocumulus and nimbostratus fill the layer, their bases lumpy and
@@ -55,13 +59,17 @@ import { diffuseFraction, weatherBalance } from './weather';
 //   the cloud above (tops bright, bases gray; a deck's base by its depth above, through the
 //   two-stream diffuse transmittance 1 / (1 + 0.75 (1 − g) τ)); and, in the model city at night,
 //   the city's light on the bases.
+// - Motion: each layer drifts with the wind at its height (`windAt`: stronger and veered aloft, so
+//   the layers slide past one another), its coverage field moves through the noise's third axis
+//   over the genus's lifetime, so cells grow, build and decay where they stand, and a heaped
+//   cloud's noise rises through it with its updraft, so the turrets boil.
 // - Far clouds take the distance haze (Koschmieder, as effects.ts), thinning upward with a scale
 //   height of 1,200 m (a city's mixed layer), so a deck's lumps still read near the horizon; they
 //   stop where it leaves 1% of their contrast; with the haze off, at 30 km.
 
 const size = 64;
-/** The noise texture's layer the coverage field reads, at its texel centers. */
-const coverageSlice = 24;
+/** The most layers a weather has. */
+const maxLayers = 4;
 
 /** Two tileable noises in a 64³ texture, 0 to 1: value noise (red) and inverted Worley noise
  * (green), each three octaves with periods of 4, 8 and 16 cells over the tile. */
@@ -123,24 +131,86 @@ export function noiseTexture() {
   texture.wrapS = texture.wrapT = texture.wrapR = RepeatWrapping;
   texture.unpackAlignment = 1;
   texture.needsUpdate = true;
-  // The coverage slice's values, sorted: the threshold for a cover is their (1 − cover) quantile.
-  const slice = Array.from(
-    { length: size * size },
-    (_, i) => data[(coverageSlice * size * size + i) * 2]!,
-  );
-  slice.sort((a, b) => a - b);
-  return { texture, slice };
+  // The coverage field's values over the whole volume, sorted (a counting sort): the field moves
+  // through the volume over time, and the threshold for a cover is their (1 − cover) quantile.
+  const counts = new Uint32Array(256);
+  for (let i = 0; i < size ** 3; i++) counts[data[i * 2]!]!++;
+  const levels = new Uint8Array(size ** 3);
+  for (let v = 0, at = 0; v < 256; at += counts[v]!, v++) levels.fill(v, at, at + counts[v]!);
+  return { texture, levels };
 }
 let noise: ReturnType<typeof noiseTexture> | undefined;
 /** `noiseTexture`, made once and shared by the clouds and the plumes (plumes.ts). */
 export const sharedNoise = () => (noise ??= noiseTexture());
 
+/** How each genus is drawn:
+ * - `shape`: 0 heaped (domes on flat bases), 1 a deck, 2 fibrous;
+ * - `sigma`: the extinction at full density, per m: a cumulus core is opaque within some 100 m;
+ *   cirrus, ice, has an optical depth of about 1 through a kilometre;
+ * - `tile`: the coverage field's tile, m (cumulus cells some 1 to 2 km across, altocumulus
+ *   cloudlets a few hundred metres, cirrus patches several kilometres), and `grain`, the shape's
+ *   and the billows' tiles over the cumulus's;
+ * - `lifeS`: the time over which the coverage field renews itself: a fair-weather cumulus lives
+ *   some 10 to 30 minutes, altocumulus cloudlets a little longer, decks and cirrus hours;
+ * - `riseMs`: the updraft carrying the noise up through the cloud;
+ * - `steps`: the march's most steps through the layer. */
+export const genera: Record<
+  CloudLayer['genus'],
+  {
+    shape: number;
+    sigma: number;
+    tile: number;
+    grain: number;
+    lifeS: number;
+    riseMs: number;
+    steps: number;
+  }
+> = {
+  cumulus: { shape: 0, sigma: 0.035, tile: 12_000, grain: 1, lifeS: 1_200, riseMs: 1.5, steps: 48 },
+  altocumulus: {
+    shape: 0,
+    sigma: 0.035,
+    tile: 9_000,
+    grain: 0.3,
+    lifeS: 1_800,
+    riseMs: 0.3,
+    steps: 24,
+  },
+  stratocumulus: {
+    shape: 1,
+    sigma: 0.035,
+    tile: 12_000,
+    grain: 1,
+    lifeS: 3_600,
+    riseMs: 0.3,
+    steps: 48,
+  },
+  nimbostratus: {
+    shape: 1,
+    sigma: 0.035,
+    tile: 12_000,
+    grain: 1,
+    lifeS: 3_600,
+    riseMs: 0.3,
+    steps: 48,
+  },
+  cirrus: { shape: 2, sigma: 0.0015, tile: 20_000, grain: 1, lifeS: 3_600, riseMs: 0, steps: 12 },
+};
+
 /** The coverage field's range, 0 to 1 of the texture's values, mapped to no cloud and the thickest:
- * cumulus from the (1 − cover) quantile, so the layer covers its oktas; a deck over the field's
- * middle 80%, thin over the troughs and thick over the crests. */
-export function coverageRange(slice: readonly number[], layer: CloudLayer): [number, number] {
-  const q = (p: number) => slice[Math.min(slice.length - 1, Math.floor(p * slice.length))]! / 255;
-  return layer.genus === 'cumulus' ? [q(1 - layer.cover), q(0.995)] : [q(0.1), q(0.9)];
+ * heaped and fibrous layers from the (1 − cover) quantile, so the layer covers its oktas; a deck
+ * over the field's middle 80%, thin over the troughs and thick over the crests. */
+export function coverageRange(levels: ArrayLike<number>, layer: CloudLayer): [number, number] {
+  const q = (p: number) =>
+    levels[Math.min(levels.length - 1, Math.floor(p * levels.length))]! / 255;
+  return genera[layer.genus].shape === 1 ? [q(0.1), q(0.9)] : [q(1 - layer.cover), q(0.995)];
+}
+
+/** Where layer `index`'s coverage field lies at `timeS` along the noise's third axis, 0 to 1: a
+ * quarter of the tile (the coarsest octave's cell) a lifetime, each layer from its own place. */
+export function coverageZ(layer: CloudLayer, index: number, timeS: number) {
+  const z = (24.5 + 21 * index) / size + (0.25 * timeS) / genera[layer.genus].lifeS;
+  return z - Math.floor(z);
 }
 
 /** One triangle over the whole screen, in clip space. */
@@ -164,29 +234,39 @@ void main() {
   gl_Position = vec4(position.xy, 1.0, 1.0);
 }`;
 
-// Where the ray enters and leaves the layer's slab, m along it (t1 <= t0: it misses).
+// Each layer's slab: its base and top, m, its march's shortest step and most steps. Where the ray
+// enters and leaves a slab, m along it (t1 <= t0: it misses).
 const slabGlsl = `
-uniform float cloudBase, cloudTop;
-vec2 slab(vec3 ro, vec3 rd) {
+uniform int cloudCount;
+uniform vec4 cloudSlabs[LAYERS];
+vec2 slab(vec3 ro, vec3 rd, float base, float top) {
   float ry = abs(rd.y) < 1e-6 ? 1e-6 : rd.y;
-  float ta = (cloudBase - ro.y) / ry, tb = (cloudTop - ro.y) / ry;
+  float ta = (base - ro.y) / ry, tb = (top - ro.y) / ry;
   return vec2(max(min(ta, tb), 0.0), max(ta, tb));
 }`;
 
 const marchShader = `
 precision highp sampler3D;
 uniform sampler3D cloudNoise;
-uniform float cloudGenus, cloudThin, cloudAmbient, cloudGlowShare;
-uniform vec2 cloudRange, cloudClear;
-uniform float cloudMaxT, cloudScale, cloudPixel, hazeStart, hazeVisibility;
-uniform vec2 cloudDrift;
+// Per layer: the shape (0 heaped, 1 a deck, 2 fibrous), the extinction at full density, per m, a
+// deck's skylight over its mean, the shape's grain.
+uniform vec4 cloudKinds[LAYERS];
+// Per layer: the coverage field's range, its tile, m, and where it lies along the noise's third
+// axis.
+uniform vec4 cloudFields[LAYERS];
+// Per layer: the wind's drift, m, the updraft's rise, m, and the wind's heading, radians from +x
+// toward +z.
+uniform vec4 cloudMotion[LAYERS];
+// Per layer: the clearing round the camera (from, to), m, the farthest the march goes, m, and the
+// share of the city's light its base takes at night.
+uniform vec4 cloudViews[LAYERS];
+uniform float cloudThin, cloudGlowShare;
+uniform float cloudPixel, hazeStart, hazeVisibility;
 uniform vec3 cloudSunDir;
 varying vec3 vRay;
 ${slabGlsl}
-// Extinction in the cloud, per meter at full density: a cumulus core is opaque within some 100 m,
-// its edges thin.
-const float sigma = 0.035;
-// The noises' tiles, m: the shape's cells some 200 to 800 m across, the billows' 110 to 450 m.
+// The noises' tiles for a grain of 1, m: the shape's cells some 200 to 800 m across, the billows'
+// 110 to 450 m.
 const float shapeTile = 3200.0, detailTile = 1800.0;
 
 // The haze's mean density along a path between the heights a and b, over its density at the
@@ -195,20 +275,22 @@ float hazeDensity(float a, float b) {
   a = max(a, 0.0) / HAZE_HEIGHT; b = max(b, 0.0) / HAZE_HEIGHT;
   return abs(b - a) < 1e-3 ? exp(-a) : (exp(-a) - exp(-b)) / (b - a);
 }
-// The field is moved off its deepest trough, which lay under the world's origin, the middle of the
-// cities' first views: a typical stretch of it, clouds and gaps, lies there instead.
-float coverageAt(vec2 xz) {
-  float n = textureLod(cloudNoise, vec3((xz + vec2(-4000.0, 3000.0)) / cloudScale, COVERAGE_SLICE), 0.0).r;
-  return clamp((n - cloudRange.x) / (cloudRange.y - cloudRange.x), 0.0, 1.0);
+// A layer's coverage field at xz (its drift taken off), 0 to 1, at the mip level of a footprint of
+// width m. The field is moved off its deepest trough, which lay under the world's origin, the
+// middle of the cities' first views.
+float coverageAt(vec4 field, vec2 xz, float width) {
+  float lod = log2(max(1.0, width * 64.0 / field.z));
+  float n = textureLod(cloudNoise, vec3((xz + vec2(-4000.0, 3000.0)) / field.z, field.w), lod).r;
+  return clamp((n - field.x) / (field.y - field.x), 0.0, 1.0);
 }
 // How thick a deck is, 0 to 1: the field's cells, and the lumps within them.
 float deckAt(float c, float s) { return mix(c, s, 0.6); }
-// The layer's density before the billows, from the coverage c, the height h (0 base, 1 top) and the
-// shape noise s (0 to 1, 0.5 its mean).
-float bodyAt(float c, float h, float s) {
-  if (cloudGenus < 0.5) {
-    // Cumulus: a flat base; the noise survives where c times the height's allowance passes it, so
-    // a deeper field makes a taller dome and its crown breaks into turrets.
+// A heaped layer's or a deck's density before the billows, from the coverage c, the height h (0
+// base, 1 top) and the shape noise s (0 to 1, 0.5 its mean), in a layer depth m deep.
+float bodyAt(bool heaped, float depth, float c, float h, float s) {
+  if (heaped) {
+    // A flat base; the noise survives where c times the height's allowance passes it, so a deeper
+    // field makes a taller dome and its crown breaks into turrets.
     float allow = smoothstep(0.0, 0.14, h) * (1.0 - h * h * (1.4 - 0.4 * h));
     return clamp((c * allow * 1.35 - (1.0 - s) * 0.55) * 3.5, 0.0, 1.0);
   }
@@ -216,123 +298,188 @@ float bodyAt(float c, float h, float s) {
   // troughs, by up to half its depth, so the deck thins there (and lets more light through) but
   // never breaks. Its density ramps up over 60 m from the base, a firm underside, and over a
   // third of its depth (80 to 300 m) from the top, which the billows break into lumps.
-  float depth = cloudTop - cloudBase, y = h * depth;
+  float y = h * depth;
   float base = 120.0 * (1.0 - s);
   float top = depth * (1.0 - 0.5 * (1.0 - deckAt(c, s)));
   float ramp = min((y - base) / 60.0, (top - y) / clamp(0.3 * depth, 80.0, 300.0));
   return clamp(ramp, 0.0, 1.0) * (0.5 + 0.5 * deckAt(c, s));
 }
+// Cirrus filaments: the noise stretched some ten times along the wind's heading, so the streaks
+// lie along the shear, as fallstreaks do. Two readings whose tiles across the wind (2.3 km and
+// 830 m) do not divide, so the filaments do not repeat as a comb; lod is the mip level for the
+// finer one.
+float fibresAt(vec2 xz, float y, float heading, float lod) {
+  vec2 a = vec2(cos(heading), sin(heading));
+  float along = dot(xz, a), across = a.x * xz.y - a.y * xz.x;
+  float broad = textureLod(cloudNoise, vec3(along / 21000.0, y / 2400.0, across / 2300.0), lod - 1.5).r;
+  float fine = textureLod(cloudNoise, vec3(along / 7900.0 + 0.37, y / 1700.0, across / 830.0), lod).g;
+  return smoothstep(0.38, 0.6, broad) * smoothstep(0.25, 0.65, fine);
+}
+// The share of the sun's light the layers above layer i leave at p: each one's coverage where the
+// sun's ray crosses its middle, through its depth at a third of its extinction (the light scattered
+// many times goes further, as in the march toward the sun below).
+float shadeAbove(int i, vec3 p, vec3 toSun, float width) {
+  float tau = 0.0;
+  for (int j = 1; j < LAYERS; j++) {
+    if (j <= i) continue;
+    if (j >= cloudCount) break;
+    vec4 sl = cloudSlabs[j], kind = cloudKinds[j];
+    vec3 q = p + toSun * ((0.5 * (sl.x + sl.y) - p.y) / toSun.y);
+    float c = coverageAt(cloudFields[j], q.xz - cloudMotion[j].xy, width);
+    // A deck's mean density, or a heaped or fibrous layer's where it covers.
+    float mean = kind.x > 0.5 && kind.x < 1.5 ? 0.5 + 0.5 * c : 0.5 * c;
+    tau += kind.y * (sl.y - sl.x) * mean;
+  }
+  return exp(-0.33 * tau);
+}
 
 void main() {
   vec3 ro = cameraPosition;
   vec3 rd = normalize(vRay);
-  vec2 span = slab(ro, rd);
-  // The cloud round the camera is cleared, so the march starts past it.
-  float t0 = max(span.x, cloudClear.x);
-  float t1 = min(span.y, cloudMaxT);
-  if (t1 <= t0) discard;
-  float depthM = cloudTop - cloudBase;
-  bool cumulus = cloudGenus < 0.5;
-  // Steps grow with the distance, as a pixel's footprint does (fine near, coarse far), but take at
-  // least 16 through the slab, which a camera above the layer looks straight through.
-  float minStep = cumulus ? 40.0 : 30.0;
-  float maxStep = max(minStep, (t1 - t0) / 16.0);
   // Interleaved gradient noise (Jimenez 2014): each pixel starts at its own fraction of a step, so
   // the steps do not band.
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  float t = t0 + jitter * clamp(t0 * 0.02, minStep, maxStep);
   float cosSun = dot(rd, cloudSunDir);
   // Henyey-Greenstein, g = 0.7, over a flat part: the silver lining toward the sun; the light
-  // scattered many times, flatter.
+  // scattered many times, flatter; ice crystals' narrower forward peak (g = 0.8).
   float phase = 0.7 + 0.5 * 0.51 / pow(1.49 - 1.4 * cosSun, 1.5);
   float phaseMany = 0.8 + 0.2 * 0.91 / pow(1.09 - 0.6 * cosSun, 1.5);
-  // The sun's light samples, meters along it: within the cloud, the next cloud, the one beyond.
+  float phaseIce = 0.6 + 0.4 * 0.36 / pow(1.64 - 1.6 * cosSun, 1.5);
   vec3 toSun = normalize(vec3(cloudSunDir.x, max(cloudSunDir.y, 0.05), cloudSunDir.z));
   float transmittance = 1.0;
   vec3 sum = vec3(0.0);
-  for (int i = 0; i < STEPS; i++) {
-    if (t >= t1 || transmittance < 0.02) break;
-    float dt = clamp(t * 0.02, minStep, maxStep);
-    vec3 p = ro + rd * t;
-    vec2 xz = p.xz - cloudDrift;
-    float c = coverageAt(xz);
-    if (cumulus && c <= 0.0) {
-      // Clear air between the cumulus: a longer step.
-      t += dt * 1.6;
-      continue;
+  // The layers in the order the ray meets them: a ray up meets the lowest first, one down the
+  // highest; those on the camera's other side it misses.
+  bool up = rd.y >= 0.0;
+  for (int k = 0; k < LAYERS; k++) {
+    if (k >= cloudCount || transmittance < 0.02) break;
+    int i = up ? k : cloudCount - 1 - k;
+    vec4 sl = cloudSlabs[i], kind = cloudKinds[i], field = cloudFields[i];
+    vec4 motion = cloudMotion[i], view = cloudViews[i];
+    vec2 span = slab(ro, rd, sl.x, sl.y);
+    // The cloud round the camera is cleared, so the march starts past it.
+    float t0 = max(span.x, view.x);
+    float t1 = min(span.y, view.z);
+    if (t1 <= t0) continue;
+    float base = sl.x, depthM = sl.y - sl.x, sigma = kind.y, grain = kind.w;
+    bool heaped = kind.x < 0.5, deck = kind.x > 0.5 && kind.x < 1.5, fibrous = kind.x > 1.5;
+    float shapeT = shapeTile * grain, detailT = detailTile * grain;
+    float angle = 0.9 * float(i);
+    mat2 turn = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+    // Steps grow with the distance, as a pixel's footprint does (fine near, coarse far), but take
+    // at least 16 through the slab, which a camera above the layer looks straight through.
+    float minStep = sl.z;
+    float maxStep = max(minStep, (t1 - t0) / 16.0);
+    float t = t0 + jitter * clamp(t0 * 0.02, minStep, maxStep);
+    int steps = int(sl.w);
+    for (int n = 0; n < MAX_STEPS; n++) {
+      if (n >= steps || t >= t1 || transmittance < 0.02) break;
+      float dt = clamp(t * 0.02, minStep, maxStep);
+      vec3 p = ro + rd * t;
+      vec2 xz = p.xz - motion.xy;
+      float width = t * cloudPixel;
+      float c = coverageAt(field, xz, width);
+      if (!deck && c <= 0.0) {
+        // Clear air between the clouds: a longer step.
+        t += dt * 1.6;
+        continue;
+      }
+      float h = (p.y - base) / depthM;
+      // The noise rises through a heaped cloud with its updraft, so the turrets boil. Each layer
+      // reads it turned by its own angle, so the layers' tiles do not line up.
+      vec2 r = turn * xz;
+      vec3 q = vec3(r.x, p.y - motion.z, r.y);
+      float d, s = 0.5, lod;
+      if (fibrous) {
+        lod = log2(max(1.0, width * 64.0 / 830.0));
+        d = c * fibresAt(xz, p.y, motion.w, lod)
+          * smoothstep(0.0, 0.3, h) * (1.0 - smoothstep(0.6, 1.0, h));
+      } else {
+        // Far along a layer of cloudlets the steps grow longer than the cloudlets, which would
+        // band: the noise is read as coarse as half a step there, so it blurs instead.
+        lod = log2(max(1.0, (grain < 1.0 ? max(width, 0.5 * dt) : width) * 64.0 / shapeT));
+        vec2 sn = textureLod(cloudNoise, q / shapeT, lod).rg;
+        // The noises' middle 90% (0.29 to 0.69) stretched to 0 to 1.
+        s = clamp((mix(sn.r, sn.g, 0.6) - 0.29) / 0.4, 0.0, 1.0);
+        d = bodyAt(heaped, depthM, c, h, s);
+        if (d <= 0.0) { t += dt; continue; }
+        // The billows: inverted Worley cells eat the edges, the thin parts most; with steps longer
+        // than their cells they would shimmer, so they fade out (5 to 9 km away, looking along a
+        // cumulus layer). They rise twice as fast as the body, so the edges churn.
+        float near = 1.0 - smoothstep(100.0, 180.0, dt / grain);
+        if (near > 0.0 && d < 0.95) {
+          float lodD = log2(max(1.0, t * cloudPixel * 64.0 / detailT));
+          vec3 qb = q - vec3(0.0, motion.z, 0.0);
+          float billow = textureLod(cloudNoise, qb / detailT + vec3(0.0, 0.3, 0.0), lodD).g;
+          billow = clamp((billow - 0.29) / 0.4, 0.0, 1.0);
+          // Billowy above, wispy at the base.
+          billow = mix(1.0 - billow, billow, smoothstep(0.05, 0.3, h));
+          d = clamp(d - (1.0 - billow) * 0.6 * near * (1.0 - d), 0.0, 1.0);
+        }
+      }
+      d *= smoothstep(view.x, view.y, t) * (1.0 - smoothstep(view.z * 0.7, view.z, t));
+      float x = hazeVisibility > 0.0
+        ? max(0.0, t - hazeStart) / hazeVisibility * hazeDensity(ro.y, p.y) : 0.0;
+      // Over a drawn style's own sky the farthest clouds also thin out, so they meet it without
+      // an edge.
+      d *= 1.0 - cloudThin * smoothstep(0.45, 1.085, x);
+      if (d <= 0.001) { t += dt; continue; }
+      float above = shadeAbove(i, p, toSun, width);
+      float sun, sky;
+      if (fibrous) {
+        // Thin ice: the sun's light scattered once, the sky's from all round.
+        sun = phaseIce * above;
+        sky = 1.0;
+      } else {
+        // The sun through the cloud toward it: three samples of the field and its lumps (no
+        // billows), 50, 150 and 350 m along the sun (scaled by the grain), so the turrets shade
+        // one another.
+        float tau = 0.0;
+        // Deeper than 400 m in a deck all three fall in the cloud's body: its density, without the
+        // fetches (a camera in a deck marches through it everywhere).
+        float underTop = deck ? (1.0 - 0.5 * (1.0 - deckAt(c, s)) - h) * depthM : 0.0;
+        if (underTop > 400.0) tau = 500.0 * (0.5 + 0.5 * deckAt(c, s));
+        else for (int m = 0; m < 3; m++) {
+          float along = (m == 0 ? 50.0 : m == 1 ? 150.0 : 350.0) * grain;
+          float len = (m == 2 ? 300.0 : 100.0) * grain;
+          vec3 l = p + toSun * along;
+          float hl = (l.y - base) / depthM;
+          if (hl > 1.0) break;
+          vec2 lxz = l.xz - motion.xy, lr = turn * lxz;
+          vec2 sl2 = textureLod(cloudNoise, vec3(lr.x, l.y - motion.z, lr.y) / shapeT, lod + 1.0).rg;
+          float sk = clamp((mix(sl2.r, sl2.g, 0.6) - 0.29) / 0.4, 0.0, 1.0);
+          tau += bodyAt(heaped, depthM, coverageAt(field, lxz, width), hl, sk) * len;
+        }
+        // Light scattered many times goes much further than the extinction alone allows: the
+        // march toward the sun takes a third of it.
+        tau = (tau + d * 20.0) * sigma * 0.33;
+        // Seen away from the sun, thin edges are darker than the body (powder): little of the
+        // light has scattered toward the eye there yet.
+        float powder = mix(1.0, 1.0 - exp(-d * 4.0), 0.5 - 0.5 * cosSun);
+        sun = (exp(-tau) * phase + 0.5 * exp(-0.2 * tau) * phaseMany) * powder * above;
+        // The sky's light from above, as much as the cloud above leaves.
+        if (heaped) {
+          float over = max(0.0, min(1.0, c * 1.1) - h) * depthM;
+          sky = 0.3 + 0.7 * exp(-over / 350.0) + 0.15 * exp(-h * depthM / 80.0);
+        } else {
+          float k = deckAt(c, s);
+          float over = max(0.0, 1.0 - 0.5 * (1.0 - k) - h) * depthM * (0.5 + 0.5 * k);
+          // Squared and a half for contrast where the base is seen from below. Toward the top the
+          // light is the sun's, scattered (above), and the sky's is the clear sky's over the deck:
+          // about half the overcast's below it.
+          sky = pow(min(kind.z / (1.0 + 0.1125 * sigma * over), 1.3), 2.5);
+          float belowTop = (1.0 - 0.5 * (1.0 - k) - h) * depthM;
+          sky = mix(sky, 0.5, 1.0 - smoothstep(0.0, 300.0, belowTop));
+        }
+      }
+      // The city's light on the bases at night: the share of the ambient it is.
+      sky = mix(sky, 0.25 + exp(-h * depthM / 150.0), cloudGlowShare * view.w);
+      float a = 1.0 - exp(-sigma * d * dt);
+      float clear = hazeVisibility > 0.0 ? exp(-3.912 * x * x) : 1.0;
+      sum += transmittance * a * vec3(sun, sky, clear);
+      transmittance *= 1.0 - a;
+      t += dt;
     }
-    float h = (p.y - cloudBase) / depthM;
-    vec3 q = vec3(xz.x, p.y, xz.y);
-    float lod = log2(max(1.0, t * cloudPixel * 64.0 / shapeTile));
-    vec2 sn = textureLod(cloudNoise, q / shapeTile, lod).rg;
-    // The noises' middle 90% (0.29 to 0.69) stretched to 0 to 1.
-    float s = clamp((mix(sn.r, sn.g, 0.6) - 0.29) / 0.4, 0.0, 1.0);
-    float d = bodyAt(c, h, s);
-    if (d <= 0.0) { t += dt; continue; }
-    // The billows: inverted Worley cells eat the edges, the thin parts most; with steps longer than
-    // their cells they would shimmer, so they fade out (5 to 9 km away, looking along the layer).
-    float near = 1.0 - smoothstep(100.0, 180.0, dt);
-    if (near > 0.0 && d < 0.95) {
-      float lodD = log2(max(1.0, t * cloudPixel * 64.0 / detailTile));
-      float billow = textureLod(cloudNoise, q / detailTile + vec3(0.0, 0.3, 0.0), lodD).g;
-      billow = clamp((billow - 0.29) / 0.4, 0.0, 1.0);
-      // Billowy above, wispy at the base.
-      billow = mix(1.0 - billow, billow, smoothstep(0.05, 0.3, h));
-      d = clamp(d - (1.0 - billow) * 0.6 * near * (1.0 - d), 0.0, 1.0);
-    }
-    d *= smoothstep(cloudClear.x, cloudClear.y, t) * (1.0 - smoothstep(cloudMaxT * 0.7, cloudMaxT, t));
-    float x = hazeVisibility > 0.0
-      ? max(0.0, t - hazeStart) / hazeVisibility * hazeDensity(ro.y, p.y) : 0.0;
-    // Over a drawn style's own sky the farthest clouds also thin out, so they meet it without an
-    // edge.
-    d *= 1.0 - cloudThin * smoothstep(0.45, 1.085, x);
-    if (d <= 0.001) { t += dt; continue; }
-    // The sun through the cloud toward it: three samples of the field and its lumps (no billows),
-    // 50, 150 and 350 m along the sun, so the turrets shade one another.
-    float tau = 0.0;
-    // Deeper than 400 m in a deck all three fall in the cloud's body: its density, without the
-    // fetches (a camera in a deck marches through it everywhere).
-    float underTop = cumulus ? 0.0 : (1.0 - 0.5 * (1.0 - deckAt(c, s)) - h) * depthM;
-    if (underTop > 400.0) tau = 500.0 * (0.5 + 0.5 * deckAt(c, s));
-    else for (int k = 0; k < 3; k++) {
-      float along = k == 0 ? 50.0 : k == 1 ? 150.0 : 350.0;
-      float len = k == 0 ? 100.0 : k == 1 ? 100.0 : 300.0;
-      vec3 l = q + toSun * along;
-      float hl = (l.y - cloudBase) / depthM;
-      if (hl > 1.0) break;
-      vec2 sl = textureLod(cloudNoise, l / shapeTile, lod + 1.0).rg;
-      float sk = clamp((mix(sl.r, sl.g, 0.6) - 0.29) / 0.4, 0.0, 1.0);
-      tau += bodyAt(coverageAt(l.xz), hl, sk) * len;
-    }
-    // Light scattered many times goes much further than the extinction alone allows: the march
-    // toward the sun takes a third of it.
-    tau = (tau + d * 20.0) * sigma * 0.33;
-    // Seen away from the sun, thin edges are darker than the body (powder): little of the light
-    // has scattered toward the eye there yet.
-    float powder = mix(1.0, 1.0 - exp(-d * 4.0), 0.5 - 0.5 * cosSun);
-    float sun = (exp(-tau) * phase + 0.5 * exp(-0.2 * tau) * phaseMany) * powder;
-    // The sky's light from above, as much as the cloud above leaves.
-    float sky;
-    if (cumulus) {
-      float above = max(0.0, min(1.0, c * 1.1) - h) * depthM;
-      sky = 0.3 + 0.7 * exp(-above / 350.0) + 0.15 * exp(-h * depthM / 80.0);
-    } else {
-      float k = deckAt(c, s);
-      float above = max(0.0, 1.0 - 0.5 * (1.0 - k) - h) * depthM * (0.5 + 0.5 * k);
-      // Squared and a half for contrast where the base is seen from below. Toward the top the
-      // light is the sun's, scattered (above), and the sky's is the clear sky's over the deck: about
-      // half the overcast's below it.
-      sky = pow(min(cloudAmbient / (1.0 + 0.1125 * sigma * above), 1.3), 2.5);
-      float belowTop = (1.0 - 0.5 * (1.0 - k) - h) * depthM;
-      sky = mix(sky, 0.5, 1.0 - smoothstep(0.0, 300.0, belowTop));
-    }
-    // The city's light on the bases at night: the share of the ambient it is.
-    sky = mix(sky, 0.25 + exp(-h * depthM / 150.0), cloudGlowShare);
-    float a = 1.0 - exp(-sigma * d * dt);
-    float clear = hazeVisibility > 0.0 ? exp(-3.912 * x * x) : 1.0;
-    sum += transmittance * a * vec3(sun, sky, clear);
-    transmittance *= 1.0 - a;
-    t += dt;
   }
   float alpha = 1.0 - transmittance;
   if (alpha < 0.002) discard;
@@ -348,12 +495,17 @@ uniform mat4 projectionMatrix;
 varying vec3 vRay;
 ${slabGlsl}
 void main() {
-  // The depth where the ray enters the layer (in it, just ahead of the camera): what the scene
-  // drew nearer hides the cloud, what lies beyond is behind it.
+  // The depth where the ray enters the nearest layer (in one, just ahead of the camera): what the
+  // scene drew nearer hides the cloud, what lies beyond is behind it.
   vec3 rd = normalize(vRay);
-  vec2 span = slab(cameraPosition, rd);
-  if (span.y <= span.x) discard;
-  vec4 clip = projectionMatrix * viewMatrix * vec4(cameraPosition + rd * max(span.x, 1.0), 1.0);
+  float entry = 1e20;
+  for (int i = 0; i < LAYERS; i++) {
+    if (i >= cloudCount) break;
+    vec2 span = slab(cameraPosition, rd, cloudSlabs[i].x, cloudSlabs[i].y);
+    if (span.y > span.x) entry = min(entry, span.x);
+  }
+  if (entry > 1e19) discard;
+  vec4 clip = projectionMatrix * viewMatrix * vec4(cameraPosition + rd * max(entry, 1.0), 1.0);
   gl_FragDepth = clamp(0.5 + 0.5 * clip.z / clip.w, 0.0, 1.0);
   // The march's half-resolution frame over 2 x 2 of its pixels, which smooths its dither.
   vec2 uv = gl_FragCoord.xy / cloudFrameSize, o = 1.0 / cloudFrameSize;
@@ -466,7 +618,7 @@ export function cloudColors(style: DrawnMapStyle, light: SceneLight, weather: We
   };
 }
 
-/** The weather's cloud layer round the camera. */
+/** The weather's cloud layers round the camera. */
 export class Clouds {
   readonly group = new Group();
   private readonly march: ShaderMaterial;
@@ -484,38 +636,40 @@ export class Clouds {
   });
   private readonly size = new Vector2();
   private readonly clearColor = new Color();
-  private layer: CloudLayer | null = null;
+  /** The march's per-layer uniforms (the shader's `cloudSlabs` and the rest). */
+  private readonly slabs = vectors();
+  private readonly kinds = vectors();
+  private readonly fields = vectors();
+  private readonly motion = vectors();
+  private readonly views = vectors();
+  private layers: CloudLayer[] = [];
   private light?: SceneLight;
   private weather?: Weather;
   private style: DrawnMapStyle = 'standard';
 
   constructor() {
+    const layerUniforms = {
+      cloudCount: { value: 0 },
+      cloudSlabs: { value: this.slabs },
+    };
+    const defines = { LAYERS: maxLayers };
     this.march = new ShaderMaterial({
       uniforms: {
+        ...layerUniforms,
         cloudNoise: { value: null },
-        cloudBase: { value: 0 },
-        cloudTop: { value: 1 },
-        cloudGenus: { value: 0 },
+        cloudKinds: { value: this.kinds },
+        cloudFields: { value: this.fields },
+        cloudMotion: { value: this.motion },
+        cloudViews: { value: this.views },
         cloudThin: { value: 0 },
-        cloudAmbient: { value: 1 },
         cloudGlowShare: { value: 0 },
-        cloudRange: { value: new Vector2(0.5, 1) },
         cloudInverse: { value: this.inverse },
-        cloudClear: { value: new Vector2() },
-        cloudMaxT: { value: 1 },
-        // The coverage field's tile: cumulus cells some 1 to 2 km across.
-        cloudScale: { value: 12_000 },
         cloudPixel: { value: 0.002 },
-        cloudDrift: { value: new Vector2() },
         cloudSunDir: { value: new Vector3(0, 1, 0) },
         hazeStart: { value: 0 },
         hazeVisibility: { value: 0 },
       },
-      defines: {
-        STEPS: 48,
-        HAZE_HEIGHT: hazeHeight.toFixed(1),
-        COVERAGE_SLICE: ((coverageSlice + 0.5) / size).toFixed(6),
-      },
+      defines: { ...defines, MAX_STEPS: 48, HAZE_HEIGHT: hazeHeight.toFixed(1) },
       vertexShader,
       fragmentShader: marchShader,
       depthTest: false,
@@ -523,10 +677,9 @@ export class Clouds {
     });
     this.composite = new ShaderMaterial({
       uniforms: {
+        ...layerUniforms,
         cloudFrame: { value: this.target.texture },
         cloudInverse: this.march.uniforms.cloudInverse!,
-        cloudBase: this.march.uniforms.cloudBase!,
-        cloudTop: this.march.uniforms.cloudTop!,
         cloudFrameSize: { value: this.size },
         skyHorizon: skyUniforms.skyHorizon,
         styleZenith: { value: new Vector3() },
@@ -538,6 +691,7 @@ export class Clouds {
         cloudToon: { value: 0 },
         cloudLine: { value: 0 },
       },
+      defines,
       vertexShader,
       fragmentShader: compositeShader,
       transparent: true,
@@ -566,22 +720,32 @@ export class Clouds {
     this.group.visible = false;
   }
 
-  /** The layer to draw (null: none), lit by `light`. */
+  /** The layers to draw (none: nothing), lit by `light`. */
   setWeather(weather: Weather, light: SceneLight) {
-    this.layer = weather.clouds;
+    this.layers = cloudLayers(weather).slice(0, maxLayers);
     this.light = light;
     this.weather = weather;
-    if (!this.layer) return;
-    const layer = this.layer;
-    const u = this.march.uniforms;
-    u.cloudBase!.value = layer.baseM;
-    u.cloudTop!.value = layer.baseM + layer.thicknessM;
-    u.cloudGenus!.value = layer.genus === 'cumulus' ? 0 : 1;
-    // A deck's base is as bright as the sky below it (the light that came through it is the sky's):
-    // its skylight is relative to the deck's mean, the two-stream transmittance through two thirds
-    // of its depth.
-    u.cloudAmbient!.value = 1 + 0.1125 * 0.035 * layer.thicknessM * 0.66 * 0.75;
-    (u.cloudSunDir!.value as Vector3).set(...light.sun).normalize();
+    this.march.uniforms.cloudCount!.value = this.layers.length;
+    if (!this.layers.length) return;
+    const lowest = this.layers[0]!.baseM;
+    this.layers.forEach((layer, i) => {
+      const genus = genera[layer.genus];
+      const fibrous = genus.shape === 2;
+      // Steps of 40 m in a heaped layer and 30 m in a deck (or an eighth of a thin layer); a
+      // sixth of a cirrus layer, which is smooth.
+      const minStep = fibrous
+        ? layer.thicknessM / 6
+        : Math.min(genus.shape === 1 ? 30 : 40, layer.thicknessM / 8);
+      this.slabs[i]!.set(layer.baseM, layer.baseM + layer.thicknessM, minStep, genus.steps);
+      // A deck's base is as bright as the sky below it (the light that came through it is the
+      // sky's): its skylight is relative to the deck's mean, the two-stream transmittance through
+      // two thirds of its depth.
+      const ambient = 1 + 0.1125 * genus.sigma * layer.thicknessM * 0.66 * 0.75;
+      this.kinds[i]!.set(genus.shape, genus.sigma, ambient, genus.grain);
+      // The city's light on a base falls off with the square of its height.
+      this.views[i]!.w = (lowest / layer.baseM) ** 2;
+    });
+    (this.march.uniforms.cloudSunDir!.value as Vector3).set(...light.sun).normalize();
     this.color();
   }
 
@@ -620,7 +784,7 @@ export class Clouds {
     this.march.uniforms.cloudGlowShare!.value = c.glowShare;
   }
 
-  /** Sets the layer up for this frame; returns whether it draws (`draw` marches it). */
+  /** Sets the layers up for this frame; returns whether they draw (`draw` marches them). */
   update(
     renderer: WebGLRenderer,
     camera: PerspectiveCamera,
@@ -628,39 +792,41 @@ export class Clouds {
     frame: CloudFrame,
     on: boolean,
   ) {
-    const layer = this.layer;
-    this.group.visible = on && !!layer;
-    if (!this.group.visible || !layer) return false;
+    this.group.visible = on && this.layers.length > 0;
+    if (!this.group.visible) return false;
     const noise = sharedNoise();
     const u = this.march.uniforms;
     u.cloudNoise!.value = noise.texture;
-    (u.cloudRange!.value as Vector2).set(...coverageRange(noise.slice, layer));
     const y = camera.position.y;
-    const base = layer.baseM,
-      top = layer.baseM + layer.thicknessM;
-    const off = Math.max(0, y - top, base - y);
-    const clear = clearRadius(frame.focus, y, layer);
-    (u.cloudClear!.value as Vector2).set(clear / 3, clear);
-    // The haze leaves 1% of the contrast at start + V·√(ln 100 / 3.912), over its mean density
-    // along a path to the layer, where it is thickest; and the layer stops at 30 km, or, seen from
-    // high above, three times the camera's height over it.
-    const far = Math.max(30_000, 3 * off);
-    const maxT =
-      frame.haze > 0
-        ? Math.min(
-            far,
-            frame.focus + (1.085 * frame.haze) / hazeDensity(y, Math.min(Math.max(y, base), top)),
-          )
-        : far;
-    u.cloudMaxT!.value = maxT;
+    this.layers.forEach((layer, i) => {
+      const genus = genera[layer.genus];
+      this.fields[i]!.set(
+        ...coverageRange(noise.levels, layer),
+        genus.tile,
+        coverageZ(layer, i, frame.timeS),
+      );
+      const { x: drift, y: driftZ, heading } = layerDrift(weather, layer, frame.timeS);
+      this.motion[i]!.set(drift, driftZ, genus.riseMs * frame.timeS, heading);
+      const base = layer.baseM,
+        top = layer.baseM + layer.thicknessM;
+      const off = Math.max(0, y - top, base - y);
+      const clear = clearRadius(frame.focus, y, layer);
+      // The haze leaves 1% of the contrast at start + V·√(ln 100 / 3.912), over its mean density
+      // along a path to the layer, where it is thickest; and the layer stops at 30 km (a high
+      // layer at twelve times its top, so it reaches within a few degrees of the horizon), or,
+      // seen from high above, three times the camera's height over it.
+      const far = Math.max(30_000, 12 * top, 3 * off);
+      const maxT =
+        frame.haze > 0
+          ? Math.min(
+              far,
+              frame.focus + (1.085 * frame.haze) / hazeDensity(y, Math.min(Math.max(y, base), top)),
+            )
+          : far;
+      this.views[i]!.set(clear / 3, clear, maxT, this.views[i]!.w);
+    });
     u.hazeStart!.value = frame.focus;
     u.hazeVisibility!.value = frame.haze;
-    // The wind carries the layer: toward the direction opposite the one it blows from.
-    const toward = ((weather.windFromDeg + 180) * Math.PI) / 180;
-    (u.cloudDrift!.value as Vector2).set(
-      Math.sin(toward) * weather.windMs * frame.timeS,
-      -Math.cos(toward) * weather.windMs * frame.timeS,
-    );
     // The march, at half the drawing buffer's width and height.
     renderer.getDrawingBufferSize(this.size);
     const width = Math.ceil(this.size.x / 2),
@@ -671,15 +837,20 @@ export class Clouds {
     return true;
   }
 
-  /** The march's frame (its alpha the clouds' opacity) and the layer's base and top, m, while the
-   * layer draws: a drawn style keeps the clouds out of its outlines and air (style-pass.ts). */
+  /** The march's frame (its alpha the clouds' opacity) and the layers' lowest base and highest top,
+   * m, while they draw: a drawn style keeps the clouds out of its outlines and air
+   * (style-pass.ts). */
   get cover() {
-    if (!this.group.visible || !this.layer) return null;
-    const { baseM, thicknessM } = this.layer;
-    return { texture: this.target.texture, base: baseM, top: baseM + thicknessM };
+    if (!this.group.visible || !this.layers.length) return null;
+    const last = this.layers[this.layers.length - 1]!;
+    return {
+      texture: this.target.texture,
+      base: this.layers[0]!.baseM,
+      top: last.baseM + last.thicknessM,
+    };
   }
 
-  /** Marches the layer into its half-resolution target, for the composite to read; the caller
+  /** Marches the layers into their half-resolution target, for the composite to read; the caller
    * runs it just before the scene's draw (inside its GPU timer), after `update`. */
   draw(renderer: WebGLRenderer, camera: PerspectiveCamera) {
     if (!this.group.visible) return;
@@ -706,4 +877,17 @@ export class Clouds {
     this.composite.dispose();
     this.target.dispose();
   }
+}
+
+const vectors = () => Array.from({ length: maxLayers }, () => new Vector4());
+
+/** How far the wind at a layer's middle has carried it by `timeS`, m along x (east) and z (south),
+ * and the wind's heading, radians from +x toward +z: the layer moves toward the direction opposite
+ * the one the wind blows from. */
+export function layerDrift(weather: Weather, layer: CloudLayer, timeS: number) {
+  const wind = windAt(weather, layer.baseM + layer.thicknessM / 2);
+  const toward = ((wind.fromDeg + 180) * Math.PI) / 180;
+  const x = Math.sin(toward),
+    z = -Math.cos(toward);
+  return { x: x * wind.speedMs * timeS, y: z * wind.speedMs * timeS, heading: Math.atan2(z, x) };
 }
