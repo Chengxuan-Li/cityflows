@@ -28,9 +28,9 @@
 .fix {
   position: fixed;
   z-index: 2;
-  inset: 16px 328px auto auto;
-  width: 400px;
-  max-height: calc(100dvh - 72px);
+  inset: 62px 328px auto auto;
+  width: min(400px, 100vw - 344px);
+  max-height: calc(100dvh - 106px);
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -206,6 +206,9 @@
   .fix[data-done] .fix-ask,
   .fix[data-done] .fix-answer {
     display: none;
+  }
+  .fix[data-done] .fix-result {
+    border: 0;
   }
   .fix[data-done] ol {
     counter-reset: step 2;

@@ -72,7 +72,7 @@ const markup = `
           <button type="button" class="fix-copy-body">Copy the text</button>
         </div>
         <a class="fix-propose" target="_blank" rel="noopener noreferrer"></a>
-        <p class="fix-note">It opens a filled-in issue on GitHub. Nothing is sent until you submit it there.</p>
+        <p class="fix-note">It opens a filled-in issue on GitHub that offers the rules under CC BY 4.0. Nothing is sent until you submit it there.</p>
         <button type="button" class="fix-again">Paste another answer</button>
       </div>
     </li>
