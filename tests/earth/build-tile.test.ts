@@ -7,7 +7,7 @@ import {
   type TileBuilt,
   type TileFeatures,
 } from '../../src/earth/contract';
-import { current, currentFull, currentLight } from '../../src/earth/rules';
+import { current } from '../../src/earth/rules';
 import { buildContext } from '../../src/render3d/context';
 import { guessedRoofs } from '../../src/render3d/guessed-roofs';
 import { MeshBasicMaterial, type Mesh } from 'three';
@@ -26,8 +26,9 @@ describe('buildTile', () => {
   });
 
   it('gives sound meshes, each triangle with its building', () => {
-    for (const rules of [current, currentLight, currentFull]) {
-      const built = buildTile(tile(street), rules);
+    for (const detail of ['light', 'town', 'full'] as const) {
+      const built = buildTile(tile(street), current, { detail });
+      expect(built.detail).toBe(detail);
       expect(built.meshes.map((m) => m.material)).toEqual(['walls', 'roofs', 'glass']);
       const seen = new Set<number>();
       for (const { positions, normals, colours, index, owner } of built.meshes) {
@@ -62,7 +63,7 @@ describe('buildTile', () => {
   });
 
   it('draws the walls and roofs that the app draws', () => {
-    const built = buildTile(tile(street), currentFull);
+    const built = buildTile(tile(street), current, { detail: 'full' });
     const context = buildContext(street, undefined, undefined, undefined, undefined, false, 'tile');
     const roofs = guessedRoofs(
       ...([
@@ -93,10 +94,10 @@ describe('buildTile', () => {
   });
 
   it('shows the mapped roof, the parts and the courtyard', () => {
-    const top = (id: string, rules = current) => {
-      const built = buildTile(tile(street), rules);
-      const { positions, index, owner } = mesh(built, 'roofs');
-      const at = built.ids.indexOf(id);
+    const light = buildTile(tile(street), current, { detail: 'light' });
+    const top = (id: string) => {
+      const { positions, index, owner } = mesh(light, 'roofs');
+      const at = light.ids.indexOf(id);
       let max = 0;
       owner!.forEach((o, t) => {
         if (o === at)
@@ -104,11 +105,10 @@ describe('buildTile', () => {
       });
       return max;
     };
-    expect(top('c', currentLight)).toBeCloseTo(12, 1);
-    expect(top('f', currentLight)).toBeCloseTo(24, 1);
+    expect(top('c')).toBeCloseTo(12, 1);
+    expect(top('f')).toBeCloseTo(24, 1);
     // No roof over the courtyard of `d`, apart from what may lean over its edge.
-    const built = buildTile(tile(street), currentLight);
-    const { positions } = mesh(built, 'roofs');
+    const { positions } = mesh(light, 'roofs');
     for (let i = 0; i < positions.length; i += 3)
       expect(
         positions[i]! > 81 &&

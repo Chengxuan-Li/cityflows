@@ -37,11 +37,17 @@ describe('build.worker.ts, bundled and started', () => {
     post({ type: 'build', job: 1, features: tile(street), rules: current });
     post({ type: 'build', job: 2, features: tile(street), rules: current });
     post({ type: 'cancel', job: 2 });
-    post({ type: 'build', job: 3, features: tile([]), rules: current });
+    post({
+      ...{ type: 'build', job: 3, features: tile(street), rules: current },
+      options: { detail: 'light' },
+    });
     await expect.poll(() => replies.at(-1)?.job, { timeout: 20_000 }).toBe(3);
-    const [first] = replies;
+    const [first] = replies,
+      last = replies.at(-1)!;
     if (first?.type !== 'built') throw new Error(JSON.stringify(first));
     expect(first.built).toEqual(buildTile(tile(street), current));
+    if (last.type !== 'built') throw new Error(JSON.stringify(last));
+    expect(last.built).toEqual(buildTile(tile(street), current, { detail: 'light' }));
     expect(first.ms).toBeGreaterThan(0);
     // Job 2 may be done before the cancel is read; job 3 is not.
     expect(replies.map(({ job }) => job).filter((job) => job !== 2)).toEqual([1, 3]);

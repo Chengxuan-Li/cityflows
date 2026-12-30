@@ -7,7 +7,6 @@ import { finishes, roofRegion } from '../../render3d/roof-finish';
 import { rooftopProps } from '../../render3d/rooftops';
 import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import type { BuildTile, TileMesh } from '../contract';
-import type { EarthRules } from '../rules';
 import { churchRoof, dimmed, hexOf, kindColour, kindOf, shadeOf, unpacked } from './colour';
 import { drawWindows } from './windows';
 import { Hashes, MeshWriter } from './writer';
@@ -21,9 +20,9 @@ const unused = new MeshBasicMaterial();
 const isBuilding = (f: ContextFeature): f is ContextAreaFeature =>
   f.kind === 'area' && f.class === 'building';
 
-/** The buildings of a tile as the app draws them in its Model city style, on flat ground. */
-export const buildTile: BuildTile = (tile, rules: EarthRules) => {
-  const detail = rules.detail ?? 'town';
+/** The buildings of a tile as the app draws them in its Model city style, on flat ground. The one
+ * place that hands the rules to the generator. */
+export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   const light = detail === 'light';
   // In the order of their refs, so that the order the tile came in says nothing.
   const buildings = tile.features
@@ -100,7 +99,15 @@ export const buildTile: BuildTile = (tile, rules: EarthRules) => {
     ]),
   ].map((array) => array.buffer as ArrayBuffer);
   return {
-    ...{ tile: tile.tile, frame: tile.frame, rules: rules.version, meshes: made, ids, drawn },
+    ...{
+      tile: tile.tile,
+      frame: tile.frame,
+      rules: rules.version,
+      detail,
+      meshes: made,
+      ids,
+      drawn,
+    },
     bytes: transfer.reduce((sum, { byteLength }) => sum + byteLength, 0),
     transfer,
   };
