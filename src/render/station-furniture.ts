@@ -50,7 +50,7 @@ interface StationIdentity {
 export interface PlatformFurniture extends StationIdentity {
   amenities?: StationAmenities;
   stops?: string[];
-  timetable?: {timeS:number;destination:string}[];
+  timetable?: { timeS: number; destination: string }[];
   heightM?: number;
   platform: string;
   station: string;
@@ -60,7 +60,7 @@ export interface PlatformFurniture extends StationIdentity {
   boards: FurnitureBox[];
   /** Canopy bays. `mapped` bays lie under a roof OSM maps over the platform: the 3D view
    * already draws that roof, so it adds only the posts. */
-  shelters: { box: FurnitureBox; mapped: boolean; soffitM?:number }[];
+  shelters: { box: FurnitureBox; mapped: boolean; soffitM?: number }[];
   benches: FurnitureBox[];
   bins: FurnitureBox[];
   display: FurnitureBox | null;
@@ -189,7 +189,7 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
   );
   // The rings closed once, not for every half meter tested (TASK-523).
   const closed = (r: Vec2[]) => (r.at(-1) === r[0] ? r : [...r, r[0]!]);
-  const closedRoofs = roofs.map(f => f.rings.map(closed));
+  const closedRoofs = roofs.map((f) => f.rings.map(closed));
   const stations = new Map<string, string>();
   for (const place of city.places) {
     const station = source.places[place.id]?.station;
@@ -292,7 +292,7 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
     if (roofs.length) {
       let from: number | null = null;
       for (let a = 0; a <= length + 0.5; a += 0.5) {
-        const on = a <= length && inRoof(pointAtDistance(s.line, cumulative, a))>=0;
+        const on = a <= length && inRoof(pointAtDistance(s.line, cumulative, a)) >= 0;
         if (on && from === null) from = a;
         if (!on && from !== null) {
           if (a - 0.5 - from >= minCoveredM) covered.push([from, a - 0.5]);
@@ -311,8 +311,12 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
       for (; width >= 1.2; width -= 0.2) {
         const b = box(middle, 0, a1 - a0, width);
         if (!fits(b)) continue;
-        const roof=mapped?roofs[inRoof(b)]:undefined;
-        shelters.push({ box: b, mapped,...(roof?.sub==='roof'&&{soffitM:roof.minHeightM??3}) });
+        const roof = mapped ? roofs[inRoof(b)] : undefined;
+        shelters.push({
+          box: b,
+          mapped,
+          ...(roof?.sub === 'roof' && { soffitM: roof.minHeightM ?? 3 }),
+        });
         spans.push([a0, a1]);
         return;
       }
@@ -389,10 +393,10 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
     // centre in metres along the spine; small islands get only what fits.
     const occupied = boards.concat(benches, bins, display ? [display] : []);
     // The folded roof stands on two central columns, unlike the mapped bays.
-    for(const [i,shelter] of shelters.entries()){
-      if(shelter.mapped)continue;
-      const [lo,hi]=spans[i]!;
-      for(const a of [lo+1.35,hi-1.35])occupied.push(box(a,0,0.34,0.36));
+    for (const [i, shelter] of shelters.entries()) {
+      if (shelter.mapped) continue;
+      const [lo, hi] = spans[i]!;
+      for (const a of [lo + 1.35, hi - 1.35]) occupied.push(box(a, 0, 0.34, 0.36));
     }
     const slot = (at: number, l: number, w: number, reach = 6, outdoor = false) => {
       for (let d = 0; d <= reach; d += 0.5)
@@ -418,7 +422,7 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
     amenities.help = slot(mid + 5, 0.45, 0.35, 14);
     amenities.poster = slot(mid + 12, 1.7, 0.4, 12);
     for (const a of [mid - 23, mid + 23]) {
-      const b = slot(a, 4.15, 1.45, 9,true);
+      const b = slot(a, 4.15, 1.45, 9, true);
       if (b) amenities.windscreens.push(b);
     }
     const n = Math.min(5, Math.floor(length / 20));
@@ -440,11 +444,25 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
       metro,
       heightM: tram ? 0.3 : sbahn && !mainline && !metro ? 0.96 : 0.76,
       stops: route?.stops.map((s) => s.name).filter(Boolean),
-      timetable: amenities.poster ? platformDepartures(rail,trainTimetable(rail),platform.id,7*3600,14).map(d=>{
-        const r=trainTimetable(rail).routes[d.route]!;
-        const last=r.stops.at(-1);
-        return {timeS:d.departureS,destination:last&&last.platform!==platform.id?last.name:compass[(Math.round(Math.atan2(Math.cos(d.heading),-Math.sin(d.heading))/(Math.PI/4))+8)%8]!};
-      }):undefined,
+      timetable: amenities.poster
+        ? platformDepartures(rail, trainTimetable(rail), platform.id, 7 * 3600, 14).map((d) => {
+            const r = trainTimetable(rail).routes[d.route]!;
+            const last = r.stops.at(-1);
+            return {
+              timeS: d.departureS,
+              destination:
+                last && last.platform !== platform.id
+                  ? last.name
+                  : compass[
+                      (Math.round(
+                        Math.atan2(Math.cos(d.heading), -Math.sin(d.heading)) / (Math.PI / 4),
+                      ) +
+                        8) %
+                        8
+                    ]!,
+            };
+          })
+        : undefined,
       amenities,
       platform: platform.id,
       station: platform.station,

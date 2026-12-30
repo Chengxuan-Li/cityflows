@@ -183,7 +183,7 @@ import { AircraftModels } from './aircraft-models';
 import { AirfieldLights3D, pixelScale } from './airfield-lights';
 import { Apron3D } from './apron';
 import { Turbines3D } from './turbines';
-import { platformLevel, platformSlabs,withPlatformRoofs } from './platforms';
+import { platformLevel, platformSlabs, withPlatformRoofs } from './platforms';
 import { Stations3D } from './stations';
 import { TramStops3D } from './tram-stops';
 import { BusStops3D } from './bus-stops';
@@ -1572,7 +1572,9 @@ export class Scene3D {
     this.canvas.dataset.complete = String(!near);
     // TASK-588: as drawn, its airport's terminal buildings marked (render/terminals.ts).
     const renderedSource = withTerminals(
-      withPlatformRoofs(withRoundaboutIslands(this.terrainEnabled ? source : { ...source, terrain: undefined })),
+      withPlatformRoofs(
+        withRoundaboutIslands(this.terrainEnabled ? source : { ...source, terrain: undefined }),
+      ),
     );
     this.renderedSource = renderedSource;
     this.builtPalette = this.palette;
@@ -4999,7 +5001,9 @@ export class Scene3D {
       source = this.source!,
       geometry = this.geometry!;
     const rendered = withTerminals(
-      withPlatformRoofs(withRoundaboutIslands(this.renderedTerrain ? source : { ...source, terrain: undefined })),
+      withPlatformRoofs(
+        withRoundaboutIslands(this.renderedTerrain ? source : { ...source, terrain: undefined }),
+      ),
     );
     this.invalidate();
     this.shadowView = '';

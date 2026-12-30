@@ -41,22 +41,28 @@ import { railTopM, type TrackRise } from './track-rise';
 
 /** The context renderer defaults an untagged roof to 3 m over grade. Keep that
  * headroom over a raised platform, without altering the imported feature. */
-export function withPlatformRoofs(city:CityGeometry):CityGeometry{
- if(!city.rail||!city.context)return city;
- const lines=Object.values(city.rail.platforms).flatMap(p=>{
-   const r=p.mode==='rail'&&platformRing(p.shape);
-   const line=r&&spine(r);
-   return line?[{line:line.line,layer:p.layer}]:[];
- });
- if(!lines.length)return city;
- const features=city.context.features.map(f=>{
-   if(f.kind!=='area'||f.class!=='building'||f.sub!=='roof'||f.minHeightM!==undefined)return f;
-   const ring=f.rings[0]!;
-   const inside=preparePolygon(closed(ring));
-   const platform=lines.find(l=>l.line.some(inside));
-   return platform?{...f,minHeightM:Math.max(3,platform.layer*5+5.2)}:f;
- });
- return {...city,context:{...city.context,features}};
+export function withPlatformRoofs(city: CityGeometry): CityGeometry {
+  if (!city.rail || !city.context) return city;
+  const lines = Object.values(city.rail.platforms).flatMap((p) => {
+    const r = p.mode === 'rail' && platformRing(p.shape);
+    const line = r && spine(r);
+    return line ? [{ line: line.line, layer: p.layer }] : [];
+  });
+  if (!lines.length) return city;
+  const features = city.context.features.map((f) => {
+    if (
+      f.kind !== 'area' ||
+      f.class !== 'building' ||
+      f.sub !== 'roof' ||
+      f.minHeightM !== undefined
+    )
+      return f;
+    const ring = f.rings[0]!;
+    const inside = preparePolygon(closed(ring));
+    const platform = lines.find((l) => l.line.some(inside));
+    return platform ? { ...f, minHeightM: Math.max(3, platform.layer * 5 + 5.2) } : f;
+  });
+  return { ...city, context: { ...city.context, features } };
 }
 const dot = (a: Vec2, b: Vec2) => a.x * b.x + a.y * b.y;
 const cut = (a: Vec2[][], b: Vec2[][], type = ClipType.Intersection) =>
