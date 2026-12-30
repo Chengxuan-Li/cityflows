@@ -8,7 +8,8 @@ import { wireInvitations } from '../invite/dialog';
 import { watchLoss } from '../fallback/trouble';
 import { wireDrop } from '../drop';
 import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
-import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
+import { MAX_PITCH, MAX_ZOOM, readAddress, wantsScene, writeAddress } from './address';
+import type { Place, View } from './address';
 import { arrivalAt, flightEase, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { wireCard } from './building-card';
 import { wireCompare } from './compare';
@@ -27,6 +28,7 @@ import { bindSearch, remembering } from './search';
 import { LEVELS, sparing } from './tile-levels';
 import { atItsCentre } from './town-centre';
 import { TownLayer } from './town-layer';
+import type { AppView } from '../scene';
 
 setWorkerUrl(mapWorkerUrl);
 
@@ -49,6 +51,8 @@ const said = element('said');
 
 const start = withOwn(location.hash, readAddress(location.hash));
 let place = start?.place;
+/** The switch of the address: the town opens in the app's own scene (../scene). */
+const inApp = wantsScene(location.hash);
 /** Whether the visitor did anything before the globe was there. */
 let touched = false;
 for (const name of ['pointerdown', 'keydown', 'wheel'])
@@ -140,7 +144,7 @@ const rules = wireRules({
   camera: () => cameraOf(bound ?? viewOf()),
   setRules: (next) => stream.setRules(next),
   keepAddress,
-  link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
+  link: () => linkNow(),
   onRules: (own, changed) => compare.setRules(own, changed),
   onLeft: () => {
     place = undefined;
@@ -312,16 +316,37 @@ map.once('style.load', () => {
 element('retry').addEventListener('click', () => stream.retry());
 
 const addressOf = (view: View) =>
-  writeAddress({ view, place: rules.isAway(view) ? undefined : place, rules: rules.inAddress() });
+  writeAddress({
+    view,
+    place: rules.isAway(view) ? undefined : place,
+    rules: rules.inAddress(),
+    ...(inApp && { scene: 'app' }),
+  });
+/** What the globe turns to the front. */
+const middleOf = ({ lon }: View) => ({ lon });
+const linkNow = () => new URL(addressOf(bound ?? viewOf()), location.href).href;
 
 wireInvitations({
   ...{ panel: element('rules'), rules },
   place: () => place,
   at: () => bound ?? viewOf(),
-  link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
+  link: () => linkNow(),
 });
 
 wireDrop(map);
+
+let app: AppView | undefined;
+if (inApp)
+  void import('../scene').then(({ openAppView }) => {
+    app = openAppView({
+      ...{ map, viewOf, link: linkNow },
+      rules: () => (rules.inAddress() ? rules.shown() : undefined),
+      placeName: () => place?.name ?? coordinates(bound ?? viewOf()),
+      toGlobe: () => goTo({ ...START, ...middleOf(viewOf()), zoom: firstZoom() }),
+    });
+    if (bound) app.goingTo(bound);
+    else if (start && times.arrived) app.rested(true);
+  });
 
 /** The globe's own slow turn, before the visitor does anything. */
 let idleTurn: Turning | undefined;
@@ -429,19 +454,23 @@ function goTo(view: View, chosen?: Place, link?: string) {
     essential: !matchMedia('(prefers-reduced-motion: reduce)').matches,
   });
   void readAhead(view);
+  app?.goingTo(view);
   tell();
 }
 
 // A flight ends where it was bound for, or where the visitor took the camera out of it.
 map.on('moveend', () => {
   if (turning) return;
+  let landed = false;
   if (bound && !map.isMoving()) {
     bound = undefined;
     slowIs(false);
     times.arrived = performance.now();
+    landed = true;
   }
   look();
   rules.moved();
+  app?.rested(landed);
   keepAddress();
   tell();
 });
@@ -471,9 +500,12 @@ map.once('load', () => {
   if (start?.place || start?.rules || opening.zoom >= MIN_ZOOM)
     rules.choose(opening, start?.place, start?.rules);
   look();
+  if (start) app?.rested(true);
   tell();
 });
 window.addEventListener('hashchange', () => {
+  // The switch is read once, as the page opens.
+  if (wantsScene(location.hash) !== inApp) return location.reload();
   const address = readAddress(location.hash);
   if (address) goTo(address.view, address.place, address.rules);
 });
@@ -585,5 +617,6 @@ window.earth = {
     place,
     times: { ...times },
     net: stats(),
+    ...(app && { app: app.report() }),
   }),
 };

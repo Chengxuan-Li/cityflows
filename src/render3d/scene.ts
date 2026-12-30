@@ -321,6 +321,8 @@ export class Scene3D {
   private trainTimeS = NaN;
   /** TASK-454: as `Scene.setStatefulTrains`. */
   statefulTrains = false;
+  /** Off, the rails carry no trains: the town of src/earth/scene has no timetable to keep. */
+  trainsRun = true;
   private selectedTrain: string | null = null;
   private railSelection: string | undefined;
   private source: CityGeometry | undefined;
@@ -2813,7 +2815,9 @@ export class Scene3D {
     const trainTimeS = playing ? motionTimeS : timeS;
     if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== trainTimeS) {
       const snapshot = this.vehicles.poses.snapshot;
-      const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, trainTimeS).poses();
+      const poses = this.trainsRun
+        ? (snapshot?.rail?.trains ?? plannedTrains(this.city.rail, trainTimeS).poses())
+        : [];
       this.trains.update(poses, this.belowGround, this.selectedTrain);
       this.stations?.update(trainTimeS, displaySource(snapshot?.rail, this.statefulTrains));
       this.canvas.dataset.trains = String(poses.length);
