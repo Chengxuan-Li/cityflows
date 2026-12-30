@@ -267,6 +267,66 @@ it('draws a mapped type by level as the camera moves and keeps the rest procedur
   expect(aircraft.count).toBe(0);
 });
 
+it('in view only, loads the largest on screen first, the lighter level first', async () => {
+  // TASK-725 (the tiled layer): nothing is fetched for aircraft out of view or behind the camera.
+  const asked: string[] = [];
+  const models = new AircraftModels((file) => (asked.push(file), readModel(file)));
+  const aircraft = new Aircraft3D(0, models);
+  aircraft.loadInView(2);
+  const pose = (id: number, typeId: string, x: number, y: number): AircraftPose => ({
+    id,
+    registration: `G-L${id}`,
+    typeId,
+    x,
+    y,
+    heightM: 0,
+    heading: 0,
+    speedMps: 0,
+    state: 'parked',
+    enginesRunning: false,
+    onRunway: false,
+    airborne: false,
+    gearDown: true,
+    stand: null,
+    runwayEnd: null,
+    route: [],
+  });
+  // The camera 200 m north of a B738, low, looking south over it to an A20N 1.5 km beyond; an
+  // A388 behind the camera, a CRJ9 3 km to its side.
+  aircraft.update(
+    [
+      pose(1, 'B738', 0, 0),
+      pose(2, 'A20N', 0, 1500),
+      pose(3, 'A388', 0, -400),
+      pose(4, 'CRJ9', 3000, -200),
+    ],
+    0,
+  );
+  aircraft.animate(0, 0);
+  const camera = new PerspectiveCamera(35, 1.6, 1, 20000);
+  camera.position.set(0, 30, -200);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  const scale = (2 * Math.tan((35 * Math.PI) / 360)) / 1000;
+  aircraft.setDetail(camera, scale);
+  // Two at a time: the B738 (near: both levels, the middle first) before the A20N (middle).
+  expect(asked).toEqual(['b738-1.glb', 'b738-0.glb']);
+  await models.load('B738', 0, 0);
+  await new Promise((resolve) => setTimeout(resolve));
+  aircraft.setDetail(camera, scale);
+  expect(asked).toEqual(['b738-1.glb', 'b738-0.glb', 'a20n-1.glb']);
+  expect(aircraft.levels()).toEqual({ near: 1, middle: 0, far: 3 });
+  // Turned round: the A388 is in view and loads; the B738, now behind, is procedural.
+  // (Once the loads asked for have arrived: they hold both places.)
+  await Promise.all([models.load('B738', 0, 1), models.load('A20N', 0, 1)]);
+  await new Promise((resolve) => setTimeout(resolve));
+  camera.lookAt(0, 0, -400);
+  camera.updateMatrixWorld();
+  aircraft.setDetail(camera, scale);
+  expect(asked.slice(3)).toEqual(['a388-1.glb', 'a388-0.glb']);
+  expect(aircraft.levels()).toEqual({ near: 0, middle: 0, far: 4 });
+});
+
 // TASK-331: one row of cabin windows per deck at the real size, and the real landing gear.
 
 describe('cabin windows', () => {

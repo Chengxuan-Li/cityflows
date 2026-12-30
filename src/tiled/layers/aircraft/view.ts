@@ -65,6 +65,8 @@ const VEHICLE_PX = 1.5;
 const SHADOW_M = 600;
 /** The jet bridges are drawn while a 3 m tunnel would be this many pixels wide at the target. */
 const BRIDGE_PX = 0.4;
+/** Model files loading at once (TASK-725). */
+const MODEL_LOADS = 3;
 const lengthOf = new Map(aircraftTypes.map((t) => [t.id, t.lengthM]));
 
 /** Where an aircraft is too small to read (a region view), a dot a few pixels across in its place:
@@ -141,6 +143,8 @@ export interface AirportStats {
   levels: ReturnType<Aircraft3D['levels']> | null;
   /** Aircraft drawn as models (the rest are dots). */
   models: number;
+  /** TASK-725: the aircraft model files loaded so far. */
+  modelFiles: number;
   /** TASK-586: the jet bridges, docked and moving at the clock (null without the bridges' file). */
   bridges: { bridges: number; docked: number; moving: number; drawn: boolean } | null;
   /** The layer's own work a frame, ms (a moving mean). */
@@ -158,6 +162,7 @@ function create(ctx: LayerViewContext): LayerView {
   const hours = new Map<number, Promise<AirportHour | null> | AirportHour | null>();
   let manifest: AirportManifest | null = null;
   let aircraft: Aircraft3D | null = null;
+  const models = new AircraftModels();
   let vehicles: GroundVehicles3D | null = null;
   let bridges: ReplayBridges3D | null = null;
   let bridgesAsked = false;
@@ -178,6 +183,7 @@ function create(ctx: LayerViewContext): LayerView {
     vehicles: 0,
     levels: null,
     models: 0,
+    modelFiles: 0,
     bridges: null,
     frameMs: 0,
     bytes: 0,
@@ -329,7 +335,10 @@ function create(ctx: LayerViewContext): LayerView {
     hook();
     if (!manifest) return;
     if (!aircraft) {
-      aircraft = new Aircraft3D(0, new AircraftModels());
+      // TASK-725: the model files only once aircraft are in or near the view, the largest on
+      // screen first; the procedural meshes stand in meanwhile.
+      aircraft = new Aircraft3D(0, models);
+      aircraft.loadInView(MODEL_LOADS);
       vehicles = new GroundVehicles3D(0, (x, y) => ctx.ground.at(x, y) - elevationM);
       root.add(aircraft.group, vehicles.group, markers.mesh);
       aircraft.setQuality(casting, true);
@@ -399,6 +408,7 @@ function create(ctx: LayerViewContext): LayerView {
     vehicles!.setPixelScale(scale);
     vehicles!.animate(t - updated.t, dtS, true);
     stats.levels = aircraft!.levels();
+    stats.modelFiles = models.loads.length;
     aircraftLabelAnchors.length = 0;
     for (const pose of modelled) {
       const at = aircraft!.positionOf(pose.id);
