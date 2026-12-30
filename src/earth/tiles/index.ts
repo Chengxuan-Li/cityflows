@@ -5,7 +5,7 @@ import { TILE_Z, frameOf, type BuildingSource, type FetchTile, type TileId } fro
 import type { TileFeatures } from '../contract';
 import type { ContextAreaFeature } from '../../schema/city';
 import { Countries, type Where } from './country';
-import { hasFilledShape } from './facts';
+import { filledShapes } from './facts';
 import { Host, Kept, netDefaults, type NetOptions } from './net';
 import { OpenFreeMapTiles } from './openfreemap';
 import { OVERTURE_RELEASE, OvertureTiles, type LeftOut } from './overture';
@@ -62,7 +62,7 @@ const FAILURES = 3;
 const FIRST_MS = 3000;
 
 const shapesFilled = (buildings: ContextAreaFeature[]): Partial<TileFeatures> => {
-  const refs = buildings.filter(hasFilledShape).map(({ ref }) => ref!);
+  const refs = buildings.flatMap(filledShapes);
   return refs.length ? { roofShapeUnmapped: refs } : {};
 };
 
