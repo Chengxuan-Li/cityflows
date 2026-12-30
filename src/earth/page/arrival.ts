@@ -2,6 +2,7 @@
 import { TILE_Z } from '../contract';
 import type { View } from './address';
 import { middleOf } from './footprint';
+import { LEVELS } from './tile-levels';
 
 /** A town, seen from over its roofs. */
 export const arrivalAt = ({ lon, lat }: { lon: number; lat: number }): View => ({
@@ -28,6 +29,18 @@ export function flightMs(from: Pick<View, 'lon' | 'lat' | 'zoom'>, to: View) {
   return Math.round(Math.min(6500, 1200 + Math.abs(to.zoom - from.zoom) * 260 + climb));
 }
 
+/** The parts of the way in which the camera gathers speed, and slows down. */
+const [GATHER, SLOW] = [0.12, 0.25];
+
+/** How far the camera is on its way after a part of the time. It keeps an even speed in the middle:
+ * maplibre's own easing rushes through the country and the region before their tiles are there. */
+export function flightEase(t: number) {
+  const speed = 1 / (1 - (GATHER + SLOW) / 2);
+  if (t < GATHER) return (speed * t * t) / (2 * GATHER);
+  if (t > 1 - SLOW) return 1 - (speed * (1 - t) ** 2) / (2 * SLOW);
+  return speed * (t - GATHER / 2);
+}
+
 /** At this zoom the first buildings are seen, a little under the map's tile below it. */
 const LANDING_Z = 12;
 
@@ -38,14 +51,15 @@ interface MapTile {
 }
 
 /** The map's tiles the way down goes through, in the order they are needed on a slow link: those
- * under the first buildings, those round them, and those of the way, coarse to fine: at each
- * second zoom the four round the place. */
+ * under the first buildings, those round them, and those of the levels on the way
+ * (tile-levels.ts), coarse to fine: the four round the place of each. */
 export function tilesOnTheWay(to: { lon: number; lat: number }, from: number) {
   const { x, y } = middleOf(to);
   const under: MapTile[] = [];
   const round: MapTile[] = [];
   const above: MapTile[] = [];
-  for (let z = Math.max(4, Math.ceil(from) + 1); z <= TILE_Z; z += z < 10 ? 2 : 1) {
+  const levels = [...LEVELS.map(({ level }) => level), 12, 13, TILE_Z];
+  for (const z of levels.filter((level) => level > from)) {
     const side = 2 ** z;
     const at = (n: number) => (n * side) / 2 ** TILE_Z;
     for (const dy of [-1, 0])
