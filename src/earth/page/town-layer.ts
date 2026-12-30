@@ -135,6 +135,7 @@ export class TownLayer implements CustomLayerInterface {
     this.ground = new Mesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shade);
     this.ground.position.y = 0.05;
     this.ground.receiveShadow = true;
+    this.ground.onBeforeRender = this.asTheMap;
     this.scene.add(this.ground);
     this.camera.matrixAutoUpdate = false;
   }
@@ -225,11 +226,12 @@ export class TownLayer implements CustomLayerInterface {
     const plain = this.materials[material] ?? this.materials.walls!;
     const mesh = new Mesh(geometry, colours ? this.materials.painted : plain);
     mesh.castShadow = mesh.receiveShadow = true;
+    mesh.onBeforeRender = this.asTheMap;
     return mesh;
   }
 
   render(
-    _gl: WebGL2RenderingContext | WebGLRenderingContext,
+    gl: WebGL2RenderingContext | WebGLRenderingContext,
     { defaultProjectionData }: CustomRenderMethodInput,
   ) {
     const { map, renderer } = this;
@@ -244,6 +246,10 @@ export class TownLayer implements CustomLayerInterface {
     const canvas = map.getCanvas();
     renderer.resetState();
     renderer.setViewport(0, 0, canvas.width, canvas.height);
+    if (renderer.shadowMap.needsUpdate) {
+      this.mapRange = [...(gl.getParameter(gl.DEPTH_RANGE) as Float32Array)] as [number, number];
+      gl.depthRange(0, 1);
+    }
     renderer.render(this.scene, this.camera);
     renderer.resetState();
     if (moving) this.repaint();
@@ -253,6 +259,16 @@ export class TownLayer implements CustomLayerInterface {
       this.onShown?.(news);
     }
   }
+
+  /** The map keeps a thin slice of the depth for its flat layers. The shadows need all of it: in
+   * their long reach that slice is many metres. So it is given back for the frames that draw
+   * shadows, until the first mesh is drawn into the map. */
+  private mapRange?: [number, number];
+  private readonly asTheMap = () => {
+    if (!this.mapRange) return;
+    this.renderer!.getContext().depthRange(...this.mapRange);
+    this.mapRange = undefined;
+  };
 
   private moveOrigin(here: TileId) {
     const { x, y } = this.origin!;
