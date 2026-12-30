@@ -359,8 +359,8 @@ describe('no pack', () => {
     expect(manifest(here)!.layers.summary).toBeTruthy();
   });
 
-  it.each(['summary', 'list'] as const)(
-    'is written of a tile whose %s would be too large a file, which it does not lack either',
+  it.each(Object.keys(ROOM) as (keyof typeof ROOM)[])(
+    'is written of a tile whose %s would come to more than a page has room for, which is no lack',
     async (of) => {
       const { [of]: room } = ROOM;
       ROOM[of] = 100;
@@ -368,7 +368,9 @@ describe('no pack', () => {
       try {
         expect(await run(here)).toEqual({ ...all, made: 0, past: 1 });
         expect(written).toEqual([]);
-        expect(news[0]!.why[0]).toMatch(/^(summary|streets): .* of \d+ bytes, of 100 at most$/);
+        expect(news[0]!.why[0]).toMatch(
+          /^(summary|streets): .*(of \d+ bytes, of 100 at most| room for)$/,
+        );
       } finally {
         ROOM[of] = room;
       }

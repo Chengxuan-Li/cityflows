@@ -10,6 +10,7 @@
 // Triangles of the same three corners, wound alike, keep their order; others that overlap may not.
 import type { PackedLayer, BufferRef } from './pack';
 import { repeats } from './repeats';
+import { TooLarge } from './too-large';
 
 export type Bytes = Uint8Array<ArrayBuffer>;
 export type Indices = Uint32Array<ArrayBuffer> | Uint16Array<ArrayBuffer>;
@@ -888,7 +889,7 @@ export function fromLinked({ head, streams }: Stored<LinkHead>, room = Infinity)
     12 + (octBits === undefined ? 0 : 8) + (uvM === undefined ? 0 : 8) + 4 * sumOf(strides);
   const took = corners * (4 + READING.corner) + vertices * perVertex;
   if (took + Math.max(vertices, count) * READING.vertex > room)
-    throw new Error(`a mesh larger than there is room for`);
+    throw new TooLarge('a mesh larger than there is room for');
   const back = read.numbers(far);
   const [offX, offY, offZ] = [read.numbers(across), read.numbers(count), read.numbers(across)];
   const steps = new Int32Array(count * 3),

@@ -21,6 +21,7 @@ import { tileFrame, type TileId } from './overture';
 import type { BufferRef, PackedAttribute, PackedGeometry, PackedLayer } from './pack';
 import type { FileCheck } from './pack-source';
 import { packForm } from './street-pack';
+import { TooLarge } from './too-large';
 
 const MAGIC = 0x4b434150;
 const HEAD = 16;
@@ -164,7 +165,7 @@ async function layerOf(bytes: Bytes): Promise<BakedLayer> {
     version === Number(packForm.linked),
     `form ${version}, and this code reads ${packForm.linked}`,
   );
-  must(length! <= ROOM.list, `a list of ${length} bytes, of ${ROOM.list} at most`);
+  if (length! > ROOM.list) throw new TooLarge(`a list of ${length} bytes, of ${ROOM.list} at most`);
   const from = HEAD + size!;
   must(from <= bytes.length, 'cut off');
   const { rest, text } = ROOM,

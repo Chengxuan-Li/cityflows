@@ -41,6 +41,7 @@ import {
   type PackFileName,
   type PackManifest,
 } from './street-pack';
+import { isTooLarge } from './too-large';
 import { heightAt } from './worker-data';
 
 export * from './bake';
@@ -179,12 +180,12 @@ export async function bakePack(
     const bytes = await layerFile(tile, own);
     // What the page would refuse is no pack: for its size, which is told so (pack-file.ts `ROOM`), or for a
     // fault of the writer.
-    const { error } = await caught<{ error?: string }>(async () => {
+    try {
       await readLayer(bytes);
-      return {};
-    }, failed);
-    if (error?.endsWith(' at most')) tooLarge.push(`${name}: ${error}`);
-    else if (error !== undefined) throw new Error(error);
+    } catch (error) {
+      if (!isTooLarge(error)) throw error;
+      tooLarge.push(`${name}: ${failed(error).error}`);
+    }
     return record(name, bytes, pictures);
   };
   const layers = {
