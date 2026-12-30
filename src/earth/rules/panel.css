@@ -1,0 +1,113 @@
+/* The rules panel. The page's custom properties (page.css) with fall-backs, so that it can be tried
+   on a page of its own. */
+.rules-panel {
+  --line: var(--edge, #cfd8e5);
+  padding: 4px 16px 12px;
+  color: var(--text, #18202c);
+}
+.rules-panel fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+.rules-panel legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 0;
+  font-weight: 600;
+}
+.rules-panel legend + * {
+  clear: both;
+}
+.rules-panel .rule-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) 58px;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.rules-panel output {
+  color: var(--muted, #5f6b7a);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.rules-panel input[type='range'] {
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent, #125dae);
+  cursor: pointer;
+}
+.rules-panel summary {
+  padding: 6px 0;
+  color: var(--accent, #125dae);
+  cursor: pointer;
+}
+.rules-panel .rule-colours {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+.rules-panel .rule-colour {
+  position: relative;
+  width: 40px;
+  height: 40px;
+}
+.rules-panel input[type='color'] {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--field-edge, #768599);
+  border-radius: 0;
+  background: none;
+  cursor: pointer;
+}
+.rules-panel input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.rules-panel input[type='color']::-webkit-color-swatch {
+  border: 0;
+  border-radius: 0;
+}
+.rules-panel input:focus-visible,
+.rules-panel button:focus-visible,
+.rules-panel summary:focus-visible {
+  outline: 2px solid var(--accent, #125dae);
+  outline-offset: 2px;
+}
+.rules-panel button {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--field-edge, #768599);
+  border-radius: 0;
+  color: var(--text, #18202c);
+  font: inherit;
+  background: #ffffff;
+  cursor: pointer;
+}
+.rules-panel button:hover:not(:disabled) {
+  border-color: var(--accent, #125dae);
+  color: var(--accent, #125dae);
+}
+.rules-panel button:disabled {
+  color: var(--muted, #5f6b7a);
+  cursor: default;
+  opacity: 0.6;
+}
+.rules-panel .rule-note {
+  width: 100%;
+  margin: 0;
+  color: var(--muted, #5f6b7a);
+  font-size: 13px;
+}
+.rules-panel .rules-reset {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+}

@@ -1,0 +1,163 @@
+/** Makes the regional rules of the preview (src/earth/rules/packs.json) from the building packs of
+ * 3DGeo-Tiles: `node --experimental-strip-types --import ./bench/register.ts bench/earth-packs.ts
+ * <folder of packs/*.json>`, then Prettier. It reads the pack files alone (CC BY 4.0, "3DGeo-Tiles building style
+ * library"); of a look that a pack takes from its shared files, only what the pack itself says of
+ * it. What finds no place in the rules is counted and printed.
+ *
+ * A pack describes nine classes of building; the rules know homes and blocks. Houses weigh 0.45,
+ * row houses 0.3 and blocks of flats 0.25 in the roofs and colours of all; the houses' and the
+ * blocks' mean heights are kept apart. */
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { RuleColour, RuleRoof, Rules } from '../src/earth/contract';
+import { named, plain } from '../src/earth/rules';
+import { packTerms } from '../src/earth/rules/credit';
+import { encodeRules } from '../src/earth/rules/link';
+
+type Shares = Record<string, number>;
+interface Palette {
+  colour: string;
+  weight?: number;
+}
+interface Look {
+  weight: number;
+  wall_palette?: Palette[];
+  wall?: { material?: string; palette?: Palette[] };
+  roof?: { materials?: Shares; fallback_palette?: Palette[] };
+}
+interface Pack {
+  id: string;
+  name: string;
+  no_lidar: Record<
+    string,
+    { storeys: Shares; storey_m: number; roof_forms: Shares; pitch_deg?: [number, number] }
+  >;
+  looks: Record<string, Look[]>;
+}
+
+const classes = { detached_house: 0.45, attached_house: 0.3, apartment_block: 0.25 } as const;
+const names = Object.keys(classes) as (keyof typeof classes)[];
+const forms: Record<string, RuleRoof> = {
+  ...{ flat: 'flat', gable: 'gabled', hip: 'hipped', shed: 'skillion' },
+  ...{ half_hip: 'half-hipped', pyramid: 'pyramidal', gambrel: 'gambrel', mansard: 'mansard' },
+};
+/** Coverings of flat roofs; the others lie on slopes. */
+const flatCovers = new Set(['concrete_slab', 'membrane', 'gravel', 'green_roof']);
+/** Colours kept of each list, and the least share worth keeping. */
+const MOST = 7;
+const LEAST = 0.02;
+
+const missing = new Map<string, string[]>();
+const miss = (what: string, id: string) => missing.set(what, [...(missing.get(what) ?? []), id]);
+
+const sum = (shares: Shares) => Object.values(shares).reduce((a, b) => a + b, 0);
+const round = (n: number, step: number) => Number((Math.round(n / step) * step).toFixed(3));
+const mean = (parts: [number, number][]) =>
+  parts.reduce((s, [v, w]) => s + v * w, 0) / parts.reduce((s, [, w]) => s + w, 0);
+
+function heightOf({ storeys, storey_m }: Pack['no_lidar'][string]) {
+  const total = sum(storeys);
+  return Object.entries(storeys).reduce((s, [n, w]) => s + Number(n) * (w / total), 0) * storey_m;
+}
+
+/** The commonest colours of a tally, their shares to the hundredth. */
+function commonest(tally: Map<string, number>): RuleColour[] {
+  const total = [...tally.values()].reduce((a, b) => a + b, 0);
+  const kept = [...tally]
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    .filter(([, w]) => w / total >= LEAST)
+    .slice(0, MOST);
+  const of = kept.reduce((s, [, w]) => s + w, 0);
+  return kept.map(([colour, w]) => ({ colour, share: round(w / of, 0.01) }));
+}
+
+function convert(pack: Pack): Rules {
+  const { id, no_lidar: guess, looks } = pack;
+  const roofShapes: Rules['roofShapes'] = {};
+  for (const name of names) {
+    const shares = guess[name]!.roof_forms;
+    for (const [form, w] of Object.entries(shares)) {
+      const shape = forms[form];
+      if (!shape) miss(`roof form ${form}`, id);
+      else roofShapes[shape] = (roofShapes[shape] ?? 0) + (w / sum(shares)) * classes[name];
+    }
+  }
+  for (const shape of Object.keys(roofShapes) as RuleRoof[]) {
+    const share = round(roofShapes[shape]!, 0.01);
+    if (share) roofShapes[shape] = share;
+    else delete roofShapes[shape];
+  }
+  const pitches = names.flatMap((name) => {
+    const range = guess[name]!.pitch_deg;
+    return range ? [[(range[0] + range[1]) / 2, classes[name]] as [number, number]] : [];
+  });
+  if (!pitches.length) miss('no roof pitch', id);
+
+  const tallies = { wall: new Map(), roof: new Map(), flat: new Map() } as Record<
+    'wall' | 'roof' | 'flat',
+    Map<string, number>
+  >;
+  const count = (tally: Map<string, number>, palette: Palette[] | undefined, weight: number) => {
+    const total = (palette ?? []).reduce((s, { weight: w = 1 }) => s + w, 0);
+    for (const { colour, weight: w = 1 } of palette ?? [])
+      if (weight * w) {
+        const key = colour.toLowerCase();
+        tally.set(key, (tally.get(key) ?? 0) + (weight * w) / total);
+      }
+  };
+  let seen = 0;
+  for (const name of names) {
+    const of = looks[name]!;
+    const total = of.reduce((s, { weight }) => s + weight, 0);
+    for (const look of of) {
+      const weight = (look.weight / total) * classes[name];
+      const walls = look.wall_palette ?? look.wall?.palette;
+      if (walls?.length) seen += weight;
+      count(tallies.wall, walls, weight);
+      const covers = look.roof?.materials ?? {};
+      const flat = Object.entries(covers).reduce((s, [m, w]) => s + (flatCovers.has(m) ? w : 0), 0);
+      const share = sum(covers) ? flat / sum(covers) : 0;
+      count(tallies.flat, look.roof?.fallback_palette, weight * share);
+      count(tallies.roof, look.roof?.fallback_palette, weight * (1 - share));
+    }
+  }
+  const [wallColours, roofColours, flatRoofColours] = [
+    ...[tallies.wall, tallies.roof, tallies.flat].map(commonest),
+  ] as [RuleColour[], RuleColour[], RuleColour[]];
+  if (!wallColours.length) miss('no wall colours of its own: the generator’s', id);
+  else if (seen < 0.6) miss('wall colours for under 60 % of its homes', id);
+  if (!roofColours.length) miss('no colours for pitched roofs: the generator’s', id);
+  if (!flatRoofColours.length) miss('no colours for flat roofs: those of `plain`', id);
+
+  return named({
+    name: pack.name,
+    ...packTerms,
+    defaultHeightM: round(
+      mean([
+        [heightOf(guess.detached_house!), classes.detached_house],
+        [heightOf(guess.attached_house!), classes.attached_house],
+      ]),
+      0.1,
+    ),
+    apartmentHeightM: round(heightOf(guess.apartment_block!), 0.1),
+    roofShapes,
+    roofPitchDeg: pitches.length ? Math.round(mean(pitches)) : 0,
+    roofColours,
+    flatRoofColours: flatRoofColours.length ? flatRoofColours : plain.flatRoofColours!,
+    wallColours,
+  });
+}
+
+const folder = process.argv[2]!;
+const packs = readdirSync(folder)
+  .filter((file) => file.endsWith('.json'))
+  .sort()
+  .map((file) => JSON.parse(readFileSync(join(folder, file), 'utf8')) as Pack);
+const lines = packs.map((pack) => {
+  // The name stands beside the text, readable; `rulesFor` puts it back.
+  const text = encodeRules({ ...convert(pack), name: '-' }).replace(/~-$/, '');
+  return `  ${JSON.stringify(pack.id)}: ${JSON.stringify([pack.name, text])}`;
+});
+writeFileSync('src/earth/rules/packs.json', `{\n${lines.join(',\n')}\n}\n`);
+console.log(packs.length, 'packs');
+for (const [what, ids] of missing) console.log(`${ids.length} × ${what}: ${ids.join(' ')}`);
