@@ -84,6 +84,13 @@ function setUp({
   heedsDetail?: boolean;
 } = {}) {
   const asked: BuildRequest[] = [];
+  const made: { onerror?: (event: { message: string }) => void }[] = [];
+  /** Workers whose script did not load: they hear nothing. */
+  const dead = new Set<object>();
+  const die = (one = made.at(-1)!) => {
+    dead.add(one);
+    one.onerror?.({ message: 'no script' });
+  };
   const waiting: { reply: (answer: BuildReply) => void; request: BuildRequest }[] = [];
   let ended = 0;
   const fetchTile = vi.fn((z: 14, x: number, y: number): Promise<TileFeatures> =>
@@ -98,13 +105,16 @@ function setUp({
       newWorker: () => {
         const worker = {
           onmessage: undefined as ((event: { data: BuildReply }) => void) | undefined,
+          onerror: undefined as ((event: { message: string }) => void) | undefined,
           postMessage(request: BuildRequest) {
+            if (dead.has(worker)) return;
             asked.push(request);
             if (request.type === 'build')
               waiting.push({ request, reply: (data) => worker.onmessage?.({ data }) });
           },
           terminate: () => void ended++,
         };
+        made.push(worker);
         return worker as unknown as Worker;
       },
       rules: rules('r'),
@@ -154,6 +164,8 @@ function setUp({
     dropped,
     waiting,
     ended: () => ended,
+    made,
+    die,
   };
 }
 
@@ -252,6 +264,59 @@ describe('the ring stream', () => {
     stream.setView(camera());
     await all();
     expect(list('added')).toContain(tileKey(first!));
+    now.mockRestore();
+  });
+
+  it('replaces a build worker whose script did not load', async () => {
+    const { stream, all, die, changes, list, made } = setUp();
+    // Before any tile is there, as it happens on a page.
+    die();
+    stream.setView(camera());
+    await all();
+    expect(made).toHaveLength(2);
+    expect(list('added')).toEqual(tilesInView(camera()).map(tileKey));
+    expect(changes.at(-1)!.pending).toBe(0);
+    // With a job: that tile fails, and the next has a new one again.
+    stream.setView(camera({ lon: 9 }));
+    await turn();
+    die();
+    await all();
+    expect(changes.flatMap(({ failed }) => failed)).toHaveLength(1);
+    expect(made).toHaveLength(3);
+    expect(changes.at(-1)!.pending).toBe(0);
+  });
+
+  it('gives a tile up after some failures, until it is asked to try again', async () => {
+    let time = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => time);
+    const { stream, all, fetchTile, changes, list } = setUp();
+    const [first] = tilesInView(camera());
+    const good = fetchTile.getMockImplementation()!;
+    fetchTile.mockImplementation((z, x, y) =>
+      x === first!.x && y === first!.y ? Promise.reject(new Error('404')) : good(z, x, y),
+    );
+    const waits: number[] = [];
+    stream.setView(camera());
+    await all();
+    for (let next; (next = stream.failing.nextMs) !== undefined;) {
+      waits.push(next);
+      time += next;
+      stream.setView(camera());
+      await all();
+    }
+    expect(waits).toEqual([4000, 8000]);
+    expect(stream.failing).toEqual({ givenUp: 1, nextMs: undefined });
+    expect(changes.at(-1)!.pending).toBe(0);
+    const count = fetchTile.mock.calls.length;
+    time += 1e9;
+    stream.setView(camera());
+    await all();
+    expect(fetchTile).toHaveBeenCalledTimes(count);
+    fetchTile.mockImplementation(good);
+    stream.retry();
+    await all();
+    expect(list('added')).toContain(tileKey(first!));
+    expect(stream.failing).toEqual({ givenUp: 0, nextMs: undefined });
     now.mockRestore();
   });
 
@@ -388,6 +453,28 @@ describe('the ring stream', () => {
     expect(list('rebuilt')).toHaveLength(count - 2);
     expect(dropped()).toHaveLength(0);
     expect(changes.flatMap(({ failed }) => failed)).toHaveLength(1);
+    // A full answer that has nothing more ends the trying too.
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1e6);
+    const [second] = tilesInView(camera()).slice(1);
+    fetchTile.mockResolvedValueOnce(featuresAt(second!, 2));
+    expect(stream.failing.nextMs).toBe(0);
+    stream.setView(camera());
+    await all();
+    expect(stream.failing).toEqual({ givenUp: 0, nextMs: undefined });
+    now.mockRestore();
+  });
+
+  it('keeps a tile as it is when its build for new rules fails', async () => {
+    const { stream, all, waiting, changes } = setUp();
+    stream.setView(camera());
+    await all();
+    stream.setRules(rules('other'));
+    const { request, reply } = waiting.shift()!;
+    if (request.type === 'build') reply({ type: 'failed', job: request.job, error: 'no' });
+    await all();
+    expect(changes.flatMap(({ failed }) => failed)).toHaveLength(1);
+    expect(stream.failing).toEqual({ givenUp: 0, nextMs: undefined });
+    expect(changes.at(-1)!.pending).toBe(0);
   });
 
   it('says nothing after it was ended', async () => {

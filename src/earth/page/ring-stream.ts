@@ -24,14 +24,16 @@ const KEPT_MARGIN = 0.5;
 /** A loaded tile keeps its level until it is this far past the limit, metres: a camera on the
  * limit does not have it built to and fro. */
 const LEVEL_MARGIN_M = 200;
-/** Tiles fetched at once. The first goes alone: on a slow link others beside it only delay the
- * first buildings. */
+/** Tiles fetched at once. The first goes alone until it is there or has failed: on a slow link
+ * others beside it only delay the first buildings. */
 const FETCHES = 4;
 /** What a tile is first built at where levels are asked for: a quarter of the work, so that
  * something stands soon. Its own level follows when all tiles in view are shown. */
 const FIRST_LEVEL: Detail = 'light';
 /** After a failure a tile is left alone this long, and each time twice as long. */
 const REST_MS = 4000;
+/** After so many failures it is not tried again until `retry`. */
+const TRIES = 3;
 
 /** The rank of a tile kept though it is out of the view: after all others. */
 const ASIDE = 1e9;
@@ -100,6 +102,7 @@ export class RingStream implements Stream {
   private change = nothing();
   private telling = false;
   private lastPending = 0;
+  private camera?: Camera;
   private over = false;
 
   constructor(
@@ -113,6 +116,7 @@ export class RingStream implements Stream {
 
   setView(camera: Camera) {
     if (this.over) return;
+    this.camera = camera;
     const wanted = this.within(
       tilesInView(camera).map((tile) => ({ tile, detail: this.detailFor(tile, camera) })),
     );
@@ -151,6 +155,25 @@ export class RingStream implements Stream {
     for (const { worker } of this.pool) worker.terminate();
     this.entries.clear();
     this.pool.length = 0;
+  }
+
+  /** Of the tiles in view, those that failed: how many are given up, and the ms until the next of
+   * the others may be tried again, by `setView`. */
+  get failing() {
+    const past = this.camera
+      ? tilesInView(this.camera).flatMap((tile) => this.resting.get(tileKey(tile)) ?? [])
+      : [];
+    const next = Math.min(...past.map(({ until }) => until));
+    return {
+      givenUp: past.filter(({ until }) => until === Infinity).length,
+      nextMs: next < Infinity ? Math.max(0, next - performance.now()) : undefined,
+    };
+  }
+
+  /** Tries at once all that failed. */
+  retry() {
+    this.resting.clear();
+    if (this.camera) this.setView(this.camera);
   }
 
   /** The bytes of the tiles shown. */
@@ -228,7 +251,8 @@ export class RingStream implements Stream {
   private work() {
     const inOrder = [...this.entries.values()].sort((a, b) => a.rank - b.rank);
     let fetching = inOrder.filter((entry) => entry.fetching).length;
-    const atOnce = inOrder.some(({ features }) => features) ? FETCHES : 1;
+    const oneCame = inOrder.some(({ features }) => features) || this.resting.size > 0;
+    const atOnce = oneCame ? FETCHES : 1;
     // The full answers wait until every tile has its first one.
     const lacking = inOrder.filter(({ features }) => !features);
     const wanting = lacking.length ? lacking : inOrder.filter(({ features }) => features!.partial);
@@ -280,6 +304,8 @@ export class RingStream implements Stream {
         before.subdivision === features.subdivision;
       if (!same) entry.answer++;
       entry.features = features;
+      // Nothing is left to try where no build follows.
+      if (entry.shown && !features.partial) this.resting.delete(tileKey(entry.tile));
     } catch (error) {
       if (stop.signal.aborted) return;
       // Without a quick answer the full one is asked for.
@@ -313,8 +339,12 @@ export class RingStream implements Stream {
   private addWorker() {
     const made: PoolWorker = { worker: this.options.newWorker() };
     made.worker.onmessage = ({ data }: MessageEvent<BuildReply>) => this.answered(made, data);
-    // A worker that cannot run at all says so here, without a job's number.
+    // A worker that cannot run at all says so here, without a job's number, and often before it has
+    // one. It would never answer: the next tile gets a new one.
     made.worker.onerror = (event) => {
+      if (!this.pool.includes(made)) return;
+      this.pool.splice(this.pool.indexOf(made), 1);
+      made.worker.terminate();
       if (made.job !== undefined)
         this.answered(made, {
           type: 'failed',
@@ -363,16 +393,18 @@ export class RingStream implements Stream {
 
   private fail(entry: Entry, reason: 'fetch' | 'build', error: string) {
     const key = tileKey(entry.tile);
-    const times = (this.resting.get(key)?.times ?? 0) + 1;
-    this.resting.set(key, { until: performance.now() + REST_MS * 2 ** (times - 1), times });
     this.change.failed.push({ tile: entry.tile, error });
-    // A tile that has a first answer keeps it, and its full one is asked for after the rest.
-    if (reason === 'fetch' && entry.features) return;
     // A tile that is shown stays as it is; its build is not tried again.
     const { rulesCount: rules } = this;
     const { answer, detail: asked } = entry;
-    if (entry.shown) Object.assign(entry.shown, { rules, answer, asked });
-    else this.entries.delete(key);
+    if (entry.shown && reason === 'build')
+      return void Object.assign(entry.shown, { rules, answer, asked });
+    const times = (this.resting.get(key)?.times ?? 0) + 1;
+    const until = times < TRIES ? performance.now() + REST_MS * 2 ** (times - 1) : Infinity;
+    this.resting.set(key, { until, times });
+    // A tile that has a first answer keeps it, and its full one is asked for after the rest.
+    if (reason === 'fetch' && entry.features) return;
+    this.entries.delete(key);
   }
 
   /** Reports what has changed, once for all that changed in this turn. */

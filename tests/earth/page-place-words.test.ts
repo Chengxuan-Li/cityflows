@@ -35,6 +35,8 @@ describe('a link that someone sent', () => {
   it('names the page only where it is a name', () => {
     const heading = (name: string) => readAddress(sent(name))!.place!.name;
     for (const name of [
+      'Halle (Saale)',
+      '6th of October City',
       'São João del-Rei',
       "'s-Hertogenbosch",
       'St. Gallen',

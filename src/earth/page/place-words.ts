@@ -14,7 +14,7 @@ const LONGEST = 60;
 /** A text that reads as a place's name, on one line; undefined for any other. */
 export function cleanName(text: string | undefined): string | undefined {
   const name = text?.replace(/\s+/g, ' ').trim() ?? '';
-  const isName = /^[\p{L}\p{M} \-'’.,]*$/u.test(name) && /\p{L}/u.test(name);
+  const isName = /^[\p{L}\p{M}\d ()\-'’.,]*$/u.test(name) && /\p{L}/u.test(name);
   return isName && [...name].length <= LONGEST ? name : undefined;
 }
 

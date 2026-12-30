@@ -22,6 +22,9 @@ export function awayKm(a: { lon: number; lat: number }, b: { lon: number; lat: n
   return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/** Further than this from where a place was chosen, a view is of another one, km. */
+export const AWAY_KM = 15;
+
 /** How long the way takes, ms: longer the more the picture changes. */
 export function flightMs(from: Pick<View, 'lon' | 'lat' | 'zoom'>, to: View) {
   const climb = Math.max(0, Math.log2(Math.max(1, awayKm(from, to))) - 1) * 180;

@@ -1,12 +1,13 @@
 /** The rules on the page: the panel at the side, the count of what a change redrew, and what the
  * address holds of them. main.ts gives it the page's parts and tells it what happens. */
 import './rules-wire.css';
-import type { Map as GlMap } from 'maplibre-gl';
 import { tileKey, type Camera, type FetchTile, type Rules, type StreamChange } from '../contract';
 import { mountRulesPanel, type RulesPanel } from '../rules/panel';
 import { countryAt } from '../tiles';
 import type { Place } from './address';
+import { AWAY_KM, awayKm } from './arrival';
 import { ChangeCount } from './change-count';
+import { copied } from './copy';
 import { tilesInView } from './footprint';
 import { groundInView, middlesOf, type Middles } from './in-view';
 import { mappedRoofs } from './mapped-roofs';
@@ -21,7 +22,6 @@ const COPIED_MS = 2500;
 interface Parts {
   /** Where the panel goes. */
   element: HTMLElement;
-  map: Pick<GlMap, 'on'>;
   /** The view, or the one a flight ends at. */
   camera(): Camera;
   setRules(rules: Rules): void;
@@ -31,6 +31,8 @@ interface Parts {
   link(): string;
   /** Told the place's own rules, once known, and the visitor's while they differ. */
   onRules(own?: Rules, changed?: Rules): void;
+  /** The visitor has moved away from the place by hand: it is not the page's any more. */
+  onLeft(): void;
 }
 
 const markup = `
@@ -50,7 +52,8 @@ const markup = `
 
 const buildings = (n: number) => `${n.toLocaleString('en')} building${n === 1 ? '' : 's'}`;
 
-export function wireRules({ element, map, camera, setRules, keepAddress, link, onRules }: Parts) {
+export function wireRules(parts: Parts) {
+  const { element, camera, setRules, keepAddress, link, onRules, onLeft } = parts;
   element.innerHTML = markup;
   const part = <T extends HTMLElement>(name: string) => element.querySelector<T>(`.side-${name}`)!;
   const count = new ChangeCount();
@@ -59,7 +62,8 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
   let given: Rules | undefined;
   /** Whether the next change is a new one, and not the next step of a dragged slider. */
   let fresh = true;
-  let chosen = false;
+  /** Where the rules' place was chosen. */
+  let chosenAt: { lon: number; lat: number } | undefined;
 
   const regional = () => import('../rules/regional');
   // Its file is here before a place is chosen; what fails now is tried again then.
@@ -155,36 +159,39 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
   });
   let saying: ReturnType<typeof setTimeout> | undefined;
   part('link').addEventListener('click', () => {
-    void navigator.clipboard
-      .writeText(link())
-      .then(
-        () => 'Link copied',
-        () => 'Copy it from the address bar',
-      )
-      .then((said) => {
-        part('link').textContent = said;
-        clearTimeout(saying);
-        saying = setTimeout(() => (part('link').textContent = 'Copy link'), COPIED_MS);
-      });
+    void copied(link()).then((done) => {
+      part('link').textContent = done ? 'Link copied' : 'Copy it from the address bar';
+      clearTimeout(saying);
+      saying = setTimeout(() => (part('link').textContent = 'Copy link'), COPIED_MS);
+    });
   });
 
   /** The visitor chose a place, or an address names one. */
   function choose(at: { lon: number; lat: number }, place?: Place, inAddress?: string) {
-    chosen = true;
+    chosenAt = at;
     clearTimeout(resting);
     count.clear();
     rules.choose(at, place, inAddress);
     tellCount();
   }
-  map.on('moveend', () => {
+  const isAway = (view: { lon: number; lat: number }) =>
+    chosenAt !== undefined && awayKm(chosenAt, view) > AWAY_KM;
+  /** The map has come to rest. */
+  function moved() {
     const view = camera();
-    // A town that was reached by hand, without a choice, has its region's rules too.
-    if (!chosen && view.zoom >= view.minZoom) choose(view);
+    if (view.zoom >= view.minZoom && (!chosenAt || isAway(view))) {
+      if (chosenAt) onLeft();
+      // A town that was reached by hand has its region's rules too; the visitor's own stay.
+      choose(view, undefined, rules.inAddress);
+    }
     tellCount();
-  });
+  }
 
   return {
     choose,
+    moved,
+    /** Whether a view is of another place than the one chosen. */
+    isAway,
     /** For the stream's `fetchTile`: see `PlaceRules.first`. */
     first(fetchTile: FetchTile): FetchTile {
       return rules.first(async (z, x, y, signal) => {
