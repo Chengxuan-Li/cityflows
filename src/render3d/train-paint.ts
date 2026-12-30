@@ -360,7 +360,14 @@ void sideMarks(inout vec3 c,inout vec3 glow,int t,int f) {
     decal(c,vec2(x+.27,2.55-p.y),vec2(1.89,.43),uProduct);
     decal(c,vec2(x+1.69,2.55-p.y),vec2(1.3,.32),0);
   #else
-    led(c,glow,vec2(x-3.17,1.717-p.y),vec2(1.91,.244));
+    #ifdef TRAIN_EXPRESS
+      // Use the first entrance, which is aft on the cab car and forward on coaches.
+      vec3 entry=uDoors[t*6];
+      float signX=entry.x*(vHalf-1.59)+entry.y;
+      led(c,glow,vec2(x-signX*sign(p.z),uWindows.y-.19-p.y),vec2(1.68,.235));
+    #else
+      led(c,glow,vec2(x-3.17,1.717-p.y),vec2(1.91,.244));
+    #endif
     if(uProduct==ICE || uProduct==IC) decal(c,vec2(x+2.91,1.36-p.y),vec2(1.33,.34),0);
     if(uProduct==NIGHTJET || uProduct==FLIX) decal(c,vec2(x,1.356-p.y),vec2(4.26,.733),uProduct);
     else if(uProduct!=ICE || (f&3)==0) decal(c,vec2(x,1.075-p.y),vec2(2.46,.469),uProduct);
