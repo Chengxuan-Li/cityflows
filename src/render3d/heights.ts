@@ -45,6 +45,7 @@ import { createTerrain, terrainHeights, type Terrain } from './terrain';
 import { walkLevels } from './walk';
 import { barriersOf } from './water-barriers';
 import { terrainWater, waterLevels } from './water';
+import { finish } from './steps';
 
 const nearest = new WeakMap<readonly Vec2[], (p: Vec2) => number>();
 
@@ -144,7 +145,11 @@ export function heightSlopeAt(road: RoadHeight, s: number): number {
   );
 }
 
-export function cityHeights(city: CompiledCity, source: CityGeometry) {
+export const cityHeights = (city: CompiledCity, source: CityGeometry) =>
+  finish(heightParts(city, source));
+
+/** `cityHeights`, a little at a time (steps.ts). */
+export function* heightParts(city: CompiledCity, source: CityGeometry) {
   const profiles = gradeProfiles(city);
   const nodeGrades = city.nodes.map((n) => n.grade),
     roadGrades = city.roads.map((r) => r.grade);
@@ -158,6 +163,7 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
     source.context?.features,
     source.terrain ? gradedGround(city, createTerrain(source.terrain, [], raw), raw) : raw,
   );
+  yield;
   const water = waterUnder(features, !source.terrain, source.terrain ? terrain : undefined);
   const spans = source.terrain
     ? bridgeSpans(
@@ -168,9 +174,12 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
         barriersOf(features).flatMap((b) => b.pieces),
       )
     : undefined;
+  yield;
   const clearance = profileBridges(city, features, water, roads, nodes, walks, spans);
+  yield;
   const bankPaths = profileBankPaths(city, source, water, roads, walks, spans);
   const dipped = new Set(bankPaths.dipped);
+  yield;
   const joins = profileRampJoins(city, source, roads, nodes, walks, spans);
   const ramped = new Set(joins.carried);
   /** A junction's height above the ground (before the terrain is added below). */

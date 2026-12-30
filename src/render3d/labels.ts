@@ -44,6 +44,7 @@ import { buildingHeights, buildingPieces } from './roofs';
 import { elevatorLandings, elevatorPoints, elevatorTopM, isElevator } from './elevators';
 import { buildingBase } from './footing';
 import { MapIcons } from './map-icons';
+import { finish } from './steps';
 import { calloutSubjects, placeCallouts, type Callout3D, type CalloutSubject } from './callouts';
 
 /**
@@ -1446,11 +1447,21 @@ export class Labels3D {
   }
 
   /** The candidates of a new city or source, and the heights of a new 3D build. */
-  setCity(city: CompiledCity, source: CityGeometry, heights: ReturnType<typeof cityHeights>) {
+  setCity(...args: Parameters<Labels3D['cityParts']>) {
+    finish(this.cityParts(...args));
+  }
+  /** `setCity`, a little at a time (steps.ts). */
+  *cityParts(
+    city: CompiledCity,
+    source: CityGeometry,
+    heights: ReturnType<typeof cityHeights>,
+  ): Generator<undefined, void> {
     if (city !== this.city || source !== this.source) {
       this.candidates = textKinds(labelCandidates(city, source));
       this.shown = this.layers ? shownCandidates(this.candidates, this.layers) : this.candidates;
+      yield;
       this.areas = pointAreas(city, source, this.candidates);
+      yield;
       this.icons.setCity(city, source);
       this.subjects = calloutSubjects(city, source);
     }
@@ -1473,9 +1484,11 @@ export class Labels3D {
     }
     this.pointHeight = (p) => heights.terrain.groundAt(p.x, p.y);
     this.lines = sampleLines(this.candidates, (p) => surface.get(p) ?? this.pointHeight(p));
+    yield;
     this.buildings = new Occluders(
       buildingPrisms(source.context?.features ?? [], heights.terrain, city.walk),
     );
+    yield;
     this.decks = new Occluders(deckPrisms(city, heights));
     this.placed = [];
     this.icons.clear();

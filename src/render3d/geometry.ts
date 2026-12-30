@@ -12,8 +12,9 @@ import { signalLayout } from './signals';
 import { mapPalettes, placeColors, type MapPalette } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import {
-  cityHeights,
   heightAt,
+  heightParts,
+  type cityHeights,
   raisedRoad,
   roadStation,
   roadSurfaceAt,
@@ -156,7 +157,7 @@ export function* buildGeometryParts(
   palette: MapPalette = mapPalettes.light,
 ) {
   city = paintedCity(city);
-  const heights = cityHeights(city, source);
+  const heights = yield* heightParts(city, source);
   yield;
   // TASK-523: typed arrays, outside the JS heap (`Floats`).
   const surfaces = new Floats(),

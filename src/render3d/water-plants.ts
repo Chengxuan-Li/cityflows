@@ -24,6 +24,7 @@ import { leafy } from './crowns';
 import { modelShrub, valueNoise } from './ground-cover';
 import { shrubMeshes } from './shrubs';
 import type { WaterLevel } from './water';
+import { finish } from './steps';
 
 // The model city's water plants (docs/decisions/2026-12-09-model-city-style.md), as a painted
 // park's pond has them: lily pads in drifts on still water a few metres out from the bank, with a
@@ -119,7 +120,11 @@ export interface WaterPlantSpots {
  * ground's height; `mapped` the map's water areas, which say what kind of water each body is
  * (`waterKind`), and its piers; `built(x, y)` the share built up round a point (no reeds or willows
  * on a city quay). Reeds grow only off a soft bank, where the ground inland is open. */
-export function waterPlantSpots(
+export const waterPlantSpots = (...args: Parameters<typeof waterPlantParts>) =>
+  finish(waterPlantParts(...args));
+
+/** `waterPlantSpots`, a little at a time (steps.ts). */
+export function* waterPlantParts(
   levels: readonly WaterLevel[],
   focus: Vec2,
   radiusM: number,
@@ -127,7 +132,7 @@ export function waterPlantSpots(
   groundAt: (x: number, y: number) => number,
   mapped: readonly MappedArea[] = [],
   built?: (x: number, y: number) => number,
-): WaterPlantSpots {
+): Generator<undefined, WaterPlantSpots> {
   const spots: WaterPlantSpots = { pads: [], reeds: [], willows: [], shrubs: [] };
   const willowCells = new Set<string>();
   const decks = mapped.filter((f) => f.sub === 'pier' && f.rings[0]?.length);
@@ -160,6 +165,7 @@ export function waterPlantSpots(
         let inward = { x: -along.y, y: along.x };
         const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
         if (Math.hypot(mid.x - focus.x, mid.y - focus.y) > radiusM + length) continue;
+        yield;
         if (!inWater(level, { x: mid.x + inward.x * 0.5, y: mid.y + inward.y * 0.5 }))
           inward = { x: -inward.x, y: -inward.y };
         for (let t = 0; t < length; t += step) {

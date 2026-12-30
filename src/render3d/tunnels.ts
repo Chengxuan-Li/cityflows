@@ -21,6 +21,7 @@ import type { CompiledCity, CRoad } from '../network';
 import { railHeightAt, type RailHeights } from '../network/rail';
 import { gradeAt, heightAt, railEnvelope, railPortalGroups, type cityHeights } from './heights';
 import { GROUND_STENCIL } from './water';
+import { finish } from './steps';
 
 /**
  * Tunnels seen from above: the open approach of a road tunnel (the ramp cut, a trench between
@@ -541,7 +542,11 @@ function railPortals(
   return mouths;
 }
 
-export function buildTunnels(city: CompiledCity, heights: Heights, rail: RailHeights | undefined) {
+export const buildTunnels = (city: CompiledCity, heights: Heights, rail: RailHeights | undefined) =>
+  finish(tunnelParts(city, heights, rail));
+
+/** `buildTunnels`, a little at a time (steps.ts). */
+export function* tunnelParts(city: CompiledCity, heights: Heights, rail: RailHeights | undefined) {
   const start = performance.now();
   const solid = new Builder(),
     dark = new Builder();
@@ -604,6 +609,7 @@ export function buildTunnels(city: CompiledCity, heights: Heights, rail: RailHei
     : 1;
   const { wall, coping, floor } = tunnel.colors;
   for (const ring of rings) {
+    yield;
     const n = ring.length;
     const normals = ring.map((a, i) => {
       const b = ring[(i + 1) % n]!,
@@ -662,10 +668,12 @@ export function buildTunnels(city: CompiledCity, heights: Heights, rail: RailHei
         if (end) solid.quad(v(p, f), v(o, f), v(o, t), v(p, t), wall);
     }
   }
+  yield;
   for (const triangle of cells(rings)) {
     const [a, b, c] = triangle.map((p) => [p.x, floorAt(p) - 0.06, p.y]);
     solid.triangle(a!, b!, c!, floor);
   }
+  yield;
   for (const portal of roads.portals) buildPortal(solid, portal);
   const group = new Group();
   group.name = 'tunnels';

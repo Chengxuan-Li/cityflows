@@ -9,6 +9,7 @@ import { mapPalettes } from '../../render/style';
 import { defaultLayers } from '../../render/types';
 import { keepWalkGeometry } from '../../render/walk-geometry';
 import { Scene3D } from '../../render3d/scene';
+import { keepRippleBytes } from '../../render3d/water-ripples';
 import type { View } from '../page/address';
 import type { BuiltPiece } from './wire';
 import { Around } from './around';
@@ -28,7 +29,9 @@ const daylight: VisualSettings = {
 };
 /** What a frame may spend on building the scene, ms. */
 const SLICE_MS = 12;
-const LONG_MS = 150;
+const LONG_MS = 100;
+/** A draw that leaves room for more in the next one, ms. */
+const LIGHT_MS = 25;
 /** The scene draws stops and stations as signs without a name, to be asked: nobody can ask here. */
 const LABELS = labelLayersOf({ ...defaultLayers, stopNames: false, stationNames: false });
 const NO_LABELS = { ...LABELS, roadNames: false, placeNames: false };
@@ -70,6 +73,7 @@ export class TownScene {
     this.scene = new Scene3D(this.canvas);
     this.scene.trainsRun = false;
     this.scene.extrasFollow = false;
+    this.scene.byPart = true;
     this.around = new Around(this.scene.outside, (grid, rect) =>
       this.scene.setBuiltDensity(grid, rect),
     );
@@ -97,6 +101,7 @@ export class TownScene {
   /** Builds a piece and draws it, hidden, from some views, so that its programs are there for the pieces
    * that come. */
   async warm(piece: BuiltPiece, views: readonly View[], current: () => boolean) {
+    if (piece.ripples) keepRippleBytes(piece.ripples);
     this.instead = views[0];
     try {
       await this.build(piece, current);
@@ -195,10 +200,20 @@ export class TownScene {
     await scene.whenStyled();
     end();
     part = 'first draws';
+    const meshes = scene.firstDraws();
+    meshes.next();
     for (const step of this.around.oneByOne()) {
       held(() => this.draw());
       await nextFrame();
       void step;
+    }
+    // More of them a frame while they are light.
+    for (let done = false, many = 1; !done;) {
+      for (let i = 0; i < many && !done; i++) done = !!meshes.next().done;
+      const at = performance.now();
+      held(() => this.draw());
+      many = performance.now() - at < LIGHT_MS ? 2 * many : 1;
+      await nextFrame();
     }
     end();
     scene.keepPrograms();

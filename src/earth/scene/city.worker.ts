@@ -1,5 +1,6 @@
 /** Reads and builds a piece off the page's thread. The page ends it to give a piece up. */
 import { TILE_Z } from '../contract';
+import { rippleBytes } from '../../render3d/water-ripples';
 import { rulesFor } from '../rules/regional';
 import { createTiles } from '../tiles';
 import { meshesOf } from './meshes';
@@ -62,6 +63,7 @@ function specimen(id: number) {
     ...{ city, compiled, rules, without, ms: {} },
     ...meshesOf(city, compiled, rules),
     plain: { made: plainTile(houses, streets, rules), frame: houses.frame },
+    ripples: rippleBytes(),
   });
 }
 

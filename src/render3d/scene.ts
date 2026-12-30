@@ -95,7 +95,7 @@ import { tramStopSize } from '../render/tram-stops';
 import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
 import { treeCap, vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
 import { placeDetailsParts, type placeStreet } from '../render/street';
-import { buildStreet } from './street';
+import { streetParts, type buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
 import { vehicleRegion } from './vehicle-models';
 import { buildWalkSignals, Walkers3D } from './walkers';
@@ -108,10 +108,10 @@ import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
 import { groundTier, setGroundTier } from './ground-depth';
 import { buildWalkParts } from './walk';
-import { buildFootbridges } from './footbridges';
+import { footbridgeParts } from './footbridges';
 import { buildMonorail } from './monorail';
 import { pickRail3D, railParts, type buildRail } from './rail';
-import { buildTunnels, markTrench, skipTrench } from './tunnels';
+import { markTrench, skipTrench, tunnelParts, type buildTunnels } from './tunnels';
 import { fadePaint, TrackDetail3D } from './track-detail';
 import { trackRise } from './track-rise';
 import { buildCatenary } from './catenary';
@@ -162,12 +162,12 @@ import { pileGround, SnowPiles } from './snow-banks';
 import { RoofSnow } from './roof-snow';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
-import { guessedRoofs } from './guessed-roofs';
+import { guessedRoofParts, type guessedRoofs } from './guessed-roofs';
 import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
-import { groveTrees } from './groves';
-import { buildWaterPlants, waterPlantSpots } from './water-plants';
+import { groveParts } from './groves';
+import { buildWaterPlants, waterPlantParts } from './water-plants';
 import { slopeTrees } from './slopes';
 import { builtDensity, type BuiltDensity } from './built-density';
 import { lightGrid, type LightGrid } from './light-grid';
@@ -329,6 +329,8 @@ export class Scene3D {
   /** Off, the style's extras (roof props, groves and the like) stay where they were built when the view
    * moves on: a town of src/earth/scene is small enough to have them all. */
   extrasFollow = true;
+  /** The programs of a precompiled build are asked for one part of the city at a time. */
+  byPart = false;
   private selectedTrain: string | null = null;
   private railSelection: string | undefined;
   private source: CityGeometry | undefined;
@@ -651,9 +653,10 @@ export class Scene3D {
     // On terrain the ground made below (and its tiles) leaves the rail cuttings open.
     openGround(terrain, this.rail.openedGround);
     this.earthworks = undefined;
+    yield;
     this.paintEarthworks(renderedSource);
     yield;
-    this.tunnels = buildTunnels(city, geometry.heights, this.rail.heights);
+    this.tunnels = yield* tunnelParts(city, geometry.heights, this.rail.heights);
     yield;
     const cutting = this.rail.group.getObjectByName('rail cutting footprint');
     if (cutting) markTrench(cutting as Mesh);
@@ -755,9 +758,11 @@ export class Scene3D {
     this.canvas.dataset.turbines = this.turbines ? JSON.stringify(this.turbines.counts()) : '';
     yield cityParts[4]!;
     this.content.add(this.rail.group);
+    yield;
     this.catenary = buildCatenary(city, geometry.heights, this.rail.heights, rise);
     this.catenary.setBelowGround(this.belowGround);
     this.content.add(this.catenary.group);
+    yield;
     this.power = buildPower(renderedSource.context?.features ?? [], (x, y) =>
       terrain.groundAt(x, y),
     );
@@ -843,12 +848,14 @@ export class Scene3D {
       footways: add(walk.footways, this.palette.walk.footway, false),
       steps: add(walk.steps, this.palette.walk.steps, false),
     };
-    const footbridges = buildFootbridges(city, renderedSource, geometry.heights);
+    yield;
+    const footbridges = yield* footbridgeParts(city, renderedSource, geometry.heights);
     this.footbridges = footbridges.group;
     this.bankCuts = footbridges.opensGround;
     this.inBankCut = footbridges.inCut;
     this.content.add(footbridges.group);
     this.canvas.dataset.footbridges = JSON.stringify(footbridges.counts);
+    yield;
     const monorail = buildMonorail(city, renderedSource, geometry.heights, this.rail.heights);
     this.monorail = monorail?.group;
     if (monorail) {
@@ -866,6 +873,7 @@ export class Scene3D {
     this.canvas.dataset.treeCap = String(placed.capped);
     // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
     const clear = this.vegetationClear();
+    yield;
     const kept = placed.trees.filter((t) =>
       clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
     );
@@ -879,6 +887,7 @@ export class Scene3D {
       kept,
       Math.max(0, treeCap - generated),
     );
+    yield;
     this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
     this.treeCounts = { ...placed.counts, wood: placed.counts.wood + banks.length };
     this.canvas.dataset.treeCounts = JSON.stringify(this.treeCounts);
@@ -888,6 +897,7 @@ export class Scene3D {
     };
     this.treeLook = '';
     this.buildTrees();
+    yield;
     // The allotments' sheds and hedges, laid out as their plots on the ground and their trees.
     this.allotments = buildAllotments(
       allotmentLayouts(asMapped(source)).values(),
@@ -936,7 +946,8 @@ export class Scene3D {
     this.streetCounts = furniture.counts;
     this.canvas.dataset.streetCounts = JSON.stringify(furniture.counts);
     this.canvas.dataset.streetPlacementMs = String(performance.now() - streetStart);
-    this.street = buildStreet(furniture, city, geometry.heights);
+    this.street = yield* streetParts(furniture, city, geometry.heights);
+    yield;
     this.street.signs.add(buildBeacons(city, renderedSource, geometry.heights));
     this.content.add(this.street.group);
     this.night = {
@@ -968,6 +979,7 @@ export class Scene3D {
       paint,
       add(geometry.crossings, markingThemes[cityMarkingTheme(source)].colors.stop, false),
     ];
+    yield;
     const lots = lotGeometry(city, renderedSource, terrain);
     this.lotSurface = add(lots.surface, this.palette.context.parking, false);
     if (opensGround) skipTrench(this.lotSurface.material);
@@ -1124,7 +1136,9 @@ export class Scene3D {
     this.ground.renderOrder = 2;
     setGroundTier(this.ground.material, groundTier.base);
     // TASK-488: water below the land behind its banks; on terrain it follows the ground.
+    yield;
     this.water = this.addWater(renderedSource, this.palette);
+    yield;
     this.applyWater();
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
@@ -1157,8 +1171,10 @@ export class Scene3D {
     }
     yield cityParts[11]!;
     this.setBelowGround(this.belowGround);
-    this.labels.setCity(city, source, geometry.heights);
+    yield* this.labels.cityParts(city, source, geometry.heights);
+    yield;
     this.overlays.setCity(city, source, geometry.heights);
+    yield;
     this.updateOverlayDataset();
     this.updateLabelDataset();
     this.signalCity = city;
@@ -1190,6 +1206,13 @@ export class Scene3D {
     if (styleExtras(this.styles.selected))
       yield* this.styleExtrasParts(styleExtras(this.styles.style));
     yield;
+    if (this.byPart) {
+      if (this.styles.selected !== 'standard') this.styles.compileGrade();
+      for (const part of [...this.content.children]) {
+        void this.styles.prepare(part, this.scene, this.styles.selected, this.styleParts());
+        yield;
+      }
+    }
     this.styles.compileAsync(this.scene, this.styleParts()).then(done, done);
     while (!compiled) yield;
   }
@@ -1347,6 +1370,31 @@ export class Scene3D {
   /** Compiles what the scene holds now in the background, before it is drawn for the first time. */
   async compileAhead() {
     await this.styles.compileAsync(this.scene, this.styleParts());
+  }
+
+  /** Takes the city's meshes out of the picture and puts back one more at each step, for a caller that
+   * draws in between: what each brings to the graphics card then comes in a frame of its own. */
+  *firstDraws(): Generator<undefined> {
+    const hidden: { mesh: Object3D; mask: number }[] = [];
+    this.content.traverse((mesh) => {
+      if (!(mesh instanceof Mesh)) return;
+      hidden.push({ mesh, mask: mesh.layers.mask });
+      mesh.layers.mask = 0;
+    });
+    const back = () => {
+      const next = hidden.shift();
+      if (next) next.mesh.layers.mask |= next.mask;
+      this.invalidate();
+    };
+    try {
+      while (hidden.length) {
+        yield;
+        back();
+      }
+      yield;
+    } finally {
+      while (hidden.length) back();
+    }
   }
 
   /** The programs compiled so far stay when their materials go, for a scene that is built again. */
@@ -1507,7 +1555,7 @@ export class Scene3D {
       const works = worksBuildings(features);
       const guessed =
         extras?.guessedRoofs && this.buildings
-          ? guessedRoofs(
+          ? yield* guessedRoofParts(
               this.geometry.context.roofs,
               works,
               centre,
@@ -1592,7 +1640,7 @@ export class Scene3D {
       let groves: NonNullable<typeof this.styleExtras>['groves'];
       if (extras?.groves && this.trees) {
         const look = this.currentTreeLook();
-        const trees = groveTrees(
+        const trees = yield* groveParts(
           features,
           centre,
           1500,
@@ -1602,6 +1650,7 @@ export class Scene3D {
         );
         const vegetation = buildVegetation(trees, this.trees.groundAt, look);
         vegetation.group.name = 'groves';
+        yield;
         const crowns = crownTwins(vegetation.group, look.season === 'winter');
         group.add(vegetation.group);
         groves = { vegetation, crowns, count: trees.length };
@@ -1611,7 +1660,7 @@ export class Scene3D {
       const waterPlants =
         extras?.groves && this.water
           ? buildWaterPlants(
-              waterPlantSpots(
+              yield* waterPlantParts(
                 this.water.levels,
                 centre,
                 1500,

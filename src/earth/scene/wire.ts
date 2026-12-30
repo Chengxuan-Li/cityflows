@@ -52,6 +52,8 @@ export interface BuiltPiece {
   ms: Record<string, number>;
   /** The specimen as a tile of the surroundings too. */
   plain?: { made: PlainTile; frame: { lon: number; lat: number } };
+  /** With the specimen: the water's ripples, baked (render3d/water-ripples.ts). */
+  ripples?: Uint8Array<ArrayBuffer>;
 }
 type WirePiece = Omit<BuiltPiece, 'compiled' | 'made' | 'walks'> & {
   made: WireMade;
@@ -59,8 +61,8 @@ type WirePiece = Omit<BuiltPiece, 'compiled' | 'made' | 'walks'> & {
 /** What a worker tells of a piece, in turn: each message is read by the page in one go, so that a large
  * piece comes in several. */
 export type PieceReply =
-  | { type: 'network'; compiled: Omit<WireCompiled, 'walk'> }
-  | { type: 'walk'; walk: CompiledCity['walk']; walks: WireWalks }
+  | { type: 'part'; of: 'network' | 'walk'; key: string; value: unknown }
+  | { type: 'walks'; walks: WireWalks }
   | ({ type: 'built'; id: number } & WirePiece)
   | { type: 'failed'; id: number; error: string };
 
@@ -97,6 +99,17 @@ function unpackWalks({ shapes, rings, corners }: WireWalks): BuiltPiece['walks']
   }));
 }
 
+/** How many entries of a list, or shapes, go in one message. */
+const AT_ONCE = 400;
+function* inRuns<T>(list: readonly T[]) {
+  for (let i = 0; i < list.length || !i; i += AT_ONCE) yield list.slice(i, i + AT_ONCE);
+}
+function* partsOf(of: 'network' | 'walk', whole: object): Generator<[PieceReply, ArrayBuffer[]]> {
+  for (const [key, value] of Object.entries(whole))
+    for (const run of Array.isArray(value) ? inRuns(value) : [value])
+      yield [{ type: 'part', of, key, value: run }, []];
+}
+
 /** The messages for a piece, each with the buffers it hands over. */
 export function sendPiece(
   id: number,
@@ -108,17 +121,15 @@ export function sendPiece(
   const [ground, buildings, detailedBuildings] = meshes.map((name) => arraysOf(context[name]));
   const arrays = { ground: ground!, buildings: buildings!, detailedBuildings: detailedBuildings! };
   const { walk, ...network } = compiled;
-  const extras = compiled.nodes.map(nodeExtras);
-  const packed = packWalks(walks);
+  const nodes = compiled.nodes.map(nodeExtras);
+  const wire = { ...network, laneSpatial: { data, byteOffset }, nodeExtras: nodes };
   return [
-    [
-      {
-        type: 'network',
-        compiled: { ...network, laneSpatial: { data, byteOffset }, nodeExtras: extras },
-      },
-      [],
-    ],
-    [{ type: 'walk', walk, walks: packed }, [packed.corners.buffer as ArrayBuffer]],
+    ...partsOf('network', wire),
+    ...partsOf('walk', walk),
+    ...Array.from(inRuns(walks), (run): [PieceReply, ArrayBuffer[]] => {
+      const packed = packWalks(run);
+      return [{ type: 'walks', walks: packed }, [packed.corners.buffer as ArrayBuffer]];
+    }),
     [
       { type: 'built', id, ...rest, made: { context: { ...context, ...arrays }, markings } },
       [...new Set([...Object.values(arrays), markings].flatMap(buffersIn))],
@@ -128,28 +139,38 @@ export function sendPiece(
 
 /** Puts a piece together from its messages; given each in turn, it answers with the piece at the last. */
 export function pieceReceiver() {
-  let network: Omit<CompiledCity, 'walk'> | undefined;
-  let walk: CompiledCity['walk'] | undefined;
-  let walks: BuiltPiece['walks'] = [];
+  const parts: Record<'network' | 'walk', Record<string, unknown>> = { network: {}, walk: {} };
+  const walks: BuiltPiece['walks'] = [];
   return (message: Exclude<PieceReply, { type: 'failed' }>): BuiltPiece | undefined => {
-    if (message.type === 'network') {
-      const { nodeExtras: extras, ...wire } = message.compiled;
-      const { data, byteOffset } = wire.laneSpatial;
-      wire.nodes.forEach((node, i) => restoreNodeExtras(node, extras[i]!));
-      network = { ...wire, laneSpatial: Flatbush.from(data, byteOffset) };
+    if (message.type === 'part') {
+      const { key, value } = message;
+      const into = parts[message.of];
+      const before = into[key];
+      if (Array.isArray(before)) for (const entry of value as unknown[]) before.push(entry);
+      else into[key] = value;
       return;
     }
-    if (message.type === 'walk') {
-      walk = message.walk;
-      walks = unpackWalks(message.walks);
+    if (message.type === 'walks') {
+      walks.push(...unpackWalks(message.walks));
       return;
     }
-    const { city, rules, without, ms, plain, made } = message;
+    const {
+      nodeExtras: extras,
+      laneSpatial,
+      ...network
+    } = parts.network as unknown as Omit<WireCompiled, 'walk'>;
+    network.nodes.forEach((node, i) => restoreNodeExtras(node, extras[i]!));
+    const { city, rules, without, ms, plain, ripples, made } = message;
     const { context, markings } = made;
     return {
       ...{ city, rules, without, ms, walks },
       ...(plain && { plain }),
-      compiled: { ...network!, walk: walk! },
+      ...(ripples && { ripples }),
+      compiled: {
+        ...network,
+        laneSpatial: Flatbush.from(laneSpatial.data, laneSpatial.byteOffset),
+        walk: parts.walk as unknown as CompiledCity['walk'],
+      },
       made: {
         context: {
           ...context,
