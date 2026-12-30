@@ -17,7 +17,8 @@ import { retryMap } from './map-retry';
 import { farLayers, FIRST_NAMES, LETTERS, MAP_SOURCE, mapStyle } from './map-style';
 import { RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
-import { label } from './place-words';
+import { keepOwn, withOwn } from './own-place';
+import { coordinates, label } from './place-words';
 import { wireRules } from './rules-wire';
 import { bindSearch, remembering } from './search';
 import { LEVELS, sparing } from './tile-levels';
@@ -43,7 +44,7 @@ const room = (small ? 200 : gigabytes < 8 ? 500 : 900) * 2 ** 20;
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const said = element('said');
 
-const start = readAddress(location.hash);
+const start = withOwn(location.hash, readAddress(location.hash));
 let place = start?.place;
 const opening = start?.view ?? START;
 
@@ -118,12 +119,12 @@ const newWorker = () => {
 };
 const rules = wireRules({
   element: element('rules'),
-  map,
   camera: () => cameraOf(bound ?? viewOf()),
   setRules: (next) => stream.setRules(next),
   keepAddress,
   link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
   onRules: (own, changed) => compare.setRules(own, changed),
+  onLeft: () => (place = undefined),
 });
 const detailOf = (distanceM: number) =>
   small || distanceM > guard.load.townReachM ? ('light' as const) : ('town' as const);
@@ -202,11 +203,10 @@ stream.onChange = (change) => {
   compare.heard(change);
   pending = change.pending;
   failures = change.failed.map(({ error }) => error);
-  if (failures.length) {
-    console.warn('tiles', failures);
-    clearTimeout(again);
-    again = setTimeout(look, 5000);
-  }
+  if (failures.length) console.warn('tiles', failures);
+  const { nextMs } = stream.failing;
+  clearTimeout(again);
+  if (nextMs !== undefined) again = setTimeout(look, nextMs + 50);
   tell();
 };
 onSourceChange(() => (element('fallback').hidden = false));
@@ -232,17 +232,23 @@ function tell() {
   // Nearer than this the map lies under the heading, which is told apart from the dark sky only.
   document.body.toggleAttribute('data-land', map.getZoom() > START.zoom + 0.5);
   element('place').hidden = !near;
-  element('place-name').textContent = place?.name ?? 'This place';
-  element('place-state').textContent = failures.length
-    ? 'Some buildings could not be loaded. Trying again.'
-    : bound
-      ? 'On the way'
+  element('place-name').textContent = place?.name ?? coordinates(bound ?? viewOf());
+  const { givenUp, nextMs } = stream.failing;
+  element('place-state').textContent = bound
+    ? 'On the way'
+    : nextMs !== undefined
+      ? 'Some buildings could not be loaded. Trying again.'
       : pending
         ? 'Buildings are going up'
-        : '';
+        : givenUp
+          ? 'Some buildings could not be loaded.'
+          : '';
+  element('retry').hidden = !givenUp || nextMs !== undefined || pending > 0 || !!bound;
 }
+element('retry').addEventListener('click', () => stream.retry());
 
-const addressOf = (view: View) => writeAddress({ view, place, rules: rules.inAddress() });
+const addressOf = (view: View) =>
+  writeAddress({ view, place: rules.isAway(view) ? undefined : place, rules: rules.inAddress() });
 
 wireInvitations({
   ...{ panel: element('rules'), rules },
@@ -253,13 +259,16 @@ wireInvitations({
 
 wireDrop(map);
 
-function keepAddress() {
-  if (bound) return;
-  const text = addressOf(viewOf());
+function putAddress(view: View) {
+  const text = addressOf(view);
   if (text !== location.hash) history.replaceState(null, '', text);
+  keepOwn(location.hash, place);
+}
+function keepAddress() {
+  if (!bound) putAddress(viewOf());
 }
 // On the way the place that was chosen is what counts.
-watchLoss(map, () => history.replaceState(null, '', addressOf(bound ?? viewOf())));
+watchLoss(map, () => putAddress(bound ?? viewOf()));
 
 // ---------------------------------------------------------------------------------------------
 // Going to a place.
@@ -322,7 +331,14 @@ async function findCountry({ lon, lat }: View, chosen: Place) {
   keepAddress();
 }
 
+/** While a flight gives way to the next one. */
+let turning = false;
+
 function goTo(view: View, chosen?: Place, link?: string) {
+  // Else the end of the flight before would be taken for this one's.
+  turning = true;
+  map.stop();
+  turning = false;
   place = chosen;
   if (chosen) void findCountry(view, chosen);
   bound = view;
@@ -334,6 +350,9 @@ function goTo(view: View, chosen?: Place, link?: string) {
     features: [],
     builds: [],
   });
+  if (view.zoom >= MIN_ZOOM) look();
+  // After the tiles of the place before are given up, and before one of this place is built.
+  rules.choose(view, chosen, link);
   map.flyTo({
     center: [view.lon, view.lat],
     zoom: view.zoom,
@@ -344,20 +363,19 @@ function goTo(view: View, chosen?: Place, link?: string) {
     essential: !matchMedia('(prefers-reduced-motion: reduce)').matches,
   });
   void readAhead(view);
-  if (view.zoom >= MIN_ZOOM) look();
-  // After the tiles of the place before are given up, and before one of this place is built.
-  rules.choose(view, chosen, link);
   tell();
 }
 
 // A flight ends where it was bound for, or where the visitor took the camera out of it.
 map.on('moveend', () => {
+  if (turning) return;
   if (bound && !map.isMoving()) {
     bound = undefined;
     slowIs(false);
     times.arrived = performance.now();
   }
   look();
+  rules.moved();
   keepAddress();
   tell();
 });

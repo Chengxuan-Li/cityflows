@@ -43,13 +43,18 @@ export interface Proposal {
   /** The middle of the view. */
   at: { lon: number; lat: number };
   rules: Rules;
+  /** What the prompt's rules were made from, if they were of the library (rules/origin.ts). */
+  basis?: string;
   /** The page's address with this view and these rules. */
   link: string;
 }
 
 /** The issue that proposes rules for a place. Where they are too long for an address, `paste` is the
  * body, and the address asks for it. */
-export function rulesIssue({ place, at, rules, link }: Proposal): { url: string; paste?: string } {
+export function rulesIssue({ place, at, rules, basis, link }: Proposal): {
+  url: string;
+  paste?: string;
+} {
   const where = coordinates(at);
   const name = nameToTell(place);
   const title = `Rules for ${name ?? where}`;
@@ -59,6 +64,7 @@ export function rulesIssue({ place, at, rules, link }: Proposal): { url: string;
     `Country and subdivision: ${codes || 'not known'}`,
     `Latitude, longitude: ${where}`,
     `Your name (as it should be credited): ${rules.author ? inert(rules.author) : ''}`,
+    ...(basis ? [basis] : []),
     '',
     // Each line of the file starts with a bracket or a quote, so none can end the block.
     '```json',

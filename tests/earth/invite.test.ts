@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Rules } from '../../src/earth/contract';
 import { firstObject, readAnswer } from '../../src/earth/invite/answer';
+import { copy } from '../../src/earth/invite/dialog';
 import { creditLine } from '../../src/earth/invite/credit';
 import { whose } from '../../src/earth/page/whose';
 import {
@@ -12,6 +13,8 @@ import {
   rulesFile,
   rulesIssue,
 } from '../../src/earth/invite/issue';
+import { basisOf } from '../../src/earth/rules/origin';
+import { rulesFor } from '../../src/earth/rules/regional';
 import { limits, named, plain, validateRules } from '../../src/earth/rules';
 
 const file = { name: 'Test town', author: 'Zoë', defaultHeightM: 7, wallColours: ['#aabbcc'] };
@@ -124,6 +127,20 @@ describe('the issue that proposes rules', () => {
     );
   });
 
+  it('says what the rules of the prompt were made from, under the name', () => {
+    const own = rulesFor('DE', 'DE-BW');
+    const lines = (shown: Rules) => {
+      const { url } = rulesIssue({ place, at, rules: rulesOf(text), link, basis: basisOf(shown) });
+      return new URL(url).searchParams.get('body')!.split('\n').slice(3, 5);
+    };
+    const name = 'Your name (as it should be credited): `Zoë`';
+    expect(lines(own)).toEqual([name, `Based on: ${own.name}, ${own.credit}`]);
+    const moved = named({ ...own, name: `${own.name} (changed)`, defaultHeightM: 20 });
+    expect(lines(moved)).toEqual([name, `Based on: ${own.name} (changed), ${own.credit}`]);
+    // A visitor's rules have no credit to pass on.
+    expect(lines(rulesOf(text))).toEqual([name, '']);
+  });
+
   it('stays under the length an address may have, also for the largest file', () => {
     const colours = Array.from({ length: limits.colours }, () => ({ colour: '#aabbcc', share: 1 }));
     const most = { ...plain, roofColours: colours, flatRoofColours: colours, wallColours: colours };
@@ -139,6 +156,20 @@ describe('the issue that proposes rules', () => {
     expect(new URL(url).searchParams.get('body')).toContain('Paste');
     expect(paste).toContain(rulesFile(wordy));
   });
+});
+
+it('marks the text to copy where the page has no clipboard', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('navigator', {});
+  const box = { value: 'the prompt', select: vi.fn() };
+  const button = { textContent: 'Copy the prompt', disabled: false };
+  await copy(box, button);
+  expect(box.select).toHaveBeenCalled();
+  expect(button.textContent).toMatch(/^Marked/);
+  vi.advanceTimersByTime(3000);
+  expect(button).toEqual({ textContent: 'Copy the prompt', disabled: false });
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('the forms on GitHub', () => {
