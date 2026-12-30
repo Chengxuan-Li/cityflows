@@ -174,6 +174,36 @@ describe('buildTile', () => {
     expect(glassy(row(25, 15))).toBeGreaterThan(0);
   });
 
+  it('gives a small office no curtain wall, unless its map entry says glass', () => {
+    const kinds = (side: number, material?: string) => {
+      const offices = Array.from({ length: 60 }, (_, i) =>
+        building(`o${i}`, (i % 10) * 60 - 300, Math.floor(i / 10) * 60, side, side, {
+          ...{ sub: 'office', heightM: 14, ...(material && { material }) },
+        }),
+      );
+      const { facade, windowInfo } = mesh(buildTile(tile(offices), current), 'facades').attributes!;
+      // Of the walls with windows.
+      const walls = [...Array(facade!.array.length / 4).keys()].filter(
+        (v) => windowInfo!.array[v * 3 + 2]! > 0,
+      );
+      return new Set(walls.map((v) => Math.floor(facade!.array[v * 4]! + 0.01)));
+    };
+    const curtain = 2;
+    expect(kinds(15).has(curtain)).toBe(false);
+    expect(kinds(30).has(curtain)).toBe(true);
+    expect(kinds(15, 'glass').has(curtain)).toBe(true);
+  });
+
+  it('gives window numbers at `light` only to walls that have something to draw', () => {
+    // Too low for a storey's windows, and a storey higher.
+    const at = (heightM: number) =>
+      buildTile(tile([building('a', 0, 0, 12, 10, { heightM, sub: 'house' })]), current, {
+        detail: 'light',
+      }).meshes.map(({ material }) => material);
+    expect(at(2.9)).not.toContain('walls');
+    expect(at(6.5)).toContain('walls');
+  });
+
   it('leaves the thin things on roofs to `full`', () => {
     const low = tile([building('low', 0, 0, 12, 10, { heightM: 4, roof: { shape: 'flat' } })]);
     const count = (detail: 'town' | 'full') =>

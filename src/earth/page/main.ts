@@ -9,18 +9,19 @@ import { watchLoss } from '../fallback/trouble';
 import { wireDrop } from '../drop';
 import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
-import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
+import { arrivalAt, flightEase, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { wireCard } from './building-card';
 import { wireCompare } from './compare';
 import { LoadGuard, rememberedStep, rememberStep } from './load-guard';
 import { retryMap } from './map-retry';
-import { FIRST_NAMES, LETTERS, MAP_SOURCE, mapStyle } from './map-style';
+import { farLayers, FIRST_NAMES, LETTERS, MAP_SOURCE, mapStyle } from './map-style';
 import { RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
 import { keepOwn, withOwn } from './own-place';
 import { coordinates, label } from './place-words';
 import { wireRules } from './rules-wire';
 import { bindSearch, remembering } from './search';
+import { LEVELS, sparing } from './tile-levels';
 import { atItsCentre } from './town-centre';
 import { TownLayer } from './town-layer';
 
@@ -75,6 +76,7 @@ let spared = Infinity;
 
 const town = new TownLayer({ shadows: () => guard.load.shadows });
 map.on('load', () => map.addLayer(town, FIRST_NAMES));
+map.once('load', () => sparing(map, MAP_SOURCE, () => bound && { slow: slowLink }));
 
 // ---------------------------------------------------------------------------------------------
 // The tiles round the view.
@@ -275,10 +277,21 @@ const tilesUrl = () => map.getSource<VectorTileSource>(MAP_SOURCE)?.tiles?.[0];
 
 /** A link that takes longer for the first tiles (about 0.7 MB) has none to spare. */
 const SLOW_LINK_MS = 600;
+let slowLink = false;
+map.cancelPendingTileRequestsWhileZooming = false;
+/** On a fast link a tile that comes when the flight is a zoom further still fills the gap until the
+ * next is there; on a slow one it holds up the next. */
+function slowIs(slow: boolean) {
+  if (slow === slowLink) return;
+  slowLink = slow;
+  map.cancelPendingTileRequestsWhileZooming = slow;
+  for (const [layer, until] of Object.entries(farLayers(slow)))
+    map.setLayerZoomRange(layer, 0, until);
+}
 
 /** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. On a
  * slow link the order counts: the streets under the first buildings go with those buildings' data,
- * then come the streets round them, and what is left of the way last. */
+ * then comes the region they lie in, and the streets round them last. */
 async function readAhead(view: View) {
   const url = tilesUrl();
   if (!url) return;
@@ -295,16 +308,19 @@ async function readAhead(view: View) {
   const { under, round, above } = tilesOnTheWay(view, map.getZoom());
   const { z, x, y } = tileAt(view.lon, view.lat);
   const buildings = view.zoom >= MIN_ZOOM ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
-  const asked = performance.now();
+  slowIs(false);
+  const late = setTimeout(() => slowIs(true), SLOW_LINK_MS);
   await Promise.all([read(under, 'high'), buildings]);
+  clearTimeout(late);
   if (bound !== view) return;
-  const rest = read(round, 'low');
-  if (performance.now() - asked > SLOW_LINK_MS) await rest;
-  if (bound === view)
-    void read(
-      above.filter((tile) => tile.z > map.getZoom()),
-      'low',
-    );
+  const way = above.filter(({ z }) => z > map.getZoom());
+  if (!slowLink) return void read([...round, ...way], 'low');
+  // The few light ones of the way are over before the others are needed.
+  await read(
+    way.filter(({ z }) => LEVELS.some(({ level, slow }) => slow && level === z)),
+    'high',
+  );
+  if (bound === view) void read(round, 'low');
 }
 
 /** The codes that choose the regional rules, by the borders of the building data. */
@@ -343,6 +359,7 @@ function goTo(view: View, chosen?: Place, link?: string) {
     bearing: view.bearing,
     pitch: view.pitch,
     duration: flightMs(viewOf(), view),
+    easing: flightEase,
     essential: !matchMedia('(prefers-reduced-motion: reduce)').matches,
   });
   void readAhead(view);
@@ -354,6 +371,7 @@ map.on('moveend', () => {
   if (turning) return;
   if (bound && !map.isMoving()) {
     bound = undefined;
+    slowIs(false);
     times.arrived = performance.now();
   }
   look();
@@ -467,7 +485,8 @@ map.on('click', ({ point, lngLat }) => {
     });
   const meant = townNear(towns, point.x, point.y);
   if (meant) return choose(meant);
-  const zoom = map.getZoom() + 3;
+  // From the whole globe to where the map's finer tiles draw the coast.
+  const zoom = map.getZoom() + 3.6;
   const here = { lon: lngLat.lng, lat: lngLat.lat };
   if (zoom >= CHOOSING_ZOOM) goTo(arrivalAt(here));
   else map.flyTo({ center: lngLat, zoom });

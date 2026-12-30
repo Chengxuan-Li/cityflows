@@ -1,7 +1,14 @@
+import { levelInFlight } from '../../src/earth/page/tile-levels';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { frameOf, tileAt, tileKey, type Camera } from '../../src/earth/contract';
-import { arrivalAt, flightMs, tilesOnTheWay, townNear } from '../../src/earth/page/arrival';
+import {
+  arrivalAt,
+  flightEase,
+  flightMs,
+  tilesOnTheWay,
+  townNear,
+} from '../../src/earth/page/arrival';
 import { middleOf, tilesInView } from '../../src/earth/page/footprint';
 import { cameraOf, placeOf } from '../../src/earth/page/town-layer';
 
@@ -96,7 +103,7 @@ describe('going to a place', () => {
     expect(under.map(({ z }) => z)).toEqual([12, 13, 14]);
     expect(under).toContainEqual(tileAt(to.lon, to.lat));
     expect(round).toHaveLength(9);
-    expect(above.map(({ z }) => z)).toEqual([4, 6, 8, 10, 11].flatMap((z) => [z, z, z, z]));
+    expect(above.map(({ z }) => z)).toEqual([4, 7, 10].flatMap((z) => [z, z, z, z]));
     expect(tilesOnTheWay(to, 15)).toEqual({ under: [], round: [], above: [] });
   });
 
@@ -113,5 +120,30 @@ describe('going to a place', () => {
     expect(townNear(towns, 0, 0)?.name).toBe('city');
     expect(townNear(towns, 88, 0)?.name).toBe('far');
     expect(townNear(towns, 0, 200)).toBeUndefined();
+  });
+});
+
+describe('the speed of a flight', () => {
+  it('begins and ends at rest and is even between', () => {
+    const at = Array.from({ length: 101 }, (_, i) => flightEase(i / 100));
+    const steps = at.slice(1).map((far, i) => far - at[i]!);
+    expect(at[0]).toBe(0);
+    expect(at[100]).toBe(1);
+    expect(Math.min(...steps)).toBeGreaterThan(0);
+    expect(steps[0]).toBeLessThan(0.002);
+    expect(steps[99]).toBeLessThan(0.001);
+    expect(steps[60]).toBeCloseTo(steps[20]!, 9);
+    expect(Math.max(...steps)).toBeLessThan(0.0125);
+  });
+});
+
+describe("the map's tiles in a flight", () => {
+  it('stays with a few levels until there are streets', () => {
+    expect([4.6, 5.5, 6.5, 6.6, 9, 9.8, 9.9, 11.9].map((zoom) => levelInFlight(zoom))).toEqual([
+      4, 4, 4, 7, 7, 7, 10, 10,
+    ]);
+    const slow = [5, 7, 9.5, 9.6, 10.9, 11].map((zoom) => levelInFlight(zoom, true));
+    expect(slow).toEqual([0, 0, 0, 10, 10, 12]);
+    expect([12, 13.4, 15.7].map((zoom) => levelInFlight(zoom))).toEqual([12, 13.4, 15.7]);
   });
 });
