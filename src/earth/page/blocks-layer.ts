@@ -34,6 +34,8 @@ import { lookFrom, viewFrom, type TownLayer } from './town-layer';
 const TONES = 16;
 /** A little under the buildings that rise in it, so that its roofs are not in theirs. */
 const UNDER = 0.94;
+/** So many tiles go to the graphics card in one frame. */
+const SENT_AT_ONCE = 2;
 
 const uniforms = () => ({
   heights: { value: [8, 14] as [number, number] },
@@ -174,6 +176,8 @@ export class BlocksLayer implements CustomLayerInterface {
   private readonly own = uniforms();
   private readonly material = blocksMaterial(this.own);
   private readonly tiles = new Map<string, { tile: CoarseId; mesh: Mesh; covers: Vector4 }>();
+  /** The tiles that are not on the graphics card yet: they do not count as there. */
+  private readonly unsent = new Set<string>();
   private readonly handover = new Handover();
   private compiled: 'no' | 'asked' | 'yes' = 'no';
   private last = 0;
@@ -230,7 +234,7 @@ export class BlocksLayer implements CustomLayerInterface {
     const key = coarseKey(tile);
     this.scene.add(mesh);
     this.tiles.set(key, { tile, mesh, covers });
-    this.handover.has(tile);
+    this.unsent.add(key);
     this.map?.triggerRepaint();
   }
 
@@ -242,6 +246,7 @@ export class BlocksLayer implements CustomLayerInterface {
     shown.mesh.geometry.dispose();
     (shown.mesh.material as Material).dispose();
     this.tiles.delete(key);
+    this.unsent.delete(key);
     this.handover.has(tile, false);
   }
 
@@ -270,11 +275,38 @@ export class BlocksLayer implements CustomLayerInterface {
     });
   }
 
+  /** Sends the next tiles to the graphics card, ahead of when they are seen: in the first frame that
+   * draws them, all of them would be a long one. */
+  private send(renderer: WebGLRenderer) {
+    const next = [...this.unsent].slice(0, SENT_AT_ONCE).map((key) => this.tiles.get(key)!);
+    if (!next.length) return;
+    // The haze too, with none of it there: a shader's first use waits for all the card has to do.
+    this.haze.visible = true;
+    (this.haze.material as ShaderMaterial).uniforms.whole!.value = 0;
+    for (const { mesh } of this.tiles.values()) mesh.visible = false;
+    for (const { mesh, covers } of next) {
+      // Drawn with none of it covered, which puts nothing in the picture.
+      covers.set(0, 0, 0, 0);
+      mesh.visible = true;
+      mesh.frustumCulled = false;
+    }
+    renderer.resetState();
+    renderer.render(this.scene, this.camera);
+    renderer.resetState();
+    for (const { tile, mesh } of next) {
+      mesh.frustumCulled = true;
+      this.unsent.delete(coarseKey(tile));
+      this.handover.has(tile);
+    }
+    this.map?.triggerRepaint();
+  }
+
   render(_gl: unknown, { defaultProjectionData }: CustomRenderMethodInput) {
     const { map, town } = this;
     const renderer = town.drawsWith;
     if (!map || !renderer) return;
     if (this.compiled === 'no') this.compile(renderer);
+    if (this.compiled === 'yes') this.send(renderer);
     if (defaultProjectionData.projectionTransition > 0) return;
     const now = performance.now();
     const ms = Math.min(50, now - this.last);
@@ -287,6 +319,8 @@ export class BlocksLayer implements CustomLayerInterface {
     if (this.compiled !== 'yes') return;
     let most = blocksAt(zoom);
     const seen = [...this.tiles].filter(([key, { tile, mesh, covers }]) => {
+      mesh.visible = false;
+      if (this.unsent.has(key)) return false;
       const allowed = this.handover.allows(tile, zoom);
       most = Math.max(most, allowed);
       const quarters = this.handover.covers(key).map((cover) => cover * allowed);
