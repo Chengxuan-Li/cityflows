@@ -182,51 +182,50 @@ export interface TrainVariant {
 
 const etRed = 0xc8141e;
 
-/** Low-floor articulated tram in 9 m modules, like Freiburg's and Munich's (Combino, Avenio):
- * 2.30 m wide, roof 3.40 m above the rail (the pantograph's base), floor 0.35 m. Modules on a
- * bogie alternate with modules hung between them; the pantograph sits on a hung module. Red and
- * white, with a dark window band. */
-const tramLivery: Livery = {
-  body: 0xf3f2ee,
-  band: 0xc4161c,
+/** VGF Frankfurt S-Wagen. The game divides its 36 m tram into four modules. */
+const vgfLivery: Livery = {
+  body: 0x079ca3,
+  band: 0x079ca3,
   bandTopM: 0.9,
   skirt: 0x3b3e42,
   skirtTopM: 0.24,
-  door: 0xc4161c,
-  roof: 0xdedfdc,
-  front: 0xc4161c,
-  windowBand: 0x1f2226,
+  door: 0x079ca3,
+  roof: 0x727a81,
+  front: 0x079ca3,
+  windowBand: 0x151c21,
   gangway: 0x2a2c2e,
 };
 const tram: TrainVariant = {
   id: 'tram',
-  reference: 'Low-floor tram (Combino/Avenio-like): 9 m modules, 2.30 m wide, roof 3.40 m',
-  widthM: 2.3,
-  heightM: 3.4,
+  cabStyle: 'street',
+  reference: 'VGF S-Wagen: 30.04 ? 2.40 ? 3.49 m over equipment, four 9 m simulation modules',
+  widthM: 2.4,
+  heightM: 3.2,
   floorM: 0.35,
   profile: {
     bottomM: 0.12,
     skirtInsetM: 0.05,
     waistM: 0.95,
-    cantM: 2.95,
-    cantInsetM: 0.09,
+    cantM: 3.03,
+    cantInsetM: 0.045,
     roofSquareness: 4,
   },
   nose: {
-    lengthM: 1.5,
-    rakeM: 0.4,
+    lengthM: 2.16,
+    bowM: 0.084,
+    rakeM: 0.34,
     rakeFromM: 1.1,
-    cornerM: 0.7,
-    glass: { bottomM: 1.12, topM: 2.72, halfWidthM: 0.92 },
-    lamps: { yM: 0.72, zM: 0.8, radiusM: 0.11 },
+    cornerM: 0.37,
+    glass: { bottomM: 0.99, topM: 2.57, halfWidthM: 0.974 },
+    lamps: { yM: 0.62, zM: 0.87, radiusM: 0.083 },
     couplerM: 0.5,
-    display: { bottomM: 2.8, topM: 3.08, halfWidthM: 0.72 },
+    display: { bottomM: 2.62, topM: 2.915, halfWidthM: 0.843 },
   },
-  windows: { sillM: 1.05, headM: 2.6, paneM: 1.75, pillarM: 0.14, endMarginM: 0.35 },
-  doorTopM: 2.45,
+  windows: { sillM: 0.97, headM: 2.54, paneM: 1.84, pillarM: 0.1, endMarginM: 0.21 },
+  doorTopM: 2.54,
   bogie: { wheelbaseM: 1.8, wheelDiameterM: 0.6, shoes: false },
   pantograph: { baseWidthM: 1.1 },
-  roofBox: { lengthM: 4.4, widthM: 1.7, heightM: 0.32 },
+  roofBox: { lengthM: 4.4, widthM: 1.7, heightM: 0.33 },
   bellows: true,
   jacobs: false,
   formation: { unitCars: 0, first: 'cab', middle: ['hung', 'module'], last: 'cab' },
@@ -238,7 +237,7 @@ const tram: TrainVariant = {
       roofBoxes: [[0, -1.3]],
       doors: [[1, -3.3, 1.3]],
       windows: true,
-      livery: tramLivery,
+      livery: vgfLivery,
     },
     hung: {
       bogies: [],
@@ -247,16 +246,16 @@ const tram: TrainVariant = {
       roofBoxes: [],
       doors: [[0, 0, 1.3]],
       windows: true,
-      livery: tramLivery,
+      livery: vgfLivery,
     },
     module: {
       cabs: 'none',
       bogies: [[0, 0]],
       pantographs: [],
       roofBoxes: [[0, 0]],
-      doors: [],
+      doors: [[0, 0, 1.3]],
       windows: true,
-      livery: tramLivery,
+      livery: vgfLivery,
     },
   },
 };
@@ -938,14 +937,34 @@ const doubledeck: TrainVariant = {
   },
 };
 
-/** TASK-578: a high-floor Stadtbahn car for the U-Bahn (Frankfurt's U5-like 25 m cars, coupled in
- * twos to fours): 2.65 m wide, roof 3.6 m, floor 0.87 m, a cab at each end of every car, a
- * pantograph. White, with a dark window band and red ends. */
 const stadtbahn: TrainVariant = {
-  ...dlr,
+  cabStyle: 'metro',
+  widthM: 2.65,
+  profile: {
+    bottomM: 0.36,
+    skirtInsetM: 0.052,
+    waistM: 1.28,
+    cantM: 3.14,
+    cantInsetM: 0.065,
+    roofSquareness: 4.7,
+  },
+  nose: {
+    lengthM: 2.09,
+    rakeM: 0.22,
+    rakeFromM: 1.24,
+    cornerM: 0.4,
+    bowM: 0.148,
+    glass: { bottomM: 1.48, topM: 2.84, halfWidthM: 1.15 },
+    lamps: { yM: 1.021, zM: 0.94, radiusM: 0.09 },
+    couplerM: 0.65,
+    display: { bottomM: 2.9, topM: 3.19, halfWidthM: 0.976 },
+  },
+  windows: { sillM: 1.44, headM: 2.91, paneM: 1.77, pillarM: 0.105, endMarginM: 0.19 },
+  doorTopM: 2.91,
+  roofBox: { lengthM: 4.53, widthM: 1.8, heightM: 0.24 },
   id: 'stadtbahn',
-  reference: 'U5-like Stadtbahn car: 24.3 m, 2.65 m wide, roof 3.6 m, floor 0.87 m, cabs both ends',
-  heightM: 3.6,
+  reference: 'VGF U5-25: 25 ? 2.65 ? 3.6 m, floor 0.87 m, articulated over a centre truck',
+  heightM: 3.4,
   floorM: 0.87,
   bogie: { wheelbaseM: 1.9, wheelDiameterM: 0.68, shoes: false },
   pantograph: { baseWidthM: 1.1 },
@@ -954,13 +973,17 @@ const stadtbahn: TrainVariant = {
   formation: { unitCars: 1, first: 'car', middle: [], last: 'car' },
   carTypes: {
     car: {
-      cabs: 'front',
+      cabs: 'both',
       bogies: [
-        [1, -2.4],
-        [-1, 2.4],
+        [1, -2.85],
+        [0, 0],
+        [-1, 2.85],
       ],
-      pantographs: [[0, 0]],
-      roofBoxes: [[0, 4.5]],
+      pantographs: [[0, -3.58]],
+      roofBoxes: [
+        [0, 5.7],
+        [0, -7.55],
+      ],
       doors: [
         [0, -7.6, 1.3],
         [0, -2.6, 1.3],
@@ -968,18 +991,7 @@ const stadtbahn: TrainVariant = {
         [0, 7.6, 1.3],
       ],
       windows: true,
-      livery: {
-        body: 0xf0f1ef,
-        band: 0xf0f1ef,
-        bandTopM: 1.2,
-        skirt: 0x5b6066,
-        skirtTopM: 0.78,
-        door: 0xd8dbdd,
-        roof: 0x9aa0a5,
-        front: 0xc8202a,
-        windowBand: 0x262b30,
-        gangway: 0x30363a,
-      },
+      livery: vgfLivery,
     },
   },
 };

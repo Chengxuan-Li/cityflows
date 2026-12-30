@@ -21,7 +21,7 @@ vec3 pane(float d, float h, float x) {
   vec3 sky = mix(vec3(.034,.067,.086),vec3(.14,.242,.32),horizon);
   sky *= 1.0-.55*smoothstep(.63,1.,h);
   sky += .024*smoothstep(.6,.78,sin(3.*x-1.9*h));
-  return sky * (.48+.52*smoothstep(.05,.1,-d));
+  return sky * .78 * (.48+.52*smoothstep(.05,.1,-d));
 }
 void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
   vec3 p = vCar;
@@ -35,6 +35,9 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
       if(y<.8) discard;
       c=vec3(.12);
     }
+  #endif
+  #ifdef TRAIN_METRO
+    if(x>0.) left=.42; else right=-.42;
   #endif
   if (loco) {
     if(y<.79) discard;
@@ -85,6 +88,10 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
   }
   #ifdef TRAIN_COMMUTER
     if(!selected && y>3.09 && y<3.205) c=vec3(.78);
+  #endif
+  #if defined(TRAIN_STREET) || defined(TRAIN_METRO)
+    if(abs(y-uCar.x-.033)<.013 || abs(y-uWindows.y-.23)<.012) c*=.48;
+    if(y<uWindows.x && abs(fract(x*.52)-.5)<.004) c*=.68;
   #endif
   if(loco) return;
   float sill=uWindows.x, head=uWindows.y;
@@ -154,11 +161,20 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
     #ifdef TRAIN_REGIONAL
       if(!loco && y<.80 && back>1.21) discard;
     #endif
+    #if defined(TRAIN_STREET) || defined(TRAIN_METRO)
+      if(y<.32) c=rubber;
+      if(face<.52 && y>glass.x-.06 && y<glass.y+.04 && back>.3) c=rubber;
+      if(y>glass.x && y<glass.y && back>.59+.37*h && az>uWidth*.83) {
+        float d=frame(vec2(back-uCar.w+.72-.15*h,h-.5),vec2(.65-.15*h,.49),.05);
+        if(d<0.) { c=pane(d,h,back);return; }
+      }
+    #else
     if(y>glass.x-.14 && y<glass.y+.16 && back>uCar.w-.98 && az>uWidth*.79) {
       float a=back-uCar.w+.57+.14*h;
       float d=frame(vec2(a,h-.5),vec2(.455,.492),.095);
       if(d<.045){ c=d>0.?rubber:pane(d,h,back);return; }
     }
+    #endif
     if(face<.18) return;
     float halfGlass=glass.z*(1.-.095*h);
     float d=frame(vec2(z,h-.5),vec2(halfGlass,.5),loco?.055:.145);
@@ -172,8 +188,13 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
       c=d>0.?rubber:pane(d,h,z);
       if(loco && az<.036) c=rubber;
       float w=loco?az:z;
+      #ifdef TRAIN_STREET
+      if(blade(vec2(z,h),vec2(-.21,.035),vec2(.47,.38))<.019 ||
+         blade(vec2(z,h),vec2(-.07,.045),vec2(.58,.39))<.014) c=rubber;
+    #else
       if(blade(vec2(w,h),vec2(.69,.04),vec2(loco?.43:-.25,.19))<.018 ||
          blade(vec2(w,h),vec2(loco?.21:-.66,.23),vec2(loco?.74:.34,.14))<.016) c=rubber;
+      #endif
       return;
     }
     if(uDisplay.w>.5 && !loco && y>uDisplay.x-.03 && y<uDisplay.y+.03 && az<uDisplay.z+.055) {
@@ -190,7 +211,19 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
     #endif
     if(loco && y>1.78 && y<2.08 && az<1.19) c=vec3(.82);
     if(abs(y-lamp.x+.37)<.018) c*=.4;
-    if(y<1.14 && az<.39 && y>.5) c=rubber;
+    #ifdef TRAIN_METRO
+      if(y<.89 && az<.78) c=rubber;
+      if(y>.9 && y<1.38 && abs(az-.72-.49*(y-.9))<.016) c*=.25;
+      if(abs(y-1.12)<.011 && az<.85) c*=.35;
+    #endif
+    #ifdef TRAIN_STREET
+      if(abs(y-.247)<.069 && abs(az-.71)<.068) c=vec3(.61,.009,.01);
+      if(abs(z)<.009 && y<.92 && y>.32) c*=.5;
+    #else
+      #ifndef TRAIN_METRO
+        if(y<1.14 && az<.39 && y>.5) c=rubber;
+      #endif
+    #endif
     
     if(loco && az<.123 && abs(y-glass.x+.098)<.059) {
       c=vec3(.65); if(head)glow=vec3(2.);return;
@@ -200,6 +233,13 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
   float r=lamp.z;
   #ifdef TRAIN_EXPRESS
     lens.x-=.83*lens.y; lens.y*=.81;
+  #endif
+  #ifdef TRAIN_METRO
+    lens=vec2(-lens.y,lens.x-.44*lens.y);
+  #endif
+  #ifdef TRAIN_STREET
+    lens.x=-lens.x-.14;
+    lens.y*=1.47;
   #endif
   float surround=frame(lens+vec2(.99*r,0.),vec2(2.38*r,1.38*r),loco?.024:r*.83);
   if(surround<.022) {

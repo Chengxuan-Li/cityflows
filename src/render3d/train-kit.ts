@@ -247,7 +247,18 @@ export function bodyGeometry(v: TrainVariant) {
   const at =
     (anchor: number, x = 0) =>
     (p: { y: number; z: number }) => ({ x, ...p, anchor });
-  surface(mesh, [around.map(at(-1)), around.map(at(1))], bodyParts.shell, axis);
+  const joint =
+    v.cabStyle === 'metro'
+      ? Array.from({ length: 15 }, (_, i) =>
+          around.map((p) => ({
+            x: (i - 7) * 0.047,
+            y: p.y,
+            z: p.z * (i === 0 || i === 14 ? 1 : i % 2 ? 0.89 : 0.94),
+            anchor: 0,
+          })),
+        )
+      : [];
+  surface(mesh, [around.map(at(-1)), ...joint, around.map(at(1))], bodyParts.shell, axis);
   const bottom = (anchor: number) => ({ x: 0, y: v.profile.bottomM, z: half[0]!.z, anchor });
   across(mesh, [bottom(-1), bottom(1)], () => new Vector3(0, -1, 0), bodyParts.shell);
   for (const [anchor, part] of [
@@ -318,7 +329,7 @@ export function bodyGeometry(v: TrainVariant) {
       for (const index of geometry.index!.array) mesh.index.push(first + index);
       geometry.dispose();
     };
-    if (v.cabStyle && v.cabStyle !== 'express') {
+    if (v.cabStyle && v.cabStyle !== 'express' && v.cabStyle !== 'street') {
       for (const [x, dy, w, h] of [
         [0.78, 0, 0.48, 0.27],
         [0.92, 0.14, 0.4, 0.087],
@@ -501,11 +512,15 @@ export function gearGeometry(v: TrainVariant) {
           add(
             new CylinderGeometry(0.15, 0.15, 0.2, 10)
               .rotateX(Math.PI / 2)
-              .translate(x, r, side * 1.08),
+              .translate(x, r, side * Math.min(1.08, v.widthM / 2 - 0.16)),
             0x535961,
             slot,
           );
-          add(box(x, r, side * 1.19, 0.16, 0.14, 0.035), 0x2b3037, slot);
+          add(
+            box(x, r, side * Math.min(1.19, v.widthM / 2 - 0.075), 0.16, 0.14, 0.035),
+            0x2b3037,
+            slot,
+          );
           for (let i = 0; i < 4; i++)
             add(
               new CylinderGeometry(0.13, 0.13, 0.046, 8, 1, true).translate(
@@ -859,6 +874,9 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
           return c;
         }
         if(part==0) {
+          #ifdef TRAIN_METRO
+            if(abs(p.x)<.32) return vec3(.024,.032,.037)*(.63+.37*step(.5,fract(p.x/.094)));
+          #endif
           if(n.y<-.65 && p.y<.8 && (uLivery[t].w<.5 || (uUpper.x>0. && abs(p.x)>7.45))) discard;
           if(n.y>.62 && p.y>uGlass.w) return uColours[t*8+4];
           if(abs(n.z)>.3) sideFinish(c,glow,t,f,selected);
