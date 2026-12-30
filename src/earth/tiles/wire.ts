@@ -12,10 +12,12 @@ export interface Asked {
   first: { give: TileId; get: PackedFeatures };
   /** One building of a tile, by its ref: the tile's features are that one alone. */
   building: { give: { tile: TileId; ref: string }; get: PackedFeatures };
-  /** The built ground of a coarse tile, raised. */
-  blocks: { give: CoarseId; get: Blocks };
+  /** The built ground of a coarse tile, raised; nothing where nobody has it. */
+  blocks: { give: CoarseId; get: Blocks | undefined };
   /** The land cover of a tile, as a vector tile. */
   cover: { give: CoarseId; get: ArrayBuffer };
+  /** The archive's towns in a tile, as a vector tile. */
+  towns: { give: CoarseId; get: ArrayBuffer };
   country: { give: { lon: number; lat: number }; get: Where };
   warm: { give: undefined; get: undefined };
 }

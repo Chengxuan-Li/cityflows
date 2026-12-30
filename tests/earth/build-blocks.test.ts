@@ -60,12 +60,36 @@ describe('blocks', () => {
   });
 
   it('tell a hall from a row of houses, and leave out what is tiny', () => {
-    const [house, hall] = [10 / metres, 60 / metres].map(Math.round);
-    const row = raiseBlocks([{ polygon: [box(0, 0, 40 * house!, house!)] }], tile);
-    const large = raiseBlocks([{ polygon: [box(0, 0, hall!, hall!)] }], tile);
-    expect(facesOf(row)[0]!.corners[0]!.large).toBe(0);
-    expect(facesOf(large)[0]!.corners[0]!.large).toBe(1);
+    const large = (w: number, h: number, more: object = {}, of = tile) => {
+      const unit = unitOf(of);
+      const ground = [
+        { polygon: [box(0, 0, Math.round(w / unit), Math.round(h / unit))], ...more },
+      ];
+      return facesOf(raiseBlocks(ground, of))[0]!.corners[0]!.large;
+    };
+    expect(large(400, 10)).toBe(0);
+    expect(large(80, 80)).toBeCloseTo(1, 1);
+    // Much deeper than a hall, houses have grown together to a whole block.
+    expect(large(300, 300)).toBeCloseTo(0.3, 1);
+    // The archive's houses are grown together less: the same depth is a larger one there.
+    expect(large(300, 16, { mapped: 0 })).toBeGreaterThan(large(300, 16) + 0.2);
+    // Where each stands alone the ground it covers says it.
+    const alone = { z: 14, x: 8549, y: 5695 };
+    expect(large(12, 12, {}, alone)).toBe(0);
+    expect(large(12, 29, {}, alone)).toBeCloseTo(0.5, 1);
+    expect(large(40, 40, {}, alone)).toBe(1);
     expect(raiseBlocks([{ polygon: [box(9, 9, 2, 2)] }], tile).index).toHaveLength(0);
+  });
+
+  it('carry how high they are as mapped, and for how much of them that is known', () => {
+    const polygon = [box(100, 100, 200, 200)];
+    const top = (more: object) => {
+      const { facing, block } = raiseBlocks([{ polygon, ...more }], tile);
+      return [Math.max(...facing.filter((_, i) => i % 4 === 3)), block[3]];
+    };
+    expect(top({})).toEqual([1, 0]);
+    expect(top({ heightM: 9 })).toEqual([127, 9]);
+    expect(top({ heightM: 9, mapped: 0.5 })).toEqual([64, 9]);
   });
 });
 
@@ -83,6 +107,7 @@ it('reads the built ground of a coarse tile, cut at its edges', async () => {
     );
   });
   const ground = await createTiles({ pausesMs: [], answerMs: 500 }).builtGround(tile);
+  if (!ground) throw new Error('nothing');
   expect(asked.at(-1)).toBe('https://free.test/planet/v1/13/4274/2847.pbf');
   const outlines = ground.map(({ polygon }) => polygon);
   expect(outlines.map(areaOf).sort((a, b) => a - b)).toEqual([100 * 200, 300 * 300]);

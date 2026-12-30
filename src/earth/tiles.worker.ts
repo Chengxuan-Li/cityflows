@@ -22,11 +22,17 @@ const answers: {
     return pack({ ...tile, features: features.filter((one) => one.ref === ref) });
   },
   blocks: async (tile, signal) => {
-    const value = raiseBlocks(await tiles.builtGround(tile, signal), tile);
+    const ground = await tiles.builtGround(tile, signal);
+    if (!ground) return { value: undefined };
+    const value = raiseBlocks(ground, tile);
     return { value, transfer: Object.values(value).map(({ buffer }) => buffer as ArrayBuffer) };
   },
   cover: async (tile, signal) => {
     const value = await tiles.landCover(tile, signal);
+    return { value, transfer: [value] };
+  },
+  towns: async (tile, signal) => {
+    const value = await tiles.townGround(tile, signal);
     return { value, transfer: [value] };
   },
   country: async ({ lon, lat }, signal) => ({ value: await tiles.countryAt(lon, lat, signal) }),

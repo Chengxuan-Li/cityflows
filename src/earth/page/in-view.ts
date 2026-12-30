@@ -1,7 +1,14 @@
 /** Which buildings of the tiles in view are themselves in view, so that a count says what it is: a
  * tile is some 1.6 km wide in Freiburg, and most of one can lie beside the picture. */
 import type { Vec2 } from '../../geo/vec2';
-import { TILE_Z, frameOf, type Camera, type TileFeatures, type TileId } from '../contract';
+import {
+  TILE_Z,
+  frameOf,
+  type Buildings,
+  type Camera,
+  type TileFeatures,
+  type TileId,
+} from '../contract';
 import { footprint, middleOf } from './footprint';
 import { mappedRoofs } from './mapped-roofs';
 
@@ -36,15 +43,6 @@ export function groundInView(camera: Camera) {
     }
     return !(left && right);
   };
-}
-
-/** The buildings of a tile, as far as the page's counts need them. */
-export interface Buildings {
-  refs: string[];
-  /** The middle of each: east and south in the tile's frame, metres. */
-  middles: Float32Array;
-  /** Whether its roof's shape is mapped. */
-  mapped: Uint8Array;
 }
 
 export function buildingsOf(tile: TileFeatures): Buildings {

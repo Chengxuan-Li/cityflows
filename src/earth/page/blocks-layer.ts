@@ -24,9 +24,9 @@ import { unitOf, type Blocks } from '../build/blocks';
 import { frameOf, tileAt, type Rules, type TileId } from '../contract';
 import { EXTENT } from '../tiles/shapes';
 import { mean } from '../build/mix';
-import { farLook, type Tone } from './far-look';
+import { farLook, SIZES, type Tone } from './far-look';
 import { coarseKey, furthestBlocksM, type CoarseId } from './footprint';
-import { BLOCKS_Z, blocksAt, Handover } from './handover';
+import { blocksAt, Handover, HOUSES_Z } from './handover';
 import { HAZE, hazeOf, hazeOver, skyLight, sunLight } from './light';
 import { lookFrom, viewFrom, type TownLayer } from './town-layer';
 
@@ -34,14 +34,15 @@ import { lookFrom, viewFrom, type TownLayer } from './town-layer';
 const TONES = 16;
 /** A little under the buildings that rise in it, so that its roofs are not in theirs. */
 const UNDER = 0.94;
+/** So many tiles go to the graphics card in one frame. */
+const SENT_AT_ONCE = 2;
 
 const uniforms = () => ({
-  whole: { value: 0 },
   heights: { value: [8, 14] as [number, number] },
   wall: { value: new Color() },
-  middle: { value: new Color() },
-  houses: { value: tonesOf([]) },
-  large: { value: tonesOf([]) },
+  /** Of each size (far-look.ts `SIZES`): the mean of its roofs, and their tones one size after the other. */
+  middles: { value: SIZES.map(() => new Color()) },
+  roofs: { value: SIZES.flatMap(() => tonesOf([])) },
 });
 
 /** Colours in linear light, each with where its share ends; what is left over repeats the last. */
@@ -60,13 +61,13 @@ function tonesOf(tones: readonly Tone[]): Vector4[] {
 function blocksMaterial(
   own: ReturnType<typeof uniforms>,
   covers = new Vector4(),
-  { z }: Pick<CoarseId, 'z'> = { z: BLOCKS_Z },
+  { z }: Pick<CoarseId, 'z'> = { z: HOUSES_Z - 1 },
 ) {
   const material = new MeshLambertMaterial();
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, own, {
       covers: { value: covers },
-      each: { value: z === BLOCKS_Z ? 0 : 1 },
+      each: { value: z === HOUSES_Z ? 1 : 0 },
     });
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -83,9 +84,9 @@ function blocksMaterial(
         '#include <begin_vertex>',
         `float many = fract(block.z * 7.0 + 0.13);
         vec3 transformed = vec3(position.x, 0.0, position.y);
-        float high = block.w > 0.0
-          ? block.w * 255.0
-          : mix(heights.x, heights.y, block.x) * (0.86 + 0.28 * many);
+        // What of its height is not mapped is the rules'.
+        float high = mix(mix(heights.x, heights.y, min(1.0, 2.0 * block.x)) * (0.86 + 0.28 * many),
+          block.w * 255.0, max(0.0, facing.w * 127.0 - 1.0) / 126.0);
         transformed.y = step(0.001, facing.w) * ${UNDER.toFixed(2)} * high;
         vBlock = vec4(block.xyz, step(0.5, facing.y));
         vPlace = vec3(position.x * length(modelMatrix[0].xyz), transformed.y,
@@ -97,12 +98,10 @@ function blocksMaterial(
         '#include <common>',
         `#include <common>
         uniform vec4 covers;
-        uniform float whole;
         uniform float each;
         uniform vec3 wall;
-        uniform vec3 middle;
-        uniform vec4 houses[${TONES}];
-        uniform vec4 large[${TONES}];
+        uniform vec3 middles[${SIZES.length}];
+        uniform vec4 roofs[${SIZES.length * TONES}];
         varying vec4 vBlock;
         varying vec3 vPlace;
         varying vec2 vQuarter;
@@ -114,26 +113,29 @@ function blocksMaterial(
         float sieve(vec2 at) {
           return fract(52.9829189 * fract(dot(floor(at), vec2(0.06711056, 0.00583715))));
         }
-        vec3 roofOf(float by, bool isLarge) {
-          for (int i = 0; i < ${TONES}; i++) {
-            vec4 tone = isLarge ? large[i] : houses[i];
-            if (by < tone.w) return tone.rgb;
-          }
-          return houses[0].rgb;
+        // Between two sizes some have the roofs of the one, and some of the other.
+        int sizeOf(float by) {
+          return int(clamp(floor(2.0 * vBlock.x + by), 0.0, 2.0));
+        }
+        vec3 roofOf(float by, int kind) {
+          for (int i = kind * ${TONES}; i < (kind + 1) * ${TONES}; i++)
+            if (by < roofs[i].w) return roofs[i].rgb;
+          return middles[kind];
         }`,
       )
       .replace(
         '#include <color_fragment>',
         `vec4 side = vQuarter.x > 0.0 ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 1.0, 0.0);
         side *= vQuarter.y > 0.0 ? vec4(0.0, 0.0, 1.0, 1.0) : vec4(1.0, 1.0, 0.0, 0.0);
-        if (sieve(gl_FragCoord.xy) >= dot(side, covers) * whole) discard;
+        if (sieve(gl_FragCoord.xy) >= dot(side, covers)) discard;
         // A house is a plain one, of one tone. A row is drawn as the houses it stands for: along its
         // longest wall, each a roof with a light and a dark side; close up, where that would be a
         // pattern, it is one block of one tone too.
         float turn = vBlock.y * 1.5707963;
         vec2 across = vec2(cos(turn), sin(turn));
         vec2 at = vec2(dot(vPlace.xz, across), dot(vPlace.xz, vec2(-across.y, across.x)));
-        vec2 size = mix(vec2(11.0, 13.0), vec2(26.0, 26.0), step(0.5, vBlock.x));
+        float large = min(1.0, 2.0 * vBlock.x);
+        vec2 size = mix(vec2(11.0, 13.0), vec2(26.0, 26.0), step(0.5, large));
         float number = floor(vBlock.z * 255.0 + 0.5);
         // The rows are shifted against each other, and a lane is between two roofs.
         at.x += size.x * drawn(vec3(floor(at.y / size.y), number, 2.0));
@@ -143,15 +145,17 @@ function blocksMaterial(
         float lane = (1.0 - smoothstep(0.5, 0.5 + max(0.2, fine), min(edge.x, edge.y)))
           * clamp(1.6 - fine, 0.0, 1.0);
         float rows = (1.0 - each) * smoothstep(1.2, 2.4, fine);
-        vec3 roof = roofOf(drawn(vec3(cell, number)), drawn(vec3(cell.yx, number + 3.0)) < vBlock.x);
+        int kind = sizeOf(drawn(vec3(cell.yx, number + 3.0)));
+        vec3 roof = roofOf(drawn(vec3(cell, number)), kind);
         float slope = (fract(at.y / size.y) < 0.5 ? 1.07 : 0.9);
-        roof *= mix(slope, 1.0, vBlock.x) * (0.94 + 0.12 * drawn(vec3(cell, number + 9.0)));
+        roof *= mix(slope, 1.0, large) * (0.94 + 0.12 * drawn(vec3(cell, number + 9.0)));
         roof *= 1.0 - 0.35 * lane;
-        vec3 one = roofOf(drawn(vec3(number, 4.0, 1.0)), drawn(vec3(1.0, number, 7.0)) < vBlock.x);
+        int itsKind = sizeOf(drawn(vec3(1.0, number, 7.0)));
+        vec3 one = roofOf(drawn(vec3(number, 4.0, 1.0)), itsKind);
         // From afar the houses of a town are nearer to one tone than single roofs are.
-        roof = mix(middle, mix(one, roof, rows), each > 0.5 ? 0.8 : 0.68);
-        // Rows of windows are a darker wall from afar.
-        float shade = 0.76 + 0.12 * drawn(vec3(number, 5.0, 3.0));
+        roof = mix(middles[rows > 0.5 ? kind : itsKind], mix(one, roof, rows), each > 0.5 ? 0.8 : 0.68);
+        // Rows of windows, and the shadows that houses cast on each other, are a darker wall from afar.
+        float shade = 0.4 + 0.12 * drawn(vec3(number, 5.0, 3.0));
         vec3 side_ = wall * mix(shade + 0.1, shade, rows);
         diffuseColor.rgb = mix(side_, roof, vBlock.w);`,
       );
@@ -172,10 +176,14 @@ export class BlocksLayer implements CustomLayerInterface {
   private readonly own = uniforms();
   private readonly material = blocksMaterial(this.own);
   private readonly tiles = new Map<string, { tile: CoarseId; mesh: Mesh; covers: Vector4 }>();
+  /** The tiles that are not on the graphics card yet: they do not count as there. */
+  private readonly unsent = new Set<string>();
   private readonly handover = new Handover();
   private compiled: 'no' | 'asked' | 'yes' = 'no';
   private last = 0;
 
+  /** The tiles where a flight ends: their buildings stand before the camera is as near as others need. */
+  landing: ReadonlySet<string> = new Set();
   /** Told of the blocks that are not needed any more, the buildings of their tile being there. */
   onSpent?: (tile: CoarseId) => void;
 
@@ -198,12 +206,11 @@ export class BlocksLayer implements CustomLayerInterface {
 
   setRules(rules: Rules) {
     const look = farLook(rules);
-    const { heights, wall, middle, houses, large } = this.own;
+    const { heights, wall, middles, roofs } = this.own;
     heights.value = [look.houseM, look.largeM];
     wall.value.set(look.wall);
-    middle.value.set(mean(...look.houses));
-    houses.value = tonesOf(look.houses);
-    large.value = tonesOf(look.large);
+    middles.value = SIZES.map((size) => new Color(mean(...look.roofs[size])));
+    roofs.value = SIZES.flatMap((size) => tonesOf(look.roofs[size]));
     this.map?.triggerRepaint();
   }
 
@@ -227,7 +234,7 @@ export class BlocksLayer implements CustomLayerInterface {
     const key = coarseKey(tile);
     this.scene.add(mesh);
     this.tiles.set(key, { tile, mesh, covers });
-    this.handover.has(tile);
+    this.unsent.add(key);
     this.map?.triggerRepaint();
   }
 
@@ -239,6 +246,7 @@ export class BlocksLayer implements CustomLayerInterface {
     shown.mesh.geometry.dispose();
     (shown.mesh.material as Material).dispose();
     this.tiles.delete(key);
+    this.unsent.delete(key);
     this.handover.has(tile, false);
   }
 
@@ -267,31 +275,64 @@ export class BlocksLayer implements CustomLayerInterface {
     });
   }
 
+  /** Sends the next tiles to the graphics card, ahead of when they are seen: in the first frame that
+   * draws them, all of them would be a long one. */
+  private send(renderer: WebGLRenderer) {
+    const next = [...this.unsent].slice(0, SENT_AT_ONCE).map((key) => this.tiles.get(key)!);
+    if (!next.length) return;
+    // The haze too, with none of it there: a shader's first use waits for all the card has to do.
+    this.haze.visible = true;
+    (this.haze.material as ShaderMaterial).uniforms.whole!.value = 0;
+    for (const { mesh } of this.tiles.values()) mesh.visible = false;
+    for (const { mesh, covers } of next) {
+      // Drawn with none of it covered, which puts nothing in the picture.
+      covers.set(0, 0, 0, 0);
+      mesh.visible = true;
+      mesh.frustumCulled = false;
+    }
+    renderer.resetState();
+    renderer.render(this.scene, this.camera);
+    renderer.resetState();
+    for (const { tile, mesh } of next) {
+      mesh.frustumCulled = true;
+      this.unsent.delete(coarseKey(tile));
+      this.handover.has(tile);
+    }
+    this.map?.triggerRepaint();
+  }
+
   render(_gl: unknown, { defaultProjectionData }: CustomRenderMethodInput) {
     const { map, town } = this;
     const renderer = town.drawsWith;
     if (!map || !renderer) return;
     if (this.compiled === 'no') this.compile(renderer);
+    if (this.compiled === 'yes') this.send(renderer);
     if (defaultProjectionData.projectionTransition > 0) return;
     const now = performance.now();
     const ms = Math.min(50, now - this.last);
     this.last = now;
     const zoom = map.getZoom();
-    const changes = this.handover.step(zoom, ms, town.standing(), (key, up) => town.setUp(key, up));
+    const setUp = (key: string, up: boolean) => town.setUp(key, up);
+    const changes = this.handover.step(zoom, ms, town.standing(), setUp, this.landing);
     if (changes) map.triggerRepaint();
     for (const tile of this.handover.spent) this.onSpent?.(tile);
-    this.own.whole.value = blocksAt(zoom);
-    if (this.compiled !== 'yes' || !this.own.whole.value) return;
-    const seen = [...this.tiles].filter(([key, { mesh, covers }]) => {
-      const quarters = this.handover.covers(key);
-      covers.fromArray(quarters as number[]);
+    if (this.compiled !== 'yes') return;
+    let most = blocksAt(zoom);
+    const seen = [...this.tiles].filter(([key, { tile, mesh, covers }]) => {
+      mesh.visible = false;
+      if (this.unsent.has(key)) return false;
+      const allowed = this.handover.allows(tile, zoom);
+      most = Math.max(most, allowed);
+      const quarters = this.handover.covers(key).map((cover) => cover * allowed);
+      covers.fromArray(quarters);
       mesh.visible = quarters.some((cover) => cover > 0);
       return mesh.visible;
     });
+    if (!most) return;
     // The buildings' layer draws the haze over the ground once it draws anything.
     this.haze.visible = !town.isSeen;
     if (!seen.length && !this.haze.visible) return;
-    (this.haze.material as ShaderMaterial).uniforms.whole!.value = this.own.whole.value;
+    (this.haze.material as ShaderMaterial).uniforms.whole!.value = most;
     const centre = map.getCenter();
     const origin = tileAt(centre.lng, centre.lat);
     for (const [, { tile, mesh }] of seen) placeCoarse(mesh, tile, origin);
