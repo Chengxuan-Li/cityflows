@@ -223,6 +223,9 @@ const NEAR_LAYER_SHARE: Readonly<Record<string, number>> = {
  * over this share of the threshold (lod.ts), about twice as far as the near tier reaches. */
 const GROUND_NEAR_LAYERS: Readonly<Record<string, number>> = { rail: 0.5 };
 const UPLOAD_BYTES = 6e6;
+/** TASK-727: the longest a building mesh draws with the quick stand-in while its own program
+ * compiles (`standIn`), ms: a compile that never ends (its program deleted) gives it back then. */
+const STAND_IN_MS = 60_000;
 /** Requests a loader keeps waiting in the source's queue (release.ts: at most 8 in flight in all,
  * by priority). */
 const IN_FLIGHT = 16;
@@ -231,6 +234,10 @@ const IN_FLIGHT = 16;
  * manifests fill in), ms. */
 const WANT_MOVING_MS = 100;
 const WANT_STILL_MS = 250;
+/** TASK-726: the car traffic, trains and airport's day (release.ts `Extension.afterView`) wait for
+ * the view's own tiles (`viewState`: complete at two `want`s running), at most this long from the
+ * first frame, ms (a camera that never stands). */
+const EXTRAS_WAIT_MS = 30_000;
 /** While the camera stands and no tile joins or leaves, only the cars move: the sun's shadow map
  * is drawn again every n frames, n a frame for each this many metres from the camera to its
  * target, at most `SHADOW_EVERY_MAX` (from 1.8 km a car's shadow lags it by a pixel or so, where
@@ -363,6 +370,11 @@ export interface View3dStats {
   gpu: string | null;
   /** TASK-581: the weather drawn (weather.ts `stats`). */
   weather: ReturnType<Look['weather']['stats']>;
+  /** TASK-726: the view's own tiles (the wanted ones in the camera's view, every layer) not yet
+   * shown (not in the scene, or held back by its square's coarse level; a failed one counts as
+   * done), and the packs in view not yet open (release.ts `viewPacks`). Both 0: the view is
+   * complete. */
+  view: { pending: number; packs: number; tiles: number; waiting: string[] };
 }
 
 export interface Frame3d {
@@ -795,7 +807,11 @@ export function createView3d(
         for (const m of waiting.get(key) ?? []) if (quickMeshes.delete(m)) m.material = full;
         waiting.delete(key);
       };
-      look.prepare([stand]).then(swap, swap);
+      // TASK-727: until that program is ready, not the tiles' 2 s (look.ts `PREPARE_MS`): under
+      // ANGLE's Direct3D 11 the Model buildings' program takes 11 to 15 s to compile, and meshes
+      // given it back at 2 s drew with it unready, which held the main thread till it was linked
+      // (2 to 3 s at a time; the loads stood still meanwhile).
+      look.prepare([stand], STAND_IN_MS).then(swap, swap);
     }
   }
   /**
@@ -969,6 +985,7 @@ export function createView3d(
   void sourceReady
     .then((s) => {
       source = s;
+      s.setInView(squareInView);
       // TASK-584: only the manifests that changed (each is indexed whole).
       s.onChange(() => {
         if (manifest && manifest.version !== indexed3d) index3d(manifest);
@@ -1566,6 +1583,35 @@ export function createView3d(
   let wantedNear = new Set<string>();
   let wantedFar = new Set<string>();
   let wantedLayers = new Set<string>();
+  /** TASK-726: the wanted tiles in the camera's view at the last `want`. */
+  let wantedInView: string[] = [];
+  /** TASK-726: the view's own tiles not yet shown (stats().view; `waiting`, a few of them). */
+  function viewState() {
+    const waiting = wantedInView.filter((key) => {
+      if (loader.failed(key)) return false;
+      const tile = inScene.get(key);
+      if (!tile?.ready) return true;
+      const name = tile.layer;
+      if (name && layers.get(name)?.module.everyLevel) return false;
+      const sq = tile.far
+        ? farSquareOf.get(key)
+        : name
+          ? layerSquareOf.get(key)
+          : nearSquareOf.get(key);
+      return !detailShownIn(sq);
+    });
+    return {
+      pending: waiting.length,
+      packs: source?.viewPacks() ?? 0,
+      tiles: wantedInView.length,
+      waiting: waiting.slice(0, 8),
+    };
+  }
+  /** TASK-726: the extensions' files let go (`EXTRAS_WAIT_MS`), and the wants in a row the view
+   * was complete; the first frame's time. */
+  let extrasOpened = false;
+  let completeWants = 0;
+  let firstFrameMs: number | null = null;
   /** Each wanted tile's place in the page's one request queue (release.ts `priorityOf`). */
   const priorityOfKey = new Map<string, number>();
   function updateFrustum() {
@@ -1813,6 +1859,14 @@ export function createView3d(
       list.splice(0, list.length, ...list.filter(([k]) => keep(k)));
     for (const list of [layerNear, layerGround, layerFar])
       for (const [key] of list) wantedLayers.add(key);
+    // (A layer drawn at every level ranks as in view wherever it is: in the view only where it is.)
+    wantedInView = [
+      ...near.filter(inView),
+      ...farKeys.filter(inView),
+      ...[layerNear, layerGround, layerFar].flatMap((list) =>
+        list.filter(([k, seen]) => seen && (!everyLevel(k) || inView(k))).map(([k]) => k),
+      ),
+    ];
     // One order for every request (release.ts `priorityOf`): nearest the camera first, each
     // class (the ground, the near tiles that make the city, the other near layers, the far and
     // ground-grid ones) after the one before by a handicap, out of view later. By the distance
@@ -1823,18 +1877,32 @@ export function createView3d(
     // camera waited behind the ground round the target.
     const height = cam.y - cam.groundY;
     priorityOfKey.clear();
+    // TASK-726: a coarse tile gives way to the detailed levels (every tile under it, the near
+    // buildings too) only once the far, raster ground and far water tiles under it are all in
+    // (`detailReady`), those out of the camera's view too: where it is refined and has not, those
+    // rank as in view, else they came after the whole view (at the street view the near buildings
+    // showed 4 s later on a home link).
     const rank = (key: string, seen: boolean) => {
       let cls: number;
+      let gate = key.startsWith('f:');
       if (key.startsWith('n:')) cls = layerClass('3d', 'near');
-      else if (key.startsWith('f:')) cls = layerClass('far', 'far');
+      else if (gate) cls = layerClass('far', 'far');
       else {
         const name = key.slice(2, key.indexOf(':', 2));
         cls = layerClass(name, layers.get(name)?.manifest?.grid ?? 'ground');
+        gate = name === GROUND_RASTER || name === 'water-far';
+        // TASK-726: the mesh ground with the raster ground's class where no raster tile stands in
+        // for it (the coarse tile waits for it then: `detailReady`).
+        if (name === 'ground' && !(rasterGround() && key.slice(9) in rasterTiles())) {
+          cls = layerClass(GROUND_RASTER, 'ground');
+          gate = true;
+        }
       }
       const sq = squareOf(key);
+      const waitedFor = gate && !!sq && detailIn(sq) && !detailShownIn(sq);
       priorityOfKey.set(
         key,
-        priorityOf(cls, seen, sq ? Math.max(0, distanceTo(cam, sq) - height) : 1e7),
+        priorityOf(cls, seen || waitedFor, sq ? Math.max(0, distanceTo(cam, sq) - height) : 1e7),
       );
     };
     for (const k of near) rank(k, inView(k));
@@ -2534,6 +2602,16 @@ export function createView3d(
         want();
       }
       const staged = stage();
+      // TASK-726: the traffic, trains and airport once the view is complete (or at the latest).
+      firstFrameMs ??= now;
+      if (wantNow && !extrasOpened && source) {
+        const v = viewState();
+        completeWants = v.tiles > 0 && v.pending === 0 && v.packs === 0 ? completeWants + 1 : 0;
+        if (completeWants >= 2 || now - firstFrameMs >= EXTRAS_WAIT_MS) {
+          extrasOpened = true;
+          source.openExtras();
+        }
+      }
       if (wantNow || staged) cullSubpixel();
       layerTime.value = now / 1000;
       const layerFrame: LayerFrame = {
@@ -2816,6 +2894,7 @@ export function createView3d(
         following: followed,
         gpu,
         weather: look.weather.stats(),
+        view: viewState(),
       };
     },
     resetFrameTimes() {

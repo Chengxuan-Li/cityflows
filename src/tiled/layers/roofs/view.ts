@@ -1,5 +1,6 @@
 import {
   Box3,
+  BufferAttribute,
   Color,
   InstancedMesh,
   Matrix4,
@@ -33,11 +34,13 @@ export const roofsView: LayerViewModule = {
   name: 'roofs',
   grid: 'near',
   create(ctx) {
-    const roofMaterial = buildingMaterial(ctx.look.palette.buildings.window);
     // TASK-584: the near buildings' defines (view3d.ts compiles theirs with LIT_WINDOWS from the
     // start, TASK-577), so the roofs share their program, compiled at the start, rather than
     // compile a second copy of it (13 to 19 s under ANGLE's Direct3D 11 on the lab server) when
-    // the first roofs arrive. The roofs' own window glow stays 0: they light no windows.
+    // the first roofs arrive. The roofs' own window glow stays 0: they light no windows. TASK-727:
+    // and their palette's (TASK-722, CF_PALETTE), with no entries: each roof vertex's index is 0,
+    // its own colour (`objects`). Without it the roofs compiled that second copy again.
+    const roofMaterial = buildingMaterial(ctx.look.palette.buildings.window, { value: null });
     roofMaterial.defines = { ...roofMaterial.defines, LIT_WINDOWS: '' };
     const propMaterial = new MeshLambertMaterial({ color: 0xffffff });
     const matrix = new Matrix4(),
@@ -49,6 +52,12 @@ export const roofsView: LayerViewModule = {
         const plain = tile.meshes.roofs;
         if (plain) {
           const geometry = toBufferGeometry(plain);
+          // TASK-727: index 0 (its own colour) for the palette's read (an attribute a mesh lacks
+          // reads what another program left there: building-palette.ts).
+          geometry.setAttribute(
+            'colourIndex',
+            new BufferAttribute(new Uint8Array(geometry.getAttribute('position').count), 1),
+          );
           if (tile.box) {
             geometry.boundingBox = new Box3(
               new Vector3(tile.box.min[0] - origin.x, tile.box.min[1], tile.box.min[2] - origin.z),

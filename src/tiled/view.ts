@@ -969,6 +969,8 @@ export function createTiledView(
 
   /** 2D or 3D; the other view takes over the centre and the scale (px a metre). */
   function setMode(next: ViewMode) {
+    // TASK-726: the 2D map has no 3D view to wait for: the traffic's files go at once.
+    if (next === '2d') void sourceReady.then((s) => s.openExtras());
     if (next === mode) return;
     const following = !!demo?.followBounds();
     if (next === '3d') {
