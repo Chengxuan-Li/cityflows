@@ -29,6 +29,7 @@ import { bedWidthM, railGeometry, type RailShape } from '../render/rail-geometry
 import { walkGeometry } from '../render/walk-geometry';
 import type { CityGeometry, Pick } from '../render/types';
 import { style, waterwayWidthM } from '../render/style';
+import { tramStopSize } from '../render/tram-stops';
 import { Floats } from './buffers';
 import { asMapped } from './mapped-source';
 import { surfaceTexture } from './vegetation';
@@ -44,6 +45,7 @@ import {
   type cityHeights,
   type RailClearanceFloor,
 } from './heights';
+import { platformLevel, type Platforms3D } from './platforms';
 import { RailPaintCache } from './rail-paint-cache';
 import {
   boxOf,
@@ -52,6 +54,7 @@ import {
   headingAtDistance,
   nearestOnPolyline,
   pointAtDistance,
+  pointInPolygon,
   polylineNearest,
   preparePolygon,
   prepareRing,
@@ -1512,6 +1515,10 @@ export function buildRail(
   const side = new Color();
   for (const shape of railGeometry(city, source)) {
     if (shape.only2d) continue;
+    if (shape.pick?.kind === 'platform') {
+      const p = city.rail!.platforms[shape.pick.platform]!;
+      if (p.mode === 'rail' && p.shape.kind !== 'point') continue;
+    }
     const track = shape.pick?.kind === 'track' ? city.rail!.tracks[shape.pick.track] : undefined;
     const batch = batches[track && rail!.grades[track.idx] === 'tunnel' ? 1 : shape.grass ? 2 : 0]!;
     const { positions, colors } = shape.tram === 'paving' ? paving : batch;
@@ -1716,21 +1723,35 @@ export function pickRail3D(
   screen: Vec2,
   project: (p: Vec2, heightM: number) => Vec2,
   belowGround = false,
+  platforms?: Platforms3D,
 ): Pick | null {
   if (!city.rail || !rail) return null;
   for (const p of city.places)
     if (city.rail.platforms.some((s) => s.station === p.id)) {
-      const v = project(p.centroid, 0);
+      const slab = platforms?.at(p.centroid);
+      const v = project(p.centroid, slab ? platformLevel(slab, p.centroid) - 0.06 : 0);
       if (Math.hypot(v.x - screen.x, v.y - screen.y) < 9) return { kind: 'place', place: p.idx };
     }
   for (const [platform, p] of city.rail.platforms.entries()) {
+    const slab = platforms?.byId.get(p.id);
+    if (slab) {
+      if (slab.tunnel && !belowGround) continue;
+      let hit = false;
+      for (const ring of platforms!.outlines.get(p.id) ?? []) {
+        const line = ring.map((v) => project(v, platformLevel(slab, v) - 0.06));
+        if (nearestOnPolyline(line, screen).away < 4) return { kind: 'platform', platform };
+        if (pointInPolygon(screen, line)) hit = !hit;
+      }
+      if (hit) return { kind: 'platform', platform };
+      continue;
+    }
     const line = (
       p.shape.kind === 'polygon'
         ? p.shape.ring
         : p.shape.kind === 'line'
           ? p.shape.line
           : [p.shape.pos]
-    ).map((v) => project(v, p.layer * 5));
+    ).map((v) => project(v, p.layer * 5 + (p.mode === 'tram' ? tramStopSize.islandM - 0.06 : 0)));
     const { away } = nearestOnPolyline(line, screen);
     // Platforms are narrow: their centre and outline remain selectable at overview zoom.
     const centre = {

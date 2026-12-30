@@ -76,21 +76,19 @@ import {
   defaultVisual,
   climateZone,
   foliageSeason,
-  lampColors,
   lightPlace,
   drawnStyle,
   type DrawnMapStyle,
   type Season,
   lightKey,
   mixWeights,
-  platformLights,
   litBy,
   sceneLight,
   type VisualSettings,
 } from '../render/lighting';
 import type { LonLat } from '../geo/projection';
+import { railBrand } from '../render/rail-brands';
 import { buildHalos, buildPools, type LightPoint } from './lights';
-import { tramStopSize } from '../render/tram-stops';
 import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
 import { treeCap, vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
 import { placeDetailsParts, type placeStreet } from '../render/street';
@@ -122,6 +120,7 @@ import { AircraftModels } from './aircraft-models';
 import { AirfieldLights3D, pixelScale } from './airfield-lights';
 import { Apron3D } from './apron';
 import { Turbines3D } from './turbines';
+import { platformLevel, platformSlabs, withPlatformRoofs } from './platforms';
 import { Stations3D } from './stations';
 import { TramStops3D } from './tram-stops';
 import { BusStops3D } from './bus-stops';
@@ -621,8 +620,8 @@ export class Scene3D {
       this.parkedSnapshot = null;
     }
     this.city = city;
-    const renderedSource = withRoundaboutIslands(
-      this.terrainEnabled ? source : { ...source, terrain: undefined },
+    const renderedSource = withPlatformRoofs(
+      withRoundaboutIslands(this.terrainEnabled ? source : { ...source, terrain: undefined }),
     );
     this.builtPalette = this.palette;
     yield cityParts[0]!;
@@ -634,7 +633,7 @@ export class Scene3D {
     ));
     yield cityParts[1]!;
     const terrain = geometry.heights.terrain;
-    const platformPools: LightPoint[] = [];
+    let platformPools: LightPoint[] = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
     // On terrain the ground made below (and its tiles) leaves the rail cuttings open.
     openGround(terrain, this.rail.openedGround);
@@ -665,16 +664,21 @@ export class Scene3D {
         railTimetable(city.rail),
         city.drivingSide,
         rise,
+        {
+          rail: railBrand(renderedSource, 'rail'),
+          metro: railBrand(renderedSource, 'metro'),
+          tram: railBrand(renderedSource, 'tram'),
+        },
       );
       this.content.add(this.trains.group);
-      this.stations = new Stations3D(
-        placeStationFurniture(city, renderedSource),
-        city.rail,
-        table,
-        geometry.heights,
+      const furniture = placeStationFurniture(
+        city,
+        renderedSource,
+        platformSlabs(city.rail, this.rail.heights!, rise!),
       );
+      this.stations = new Stations3D(furniture, city.rail, table, geometry.heights);
       this.content.add(this.stations.group);
-      const tramStops = placeTramStops(city, renderedSource);
+      const tramStops = placeTramStops(city, renderedSource, furniture.slabs);
       this.tramStops = new TramStops3D(tramStops, geometry.heights);
       this.content.add(this.tramStops.group);
       // Illuminated name boards and screens stay lit after dark; other unlit faces are shaded.
@@ -685,15 +689,7 @@ export class Scene3D {
       ])
         for (const material of [mesh.material].flat())
           if (material instanceof MeshBasicMaterial) material.userData.lit = true;
-      for (const p of platformLights(city, tramStops))
-        platformPools.push({
-          ...p,
-          z:
-            terrain.groundAt(p.x, p.y) +
-            p.layer * 5 +
-            (p.island ? tramStopSize.islandM + 0.02 : 0.1),
-          color: lampColors.platform,
-        });
+      platformPools = this.stations.platforms.lights(city, tramStops);
       this.levelCrossings = new LevelCrossings3D(
         city.rail.facilities ?? [],
         geometry.heights,
@@ -1146,6 +1142,7 @@ export class Scene3D {
     yield cityParts[11]!;
     this.setBelowGround(this.belowGround);
     this.labels.setCity(city, source, geometry.heights);
+    this.raisePlatformLabels(city);
     this.overlays.setCity(city, source, geometry.heights);
     this.updateOverlayDataset();
     this.updateLabelDataset();
@@ -1938,8 +1935,8 @@ export class Scene3D {
       city = this.city!,
       source = this.source!,
       geometry = this.geometry!;
-    const rendered = withRoundaboutIslands(
-      this.renderedTerrain ? source : { ...source, terrain: undefined },
+    const rendered = withPlatformRoofs(
+      withRoundaboutIslands(this.renderedTerrain ? source : { ...source, terrain: undefined }),
     );
     this.invalidate();
     this.shadowView = '';
@@ -2122,9 +2119,44 @@ export class Scene3D {
       this.canvas.dataset.airfieldLights = JSON.stringify(this.airfieldLights.counts());
     }
     this.trainTimeS = NaN;
-    if (this.geometry) this.walkers.setSnapshot(snapshot.walkers, this.geometry.heights);
+    if (this.geometry) {
+      this.walkers.setSnapshot(snapshot.walkers, this.geometry.heights);
+      const platforms = this.stations?.platforms;
+      const people = snapshot.walkers;
+      if (people && platforms) {
+        // Walker picking reads this same instance matrix.
+        const matrices = this.walkers.mesh.instanceMatrix.array;
+        for (let i = 0; i < people.count; i++) {
+          const p = { x: people.x[i]!, y: people.y[i]! };
+          const slab = platforms.at(p, people.layer[i]);
+          const z = slab ? platformLevel(slab, p) : this.tramStops?.islandLevel(p, people.layer[i]);
+          if (z !== undefined)
+            matrices[16 * i + 13] = this.geometry.heights.terrain.groundAt(p.x, p.y) + z;
+        }
+      }
+    }
     this.canvas.dataset.walkers = String(this.walkers.mesh.count);
     this.invalidate();
+  }
+
+  /** Station names and platform numbers stand on the raised slab, not in it. */
+  private raisePlatformLabels(city: CompiledCity) {
+    const ground = this.labels.pointHeight,
+      platforms = this.stations?.platforms;
+    if (!platforms) return;
+    const stations = new Set(
+      city.places.filter((p) => p.kind === 'station').map((p) => p.centroid),
+    );
+    this.labels.pointHeight = (p) => {
+      const s = platforms.at(p);
+      // MapIcons adds the layer itself on platform reference chips.
+      return (
+        ground(p) +
+        (s
+          ? platformLevel(s, p) - (stations.has(p) ? 0 : s.layer * 5)
+          : (this.tramStops?.islandLevel(p) ?? 0))
+      );
+    };
   }
   /** TASK-111: the Pedestrians layer. */
   setPedestrians(visible: boolean) {
@@ -2150,6 +2182,7 @@ export class Scene3D {
     if (this.railSelection !== key) {
       this.railSelection = key;
       this.rail?.select(pick);
+      this.stations?.platforms.select(pick);
       this.trackDetail?.select(pick);
       this.busStops?.select(pick?.kind === 'busStop' ? pick.stop : null);
       this.invalidate();
@@ -2262,6 +2295,8 @@ export class Scene3D {
     this.belowGround = enabled;
     if (this.turbines) this.turbines.group.visible = this.surroundingsVisible && !enabled;
     this.rail?.setBelowGround(enabled);
+    const underground = this.stations?.platforms.group.getObjectByName('tunnel platforms');
+    if (underground) underground.visible = enabled;
     this.catenary?.setBelowGround(enabled);
     this.tunnels?.setBelowGround(enabled);
     if (this.surroundings) this.surroundings.material.opacity = enabled ? 0.4 : 1;
@@ -2746,6 +2781,7 @@ export class Scene3D {
           { x, y },
           (p, heightM) => this.worldToScreen(p, heightM + 0.06),
           this.belowGround,
+          this.stations?.platforms,
         )
       : null;
     return (

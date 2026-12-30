@@ -5,13 +5,22 @@ import {
   CylinderGeometry,
   Float32BufferAttribute,
   MeshLambertMaterial,
+  RingGeometry,
   Vector3,
   Vector4,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { catenaryRule } from '../network/catenary';
+import { marks, type TrainAtlas } from './train-atlas';
+import { trainFinish } from './train-paint';
 import { style } from '../render/style';
-import type { CarPosition, TrainVariant } from './train-variants';
+import {
+  trainAppearance,
+  type TrainBrands,
+  type CarPosition,
+  type TrainVariant,
+  type Nose,
+} from './train-variants';
 
 /** TASK-332: the train model kit. Every variant is built from its record by the same code into
  * three instanced geometries, shared by all its cars:
@@ -20,7 +29,7 @@ import type { CarPosition, TrainVariant } from './train-variants';
  *   Vertices carry an anchor (-1 the rear end, 0 the middle, 1 the front end) and an offset from
  *   it, so the vertex shader places them at any drawn length without stretching a nose, and a
  *   part number, so the shader hides the parts a car does not show (`carFlags`).
- * - `gear`: three bogies, two pantographs and two roof housings, each at x = 0; the shader moves
+ * - `gear`: underframe boxes, three bogies, two pantographs and two roof housings at x = 0. It moves
  *   each slot to the car's own position (`aGear`) or hides it.
  * - `far`: the body as one box, for the far level of detail.
  *
@@ -60,6 +69,8 @@ export const carFlags = {
   coupledRear: 1024,
   closedGangwayFront: 2048,
   closedGangwayRear: 4096,
+  firstClass: 8192,
+  exposedCouplers: 16384,
 } as const;
 
 /** Gear slots: bogies 0-2, pantographs 3-4, roof housings 5-6. A slot at `hidden` is not drawn. */
@@ -134,6 +145,8 @@ function surface(mesh: Mesh, rows: Vertex[][], part: number, inside: (p: Vector3
       const n = along.cross(around).normalize();
       const p = nominal(v);
       if (n.dot(p.clone().sub(inside(p))) < 0) n.negate();
+      if (!around.lengthSq() && (part === bodyParts.frontNose || part === bodyParts.rearNose))
+        n.set(v.anchor, 0, 0);
       return vertex(mesh, v, n, part);
     }),
   );
@@ -195,21 +208,45 @@ const ring = <P extends { z: number }>(half: P[]) => [
 ];
 
 /** The front nose's rings, from its base (x = 0) to the front face (x = the nose's foot). */
-function noseRings(v: TrainVariant, half: { y: number; z: number }[]) {
-  const { lengthM, rakeM, rakeFromM, cornerM } = v.nose;
+function noseRings(v: TrainVariant, half: { y: number; z: number }[], nose: Nose) {
+  const { lengthM, rakeM, rakeFromM, cornerM, loft, bowM = 0 } = nose;
+  if (loft) {
+    const bottom = v.profile.bottomM;
+    return loft.map(([x, width, keel, crown]) =>
+      half.map((p) => {
+        const h = (p.y - bottom) / (v.heightM - bottom);
+        // Blend from the car section to a rounded snout. Crown and keel can
+        // converge independently of the plan curve.
+        // Keep the lower flanks outside the leading bogie. Roll the skirt
+        // under only ahead of the axle boxes, leaving the visor unchanged.
+        const under = Math.max(0, Math.min(1, (x - 4.5) / 2.1));
+        const lower = under * under * (3 - 2 * under);
+        const round = lower + (Math.min(1, (2 * x) / lengthM) - lower) * Math.min(1, 3 * h);
+        const z = ((1 - round) * p.z * 2) / v.widthM + round * Math.sqrt(1 - (2 * h - 1) ** 2);
+        return { x, y: keel + h * (crown - keel), z: width * z };
+      }),
+    );
+  }
   const reach = (y: number) =>
     lengthM - rakeM * Math.min(1, Math.max(0, (y - rakeFromM) / (v.heightM - rakeFromM)));
   const rings = [half.map((p) => ({ x: 0, ...p }))];
-  for (const deg of [0, 30, 60, 90]) {
+  for (const deg of bowM ? [0, 15, 30, 45, 60, 75, 90] : [0, 30, 60, 90]) {
     const theta = (deg * Math.PI) / 180;
     const narrow = 1 - (cornerM / (v.widthM / 2)) * (1 - Math.cos(theta));
     rings.push(
       half.map((p) => ({
-        x: reach(p.y) - cornerM + cornerM * Math.sin(theta),
+        x: reach(p.y) - cornerM + cornerM * Math.sin(theta) - bowM,
         y: p.y,
         z: p.z * narrow,
       })),
     );
+  }
+  if (bowM) {
+    const edge = rings.at(-1)!;
+    for (let i = 1; i <= 6; i++) {
+      const t = 1 - i / 6;
+      rings.push(edge.map((p) => ({ x: p.x + bowM * (1 - t * t), y: p.y, z: p.z * t })));
+    }
   }
   return rings;
 }
@@ -224,7 +261,18 @@ export function bodyGeometry(v: TrainVariant) {
   const at =
     (anchor: number, x = 0) =>
     (p: { y: number; z: number }) => ({ x, ...p, anchor });
-  surface(mesh, [around.map(at(-1)), around.map(at(1))], bodyParts.shell, axis);
+  const joint =
+    v.cabStyle === 'metro'
+      ? Array.from({ length: 15 }, (_, i) =>
+          around.map((p) => ({
+            x: (i - 7) * 0.047,
+            y: p.y,
+            z: p.z * (i === 0 || i === 14 ? 1 : i % 2 ? 0.89 : 0.94),
+            anchor: 0,
+          })),
+        )
+      : [];
+  surface(mesh, [around.map(at(-1)), ...joint, around.map(at(1))], bodyParts.shell, axis);
   const bottom = (anchor: number) => ({ x: 0, y: v.profile.bottomM, z: half[0]!.z, anchor });
   across(mesh, [bottom(-1), bottom(1)], () => new Vector3(0, -1, 0), bodyParts.shell);
   for (const [anchor, part] of [
@@ -247,7 +295,16 @@ export function bodyGeometry(v: TrainVariant) {
   ] as const)
     surface(
       mesh,
-      [ring(bellows).map(at(anchor)), ring(bellows).map(at(anchor, anchor * bellowsM))],
+      v.cabStyle
+        ? Array.from({ length: 11 }, (_, i) =>
+            ring(bellows).map((p) => ({
+              x: (anchor * bellowsM * i) / 10,
+              anchor,
+              y: p.y,
+              z: p.z * (i % 2 ? 1.04 : 0.98),
+            })),
+          )
+        : [ring(bellows).map(at(anchor)), ring(bellows).map(at(anchor, anchor * bellowsM))],
       part,
       axis,
     );
@@ -275,69 +332,95 @@ export function bodyGeometry(v: TrainVariant) {
       part,
       (p) => new Vector3(p.x, c, 0),
     );
+    const hardware = (geometry: BufferGeometry, id: number) => {
+      const p = geometry.getAttribute('position'),
+        n = geometry.getAttribute('normal');
+      const first = mesh.part.length;
+      const normal = new Vector3();
+      for (let i = 0; i < p.count; i++) {
+        vertex(mesh, corner(p.getX(i), p.getY(i), p.getZ(i)), normal.fromBufferAttribute(n, i), id);
+      }
+      for (const index of geometry.index!.array) mesh.index.push(first + index);
+      geometry.dispose();
+    };
+    if (v.cabStyle && v.cabStyle !== 'express' && v.cabStyle !== 'street') {
+      for (const [x, dy, w, h] of [
+        [0.78, 0, 0.48, 0.27],
+        [0.92, 0.14, 0.4, 0.087],
+        [0.93, -0.12, 0.33, 0.07],
+      ] as const)
+        hardware(new BoxGeometry(0.14, h, w).translate(x, c + dy, 0), part);
+    }
     if (v.nose.buffers) {
       const { halfSpacingM, reachM } = v.nose.buffers;
       const bufferPart = anchor > 0 ? bodyParts.frontBuffers : bodyParts.rearBuffers;
       for (const side of [-1, 1])
-        for (const [from, to, height, width] of [
-          [-0.12, reachM - 0.1, 0.14, 0.14],
-          [reachM - 0.1, reachM, 0.24, 0.34],
-        ] as const) {
-          const box = new BoxGeometry(to - from, height, width).translate(
-            (anchor * (from + to)) / 2,
-            c,
-            side * halfSpacingM,
+        for (const [from, to, radius] of [
+          [-0.12, reachM - 0.075, 0.105],
+          [reachM - 0.075, reachM, 0.225],
+        ] as const)
+          hardware(
+            new CylinderGeometry(radius, radius, to - from, 20)
+              .rotateZ(Math.PI / 2)
+              .translate((anchor * (from + to)) / 2, c, side * halfSpacingM),
+            bufferPart,
           );
-          const p = box.getAttribute('position'),
-            n = box.getAttribute('normal');
-          const first = mesh.position.length / 3;
-          const normal = new Vector3();
-          for (let i = 0; i < p.count; i++)
-            vertex(
-              mesh,
-              corner(p.getX(i), p.getY(i), p.getZ(i)),
-              normal.fromBufferAttribute(n, i),
-              bufferPart,
-            );
-          for (const index of box.index!.array) mesh.index.push(first + index);
-          box.dispose();
-        }
     }
   }
   // Noses: the front one, and the rear one turned round (x and z negated).
-  const rings = noseRings(v, half);
-  const slope = v.nose.rakeM / (v.heightM - v.nose.rakeFromM);
-  for (const [sign, part] of [
-    [1, bodyParts.frontNose],
-    [-1, bodyParts.rearNose],
-  ] as const) {
-    const turn = (p: { x: number; y: number; z: number }): Vertex => ({
-      x: sign * p.x,
-      y: p.y,
-      z: sign * p.z,
-      anchor: sign,
-    });
-    surface(
-      mesh,
-      rings.map((r) => ring(r).map(turn)),
-      part,
-      (p) => new Vector3(p.x - sign, middleY, 0),
-    );
-    across(
-      mesh,
-      rings.at(-1)!.map(turn),
-      (p) => new Vector3(sign, p.y > v.nose.rakeFromM ? slope : 0, 0).normalize(),
-      part,
-    );
-    // The nose's underside, from its base to its front face.
-    across(
-      mesh,
-      rings.map((r) => turn(r[0]!)),
-      () => new Vector3(0, -1, 0),
-      part,
-    );
+  const baseCount = mesh.part.length;
+  let trailerCount = baseCount;
+  for (const nose of v.locoNose ? [v.nose, v.locoNose] : [v.nose]) {
+    const rings = noseRings(v, half, nose);
+    const slope = nose.rakeM / (v.heightM - nose.rakeFromM);
+    for (const [sign, part] of [
+      [1, bodyParts.frontNose],
+      [-1, bodyParts.rearNose],
+    ] as const) {
+      const turn = (p: { x: number; y: number; z: number }): Vertex => ({
+        x: sign * p.x,
+        y: p.y,
+        z: sign * p.z,
+        anchor: sign,
+      });
+      surface(
+        mesh,
+        rings.map((r) => ring(r).map(turn)),
+        part,
+        (p) =>
+          new Vector3(
+            p.x - sign,
+            nose.loft ? (nose.loft.at(-1)![2] + nose.loft.at(-1)![3]) / 2 : middleY,
+            0,
+          ),
+      );
+      if (!nose.bowM && !nose.loft)
+        across(
+          mesh,
+          rings.at(-1)!.map(turn),
+          (p) => new Vector3(sign, p.y > nose.rakeFromM ? slope : 0, 0).normalize(),
+          part,
+        );
+      // The nose's underside, from its base to its front face.
+      across(
+        mesh,
+        rings.map((r) => turn(r[0]!)),
+        () => new Vector3(0, -1, 0),
+        part,
+      );
+    }
+    if (nose === v.nose) trailerCount = mesh.part.length;
   }
-  return finish(mesh);
+  const geometry = finish(mesh);
+  if (v.locoNose)
+    geometry.setAttribute(
+      'aDesign',
+      new Float32BufferAttribute(
+        mesh.part.map((_, i) => (i < baseCount ? 0 : i < trailerCount ? 1 : 2)),
+        1,
+      ),
+    );
+  return geometry;
 }
 
 function finish(mesh: Mesh) {
@@ -397,7 +480,13 @@ export function farGeometry(v: TrainVariant) {
       new Vector3(anchor, 0, 0),
       part,
     );
-  return finish(mesh);
+  const geometry = finish(mesh);
+  if (v.locoNose)
+    geometry.setAttribute(
+      'aDesign',
+      new Float32BufferAttribute(new Float32Array(mesh.part.length), 1),
+    );
+  return geometry;
 }
 
 /** Running gear and roof equipment, each slot built at x = 0 (see `gearSlots`). */
@@ -422,16 +511,59 @@ export function gearGeometry(v: TrainVariant) {
       .rotateZ(Math.atan2(y2 - y1, x2 - x1))
       .translate((x1 + x2) / 2, (y1 + y2) / 2, 0);
   const { wheelbaseM, wheelDiameterM, shoes } = v.bogie;
+  const express = v.cabStyle === 'express';
   const r = wheelDiameterM / 2,
     frame = 0x2c2f33,
     wheel = 0x4d5054;
   for (let s = 0; s < 3; s++) {
     const slot = gearSlots.bogies + s;
+    if (v.cabStyle) {
+      for (const side of [-1, 1]) {
+        add(box(0, r + 0.04, side * 1.04, wheelbaseM + 0.45, 0.15, 0.13), 0x262b30, slot);
+        for (const end of [-1, 1]) {
+          const x = (end * wheelbaseM) / 2;
+          add(
+            new CylinderGeometry(0.15, 0.15, 0.2, express ? 16 : 10)
+              .rotateX(Math.PI / 2)
+              .translate(x, r, side * Math.min(1.08, v.widthM / 2 - 0.16)),
+            0x535961,
+            slot,
+          );
+          add(
+            express
+              ? new CylinderGeometry(0.088, 0.088, 0.035, 12)
+                  .rotateX(Math.PI / 2)
+                  .translate(x, r, side * 1.19)
+              : box(x, r, side * Math.min(1.19, v.widthM / 2 - 0.075), 0.16, 0.14, 0.035),
+            0x2b3037,
+            slot,
+          );
+          if (express)
+            add(
+              new RingGeometry(r - 0.045, r, 24)
+                .rotateY(side < 0 ? Math.PI : 0)
+                .translate(x, r, side * 0.826),
+              0x73777a,
+              slot,
+            );
+          for (let i = 0; i < 4; i++)
+            add(
+              new CylinderGeometry(0.13, 0.13, 0.046, 8, 1, true).translate(
+                x * 0.56,
+                r + 0.13 + i * 0.06,
+                side * 1.03,
+              ),
+              i % 2 ? 0x303337 : 0x565b60,
+              slot,
+            );
+        }
+      }
+    }
     for (const z of [-1, 1]) {
       add(box(0, r + 0.02, z * 0.93, wheelbaseM + 0.9, 0.3, 0.16), frame, slot);
       for (const x of [-1, 1])
         add(
-          new CylinderGeometry(r, r, 0.13, 8)
+          new CylinderGeometry(r, r, 0.13, express ? 24 : 8)
             .rotateX(Math.PI / 2)
             .translate((x * wheelbaseM) / 2, r, z * 0.76),
           wheel,
@@ -441,13 +573,57 @@ export function gearGeometry(v: TrainVariant) {
     }
     add(box(0, r + 0.12, 0, 0.55, 0.26, 1.72), frame, slot);
   }
-  const top = v.heightM,
+  if (v.cabStyle && v.profile.bottomM > 0.38) {
+    for (const side of [-1, 1]) {
+      add(box(0, 0.44, side * 0.77, 5.4, 0.36, 0.72), 0x292e33, 7);
+      for (let i = -2; i <= 2; i++) {
+        add(box(i, 0.45, side * 1.14, 0.96, 0.32, 0.06), 0x444a50, 7);
+        add(box(i, 0.46, side * 1.18, 0.18, 0.045, 0.025), 0x858b8e, 7);
+      }
+    }
+  }
+  const top = v.locoHeightM ?? v.heightM,
     wire = catenaryRule.contactM;
   if (v.pantograph)
     for (let s = 0; s < 2; s++) {
       const slot = gearSlots.pantographs + s,
         base = top + 0.3,
         knee = base + 0.5 * (wire - base);
+      if (v.cabStyle) {
+        const dir = s === 0 ? 1 : -1;
+        for (const side of [-1, 1]) {
+          for (const x of [-0.52, 0.52])
+            for (let i = 0; i < 4; i++)
+              add(
+                new CylinderGeometry(0.105, 0.085, 0.07, 8, 1, true).translate(
+                  x,
+                  top + 0.03 + 0.072 * i,
+                  0.43 * side,
+                ),
+                0x824837,
+                slot,
+              );
+          add(
+            bar(-0.86 * dir, knee, 0.09 * dir, wire - 0.11, 0.046).translate(0, 0, side * 0.22),
+            0x45474a,
+            slot,
+          );
+          add(box(0.09 * dir + side * 0.14, wire - 0.025, 0, 0.05, 0.05, 1.72), 0x292b30, slot);
+          add(box(0.09 * dir, wire - 0.081, side * 0.61, 0.34, 0.094, 0.05), 0x42454b, slot);
+          add(
+            new BoxGeometry(0.065, 0.048, 0.31)
+              .rotateX(side * 0.48)
+              .translate(0.09 * dir, wire - 0.105, side * 0.95),
+            0x47494b,
+            slot,
+          );
+        }
+        add(box(0.09 * dir, wire - 0.103, 0, 0.069, 0.067, 1.76), 0x42454b, slot);
+        add(box(0, base, 0, 1.52, 0.085, v.pantograph.baseWidthM), 0x515557, slot);
+        add(bar(0.65 * dir, base, -0.86 * dir, knee, 0.098), 0x693b34, slot);
+        add(box(-0.86 * dir, knee, 0, 0.11, 0.12, 0.52), 0x2c3033, slot);
+        continue;
+      }
       add(box(0, top + 0.12, 0, 1.3, 0.24, 0.16), 0x9a8f80, slot);
       add(box(0, base, 0, 1.5, 0.1, v.pantograph.baseWidthM), 0x55595e, slot);
       add(bar(0.6, base + 0.05, -0.75, knee, 0.09), 0x6b7075, slot);
@@ -457,12 +633,38 @@ export function gearGeometry(v: TrainVariant) {
   const roof = new Color(Object.values(v.carTypes)[0]!.livery.roof).multiplyScalar(0.9).getHex();
   const { lengthM, widthM, heightM } = v.roofBox;
   if (heightM > 0)
-    for (let s = 0; s < 2; s++)
+    for (let s = 0; s < 2; s++) {
+      if (v.cabStyle) {
+        const slot = gearSlots.roofBoxes + s,
+          y = top + heightM - 0.04;
+        for (const side of [-1, 1]) {
+          add(box(0, y - 0.1, (side * widthM) / 2, lengthM * 0.8, 0.12, 0.03), 0x4d535a, slot);
+          add(
+            box(side * lengthM * 0.24, y, 0, lengthM * 0.39, 0.04, widthM * 0.84),
+            0x50575d,
+            slot,
+          );
+          for (let i = -5; i <= 5; i++)
+            add(
+              box(
+                side * lengthM * 0.24 + i * lengthM * 0.032,
+                y + 0.025,
+                0,
+                0.045,
+                0.028,
+                widthM * 0.82,
+              ),
+              0x919699,
+              slot,
+            );
+        }
+      }
       add(
         box(0, top - 0.04 + heightM / 2, 0, lengthM, heightM, widthM),
         roof,
         gearSlots.roofBoxes + s,
       );
+    }
   const merged = mergeGeometries(parts)!;
   for (const part of parts) part.dispose();
   return merged;
@@ -470,7 +672,13 @@ export function gearGeometry(v: TrainVariant) {
 
 /** Body shader (TASK-332 detail, TASK-163 night lights): see the file comment. The far box uses
  * the same material, so both levels run one program. */
-export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
+export function bodyMaterial(
+  v: TrainVariant,
+  lights: { value: number },
+  atlas?: TrainAtlas,
+  brands?: TrainBrands,
+) {
+  const appearance = trainAppearance(v, brands);
   const material = new MeshLambertMaterial();
   const types = Object.values(v.carTypes);
   const colours: Color[] = [],
@@ -478,7 +686,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
     doors: Vector3[] = [];
   for (let t = 0; t < maxCarTypes; t++) {
     const type = types[t] ?? types[0]!,
-      l = type.livery;
+      l = appearance.livery ?? type.livery;
     for (const hex of [
       l.body,
       l.band,
@@ -500,12 +708,25 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
   }
   const { glass, lamps, display, endDoor } = v.nose;
   const { flutedSkirt, roofBand } = v;
-  const paintFeatures = `${endDoor ? '#define TRAIN_END_DOOR\n' : ''}${
+  const { cabStyle, locoNose } = v;
+  const paintFeatures = `${cabStyle ? '#define TRAIN_' + cabStyle.toUpperCase() + '\n' : ''}${locoNose ? '#define TRAIN_LOCO\n' : ''}${endDoor ? '#define TRAIN_END_DOOR\n' : ''}${
     flutedSkirt ? '#define TRAIN_FLUTED_SKIRT\n' : ''
   }${roofBand ? '#define TRAIN_ROOF_BAND\n' : ''}`;
   if (paintFeatures) material.customProgramCacheKey = () => paintFeatures;
   const uniforms = {
     cabinLights: lights,
+    uAtlas: { value: atlas?.texture ?? null },
+    uProduct: { value: appearance.product ? marks[appearance.product] : -1 },
+    uWidth: { value: v.widthM * 0.5 },
+    uUpper: { value: [v.windows.upper?.sillM ?? 0, v.windows.upper?.headM ?? 0] },
+    uLocoGlass: {
+      value: locoNose
+        ? [locoNose.glass.bottomM, locoNose.glass.topM, locoNose.glass.halfWidthM]
+        : [0, 0, 0],
+    },
+    uLocoLamps: {
+      value: locoNose ? [locoNose.lamps.yM, locoNose.lamps.zM, locoNose.lamps.radiusM] : [0, 0, 0],
+    },
     uColours: { value: colours },
     uLivery: { value: livery },
     uDoors: { value: doors },
@@ -531,9 +752,10 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader =
-      `attribute vec4 aCar; attribute float aAnchor; attribute float aPart; uniform vec4 uCar; uniform float uBufferReachM;
+      `${locoNose ? 'attribute float aDesign; uniform vec4 uLivery[4];' : ''}
+      attribute vec4 aCar; attribute float aAnchor; attribute float aPart; uniform vec4 uCar; uniform float uBufferReachM;
       varying vec3 vCar; varying vec3 vCarNormal;
-      flat varying float vPart; flat varying float vType; flat varying float vFlags; flat varying float vHalf;\n` +
+      flat varying float vSign; flat varying float vPart; flat varying float vType; flat varying float vFlags; flat varying float vHalf;\n` +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -546,15 +768,25 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
           if (part >= 9) transformed.x += aAnchor * (aCar.x + cab * reach);
           else if (part >= 7) {
             float end = uBufferReachM > 0.0 ? uBufferReachM + cab * reach : min(aCar.w + 0.02, ${defaultCouplerMaxM});
-            transformed.x = aAnchor * (position.x > 0.5 ? aCar.x + end : aCar.x - 0.3);
+            transformed.x = aAnchor * (aCar.x + mix(-0.3,end,position.x));
           } else transformed.x += aAnchor * (aCar.x - cab * (uCar.w - reach));
-          bool shown = part < 3 || (part == 3 && (f & 4) != 0) || (part == 4 && (f & 8) != 0)
+          bool shown = part == 0 || (part < 3 && cab == 0.0) || (part == 3 && (f & 4) != 0) || (part == 4 && (f & 8) != 0)
             || (part == 5 && (f & 1) != 0) || (part == 6 && (f & 2) != 0)
             || ((part == 7 || part == 9) && (f & 512) != 0)
             || ((part == 8 || part == 10) && (f & 1024) != 0);
+          ${
+            locoNose
+              ? `
+          bool loco = uLivery[int(mod(aCar.y,4.0)+0.5)].w < 0.5;
+          if(aDesign > 0.5 && loco != (aDesign > 1.5)) shown=false;
+          ${v.locoHeightM ? `if(loco && part<7) transformed.y = 1.2 + (position.y-1.2)*${(v.locoHeightM - 1.2) / (v.heightM - 1.2)};` : ''}
+          `
+              : ''
+          }
+          if(part>=7 && (f&16384)!=0 && (f & (aAnchor>0.0 ? 48 : 192))!=0) shown=true;
           if (!shown) transformed = vec3(0.0);
           vCar = transformed; vCarNormal = objectNormal;
-          vPart = aPart; vType = aCar.y; vFlags = aCar.z; vHalf = aCar.x;
+          vPart = aPart; vType = mod(aCar.y,4.0); vSign=floor(aCar.y/4.0); vFlags = aCar.z; vHalf = aCar.x;
         }`,
       );
     shader.fragmentShader =
@@ -564,9 +796,10 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
       uniform vec4 uWindows; uniform vec4 uCar; uniform vec4 uGlass; uniform vec4 uLamps;
       uniform vec4 uDisplay; uniform vec3 uSelection;
       varying vec3 vCar; varying vec3 vCarNormal;
-      flat varying float vPart; flat varying float vType; flat varying float vFlags; flat varying float vHalf;
+      flat varying float vSign; flat varying float vPart; flat varying float vType; flat varying float vFlags; flat varying float vHalf;
       const vec3 glassDay = vec3(0.1, 0.13, 0.17);
       const vec3 cabinGlow = vec3(0.95, 0.87, 0.68);
+      ${cabStyle ? trainFinish : ''}
       #ifdef TRAIN_END_DOOR
       uniform vec2 uEndDoor;
       // Distance to the inside of the central door's jamb, head or sill.
@@ -666,8 +899,32 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
         vec3 c = p.y < livery.x ? uColours[t * 8 + 2] : p.y < livery.y ? uColours[t * 8 + 1] : uColours[t * 8];
         if (selected && p.y >= livery.x) c = uSelection;
         glow = vec3(0.0);
+        ${
+          cabStyle
+            ? `
+        if(part==3 || part==4) return vec3(.026,.032,.04) * (.65+.35*step(.5,fract(p.x*12.)));
+        if(part==5 || part==6) {
+          if(p.y>uGlass.w && n.y>.62) c=uColours[t*8+4];
+          cabFinish(c,glow,t,f,selected,part==5);
+          if(!selected) cabMarks(c,glow,t,part==5);
+          return c;
+        }
+        if(part==0) {
+          #ifdef TRAIN_METRO
+            if(abs(p.x)<.32) return vec3(.024,.032,.037)*(.63+.37*step(.5,fract(p.x/.094)));
+          #endif
+          if(n.y<-.65 && p.y<.8 && (uLivery[t].w<.5 || (uUpper.x>0. && abs(p.x)>7.45))) discard;
+          if(n.y>.62 && p.y>uGlass.w) return uColours[t*8+4];
+          if(abs(n.z)>.3) {
+            sideFinish(c,glow,t,f,selected);
+            if(!selected) sideMarks(c,glow,t,f);
+          }
+          return c;
+        }`
+            : ''
+        }
         if (part == 3 || part == 4) return vec3(0.17) * (0.8 + 0.4 * step(0.5, fract(p.x * 14.0)));
-        if (part >= 7) return vec3(0.14);
+        if (part >= 7) return vec3(${cabStyle ? 'abs(n.x)>.8 ? .058 : .034' : '0.14'});
         if (part == 1 || part == 2) {
           bool front = part == 1;
           if ((f & (front ? 2048 : 4096)) != 0) {
@@ -734,7 +991,7 @@ export function gearMaterial() {
         `#include <begin_vertex>
         {
           int s = int(aSlot + 0.5);
-          float at = s < 4 ? aGear0[s] : aGear1[s - 4];
+          float at = s == 7 ? 0.0 : s < 4 ? aGear0[s] : aGear1[s - 4];
           transformed.x += at;
           if (at > 900.0) transformed = vec3(0.0);
         }`,
@@ -826,6 +1083,10 @@ function layoutOf(f: FormationOf, n: number) {
       type: self.type,
       flip: self.flip,
       flags:
+        (j === v.firstClassCar ? carFlags.firstClass : 0) |
+        (v.cabStyle && v.cabStyle !== 'express' && v.cabStyle !== 'street'
+          ? carFlags.exposedCouplers
+          : 0) |
         bits(self.cabFront, self.cabRear, [carFlags.cabFront, carFlags.cabRear]) |
         bits(bellowsFr, bellowsRr, [carFlags.bellowsFront, carFlags.bellowsRear]) |
         bits(coupledFr, coupledRr, [carFlags.coupledFront, carFlags.coupledRear]) |
@@ -845,7 +1106,7 @@ function layoutOf(f: FormationOf, n: number) {
 const position = (p: CarPosition, halfM: number) => p[0] * halfM + p[1];
 
 /** Writes car `j` of `n` (counted from the route's forward end): `aCar` (drawn half-length, car
- * type, `carFlags`, distance from the drawn end to the pose joint) at `car[c..c+3]`, the gear
+ * type plus four times the atlas slot (set by the layer), `carFlags`, distance from the drawn end to the pose joint) at `car[c..c+3]`, the gear
  * slots at `gear[g..g+6]` and the body shift at `gear[g+7]`, in the car's own frame. `reversed`: the train runs
  * towards the route's start (after a terminal's turn), so its head lamps are at the route's rear
  * end. Returns whether the car's front faces against the direction of travel. Allocates nothing
@@ -911,19 +1172,21 @@ export function placedX(
   const coupled = anchor > 0.5 ? (flags >> 9) & 1 : anchor < -0.5 ? (flags >> 10) & 1 : 0;
   const reach = coupled * Math.min(0.2, Math.max(0, gapM - 0.12));
   const shown =
-    part < 3 ||
+    part === 0 ||
+    (part < 3 && !cab) ||
     (part === 3 && flags & 4) ||
     (part === 4 && flags & 8) ||
     (part === 5 && flags & 1) ||
     (part === 6 && flags & 2) ||
     ((part === 7 || part === 9) && flags & 512) ||
-    ((part === 8 || part === 10) && flags & 1024);
+    ((part === 8 || part === 10) && flags & 1024) ||
+    (part >= 7 && flags & carFlags.exposedCouplers && flags & (anchor > 0 ? 48 : 192));
   if (!shown) return null;
   if (part >= 9) return x + anchor * (halfM + cab * reach);
   if (part >= 7) {
     const end =
       bufferReachM > 0 ? bufferReachM + cab * reach : Math.min(gapM + 0.02, defaultCouplerMaxM);
-    return anchor * (x > 0.5 ? halfM + end : halfM - 0.3);
+    return anchor * (halfM - 0.3 + x * (end + 0.3));
   }
   return x + anchor * (halfM - cab * (noseM - reach));
 }
