@@ -234,6 +234,10 @@ const IN_FLIGHT = 16;
  * manifests fill in), ms. */
 const WANT_MOVING_MS = 100;
 const WANT_STILL_MS = 250;
+/** TASK-726: the car traffic, trains and airport's day (release.ts `Extension.afterView`) wait for
+ * the view's own tiles (`viewState`: complete at two `want`s running), at most this long from the
+ * first frame, ms (a camera that never stands). */
+const EXTRAS_WAIT_MS = 30_000;
 /** While the camera stands and no tile joins or leaves, only the cars move: the sun's shadow map
  * is drawn again every n frames, n a frame for each this many metres from the camera to its
  * target, at most `SHADOW_EVERY_MAX` (from 1.8 km a car's shadow lags it by a pixel or so, where
@@ -1581,6 +1585,28 @@ export function createView3d(
   let wantedLayers = new Set<string>();
   /** TASK-726: the wanted tiles in the camera's view at the last `want`. */
   let wantedInView: string[] = [];
+  /** TASK-726: the view's own tiles not yet shown (stats().view). */
+  function viewState() {
+    const pending = wantedInView.filter((key) => {
+      if (loader.failed(key)) return false;
+      const tile = inScene.get(key);
+      if (!tile?.ready) return true;
+      const name = tile.layer;
+      if (name && layers.get(name)?.module.everyLevel) return false;
+      const sq = tile.far
+        ? farSquareOf.get(key)
+        : name
+          ? layerSquareOf.get(key)
+          : nearSquareOf.get(key);
+      return !detailShownIn(sq);
+    }).length;
+    return { pending, packs: source?.viewPacks() ?? 0, tiles: wantedInView.length };
+  }
+  /** TASK-726: the extensions' files let go (`EXTRAS_WAIT_MS`), and the wants in a row the view
+   * was complete; the first frame's time. */
+  let extrasOpened = false;
+  let completeWants = 0;
+  let firstFrameMs: number | null = null;
   /** Each wanted tile's place in the page's one request queue (release.ts `priorityOf`). */
   const priorityOfKey = new Map<string, number>();
   function updateFrustum() {
@@ -1852,6 +1878,10 @@ export function createView3d(
       else {
         const name = key.slice(2, key.indexOf(':', 2));
         cls = layerClass(name, layers.get(name)?.manifest?.grid ?? 'ground');
+        // TASK-726: the mesh ground with the raster ground's class where no raster tile stands in
+        // for it (the coarse tile waits for it then: `detailReady`).
+        if (name === 'ground' && !(rasterGround() && key.slice(9) in rasterTiles()))
+          cls = layerClass(GROUND_RASTER, 'ground');
       }
       const sq = squareOf(key);
       priorityOfKey.set(
@@ -2556,6 +2586,16 @@ export function createView3d(
         want();
       }
       const staged = stage();
+      // TASK-726: the traffic, trains and airport once the view is complete (or at the latest).
+      firstFrameMs ??= now;
+      if (wantNow && !extrasOpened && source) {
+        const v = viewState();
+        completeWants = v.tiles > 0 && v.pending === 0 && v.packs === 0 ? completeWants + 1 : 0;
+        if (completeWants >= 2 || now - firstFrameMs >= EXTRAS_WAIT_MS) {
+          extrasOpened = true;
+          source.openExtras();
+        }
+      }
       if (wantNow || staged) cullSubpixel();
       layerTime.value = now / 1000;
       const layerFrame: LayerFrame = {
@@ -2838,23 +2878,7 @@ export function createView3d(
         following: followed,
         gpu,
         weather: look.weather.stats(),
-        view: {
-          pending: wantedInView.filter((key) => {
-            if (loader.failed(key)) return false;
-            const tile = inScene.get(key);
-            if (!tile?.ready) return true;
-            const name = tile.layer;
-            if (name && layers.get(name)?.module.everyLevel) return false;
-            const sq = tile.far
-              ? farSquareOf.get(key)
-              : name
-                ? layerSquareOf.get(key)
-                : nearSquareOf.get(key);
-            return !detailShownIn(sq);
-          }).length,
-          packs: source?.viewPacks() ?? 0,
-          tiles: wantedInView.length,
-        },
+        view: viewState(),
       };
     },
     resetFrameTimes() {

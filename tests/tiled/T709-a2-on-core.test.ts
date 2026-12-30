@@ -85,7 +85,12 @@ describe('T709: Frankfurt on the shared release reader', () => {
       true,
       true,
     ]);
-    expect(await source.bytes('core.bin.gz')).toEqual(files.get('traffic/t/core.bin.gz'));
+    // TASK-726: they wait for the 3D view's own tiles (or the 2D map): nothing asked till then.
+    const core = source.bytes('core.bin.gz');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(asked.get('traffic/t/core.bin.gz')).toBeUndefined();
+    source.openExtras();
+    expect(await core).toEqual(files.get('traffic/t/core.bin.gz'));
     expect(await source.bytes('day/30.bin.gz')).toEqual(files.get('traffic/t/day/30.bin.gz'));
     expect(await source.json('manifest.json')).toMatchObject({ place: 'test' });
     // The release names no notices: the traffic manifest's.

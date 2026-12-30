@@ -201,6 +201,10 @@ export interface Extension {
   /** Its requests' class in the page's one queue (`CLASS_M`, the caller's priority added); none:
    * fetched at once, beside the queue (files a worker waits for, not tiles). */
   priorityClass?: number;
+  /** TASK-726: its files wait for the 3D view's own tiles (`TileSource.openExtras`), then go in
+   * the queue after the view's tiles and before those out of view (`AFTER_VIEW_M`): the car
+   * traffic, the trains and the airport's day come once the view stands. */
+  afterView?: boolean;
   /** Bytes of its files kept for the session (file-cache.ts), in one cache with the other
    * extensions' (its size their sum): files its views let go and ask for again. None: not kept. */
   keepBytes?: number;
@@ -245,6 +249,8 @@ export interface TileSource {
   setInView(seen: (square: Bounds) => boolean): void;
   /** TASK-726: the packs in view (`setInView`) wanted and not yet open (0 for a folder). */
   viewPacks(): number;
+  /** TASK-726: lets the extensions' files that wait for the view (`Extension.afterView`) go. */
+  openExtras(): void;
   /** The coarse tiles known (`z/x/y`; coarse.ts), filled in as packs open (none in a folder). */
   coarseKeys(): ReadonlySet<string>;
   /** The coarse zooms' geometric errors the release gives, metres, by zoom (lod.ts). */
@@ -411,12 +417,18 @@ const OPEN_BYTES = 16384;
 /** A tile's stored size from its archive's metadata (0 if unknown). */
 const sizeOf = (meta: ArchiveMeta, key: string) => Number(meta.tiles[key]?.bytes) || 0;
 
-/** Each class's handicap, metres (`layerClass`): the heights and the ground under the camera, the
- * near tiles that make the city and its walks, the other near layers, the far and ground-grid
- * layers; the coarse stand-ins (a few kB each, the view's first picture) before all. */
-const CLASS_M = [0, 0, 500, 1500, 3000, -1e8];
-/** The handicap of a tile out of the camera's view, metres. */
-const OUT_OF_VIEW_M = 2000;
+/** Each class's handicap, metres (`layerClass`; TASK-726, the owner's order): the heights; the
+ * buildings and what the coarse levels wait for before they give way to them; the streets, rail,
+ * footbridges and labels; the ground's mesh, water, vegetation and the other near layers; the far
+ * and ground-grid layers; the coarse stand-ins (a few kB each, the view's first picture) before
+ * all. A step about the near tier's reach: near the camera each class comes after the one before. */
+const CLASS_M = [0, 0, 2000, 4000, 8000, -1e8];
+/** The handicap of a tile out of the camera's view, metres (TASK-726: after every tile in it, as a
+ * pack out of view after every pack in it). */
+const OUT_OF_VIEW_M = 1e6;
+/** TASK-726: the extensions' files that wait for the view (`Extension.afterView`) go after the
+ * view's tiles, before those out of view. */
+const AFTER_VIEW_M = OUT_OF_VIEW_M / 2;
 
 /**
  * The order the page asks for things, lowest first (tiles.ts `createFetchQueue`): by distance,
@@ -430,21 +442,29 @@ export function priorityOf(layerClass: number, inView: boolean, distanceM: numbe
 }
 export function layerClass(layer: string, grid: 'near' | 'far' | 'ground' | 'coarse') {
   if (layer === 'terrain-heights') return 0;
-  // The far tiles' buildings (a few hundred kB each) stand in for the near tiles' until those show;
-  // the built density colours the ground (a few kB a tile: the model city's lawns spread over the
-  // built-up land without it), and the far water fills the ground's holes (view3d.ts keeps it with
-  // its ground tile).
+  // The buildings (the near tiles' and their roofs; the far tiles', which stand in for them until
+  // they show), and what a coarse tile waits for before it gives way to them (view3d.ts
+  // `detailReady`): the raster ground, the far water that fills the ground's holes and the built
+  // density that colours it (a few kB a tile: the model city's lawns spread over the built-up land
+  // without it). The mesh ground, where the raster ground stands in for it, comes with the rest.
   if (
-    layer === 'ground' ||
-    layer === 'ground-raster' ||
+    layer === '3d' ||
+    layer === 'roofs' ||
     layer === 'far' ||
+    layer === 'ground-raster' ||
     layer === 'built-density' ||
     layer === 'water-far'
   )
     return 1;
-  if (layer === '3d' || layer === 'roofs' || layer === 'street' || layer === 'ground-near')
+  if (
+    layer === 'street' ||
+    layer === 'rail-near' ||
+    layer === 'footbridges' ||
+    layer === 'labels' ||
+    layer === 'place-labels'
+  )
     return 2;
-  if (grid === 'near') return 3;
+  if (grid === 'near' || layer === 'ground') return 3;
   if (grid === 'coarse' || layer === COARSE_LAYER) return 5;
   return 4;
 }
@@ -464,6 +484,7 @@ function folderSource(base: string, extensions: Extension[]): TileSource {
     want() {},
     setInView() {},
     viewPacks: () => 0,
+    openExtras() {},
     coarseKeys: () => new Set<string>(),
     coarseTile: () => Promise.reject(new Error('A place folder has no coarse tiles')),
     placeNames: () => Promise.resolve([]),
@@ -542,6 +563,8 @@ interface Pack {
   state: Record<Group, 'closed' | 'opening' | 'open'>;
   /** Its distance from the camera's ground point at the last `want`. */
   d: number;
+  /** TASK-726: whether it was in the camera's view at the last `want` (`setInView`). */
+  seen: boolean;
   archives: Map<string, Promise<Archive>>;
   /** Its opening bundles' names (the release's `packs[].open`), and those read or reading. */
   open: Partial<Record<Group, string>>;
@@ -572,8 +595,10 @@ function releaseSource(
   /** An archive's opening (its directory, a few kB) goes before its layer's tiles (and after a
    * lower class's); the coarse levels' (where the detailed levels show), the heights' and the
    * ground's go first of all, after the packs' files. */
-  const openPriority = (layer: string, pack: { d: number }) => {
+  const openPriority = (layer: string, pack: { d: number; seen: boolean }) => {
     const cls = layer === COARSE_LAYER ? 0 : classOf(layer);
+    // TASK-726: a pack out of view, after the view's tiles, as its own tiles are.
+    if (!pack.seen) return OUT_OF_VIEW_M + CLASS_M[cls]! - 1000 + pack.d;
     return cls <= 1 ? -5e8 + cls * 1e7 + Math.min(pack.d, 9e6) : CLASS_M[cls]! - 1000 + pack.d;
   };
   const [fx, fy] = view.first;
@@ -597,6 +622,7 @@ function releaseSource(
       file: null,
       state: { near: 'closed', detail: 'closed', coarse: 'closed' },
       d: Infinity,
+      seen: true,
       archives: new Map(),
       open: p.open ?? {},
       bundles: {},
@@ -748,10 +774,14 @@ function releaseSource(
     }
   }
 
+  /** Where a pack's files and bundles wait: those in view first of all, those out of view after the
+   * view's tiles (TASK-726: the view's packs before the neighbours'). */
+  const packPriority = (pack: Pack) =>
+    (pack.seen ? -1e9 : OUT_OF_VIEW_M - 2000) + Math.min(pack.d, 4e8);
   /** A pack's file (its archives' list), read once; a failed read is forgotten (`openPack`). */
   function packFile(pack: Pack) {
     return (pack.file ??= queue.run(
-      () => -1e9 + Math.min(pack.d, 4e8),
+      () => packPriority(pack),
       () =>
         fetchOk(new URL(`${pack.path}pack.json`, base)).then((r) => r.json() as Promise<PackFile>),
       4096,
@@ -802,7 +832,7 @@ function releaseSource(
     if (!name) return Promise.resolve(null);
     return (pack.bundles[group] ??= queue
       .run(
-        () => -1e9 + Math.min(pack.d, 4e8) + 1,
+        () => packPriority(pack) + 1,
         () =>
           fetchOk(new URL(`${pack.path}${name}`, base))
             .then((r) => r.arrayBuffer())
@@ -847,6 +877,9 @@ function releaseSource(
   const wanted: Record<Group, Pack[]> = { near: [], detail: [], coarse: [] };
   /** TASK-726: whether a square is in the camera's view (the 3D view's, `setInView`). */
   let seen: (square: Bounds) => boolean = () => true;
+  /** TASK-726: the extensions' files that wait for the view go once this resolves (`openExtras`). */
+  let openExtras = () => {};
+  const extrasOpen = new Promise<void>((resolve) => (openExtras = resolve));
   function pump() {
     for (const group of GROUPS) {
       let opening = packs.filter((p) => p.state[group] === 'opening').length;
@@ -902,9 +935,11 @@ function releaseSource(
       if (of) {
         const url = extUrl(of.ext, of.rest);
         const cls = of.ext.priorityClass;
-        if (cls === undefined) return bytesOf(url);
+        const after = of.ext.afterView ? AFTER_VIEW_M : 0;
+        if (after) await extrasOpen;
+        if (cls === undefined && !after) return bytesOf(url);
         return queue.run(
-          () => CLASS_M[cls]! + priority(),
+          () => after + (cls === undefined ? 0 : CLASS_M[cls]!) + priority(),
           (signal) => bytesOf(url, signal),
         );
       }
@@ -939,8 +974,15 @@ function releaseSource(
           Math.max(p.square.minX - x, 0, x - p.square.maxX),
           Math.max(p.square.minY - z, 0, z - p.square.maxY),
         );
-      for (const p of packs) p.d = d(p);
-      const by = (reach: number) => packs.filter((p) => p.d <= reach).sort((a, b) => a.d - b.d);
+      for (const p of packs) {
+        p.d = d(p);
+        p.seen = seen(p.square);
+      }
+      // TASK-726: those in view first (they open first), each set nearest first.
+      const by = (reach: number) =>
+        packs
+          .filter((p) => p.d <= reach)
+          .sort((a, b) => Number(b.seen) - Number(a.seen) || a.d - b.d);
       wanted.near = by(nearReachM);
       wanted.detail = by(reachM);
       wanted.coarse = by(coarseReachM);
@@ -949,11 +991,11 @@ function releaseSource(
     setInView(test) {
       seen = test;
     },
+    openExtras,
     viewPacks() {
       let n = 0;
       for (const p of packs)
-        if (seen(p.square) && GROUPS.some((g) => p.state[g] !== 'open' && wanted[g].includes(p)))
-          n++;
+        if (p.seen && GROUPS.some((g) => p.state[g] !== 'open' && wanted[g].includes(p))) n++;
       return n;
     },
     coarseKeys: () => coarse,
