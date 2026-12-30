@@ -10,7 +10,7 @@ import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import type { BuildTile, TileMesh } from '../contract';
 import { ruledBuildings } from '../rules/apply';
-import { churchRoof, dimmed, hexOf, kindColour, kindOf, shadeOf, unpacked } from './colour';
+import { finishColour, has, hexOf, mean, roofColour, shadeOf, wallColour } from './colour';
 import { trees } from './trees';
 import { drawWindows } from './windows';
 import { Hashes, MeshWriter } from './writer';
@@ -78,7 +78,7 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
     const owner = place.get(source.outline.ref!)!;
     meshes.glass.of(owner);
     meshes.walls.of(owner);
-    drawWindows(source, meshes.glass, meshes.walls, true);
+    drawWindows(source, meshes.glass, meshes.walls);
   }
   const guessed = guessedRoofs(
     context.roofs,
@@ -147,36 +147,23 @@ function surfaceWriter(geometry: BufferGeometry, meshes: Meshes, plain: boolean)
   const colourAt = (i: number): [MeshWriter, number] => {
     const pitch = info[i * 3 + 2]!,
       up = normal[i * 3 + 1]!,
-      look = style[i * 2]!,
-      code = style[i * 2 + 1]!;
-    const { kind, variant } = kindOf(facade[i * 4]!);
+      code = style[i * 2 + 1]!,
+      x = facade[i * 4]!;
     const finish = pitch <= 0 && code < 0.5 ? Math.round(facade[i * 4 + 1]!) : 0;
     if (finish) {
       const glazed = finish === finishes.glass || finish === finishes.solar;
-      return [glazed ? meshes.glass : meshes.roofs, facade[i * 4 + 2]!];
+      return [glazed ? meshes.glass : meshes.roofs, finishColour(finish, facade[i * 4 + 2]!)];
     }
     // An elevator's shaft.
     if (pitch < 0) return [meshes.glass, 0x9fb1b8];
-    if (kind >= 4 && pitch <= 0 && up > 0.025) return [meshes.roofs, churchRoof(variant)];
-    // The shader tiles a pitched roof by how warm the generator painted it.
-    if (up > 0.12)
-      return [
-        meshes.roofs,
-        plain ? 0xb8b5ad : hexOf(painted[i * 3]!, painted[i * 3 + 1]!, painted[i * 3 + 2]!),
-      ];
-    if (kind) return [meshes.walls, kindColour(kind, variant)];
     const shade = shadeOf(seeds[i]!);
-    const tone = (shade * 3.17) % 1;
-    if (Math.floor(code / styleBits.penthouse) % 2 && pitch > 0) return [meshes.glass, 0x3a4652];
-    const material = Math.floor(code / styleBits.material) % 8;
-    if (!material) return [meshes.walls, 0xaba79f];
-    const own =
-      Math.floor(code / styleBits.mappedFinish) % 2 ||
-      Math.floor(code / styleBits.apartment) % 2 ||
-      Math.floor(code / styleBits.bigBox) % 2;
-    if (material === 7 || (!own && shade >= 9.55 && pitch > 0))
-      return [meshes.walls, dimmed(0x2f3742, 0.94 + 0.12 * tone)];
-    return [meshes.walls, dimmed(unpacked(look), 0.96 + 0.08 * tone)];
+    if (up > 0.12 || (Math.floor(x + 0.01) >= 4 && pitch <= 0 && up > 0.025))
+      return [meshes.roofs, roofColour(x, shade, up, painted[i * 3]! - painted[i * 3 + 2]!)];
+    const colour = wallColour(x, shade, style[i * 2]!, code, !pitch && facade[i * 4 + 3]! > 0);
+    // Glazed nearly all along.
+    if (has(code, styleBits.penthouse) && pitch > 0)
+      return [meshes.glass, mean([0x3a4652, 0.77], [colour, 0.23])];
+    return [meshes.walls, colour];
   };
   return (from: number, to: number) => {
     const smooth = plain ? normal.subarray(from * 3, to * 3) : smoothed(position, normal, from, to);
@@ -186,11 +173,14 @@ function surfaceWriter(geometry: BufferGeometry, meshes: Meshes, plain: boolean)
       colour = 0;
     for (let i = from; i < to; i += 3) {
       // Neighbouring triangles are mostly of one surface.
-      if (was < 0 || !sameSurface(was, i)) [mesh, colour] = colourAt(i);
+      if (was < 0 || !sameSurface(was, i))
+        [mesh, colour] = plain
+          ? colourAt(i)
+          : // The shader has its own colours; it tiles a roof without a finish by how warm this is.
+            [meshes.facades, hexOf(painted[i * 3]!, painted[i * 3 + 1]!, painted[i * 3 + 2]!)];
       was = i;
       for (let v = i; v < i + 3; v++) {
         if (!plain) {
-          mesh = meshes.facades;
           next.set(info.subarray(v * 3, v * 3 + 3));
           next[3] = seeds[v]!;
           next.set(facade.subarray(v * 4, v * 4 + 4), 4);
@@ -206,7 +196,7 @@ function surfaceWriter(geometry: BufferGeometry, meshes: Meshes, plain: boolean)
     }
   };
   function sameSurface(a: number, b: number) {
-    for (let k = 0; k < 3; k++) if (facade[a * 4 + k] !== facade[b * 4 + k]) return false;
+    for (let k = 0; k < 4; k++) if (facade[a * 4 + k] !== facade[b * 4 + k]) return false;
     return (
       normal[a * 3 + 1] === normal[b * 3 + 1] &&
       info[a * 3 + 2] === info[b * 3 + 2] &&
