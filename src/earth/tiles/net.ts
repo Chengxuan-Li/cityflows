@@ -28,6 +28,16 @@ export class BadStatus extends Error {
   }
 }
 class NoAnswer extends Error {}
+/** The answer ended before all of it was there, without an error: seen in Chromium for ranges of one
+ * archive read by a page and its worker at once, a few kilobytes in place of hundreds. */
+class CutShort extends Error {}
+
+/** The bytes a partial answer says it holds, where it says so. */
+function promised(response: Response) {
+  const [, first, last] =
+    /^bytes (\d+)-(\d+)/.exec(response.headers.get('content-range') ?? '') ?? [];
+  return last === undefined ? undefined : Number(last) - Number(first) + 1;
+}
 
 /** Whether what was asked for is not there, as far as one answer tells. */
 const missing = (error: unknown) =>
@@ -64,12 +74,15 @@ export class Host {
   /** The bytes at an address, or a range of them. */
   async read(url: string, signal?: AbortSignal, range?: { offset: number; length: number }) {
     const { pausesMs } = this.options;
+    let past = false;
     for (let tried = 0, unanswered = 0; ; tried++) {
       try {
-        return await this.inTurn(() => this.once(url, signal, range), signal);
+        return await this.inTurn(() => this.once(url, signal, range, past), signal);
       } catch (error) {
         if (signal?.aborted) throw reasonOf(signal);
         if (error instanceof NoAnswer) unanswered++;
+        // The cache may hold the short answer: it is passed by.
+        past ||= error instanceof CutShort;
         // What is not there, and a server that does not answer, are asked once more, not for long.
         const most = missing(error) || unanswered > 0 ? 1 : pausesMs.length;
         if (tried >= Math.min(most, pausesMs.length)) throw error;
@@ -108,6 +121,7 @@ export class Host {
     url: string,
     signal?: AbortSignal,
     range?: { offset: number; length: number },
+    pastCache = false,
   ): Promise<ArrayBuffer> {
     const abort = new AbortController();
     const stop = () => abort.abort(signal!.reason);
@@ -119,6 +133,7 @@ export class Host {
     try {
       const response = await fetch(url, {
         signal: abort.signal,
+        ...(pastCache && { cache: 'no-store' }),
         ...(range && {
           headers: { range: `bytes=${range.offset}-${range.offset + range.length - 1}` },
         }),
@@ -146,7 +161,11 @@ export class Host {
         pieces.push(value);
         this.bytes += value.byteLength;
       }
-      const data = new Uint8Array(pieces.reduce((sum, { byteLength }) => sum + byteLength, 0));
+      const whole = promised(response);
+      const got = pieces.reduce((sum, { byteLength }) => sum + byteLength, 0);
+      if (range && whole !== undefined && got < whole)
+        throw new CutShort(`${got} of ${whole} bytes from ${url}`);
+      const data = new Uint8Array(got);
       let at = 0;
       for (const piece of pieces) {
         data.set(piece, at);
