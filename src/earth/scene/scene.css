@@ -7,7 +7,6 @@
   opacity: 0;
   /* The map underneath takes the pointer: it is what moves. */
   pointer-events: none;
-  mask-composite: intersect;
   transition: opacity 0.5s ease-in;
 }
 #scene[data-shown] {

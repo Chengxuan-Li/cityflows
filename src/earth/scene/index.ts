@@ -5,6 +5,7 @@ import './scene.css';
 import type { Map as GlMap } from 'maplibre-gl';
 import type { Rules } from '../contract';
 import type { View } from '../page/address';
+import { tilesInView } from '../page/footprint';
 import { wireBar, type BarParts } from './bar';
 import { PIECE_M } from './piece-size';
 import type { SceneTimes, TownScene } from './town-scene';
@@ -72,6 +73,16 @@ export function openAppView(parts: Parts) {
   let ready = false;
   let last = 0;
 
+  /** The tiles round the piece for the view as it is, nearest its middle first. */
+  function surround() {
+    const { clientWidth: widthPx, clientHeight: heightPx } = canvas;
+    const { lon, lat, zoom, pitch: pitchDeg, bearing: bearingDeg } = viewOf();
+    scene?.outskirts.want(
+      tilesInView({ lon, lat, zoom, pitchDeg, bearingDeg, widthPx, heightPx, minZoom: 12 }, 0.6),
+      rules(),
+    );
+  }
+
   const makeScene = async () => {
     const { TownScene } = await import('./town-scene');
     return (scene ??= new TownScene(canvas, map, viewOf));
@@ -122,6 +133,7 @@ export function openAppView(parts: Parts) {
     try {
       const [built, stage] = await Promise.all([piece!, makeScene()]);
       if (id !== last) return;
+      surround();
       const times = await stage.build(built, () => id === last);
       if (!times || id !== last) return;
       marks.scene = times;
@@ -162,8 +174,9 @@ export function openAppView(parts: Parts) {
       if (again || !at) ask(view);
       if (landed || again) void stand();
       else if (ready) scene?.show();
+      if (ready && !again) surround();
     },
-    report: () => ({ ...marks, ready, at }),
+    report: () => ({ ...marks, ready, at, outskirts: scene?.outskirts.report() }),
   };
 }
 export type AppView = ReturnType<typeof openAppView>;

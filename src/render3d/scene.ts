@@ -475,6 +475,9 @@ export class Scene3D {
   private cropBuild:
     | { steps: Steps<Crops>; centre: Vec2; key: unknown[]; built?: Crops; ready?: boolean }
     | undefined;
+  /** What is drawn beside the city by whoever holds the scene (the globe preview, src/earth): each mesh
+   * says what it is drawn as in `userData.element`. Empty in the app. */
+  readonly outside = new Group();
   private readonly frustum = new Frustum();
   /** TASK-512: where the bridge piers stand, for their feet in the lowered water. */
   /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
@@ -544,6 +547,7 @@ export class Scene3D {
       this.skyDome.mesh,
       this.clouds.group,
       this.precipitation.mesh,
+      this.outside,
     );
     this.selection.visible = false;
     this.selection.material.userData.lit = true;
@@ -1330,10 +1334,18 @@ export class Scene3D {
     this.invalidate();
   }
 
+  /** How built up the ground is, city and `outside`, in place of the city's own grid (its corner in x and
+   * z, and one over its width and depth): the globe preview's. */
+  setBuiltDensity(...grid: Parameters<StylePass['setDensity']>) {
+    this.styles.setDensity(...grid);
+    this.invalidate();
+  }
+
   /** What each part of the scene is drawn as in a drawn style. */
   private styleParts(): StyleParts {
     const roots = new Map<Object3D, Element | 'station' | 'lot'>();
     const put = (o: Object3D | undefined, e: Element | 'station' | 'lot') => o && roots.set(o, e);
+    this.outside.traverse((o) => put(o, (o.userData.element as Element | undefined) ?? 'other'));
     put(this.ground, 'ground');
     put(this.surroundings, 'surroundings');
     // The lowered water's banks and surface take the style's ground, grass and water by colour;
@@ -2840,7 +2852,10 @@ export class Scene3D {
     const distance = this.camera.position.distanceTo(this.controls.target);
     this.camera.near = Math.max(0.2, distance / 10);
     // TASK-298: approaches and climbs reach some 10 km beyond an airport's runway ends.
-    this.camera.far = Math.max(this.aircraft ? 15_000 : 5000, distance * 10);
+    this.camera.far = Math.max(
+      this.aircraft || this.outside.children.length ? 15_000 : 5000,
+      distance * 10,
+    );
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     const now = performance.now();

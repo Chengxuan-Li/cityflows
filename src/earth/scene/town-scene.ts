@@ -1,5 +1,5 @@
-/** The app's own scene (src/render3d) over the preview's map: a canvas that shows a piece from where
- * the map's camera is, and ends softly where the piece does. The map stays what the visitor moves. */
+/** The app's own scene (src/render3d) over the preview's map: a canvas that shows a piece, and the town
+ * round it in the same look, from where the map's camera is. The map stays what the visitor moves. */
 import type { Map as GlMap } from 'maplibre-gl';
 import { lonLatToLocal } from '../../geo/projection';
 import { labelLayersOf } from '../../render/labels';
@@ -10,7 +10,8 @@ import { Scene3D } from '../../render3d/scene';
 import { lookOf } from '../../render3d/building-look';
 import type { View } from '../page/address';
 import type { BuiltPiece } from './wire';
-import { maskOf, sceneView, sidesInWindow } from './view';
+import { Outskirts } from './outskirts';
+import { sceneView } from './view';
 
 /** Daylight in the Model city look: the hour stands still. */
 const daylight: VisualSettings = {
@@ -19,12 +20,13 @@ const daylight: VisualSettings = {
   time: '10:00',
   shadowSoft: false,
   shadowResolution: 4096,
+  // The haze is full where the town round the piece ends (page/footprint.ts `furthestM`).
+  fogDistance: 0.7,
 };
 /** What a frame may spend on building the scene, ms. */
 const SLICE_MS = 12;
-/** The strip along the piece's edge in which the scene gives way to the map, pixels. */
-const SOFT_PX = 90;
-const LABELS = labelLayersOf(defaultLayers);
+/** The scene draws stops and stations as signs without a name, to be asked: nobody can ask here. */
+const LABELS = labelLayersOf({ ...defaultLayers, stopNames: false, stationNames: false });
 
 const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 
@@ -39,10 +41,9 @@ export interface SceneTimes {
 export class TownScene {
   private readonly scene: Scene3D;
   private built: BuiltPiece | undefined;
-  private box: Parameters<typeof sidesInWindow>[0] | undefined;
   private frame = 0;
   private shown = false;
-  private mask = '';
+  readonly outskirts: Outskirts;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -51,6 +52,9 @@ export class TownScene {
   ) {
     this.scene = new Scene3D(canvas);
     this.scene.trainsRun = false;
+    this.outskirts = new Outskirts(this.scene.outside, (grid, rect) =>
+      this.scene.setBuiltDensity(grid, rect),
+    );
     map.on('render', () => this.draw());
   }
 
@@ -91,10 +95,10 @@ export class TownScene {
     scene.setSurroundings(true, true);
     scene.setTiles(false);
     const [west, south, east, north] = geo.bbox;
-    this.box = {
+    this.outskirts.setPiece(geo, {
       min: lonLatToLocal(geo, { lon: west, lat: north }),
       max: lonLatToLocal(geo, { lon: east, lat: south }),
-    };
+    });
     this.built = piece;
     const buildMs = performance.now() - start;
     await scene.whenStyled();
@@ -108,18 +112,11 @@ export class TownScene {
   private look(piece: BuiltPiece) {
     const view = sceneView(piece.city.geo!, this.viewOf());
     this.scene.setView(view.centre, view.zoom, view.pitch, view.bearing);
-    return view;
   }
 
   private draw() {
     if (!this.built) return;
-    const view = this.look(this.built);
-    const size = { width: this.canvas.clientWidth, height: this.canvas.clientHeight };
-    const mask = maskOf(sidesInWindow(this.box!, view, size), size, SOFT_PX) ?? '';
-    if (mask !== this.mask) {
-      this.mask = mask;
-      this.canvas.style.maskImage = mask;
-    }
+    this.look(this.built);
     this.scene.render(0, 0, false);
   }
 
