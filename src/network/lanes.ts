@@ -843,14 +843,14 @@ export function layoutRoad(
     else merged.push([s]);
   }
   // A cut stays, then a window's end (where its ease is back on the road's offsets).
-  const fixed = merged.map((group) =>
-    group.includes(s0)
-      ? s0
-      : group.includes(s1)
-        ? s1
-        : (group.find((s) => windowEnds.includes(s)) ??
-          group.reduce((a, b) => a + b) / group.length),
-  );
+  // Both cuts of a road shorter than the step stay: its lanes have two ends.
+  const fixed = merged.flatMap((group) => {
+    const cuts = [s0, s1].filter((s) => group.includes(s));
+    if (cuts.length) return s0 < s1 ? cuts : [s0];
+    return (
+      group.find((s) => windowEnds.includes(s)) ?? group.reduce((a, b) => a + b) / group.length
+    );
+  });
   const unique = [
     ...fixed,
     ...[...joined.lengths].filter(
