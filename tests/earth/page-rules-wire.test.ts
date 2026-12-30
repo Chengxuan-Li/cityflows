@@ -1,15 +1,24 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { frameOf, type Camera, type Rules, type TileBuilt } from '../../src/earth/contract';
 import { tilesInView } from '../../src/earth/page/footprint';
+import { groundInView } from '../../src/earth/page/in-view';
 import { wireRules } from '../../src/earth/page/rules-wire';
 import { decodeRules, encodeRules, named, validateRules } from '../../src/earth/rules';
 import { packTerms } from '../../src/earth/rules/credit';
 import { rulesFor } from '../../src/earth/rules/regional';
+import type { ContextAreaFeature } from '../../src/schema/city';
 
 /** The panel's controls, without a page: what it was given, and a way to change a rule in it. */
 const panel = vi.hoisted(() => ({
   given: [] as unknown[],
   change: undefined as ((rules: Rules) => void) | undefined,
+}));
+/** The borders, without the network. */
+vi.mock('../../src/earth/tiles', () => ({
+  countryAt: (lon: number) =>
+    Promise.resolve(
+      lon > 100 ? { country: 'JP', subdivision: 'JP-13' } : { country: 'DE', subdivision: 'DE-BW' },
+    ),
 }));
 vi.mock('../../src/earth/rules/panel', () => ({
   mountRulesPanel: (_: unknown, rules: Rules, onChange: (rules: Rules) => void) => {
@@ -39,7 +48,7 @@ afterEach(() => void vi.useRealTimers());
 
 const own = rulesFor('DE', 'DE-BW');
 const view: Camera = {
-  ...{ lon: 7.8494, lat: 47.9961, zoom: 16, bearingDeg: 0, pitchDeg: 0 },
+  ...{ lon: 7.8494, lat: 47.9961, zoom: 14, bearingDeg: 0, pitchDeg: 0 },
   ...{ widthPx: 800, heightPx: 600, minZoom: 13.5 },
 };
 
@@ -48,6 +57,14 @@ const view: Camera = {
 async function setUp(link?: string) {
   const element = new Part();
   const tiles = tilesInView(view);
+  let now = view;
+  const onLeft = vi.fn();
+  /** The map comes to rest there. */
+  const move = async (to: Partial<Camera>) => {
+    now = { ...now, ...to };
+    wire.moved();
+    await vi.advanceTimersByTimeAsync(0);
+  };
   const built = (rules: Rules, at: TileBuilt['tile']): TileBuilt => ({
     ...{ tile: at, frame: frameOf(at), rules: rules.version, meshes: [], bytes: 0, transfer: [] },
     ...{ ids: ['a', 'b', 'c'] },
@@ -58,16 +75,27 @@ async function setUp(link?: string) {
   const addresses: (string | undefined)[] = [];
   const wire = wireRules({
     element: element as unknown as HTMLElement,
-    map: { on: vi.fn() },
-    camera: () => view,
+    camera: () => now,
     setRules,
     keepAddress: () => void addresses.push(wire.inAddress()),
     link: () => '',
     onRules: () => {},
+    onLeft,
   });
   wire.choose(view, { name: 'Freiburg', country: 'DE', subdivision: 'DE-BW' }, link);
   await vi.dynamicImportSettled();
   await vi.advanceTimersByTimeAsync(0);
+  // The three stand in the west, in the middle and in the east of each tile.
+  const fetchTile = wire.first((z, x, y) => {
+    const tile = { z, x, y };
+    const frame = frameOf(tile);
+    const features = ['a', 'b', 'c'].map((ref, i): ContextAreaFeature => {
+      const at = { x: (i - 1) * 0.3 * frame.sideM, y: 0 };
+      return { kind: 'area', class: 'building', ref, rings: [[at, at, at]] } as const;
+    });
+    return Promise.resolve({ tile, frame, features, source: 'overture', release: 'test' });
+  });
+  await Promise.all(tiles.map(({ z, x, y }) => fetchTile(z, x, y)));
   const added = tiles.map((at) => built(own, at));
   wire.heard({ ...nothing, added, buildingsChanged: 0, pending: 0 });
   /** The stream has built all tiles again with the last rules it was given. */
@@ -75,7 +103,14 @@ async function setUp(link?: string) {
     const rebuilt = tiles.map((at) => built(setRules.mock.lastCall![0], at));
     wire.heard({ ...nothing, rebuilt, buildingsChanged: 0, pending: 0 });
   };
-  return { wire, element, setRules, addresses, rebuild, changed: tiles.length * 2 };
+  /** Of `b` and `c`, those in view. */
+  const changed = () => {
+    const sees = groundInView(now);
+    return tilesInView(now).flatMap((at) =>
+      [0, 0.3].filter((east) => sees(at, { x: east * frameOf(at).sideM, y: 0 })),
+    ).length;
+  };
+  return { wire, element, setRules, addresses, rebuild, move, onLeft, changed };
 }
 const higher = (heightM: number) => named({ ...own, name: 'pasted', defaultHeightM: heightM });
 
@@ -91,7 +126,7 @@ it('applies rules from elsewhere as a change in the panel', async () => {
     expect(wire.shown()).toEqual(next);
     expect(wire.counted()).toEqual({ changed: 0, counting: true });
     rebuild();
-    expect(wire.counted()).toEqual({ changed, counting: false });
+    expect(wire.counted()).toEqual({ changed: changed(), counting: false });
     await vi.advanceTimersByTimeAsync(1000);
     expect(decodeRules(addresses.at(-1)!)).toEqual({ ...next, credit: undefined });
     seen.push([element.querySelector('.side-count').textContent, addresses.at(-1)]);
@@ -116,10 +151,69 @@ it("goes back to the place's own rules afterwards, as a change of its own", asyn
   reset.dispatchEvent(new Event('click'));
   expect(setRules).toHaveBeenLastCalledWith(own);
   rebuild();
-  expect(wire.counted()).toEqual({ changed, counting: false });
+  expect(wire.counted()).toEqual({ changed: changed(), counting: false });
   expect([wire.shown(), panel.given.at(-1), reset.hidden]).toEqual([own, own, true]);
   await vi.advanceTimersByTimeAsync(1000);
   expect(addresses.at(-1)).toBeUndefined();
+});
+
+it('counts what is in view, and anew when the view moves', async () => {
+  const { wire, element, rebuild, move, changed } = await setUp();
+  panel.change!(higher(20));
+  rebuild();
+  const far = changed();
+  expect(far).toBeGreaterThan(1);
+  // At street level, over one building's middle: whole tiles would still say two for each.
+  const [tile] = tilesInView(view);
+  const { lon, lat } = frameOf(tile!);
+  await move({ lon, lat, zoom: 19 });
+  expect(changed()).toBe(1);
+  expect(wire.counted()).toEqual({ changed: 1, counting: false });
+  expect(element.querySelector('.side-count').textContent).toBe('1 building changed in view');
+  expect(element.querySelector('.side-mapped').textContent).toMatch(/^0 of 1 buildings in view/);
+});
+
+const tokyo = { lon: 139.7671, lat: 35.6812 };
+
+it('leaves the place, and takes the rules of the new one, when moved far by hand', async () => {
+  const { wire, element, setRules, move, onLeft } = await setUp();
+  const said = () => element.querySelector('.side-name').textContent;
+  // About town, and from far out, it stays.
+  await move({ lon: view.lon + 0.1 });
+  await move({ zoom: 5 });
+  await move(tokyo);
+  expect(onLeft).not.toHaveBeenCalled();
+  expect(wire.isAway(tokyo)).toBe(true);
+  expect(said()).toBe(regional);
+  await move({ zoom: 16 });
+  expect(onLeft).toHaveBeenCalledTimes(1);
+  expect(wire.isAway(tokyo)).toBe(false);
+  expect(setRules).toHaveBeenLastCalledWith(rulesFor('JP', 'JP-13'));
+  expect(said()).toBe('Regional style: Kanto');
+  await move({ zoom: 17 });
+  expect(onLeft).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the visitor's own rules when moved far by hand", async () => {
+  const { wire, element, setRules, move, onLeft } = await setUp();
+  const mine = higher(20);
+  panel.change!(mine);
+  await move(tokyo);
+  expect(onLeft).toHaveBeenCalledTimes(1);
+  expect(setRules.mock.lastCall![0]).toMatchObject({ defaultHeightM: 20 });
+  expect(wire.shown()).toMatchObject({ defaultHeightM: 20 });
+  expect(decodeRules(wire.inAddress()!)).toMatchObject({ defaultHeightM: 20 });
+  element.querySelector('.side-own').dispatchEvent(new Event('click'));
+  expect(wire.shown()).toEqual(rulesFor('JP', 'JP-13'));
+});
+
+it('says where the link is when the page has no clipboard', async () => {
+  const { element } = await setUp();
+  vi.stubGlobal('navigator', {});
+  element.querySelector('.side-link').dispatchEvent(new Event('click'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(element.querySelector('.side-link').textContent).toBe('Copy it from the address bar');
+  vi.unstubAllGlobals();
 });
 
 /** A file that says all that a regional set says of itself, with other values. */

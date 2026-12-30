@@ -19,8 +19,8 @@ export const SKY = '#86b3da';
 
 /** Sun and sky. On level ground the two together are near white: a colour of the rules stays what it
  * is, a little warmer in the sun and a little cooler in the shade. */
-export const sunLight = () => new DirectionalLight('#ffe2b8', 2.9);
-export const skyLight = () => new HemisphereLight('#e3f4ff', '#cfc6b8', 2.2);
+export const sunLight = () => new DirectionalLight('#ffe6c4', 2.5);
+export const skyLight = () => new HemisphereLight('#e3f4ff', '#cfc6b8', 2.4);
 
 /** From where to where the haze thickens, metres along the view, for a camera `highM` over the
  * ground and `awayM` from the middle of the view. It is full where the tiles end (footprint.ts); a

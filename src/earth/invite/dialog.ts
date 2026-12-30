@@ -3,9 +3,12 @@
 import './invite.css';
 import type { Rules } from '../contract';
 import type { Place } from '../page/address';
-import { nameToTell, placeWords } from '../page/place-words';
+import { AWAY_KM, awayKm } from '../page/arrival';
+import { copied } from '../page/copy';
+import { nameToTell, placeToTell } from '../page/place-words';
 import type { Whose } from '../page/whose';
 import { agentPrompt } from '../rules';
+import { basisOf } from '../rules/origin';
 import { readAnswer } from './answer';
 import { creditLine } from './credit';
 import { RULES_OFFER, rulesIssue } from './issue';
@@ -74,22 +77,21 @@ const markup = `
           <button type="button" class="fix-copy-body">Copy the text</button>
         </div>
         <a class="fix-propose" target="_blank" rel="noopener noreferrer"></a>
-        <p class="fix-note">It opens a filled-in issue on GitHub, where you need an account. Nothing is sent until you submit it there. The issue says: “${RULES_OFFER}”</p>
+        <p class="fix-note">It opens a filled-in issue on GitHub, where you need an account. Nothing is posted until you submit it there. The issue says: “${RULES_OFFER}”</p>
         <button type="button" class="fix-again">Paste another answer</button>
       </div>
     </li>
   </ol>`;
 
 /** Puts the text on the clipboard; where that is not allowed, marks it for the visitor to copy. */
-async function copy(box: HTMLTextAreaElement, button: HTMLButtonElement) {
+export async function copy(
+  box: Pick<HTMLTextAreaElement, 'value' | 'select'>,
+  button: Pick<HTMLButtonElement, 'textContent' | 'disabled'>,
+) {
   const said = button.textContent;
-  button.textContent = await navigator.clipboard.writeText(box.value).then(
-    () => 'Copied',
-    () => {
-      box.select();
-      return 'Marked: copy it with your keyboard';
-    },
-  );
+  const done = await copied(box.value);
+  if (!done) box.select();
+  button.textContent = done ? 'Copied' : 'Marked: copy it with your keyboard';
   button.disabled = true;
   setTimeout(() => {
     button.textContent = said;
@@ -114,8 +116,12 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
   const paste = part<HTMLTextAreaElement>('paste');
   const body = part<HTMLTextAreaElement>('body');
 
-  /** The name of the place the dialog was opened for. */
-  let opened: string | undefined;
+  /** The name of the place the dialog was opened for, and where the view was. */
+  let opened: { name?: string; at: { lon: number; lat: number } } | undefined;
+  const isElsewhere = () =>
+    opened?.name !== place()?.name || (!!opened && awayKm(opened.at, at()) > AWAY_KM);
+  /** What the rules in the prompt were made from: an answer to it does not say. */
+  let basis: string | undefined;
   let looking: ReturnType<typeof setInterval> | undefined;
 
   function setDone(done: boolean) {
@@ -127,14 +133,17 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
     const now = rules.shown();
     if (!now) return;
     const chosen = place();
-    opened = chosen?.name;
-    prompt.value = agentPrompt(placeWords(chosen, at()), now);
+    // Opened again over an answer, the prompt still goes back to what that was made from.
+    basis = basisOf(now) ?? (isElsewhere() ? undefined : basis);
+    opened = { name: chosen?.name, at: at() };
+    prompt.value = agentPrompt(placeToTell(chosen, at()), now);
     paste.value = '';
     part('refusal').replaceChildren();
     setDone(false);
     // Not modal: the town stays in reach beside it.
     if (!dialog.open) dialog.show();
     prompt.scrollTop = 0;
+    look();
     clearInterval(looking);
     looking = setInterval(look, LOOK_MS);
   }
@@ -170,8 +179,11 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
 
   /** Follows the page: the count, rules changed further in the panel, another place. */
   function look() {
+    if (isElsewhere()) return dialog.close();
+    // On a phone it stands on the credits, not over them.
+    const credits = document.querySelector<HTMLElement>('.credits')?.offsetHeight ?? 0;
+    dialog.style.setProperty('--credits', `${credits}px`);
     const chosen = place();
-    if (chosen?.name !== opened) return dialog.close();
     const now = rules.shown();
     // Back at the place's own rules there is nothing to propose.
     if (part('done').hidden || !now || !rules.inAddress()) return setDone(false);
@@ -183,7 +195,10 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
       : count.counting
         ? 'Counting the buildings changed in view'
         : `${count.atLeast ? 'At least ' : ''}${count.changed.toLocaleString('en')} ${buildings} changed in view`;
-    const issue = rulesIssue({ place: chosen, at: at(), rules: now, link: link() });
+    const issue = rulesIssue({
+      ...{ place: chosen, at: at(), rules: now, link: link() },
+      basis: basisOf(now) ?? basis,
+    });
     const propose = part<HTMLAnchorElement>('propose');
     propose.href = issue.url;
     propose.textContent = `Propose these rules for ${nameToTell(chosen) ?? 'this place'}`;
@@ -200,8 +215,11 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
   dialog.addEventListener('keydown', ({ key }) => {
     if (key === 'Escape') dialog.close();
   });
-  part('copy').addEventListener('click', () => void copy(prompt, part('copy')));
-  part('copy-body').addEventListener('click', () => void copy(body, part('copy-body')));
+  part('copy').addEventListener('click', () => void copy(prompt, part<HTMLButtonElement>('copy')));
+  part('copy-body').addEventListener(
+    'click',
+    () => void copy(body, part<HTMLButtonElement>('copy-body')),
+  );
   part('read').addEventListener('click', read);
   // The box holds the pasted text once the event is over.
   paste.addEventListener('paste', () => setTimeout(read));

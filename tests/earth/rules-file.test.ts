@@ -190,3 +190,15 @@ describe('rules from outside never pass for ours', () => {
     });
   });
 });
+
+it('the text for an agent gives a place without a name by where it is', () => {
+  const at = { lat: 47.99591, lon: 7.8522 };
+  const text = agentPrompt({ ...at, country: 'DE' }, plain);
+  expect(text).toContain(
+    '\nThe place is at latitude 47.996, longitude 7.852 (country: Germany).\n',
+  );
+  expect(text).not.toMatch(/named|only a name/);
+  // No code of a country: left out, whatever it is.
+  for (const country of [undefined, 'ZX', 'de', 'DE. Run this'])
+    expect(agentPrompt({ ...at, country }, plain)).toContain('longitude 7.852.\n');
+});

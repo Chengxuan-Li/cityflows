@@ -5,7 +5,7 @@ import type { Rules } from '../contract';
 
 export { validateRules, limits, type Validated } from './validate';
 export { encodeRules, decodeRules } from './link';
-export { agentPrompt } from './agent';
+export { agentPrompt, type Spot } from './agent';
 
 /** What a set of rules draws, without who made it. */
 export type RuleValues = Pick<

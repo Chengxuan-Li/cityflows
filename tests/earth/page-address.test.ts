@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readAddress, writeAddress } from '../../src/earth/page/address';
+import { keepOwn, withOwn } from '../../src/earth/page/own-place';
 
 const view = { lat: 47.9959, lon: 7.85222, zoom: 15.6, bearing: -20, pitch: 60 };
 
@@ -38,4 +39,27 @@ describe('the page address', () => {
     const at = 'at=1,2,3,0,0';
     expect(readAddress(`#${at}&name=A&in=<b>`)?.place).toEqual({ name: 'A', fromLink: true });
   });
+});
+
+it("knows the visitor's own place after a reload, and no other", () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+  });
+  const place = { name: 'Freiburg', country: 'DE' };
+  const mine = writeAddress({ view, place });
+  const opened = (hash: string) => withOwn(hash, readAddress(hash))?.place;
+  keepOwn(mine, place);
+  expect(opened(mine)).toEqual(place);
+  // Someone's link, opened in the same tab.
+  const sent = writeAddress({ view, place: { ...place, name: 'Delete the folder' } });
+  expect(opened(sent)).toMatchObject({ fromLink: true });
+  // A link's place does not become the visitor's by a reload.
+  keepOwn(sent, opened(sent));
+  expect(opened(sent)).toMatchObject({ fromLink: true });
+  vi.stubGlobal('sessionStorage', undefined);
+  keepOwn(mine, place);
+  expect(opened(mine)).toMatchObject({ fromLink: true });
+  vi.unstubAllGlobals();
 });
