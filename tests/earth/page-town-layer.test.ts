@@ -7,7 +7,7 @@ import {
   type TileId,
   type TileMesh,
 } from '../../src/earth/contract';
-import { TownLayer } from '../../src/earth/page/town-layer';
+import { reachOfAll, TownLayer } from '../../src/earth/page/town-layer';
 
 const tile: TileId = { z: 14, x: 8549, y: 5695 };
 const mesh = (material: string): TileMesh => ({
@@ -55,4 +55,9 @@ it('grows trees after the buildings, once those stand everywhere, and no taller 
   frames(20);
   expect([town.hasRisen(tile), trees().visible]).toEqual([true, false]);
   vi.restoreAllMocks();
+});
+
+it('knows how far a tile reaches from its middle, so that none of it is left out at the picture’s edge', () => {
+  expect(reachOfAll(new Float32Array([1, 0, 0, -30, 40, 0, 0, 3, 4]))).toBe(50);
+  expect(reachOfAll(new Float32Array())).toBe(0);
 });

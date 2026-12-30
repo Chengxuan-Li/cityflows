@@ -20,6 +20,7 @@ import {
   PlaneGeometry,
   Scene,
   ShadowMaterial,
+  Sphere,
   Vector3,
   Vector4,
   WebGLRenderer,
@@ -111,6 +112,20 @@ export function lookFrom(
   camera.projectionMatrix.copy(projection);
   camera.projectionMatrixInverse.copy(projection).invert();
   return new Vector3().setFromMatrixPosition(world);
+}
+
+/** How far the furthest corner lies from the tile's middle, metres. A tile has a million numbers, and
+ * three's own way of asking them was most of the time that a new tile took on the page's thread. */
+export function reachOfAll(positions: Float32Array) {
+  let most = 0;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i]!,
+      y = positions[i + 1]!,
+      z = positions[i + 2]!;
+    const far = x * x + y * y + z * z;
+    if (far > most) most = far;
+  }
+  return Math.sqrt(most);
 }
 
 /** A building by its tile and its id there. */
@@ -443,7 +458,7 @@ export class TownLayer implements CustomLayerInterface {
     const buildings = buildingOfVertices(built);
     if (buildings) geometry.setAttribute(BUILDING, new BufferAttribute(buildings, 1));
     geometry.setIndex(new BufferAttribute(index, 1));
-    geometry.computeBoundingSphere();
+    geometry.boundingSphere = new Sphere(new Vector3(), reachOfAll(positions));
     // Once on the GPU the page needs no second copy.
     const drop = function (this: BufferAttribute) {
       this.array = new (this.array.constructor as Uint32ArrayConstructor)(0);
