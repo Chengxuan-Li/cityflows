@@ -143,6 +143,8 @@ interface Held<T> {
   /** Who still waits for it. */
   askers: number;
   done: boolean;
+  /** The value, once it is there. */
+  here?: T;
 }
 
 /** What was loaded, by key: loaded once for all who ask, given up when all of them have, and kept
@@ -174,12 +176,18 @@ export class Kept<T> {
     });
   }
 
+  /** What is here already; undefined while it is on its way too. */
+  peek(key: string): T | undefined {
+    return this.held.get(key)?.here;
+  }
+
   private start(key: string, load: (signal: AbortSignal) => Promise<T>) {
     const abort = new AbortController();
     const held: Held<T> = { value: load(abort.signal), abort, askers: 0, done: false };
     held.value.then(
-      () => {
+      (got) => {
         held.done = true;
+        held.here = got;
         this.trim();
       },
       () => {

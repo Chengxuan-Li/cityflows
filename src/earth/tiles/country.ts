@@ -4,7 +4,7 @@ import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { Kept, type Host } from './net';
 import { Archive, archiveUrl } from './overture';
-import { inside, type Unit } from './shapes';
+import { EXTENT, inside, type Unit } from './shapes';
 
 /** Borders are true to some 40 m here, and a tile is 60 to 200 kB. */
 const ZOOM = 8;
@@ -43,23 +43,41 @@ export class Countries {
     this.archive = new Archive(host, archiveUrl('divisions', release));
   }
 
+  /** The header of the borders' archive, before a place is asked for. */
+  warm = () => this.archive.warm();
+
   /** Empty at sea, and where nothing is known. */
   async at(lon: number, lat: number, signal?: AbortSignal): Promise<Where> {
-    const side = 2 ** ZOOM,
-      s = Math.sin((lat * Math.PI) / 180);
-    const px = ((lon + 180) / 360) * side,
-      py = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * side;
-    const x = Math.floor(px),
-      y = Math.floor(py);
+    const { x, y, p } = placeOf(lon, lat);
     const areas = await this.kept.get(
       `${x}/${y}`,
       async (stop) => areasOf(await this.archive.read(ZOOM, x, y, stop)),
       signal,
     );
-    const p: Unit = [(px - x) * 4096, (py - y) * 4096];
-    // Inside an odd number of rings: the outlines and their holes alike.
-    const here = areas.filter(({ rings }) => rings.filter((ring) => inside(p, ring)).length % 2);
-    const { country, subdivision } = here.find((area) => area.subdivision) ?? here[0] ?? {};
-    return { ...(country && { country }), ...(subdivision && { subdivision }) };
+    return whereIn(areas, p);
   }
+
+  /** The same, from what is here already; empty where that says nothing. */
+  known(lon: number, lat: number): Where {
+    const { x, y, p } = placeOf(lon, lat);
+    return whereIn(this.kept.peek(`${x}/${y}`) ?? [], p);
+  }
+}
+
+/** The tile that holds a place, and the place in its units. */
+function placeOf(lon: number, lat: number) {
+  const side = 2 ** ZOOM,
+    s = Math.sin((lat * Math.PI) / 180);
+  const px = ((lon + 180) / 360) * side,
+    py = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * side;
+  const x = Math.floor(px),
+    y = Math.floor(py);
+  return { x, y, p: [(px - x) * EXTENT, (py - y) * EXTENT] as Unit };
+}
+
+function whereIn(areas: Area[], p: Unit): Where {
+  // Inside an odd number of rings: the outlines and their holes alike.
+  const here = areas.filter(({ rings }) => rings.filter((ring) => inside(p, ring)).length % 2);
+  const { country, subdivision } = here.find((area) => area.subdivision) ?? here[0] ?? {};
+  return { ...(country && { country }), ...(subdivision && { subdivision }) };
 }

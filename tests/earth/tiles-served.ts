@@ -188,9 +188,14 @@ export function serve(world: World, trouble: Trouble = () => undefined) {
   ]);
   const asked: string[] = [];
   let running = 0;
-  const seen = { asked, most: 0, aborted: 0 };
+  /** `twice`: requests for bytes that were asked for before. */
+  const seen = { asked, most: 0, aborted: 0, twice: 0 };
+  const ranges = new Set<string>();
   const answer = async (url: string, init?: RequestInit): Promise<Response> => {
     asked.push(url);
+    const what = `${url} ${new Headers(init?.headers).get('range')}`;
+    if (ranges.has(what)) seen.twice++;
+    ranges.add(what);
     const range = /bytes=(\d+)-(\d+)/.exec(new Headers(init?.headers).get('range') ?? '');
     const odd = trouble(url, asked.length, Number(range?.[1] ?? 0));
     if (odd) return odd;
