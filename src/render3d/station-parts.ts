@@ -97,3 +97,40 @@ export class Signs{
  return panels;
  }
 }
+export function canopy(parts:Parts,lights:Parts,b:Pose,length:number,width:number,metal:number,soffit?:number,shared=false){
+ const half=width/2, h=soffit??3.38;
+ for(const side of [-1,1]){
+ if(shared&&side<0)continue;
+ const u=side*(length/2-(soffit?0.14:1.35));
+ // Paired flange columns, with bolted feet and cap plates.
+ for(const v of (soffit?[-half+0.28,half-0.28]:[0])){
+ parts.box(b,u,h/2,v,0.045,h,0.22,metal);
+ for(const f of [-1,1])parts.box(b,u,h/2,v+f*0.108,0.18,h,0.033,metal);
+ parts.box(b,u,0.075,v,0.32,0.15,0.36,0x8c9397);
+ parts.box(b,u,h-0.06,v,0.36,0.12,0.36,metal);
+ }
+ if(soffit)continue;
+ parts.box(b,u,h-0.15,0,0.22,0.26,width-0.12,metal);
+ for(const v of [-1,1]){
+ parts.box(b,u,h-0.48,v*0.58,0.116,0.14,1.23,metal,-v*0.51);
+ parts.box(b,u,h-0.28,v*half*0.5,0.25,0.034,half,0x9ca6ae);
+ }
+ }
+ if(soffit)return;
+ parts.box(b,0,h,0,length,0.24,0.32,0x3f4953);
+ for(const side of [-1,1]){
+ const roll=-side*0.137;
+ const y=h+half*0.069;
+ parts.box(b,0,y,side*half/2,length,0.115,half*1.012,0xc6cdd0,roll);
+ for(let i=0;i<=length;i+=0.83)
+ parts.box(b,i-length/2,y+0.072,side*half/2,0.038,0.044,half*1.012,0x89949e,roll);
+ for(const end of [-1,1])parts.box(b,end*length/2,y-0.02,side*half/2,0.072,0.26,half*1.015,metal,roll);
+ parts.box(b,0,h+half*0.137-0.078,side*half,length+0.1,0.28,0.09,metal);
+ parts.box(b,0,h+half*0.137+0.071,side*half,length+0.13,0.038,0.12,0xd5dfe2);
+ parts.box(b,0,h-0.045,side*half*0.65,length-0.2,0.21,0.14,metal);
+ for(const x of [-0.33,0,0.33]){
+ parts.box(b,x*length,h-0.205,side*half*0.65,2.37,0.115,0.22,0x565f64);
+ lights.box(b,x*length,h-0.28,side*half*0.65,2.27,0.045,0.173,0xfff6da);
+ }
+ }
+}

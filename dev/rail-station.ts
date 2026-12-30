@@ -111,10 +111,16 @@ scene.background = new Color(night ? 0x101928 : 0xd6e1eb);
 scene.add(new AmbientLight(0xffffff, night ? 0.57 : 1.7));
 const sun = new DirectionalLight(0xfff7ee, night ? 0.28 : 2.2);
 sun.position.set(34, 65, 44);
+sun.castShadow=true;
+sun.shadow.mapSize.set(4096,2048);
+Object.assign(sun.shadow.camera,{left:-72,right:72,top:39,bottom:-39,near:1,far:220});
+sun.shadow.normalBias=0.018;
+sun.shadow.bias=-0.00009;
 scene.add(sun);
 function block(w: number, h: number, d: number, x: number, y: number, z: number, color: number) {
   const mesh = new Mesh(new BoxGeometry(w, h, d), new MeshLambertMaterial({ color }));
   mesh.position.set(x, y, z);
+  mesh.receiveShadow=true;mesh.castShadow=y>1;
   scene.add(mesh);
 }
 block(1600, 0.2, 1200, 0, -0.11, 0, 0x939c87);
@@ -133,6 +139,8 @@ if (brand !== 'db' && brand !== 'vgf' && brand !== 'generic') throw Error('Unkno
 for (const p of [...furniture.platforms, ...furniture.entrances]) p.brand = brand;
 for (const stop of stops) stop.brand = brand === 'generic' ? 'generic' : 'vgf';
 const timetable = trainTimetable(graph);
+for (const p of furniture.platforms)
+  p.stops = ['Flughafen', 'Stadtwald', 'Westpark', 'Messe', 'Hauptbahnhof'];
 const stations = new Stations3D(
   furniture,
   graph,
@@ -145,13 +153,12 @@ const stations = new Stations3D(
   },
   heights,
 );
-for (const p of furniture.platforms)
-  p.stops = ['Flughafen', 'Stadtwald', 'Westpark', 'Messe', 'Hauptbahnhof'];
 const tram = new TramStops3D(stops, heights);
 stations.update(seconds);
 scene.add(stations.group, tram.group);
 const canvas = document.querySelector('canvas')!;
 const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.shadowMap.enabled=!night&&params.get('shadows')!=='0';
 const camera = new PerspectiveCamera(38, 1, 0.04, 1600);
 const controls = new OrbitControls(camera, canvas);
 const display = furniture.platforms[0]!.display!;

@@ -5,7 +5,7 @@ import { liveries } from '../render/rail-brands';
 import { departureDisplay,furnitureCounts,type DisplaySource,type FurnitureBox,type PlatformFurniture,type StationFurniture } from '../render/station-furniture';
 import type { cityHeights } from './heights';
 import { Platforms3D, platformLevel } from './platforms';
-import { Parts,Signs,canvasTexture,documentCanvas,faces,hex,shift,type CreateCanvas,type Pose } from './station-parts';
+import { canopy,Parts,Signs,canvasTexture,documentCanvas,faces,hex,shift,type CreateCanvas,type Pose } from './station-parts';
 import { nameBoard,rect,screen,text,wayfinding } from './station-signs';
 
 export {canvasTexture,documentCanvas,hex,type CreateCanvas} from './station-parts';
@@ -24,7 +24,7 @@ export class Stations3D{
  this.furnitureCounts=furnitureCounts(furniture);
  this.platforms=new Platforms3D(furniture.slabs??[],heights.terrain.groundAt);
  this.group.add(this.platforms.group);
- const parts=new Parts(), signs=new Signs();
+ const parts=new Parts(),lights=new Parts(), signs=new Signs();
  const screens=furniture.platforms.filter(p=>p.display);
  const n=4;
  let sheet:CanvasTexture;
@@ -49,17 +49,19 @@ export class Stations3D{
  const a=p.amenities;
  for(const [i,box] of (a?.sections??[]).entries()){
  const b=base(p,box), ch=String.fromCharCode(65+i);
- post(b,0,3.2);
+ const low=p.shelters.some(s=>Math.hypot(s.box.x-b.x,s.box.y-b.y)<s.box.length/2+0.6);
+ const level=low?2.78:3.19;
+ post(b,0,level);
  const cross={...b,heading:b.heading+Math.PI/2};
  if(p.ref){
   const ref=p.ref.replaceAll(';',' / ');
-  parts.box(b,0,2.46,0,1.08,0.61,0.104,metal);
-  signs.add('ref'+brand+ref,shift(b,0,2.46),1.04,0.58,0.115,260,145,g=>{
+  parts.box(b,0,level-0.73,0,1.08,0.61,0.104,metal);
+  signs.add('ref'+brand+ref,shift(b,0,level-0.73),1.04,0.58,0.115,260,145,g=>{
   rect(g,hex(plate),0,0,260,145);text(g,ref,130,80,231,111);
   });
  }
- parts.box(cross,0,3.19,0,0.73,0.76,0.11,metal);
- signs.add(brand+ch,shift(cross,0,3.19),0.7,0.73,0.119,160,166,g=>{
+ parts.box(cross,0,level,0,0.73,0.76,0.11,metal);
+ signs.add(brand+ch,shift(cross,0,level),0.7,0.73,0.119,160,166,g=>{
  rect(g,hex(plate),0,0,160,166);text(g,ch,80,91,134,140);
  });
  }
@@ -69,10 +71,14 @@ export class Stations3D{
  parts.box(b,0,2.63,0,3.56,0.62,0.13,metal);
  signs.add('exit'+p.platform,shift(b,0,2.63),3.5,0.565,0.14,896,144,g=>wayfinding(g,brand,p));
  }
- for(const {box,mapped} of p.shelters){
+ let previous:Pose|undefined;
+ for(const {box,mapped,soffitM} of p.shelters){
  const b=base(p,box);
- if(!mapped)parts.box(b,0,3.1,0,box.length,0.18,box.width,0xaab7b2);
- for(const s of [-1,1])for(const v of [-1,1])parts.box(b,s*(box.length/2-0.1),1.5,v*(box.width/2-0.15),0.12,3,0.12,metal);
+ const roofHeight=soffitM===undefined?3:heights.terrain.groundAt(b.x,b.y)+soffitM-b.z;
+ const start=shift(b,-box.length/2,0);
+ const shared=!!previous&&Math.hypot(start.x-previous.x,start.y-previous.y)<0.6;
+ canopy(parts,lights,b,box.length,box.width,metal,mapped?Math.max(0.2,roofHeight):undefined,shared);
+ previous=mapped?shift(b,box.length/2,0):undefined;
  }
  for(const box of p.benches){
  const b=base(p,box);
@@ -107,6 +113,7 @@ export class Stations3D{
  signs.add('entrance'+e.name,shift(b,0,3),3,0.62,0.18,1024,176,g=>nameBoard(g,e.brand??'generic',e.name));
  }
  parts.build(this.group);
+ lights.build(this.group,'light');
  this.panels=signs.build(this.group,create);
  }
  private reported='';

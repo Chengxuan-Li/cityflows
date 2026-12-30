@@ -59,7 +59,7 @@ export interface PlatformFurniture extends StationIdentity {
   boards: FurnitureBox[];
   /** Canopy bays. `mapped` bays lie under a roof OSM maps over the platform: the 3D view
    * already draws that roof, so it adds only the posts. */
-  shelters: { box: FurnitureBox; mapped: boolean }[];
+  shelters: { box: FurnitureBox; mapped: boolean; soffitM?:number }[];
   benches: FurnitureBox[];
   bins: FurnitureBox[];
   display: FurnitureBox | null;
@@ -183,12 +183,12 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
   const calls = platformServices(rail);
   const roofs = (source.context?.features ?? []).flatMap((f) =>
     f.kind === 'area' && f.class === 'building' && (f.sub === 'roof' || f.sub === 'train_station')
-      ? [f.rings]
+      ? [f]
       : [],
   );
   // The rings closed once, not for every half meter tested (TASK-523).
   const closed = (r: Vec2[]) => (r.at(-1) === r[0] ? r : [...r, r[0]!]);
-  const closedRoofs = roofs.map((rings) => rings.map(closed));
+  const closedRoofs = roofs.map(f => f.rings.map(closed));
   const stations = new Map<string, string>();
   for (const place of city.places) {
     const station = source.places[place.id]?.station;
@@ -284,14 +284,14 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
 
     const covered: [number, number][] = [];
     const inRoof = (p: Vec2) =>
-      closedRoofs.some(
+      closedRoofs.findIndex(
         ([outer, ...holes]) =>
           pointInPolygon(p, outer!) && !holes.some((h) => pointInPolygon(p, h)),
       );
     if (roofs.length) {
       let from: number | null = null;
       for (let a = 0; a <= length + 0.5; a += 0.5) {
-        const on = a <= length && inRoof(pointAtDistance(s.line, cumulative, a));
+        const on = a <= length && inRoof(pointAtDistance(s.line, cumulative, a))>=0;
         if (on && from === null) from = a;
         if (!on && from !== null) {
           if (a - 0.5 - from >= minCoveredM) covered.push([from, a - 0.5]);
@@ -310,7 +310,8 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
       for (; width >= 1.2; width -= 0.2) {
         const b = box(middle, 0, a1 - a0, width);
         if (!fits(b)) continue;
-        shelters.push({ box: b, mapped });
+        const roof=mapped?roofs[inRoof(b)]:undefined;
+        shelters.push({ box: b, mapped,...(roof?.sub==='roof'&&{soffitM:roof.minHeightM??3}) });
         spans.push([a0, a1]);
         return;
       }
