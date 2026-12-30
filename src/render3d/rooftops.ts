@@ -14,7 +14,7 @@ import {
   Vector3,
   type BufferGeometry,
 } from 'three';
-import { wallRuns } from './context';
+import { addRange, wallRuns, type SourceRange } from './context';
 import {
   bigBoxBrand,
   bigBoxEntrance,
@@ -200,6 +200,10 @@ function signTexture(design: number, wide: boolean) {
 export class Batch {
   readonly matrices: Matrix4[] = [];
   readonly colours: Color[] = [];
+  /** The map object that what is added next belongs to; `mesh()` hands the ranges over in its
+   * `userData.sources`. */
+  owner?: string;
+  private readonly sources: SourceRange[] = [];
   constructor(
     readonly geometry: BufferGeometry,
     readonly material: MeshLambertMaterial,
@@ -210,6 +214,7 @@ export class Batch {
     if (tilt) turn.multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), tilt));
     this.matrices.push(new Matrix4().compose(at, turn, size));
     this.colours.push(new Color(colour ?? 0xffffff));
+    addRange(this.sources, this.owner, 1);
   }
   mesh() {
     const mesh = new InstancedMesh(this.geometry, this.material, Math.max(1, this.matrices.length));
@@ -220,6 +225,7 @@ export class Batch {
     });
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.frustumCulled = false;
+    mesh.userData.sources = this.sources;
     return mesh;
   }
 }
@@ -352,6 +358,8 @@ export function rooftopProps(
     /** TASK-544: the flat roofs' finishes, greening and penthouses (guessed-roofs.ts), by
      * `roofPlanKey`. */
     roofs?: ReadonlyMap<string, ModelRoofInfo>;
+    /** How far from `focus` low roofs, sheds and retail boxes carry their kits. */
+    kitsM?: number;
   },
 ) {
   const box = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
@@ -360,6 +368,8 @@ export function rooftopProps(
   const capGeometry = new ConeGeometry(1, 1, 12).translate(0, 0.5, 0);
   const tankMaterial = new MeshLambertMaterial({ color: 0xffffff });
   const sign = (design: number, wide: boolean) => {
+    // Without signs their pictures are not drawn either: a worker has no page to draw them with.
+    if (!signs) return new MeshLambertMaterial();
     const map = signTexture(design, wide);
     return new MeshLambertMaterial({
       map,
@@ -374,6 +384,7 @@ export function rooftopProps(
   const boards = [0, 1, 2, 3].map((d) => new Batch(box, sign(d, true)));
   const blades = [0, 1].map((d) => new Batch(box, sign(d, false)));
   const stacks = [2, 3].map((d) => new Batch(box, sign(d, false)));
+  const batches = [blocks, tanks, caps, ...boards, ...blades, ...stacks];
   const up = (x: number, y: number, z: number) => new Vector3(x, y, z);
   const plans = new Map<string, RoofPlan>();
 
@@ -544,6 +555,7 @@ export function rooftopProps(
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
     const base = baseAt(feature.rings);
     const seed = buildingSeed(feature);
+    for (const batch of batches) batch.owner = feature.ref;
     for (const piece of buildingPieces(feature as Area)) {
       // TASK-546: in the model city, garages' and sheds' roofs carry the low roofs' kit.
       const outhouse = ['garage', 'garages', 'shed'].includes(piece.sub ?? '');
@@ -554,7 +566,7 @@ export function rooftopProps(
       // accessories' reach, carries the industrial kit.
       const sub = piece.sub ?? feature.sub;
       const shed = !!model && industrialKinds.has(sub ?? '');
-      const near = Math.hypot(c.x - focus.x, c.y - focus.y) <= accessoryRadiusM;
+      const near = Math.hypot(c.x - focus.x, c.y - focus.y) <= (model?.kitsM ?? accessoryRadiusM);
       const kit =
         !!model && near && (shed || isBigBox(sub, Math.abs(ringArea(piece.rings[0]!)), heightM));
       // TASK-546: in the model city, a flat roof under 6 m (4 m for the kit) within the

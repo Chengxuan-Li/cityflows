@@ -3,7 +3,7 @@ import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Materi
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City, RoofShape } from '../schema';
-import type { RoofSource } from './context';
+import { addRange, type RoofSource, type SourceRange } from './context';
 import {
   ageOfStyle,
   boxCorners,
@@ -352,7 +352,7 @@ const worship = new Set([
 export const accessoryRadiusM = 800;
 
 /** The model city's roof over `source` (TASK-541): its guessed roof where it gets one, returned;
- * and, within `accessoryRadiusM` of `centre`, the accessories on that or on its mapped pitched
+ * and, within `accessoriesM` of `centre`, the accessories on that or on its mapped pitched
  * roof, into `parts` (TASK-543: and their footprints, one list per roof, into `footprints`). */
 export function modelRoof(
   source: RoofSource,
@@ -361,15 +361,13 @@ export function modelRoof(
   parts: Parts,
   centre: { x: number; y: number },
   footprints?: { x: number; z: number }[][][],
+  accessoriesM = accessoryRadiusM,
 ) {
   const guessed = guessedRoof(source, region);
   const { piece, outline } = source;
   const sub = piece.sub ?? outline.sub;
   const corner = outline.rings[0]![0]!;
-  if (
-    worship.has(sub ?? '') ||
-    Math.hypot(corner.x - centre.x, corner.y - centre.y) > accessoryRadiusM
-  )
+  if (worship.has(sub ?? '') || Math.hypot(corner.x - centre.x, corner.y - centre.y) > accessoriesM)
     return guessed;
   let triangles: ArrayLike<number> | undefined, shape: RoofShape | undefined;
   if (guessed) {
@@ -689,9 +687,19 @@ export function guessedRoofs(
   material: Material,
   region: RoofRegion = 'neutral',
   sun: 1 | -1 = 1,
+  accessoriesM = accessoryRadiusM,
 ) {
   const geometries: BufferGeometry[] = [];
   const accessories = new Parts();
+  // Which outline made which vertices of the mesh; the accessories follow the roofs in it.
+  const sourceRanges: SourceRange[] = [],
+    accessoryRanges: SourceRange[] = [];
+  const add = (source: RoofSource, ...made: BufferGeometry[]) => {
+    for (const g of made) {
+      geometries.push(g);
+      addRange(sourceRanges, source.outline.ref, g.getAttribute('position').count);
+    }
+  };
   const roofed = new Set<object>();
   const roofInfo = new Map<string, ModelRoofInfo>();
   let count = 0;
@@ -727,14 +735,14 @@ export function guessedRoofs(
       const { metal, glass, panes } = sawtoothGeometry(saw, source.base + source.topM);
       // TASK-546: a mapped roof:material is the slopes' finish; ribbed metal otherwise.
       const finish = sawtoothFinish(source.piece, region, buildingSeed(source.outline));
-      geometries.push(attributes(metal, saw.seed, finishFacade(0, finish)));
+      add(source, attributes(metal, saw.seed, finishFacade(0, finish)));
       const glazing = attributes(
         glass,
         saw.seed,
         finishFacade(0, { finish: 'glass', colour: 0x2c3640, tone: 0 }),
       );
       glazing.setAttribute('windowInfo', new Float32BufferAttribute(panes, 3));
-      geometries.push(glazing);
+      add(source, glazing);
       roofed.add(source.outline);
       count++;
       continue;
@@ -746,7 +754,8 @@ export function guessedRoofs(
         (penthouse.w + 0.7) * (penthouse.d + 0.7),
       );
       const finish = finishFacade(0, top);
-      geometries.push(
+      add(
+        source,
         ...penthouseGeometry(
           penthouse,
           source.base + source.topM,
@@ -761,16 +770,19 @@ export function guessedRoofs(
       }
       continue;
     }
-    const roof = modelRoof(source, region, sun, accessories, focus);
+    const from = accessories.position.length;
+    const roof = modelRoof(source, region, sun, accessories, focus, undefined, accessoriesM);
+    addRange(accessoryRanges, source.outline.ref, (accessories.position.length - from) / 3);
     if (!roof) continue;
     const { built, guess } = roof;
     roofed.add(source.outline);
     count++;
     const finish = finishFacade(0, finishOf(source, built.shape, region));
-    geometries.push(attributes(built.roof, guess.seed, finish));
-    geometries.push(attributes(built.infill, guess.seed, [0, 0, 0, 0], source.style));
+    add(source, attributes(built.roof, guess.seed, finish));
+    add(source, attributes(built.infill, guess.seed, [0, 0, 0, 0], source.style));
   }
   if (accessories.position.length) geometries.push(partsGeometry(accessories));
+  for (const { ref, count } of accessoryRanges) addRange(sourceRanges, ref, count);
   const group = new Group();
   group.name = 'guessed-roofs';
   let mesh: Mesh | undefined;
@@ -780,6 +792,7 @@ export function guessedRoofs(
     if (merged) {
       mesh = new Mesh(merged, material);
       mesh.castShadow = mesh.receiveShadow = true;
+      mesh.userData.sources = sourceRanges;
       group.add(mesh);
     }
   }
