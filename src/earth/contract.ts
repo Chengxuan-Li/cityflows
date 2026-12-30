@@ -146,7 +146,8 @@ export interface Rules {
   source?: string;
   licence?: string;
   credit?: string;
-  /** Height of a building without a mapped height or levels, metres. */
+  /** Mean height of buildings without a mapped height or levels, metres. Below two storeys'
+   * height a building stands at one storey or two, by its seed, as many of each as keep the mean. */
   defaultHeightM: number;
   /** The same for blocks of flats and other large buildings; absent, `defaultHeightM`. */
   apartmentHeightM?: number;
