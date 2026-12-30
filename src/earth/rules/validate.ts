@@ -23,8 +23,9 @@ const fields = new Set<string>([
 ]);
 const isObject = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
-/** Control characters, and the marks that turn the direction of a line. */
-const unseen = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+/** Control characters, the marks that turn the direction of a line, and halves of a character, which
+ * no address can hold. */
+const unseen = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
 
 /** Reads a rules file: the text of one, or its parsed content. Only known fields within `limits` get
  * through, copied one by one into a new object: nothing in the file is run, kept or followed. A field

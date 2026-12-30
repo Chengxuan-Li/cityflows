@@ -209,6 +209,13 @@ describe('the count of buildings changed', () => {
     expect(count.in(inView)).toEqual({ changed: 3, counting: false });
   });
 
+  it('leaves out what is not seen of a tile', () => {
+    const count = begun();
+    count.heard(told({ rebuilt: inView.map((tile) => built(tile, 'b', [1, 9, 9])) }));
+    const seen = (tile: TileId, id: string) => tile === one && id.endsWith('#2');
+    expect(count.in(inView, seen)).toEqual({ changed: 1, counting: false });
+  });
+
   it('counts a building once however many steps a slider took', () => {
     const count = begun();
     count.heard(told({ rebuilt: inView.map((tile) => built(tile, 'b', [1, 8, 8])) }));

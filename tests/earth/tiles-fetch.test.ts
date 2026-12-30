@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { frameOf, ownerOf, type TileFeatures } from '../../src/earth/contract';
 import { createTiles, OVERTURE_RELEASE, type TilesOptions } from '../../src/earth/tiles';
+import { Host } from '../../src/earth/tiles/net';
 import type { Unit } from '../../src/earth/tiles/shapes';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { box, HOME, hole, osm, serve, type Made, type Trouble, type World } from './tiles-served';
@@ -147,6 +148,51 @@ describe('what a building says', () => {
     expect(Object.keys(bare!).sort()).toEqual([...keys].sort());
     expect(Object.keys(odd!).sort()).toEqual([...keys].sort());
     expect(kind).toMatchObject({ sub: 'civic', minHeightM: 6 });
+  });
+
+  it('takes a height or a number of floors that no building has for not mapped, and does not cap it', async () => {
+    const from = (property: string) =>
+      JSON.stringify([
+        { property: '', dataset: 'OpenStreetMap', provider: 'osm', record_id: 'w1@1' },
+        { property: `/properties/${property}`, dataset: 'Some Lidar' },
+      ]);
+    const house = (id: string, x: number, props: Made['props']): Made => ({
+      id,
+      rings: [box(x, 1000, 60, 40)],
+      props,
+    });
+    const odd: Record<string, Made['props']> = {
+      high: { height: 10_000_000, sources: from('height') },
+      over: { height: 1000.5 },
+      below: { height: -4, num_floors: -2, min_height: -1, roof_height: -3 },
+      zero: { height: 0, num_floors: 0 },
+      floors: { num_floors: 251, sources: from('num_floors') },
+      lifted: { min_height: 2000, min_floor: 400 },
+      spire: { roof_shape: 'pyramidal', roof_height: 5000 },
+    };
+    const tiles = open({
+      building: [
+        ...Object.entries(odd).map(([id, props], i) => house(id, 200 + i * 100, props)),
+        house('most', 2000, { height: 1000, num_floors: 250 }),
+      ],
+      building_part: [
+        { ...house('part', 2000, { building_id: 'most', height: 1e7, num_floors: 1e4 }) },
+      ],
+    });
+    const found = new Map(buildingsOf(await at(tiles)).map((one) => [one.ref!.split('/')[1], one]));
+    for (const id of Object.keys(odd)) {
+      const one = found.get(id)!;
+      expect(one, id).not.toHaveProperty('heightM');
+      expect(one, id).not.toHaveProperty('levels');
+      expect(one, id).not.toHaveProperty('minHeightM');
+      // Nor does it say where a value came from that it does not have.
+      expect(Object.keys(one.sources ?? {}), id).toEqual(one.sources ? ['rings'] : []);
+    }
+    expect(found.get('below')).not.toHaveProperty('roof');
+    expect(found.get('spire')!.roof).toEqual({ shape: 'pyramidal' });
+    expect(found.get('most')).toMatchObject({ heightM: 1000, levels: 250 });
+    expect(found.get('most')!.parts![0]).not.toHaveProperty('heightM');
+    expect(found.get('most')!.parts![0]).not.toHaveProperty('levels');
   });
 
   it('keeps holes, and each of several outlines', async () => {
@@ -419,6 +465,57 @@ describe('the network', () => {
     expect(tiles.buildingSource()).toEqual({ source: 'overture', release: OVERTURE_RELEASE });
   });
 
+  /** An answer whose body comes in pieces, `everyMs` apart, and stalls after them if it is told to. */
+  const inPieces = (pieces: Uint8Array[], everyMs: number, stalls: boolean) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        async start(body) {
+          for (const piece of pieces) {
+            await new Promise((done) => setTimeout(done, everyMs));
+            body.enqueue(piece);
+          }
+          if (!stalls) body.close();
+        },
+      }),
+    );
+
+  it('gives up a body that stalls, and gives its place back', async () => {
+    const host = new Host({ pausesMs: [], answerMs: 500, bodyMs: 30, atOnce: 6 });
+    let asked = 0;
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(++asked > 6 ? new Response('here') : inPieces([new Uint8Array(3)], 0, true)),
+    );
+    const stalled = Array.from({ length: 6 }, (_, i) => host.read(`https://made.test/${i}`));
+    const after = host.read('https://made.test/after');
+    for (const one of await Promise.allSettled(stalled))
+      expect(one).toMatchObject({ reason: { message: expect.stringContaining('no answer') } });
+    expect(new TextDecoder().decode(await after)).toBe('here');
+    expect(asked).toBe(7);
+  }, 2000);
+
+  it('waits for a slow body as long as pieces of it come', async () => {
+    const host = new Host({ pausesMs: [], answerMs: 500, bodyMs: 150, atOnce: 6 });
+    const pieces = [1, 2, 3, 4, 5, 6].map((n) => new Uint8Array([n, n]));
+    vi.stubGlobal('fetch', () => Promise.resolve(inPieces(pieces, 50, false)));
+    const got = await host.read('https://made.test/slow');
+    expect([...new Uint8Array(got)]).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]);
+    expect(host.bytes).toBe(12);
+  });
+
+  it('gives the place back at once when a stalled body is given up by who asked', async () => {
+    const host = new Host({ pausesMs: [], answerMs: 500, bodyMs: 60_000, atOnce: 1 });
+    let asked = 0;
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(++asked > 1 ? new Response('here') : inPieces([], 0, true)),
+    );
+    const stop = new AbortController();
+    const stalled = host.read('https://made.test/0', stop.signal),
+      after = host.read('https://made.test/1');
+    setTimeout(() => stop.abort(), 20);
+    await expect(stalled).rejects.toMatchObject({ name: 'AbortError' });
+    expect((await after).byteLength).toBe(4);
+  }, 2000);
+
   it('takes only tiles of zoom 14', async () => {
     await expect(open({}).fetchTile(13 as 14, 0, 0)).rejects.toThrow('zoom 14');
   });
@@ -549,23 +646,54 @@ describe('the quick first answer', () => {
     for (const feature of buildingsOf(quickly)) expect(full.features).toContainEqual(feature);
   });
 
-  it('names a building for a part whose roof was filled in, and none that says its shape', async () => {
-    const roof = { roof_shape: 'flat', roof_color: '#112233' };
+  it('names the outlines and the parts whose own roof shape was filled in, and no others', async () => {
+    const colour = { roof_color: '#112233' };
+    const part = (id: string, building_id: string, x: number, props = {}): Made => ({
+      id,
+      rings: [box(x, 1000, 30, 40)],
+      props: { building_id, ...props },
+    });
     const tiles = open({
       building: [
-        { id: 'flat', rings: [box(1000, 1000, 60, 40)], props: roof },
+        { id: 'flat', rings: [box(1000, 1000, 60, 40)], props: { roof_shape: 'flat', ...colour } },
         { id: 'plain', rings: [box(1500, 1000, 60, 40)] },
-        { id: 'parted', rings: [box(2000, 1000, 60, 40)], props: roof },
+        // Its own shape is mapped, that of a part is not.
+        {
+          id: 'hipped',
+          rings: [box(2000, 1000, 60, 40)],
+          props: { roof_shape: 'hipped', ...colour },
+        },
+        // It says nothing of its roof, and one of its parts has a roof without a shape.
+        { id: 'silent', rings: [box(2500, 1000, 60, 40)] },
+        // Its own is not mapped, that of its part is.
+        { id: 'painted', rings: [box(3000, 1000, 60, 40)], props: colour },
+        // Over the edge, so that it is in the full answer alone.
+        { id: 'cut', rings: [box(3900, 1000, 300, 40)], props: { roof_shape: 'gabled' } },
       ],
       building_part: [
-        {
-          id: 'p',
-          rings: [box(2000, 1000, 30, 40)],
-          props: { building_id: 'parted', roof_material: 'slate' },
-        },
+        part('h1', 'hipped', 2000, colour),
+        part('h2', 'hipped', 2030, { roof_shape: 'dome' }),
+        part('s1', 'silent', 2500, { roof_material: 'slate' }),
+        part('s2', 'silent', 2530),
+        part('p1', 'painted', 3000, { roof_shape: 'gabled', ...colour }),
+        part('c1', 'cut', 4150, colour),
       ],
     });
-    expect((await at(tiles)).roofShapeUnmapped).toEqual(['overture:building/parted']);
+    const quickly = await first(tiles),
+      full = await at(tiles);
+    const named = [
+      'overture:building/painted',
+      'overture:building_part/h1',
+      'overture:building_part/s1',
+    ];
+    expect([...quickly.roofShapeUnmapped!].sort()).toEqual(named);
+    expect([...full.roofShapeUnmapped!].sort()).toEqual(
+      [...named, 'overture:building_part/c1'].sort(),
+    );
+    // Each name is the `ref` of one outline or part, whose roof says `flat`.
+    const all = buildingsOf(full).flatMap((building) => [building, ...(building.parts ?? [])]);
+    for (const ref of full.roofShapeUnmapped!)
+      expect(all.filter((one) => one.ref === ref).map(({ roof }) => roof!.shape)).toEqual(['flat']);
   });
 });
 
@@ -699,6 +827,21 @@ describe('OpenFreeMap', () => {
     const offline = open(free, () => Promise.reject(new TypeError('no line')));
     await expect(at(offline)).rejects.toThrow('no line');
     expect(offline.buildingSource().source).toBe('overture');
+  });
+
+  it('has no height that no building has either', async () => {
+    const tiles = open(
+      {
+        free: {
+          building: [look([box(1000, 1000, 60, 40)], 10_000_000, { render_min_height: 2000 })],
+        },
+      },
+      gone,
+    );
+    const [one] = buildingsOf(await at(tiles));
+    expect(one).toBeDefined();
+    expect(one).not.toHaveProperty('heightM');
+    expect(one).not.toHaveProperty('minHeightM');
   });
 
   it('is turned to when the archive does not answer', async () => {

@@ -5,6 +5,7 @@ import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { tileAt, tileKey, type BuildReply, type Camera, type FetchTile } from '../contract';
 import { plain } from '../rules';
 import { wireInvitations } from '../invite/dialog';
+import { watchLoss } from '../fallback/trouble';
 import { wireDrop } from '../drop';
 import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
@@ -16,6 +17,7 @@ import { retryMap } from './map-retry';
 import { farLayers, FIRST_NAMES, LETTERS, MAP_SOURCE, mapStyle } from './map-style';
 import { RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
+import { label } from './place-words';
 import { wireRules } from './rules-wire';
 import { bindSearch, remembering } from './search';
 import { LEVELS, sparing } from './tile-levels';
@@ -224,11 +226,6 @@ element('search-credits').replaceChildren(
   }),
 );
 
-const label = ({ name, region, country }: Place) => {
-  const land = country && new Intl.DisplayNames('en', { type: 'region' }).of(country);
-  return [name, region === name ? undefined : region, land].filter(Boolean).join(', ');
-};
-
 function tell() {
   const near = map.getZoom() >= CHOOSING_ZOOM || bound !== undefined;
   document.body.dataset.at = near ? 'town' : 'globe';
@@ -248,7 +245,7 @@ function tell() {
 const addressOf = (view: View) => writeAddress({ view, place, rules: rules.inAddress() });
 
 wireInvitations({
-  ...{ panel: element('rules'), rules, label },
+  ...{ panel: element('rules'), rules },
   place: () => place,
   at: () => bound ?? viewOf(),
   link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
@@ -261,6 +258,8 @@ function keepAddress() {
   const text = addressOf(viewOf());
   if (text !== location.hash) history.replaceState(null, '', text);
 }
+// On the way the place that was chosen is what counts.
+watchLoss(map, () => history.replaceState(null, '', addressOf(bound ?? viewOf())));
 
 // ---------------------------------------------------------------------------------------------
 // Going to a place.

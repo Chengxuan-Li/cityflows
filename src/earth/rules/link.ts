@@ -5,6 +5,9 @@ import { packTerms } from './credit';
 import { asRegional, asVisitors, isRegional } from './origin';
 import { readRules } from './validate';
 
+/** No longer text is read: more than the longest that rules within `limits` are written as, with four
+ * texts of 200 characters at nine letters each, and 36 colours. */
+const MOST = 12_000;
 /** One letter a shape, in the order of `roofOrder`. */
 const letters = 'fsglhpbm';
 const texts = ['name', 'author', 'source', 'licence'] as const;
@@ -55,7 +58,7 @@ export function encodeRules(rules: Rules): string {
 export function decodeRules(text: string): Rules | null {
   if (text === current.name) return current;
   if (text === plain.name) return plain;
-  if (text.length > 4000) return null;
+  if (text.length > MOST) return null;
   const [kind, ...rest] = text.split('~');
   if (kind !== 'r' && kind !== 'p') return null;
   const file = decodeValues(rest.slice(0, 7));

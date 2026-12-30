@@ -8,7 +8,8 @@ import { countryAt } from '../tiles';
 import type { Place } from './address';
 import { ChangeCount } from './change-count';
 import { tilesInView } from './footprint';
-import { mappedRoofs, type MappedRoofs } from './mapped-roofs';
+import { groundInView, middlesOf, type Middles } from './in-view';
+import { mappedRoofs } from './mapped-roofs';
 import { PlaceRules } from './place-rules';
 import { sameValues, whose } from './whose';
 
@@ -88,20 +89,31 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
     part('own').hidden = sameValues(given, own);
   }
 
-  const roofs = new Map<string, MappedRoofs>();
+  /** Of each tile: where its buildings are, and which have a mapped roof. */
+  const known = new Map<string, { middles: Middles; mapped: Set<string> }>();
   function tellMapped() {
     let [buildings, mapped] = [0, 0];
+    const inView = groundInView(camera());
     for (const tile of tilesInView(camera())) {
-      const of = roofs.get(tileKey(tile));
-      buildings += of?.buildings ?? 0;
-      mapped += of?.mapped ?? 0;
+      const of = known.get(tileKey(tile));
+      for (const [ref, middle] of of?.middles ?? []) {
+        if (!inView(tile, middle)) continue;
+        buildings++;
+        if (of!.mapped.has(ref)) mapped++;
+      }
     }
     part('mapped').textContent = buildings
       ? `${mapped.toLocaleString('en')} of ${buildings.toLocaleString('en')} buildings in view have a mapped roof shape and keep it`
       : '';
   }
 
-  const counted = () => count.in(tilesInView(camera()));
+  const counted = () => {
+    const inView = groundInView(camera());
+    return count.in(tilesInView(camera()), (tile, id) => {
+      const middle = known.get(tileKey(tile))?.middles.get(id);
+      return !middle || inView(tile, middle);
+    });
+  };
   function tellCount() {
     tellMapped();
     const said = counted();
@@ -177,13 +189,16 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
     first(fetchTile: FetchTile): FetchTile {
       return rules.first(async (z, x, y, signal) => {
         const features = await fetchTile(z, x, y, signal);
-        roofs.set(tileKey(features.tile), mappedRoofs(features));
+        known.set(tileKey(features.tile), {
+          middles: middlesOf(features),
+          mapped: mappedRoofs(features),
+        });
         return features;
       });
     },
     /** To be told of each change of the stream. */
     heard(change: StreamChange) {
-      for (const tile of change.dropped) roofs.delete(tileKey(tile));
+      for (const tile of change.dropped) known.delete(tileKey(tile));
       count.heard(change);
       tellCount();
     },

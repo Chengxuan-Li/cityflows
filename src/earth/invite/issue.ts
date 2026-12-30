@@ -5,6 +5,7 @@
  * whether or not the repository's default branch has the forms yet. */
 import type { Rules } from '../contract';
 import type { Place } from '../page/address';
+import { coordinates, nameToTell } from '../page/place-words';
 
 export const REPOSITORY = 'https://github.com/Chengxuan-Li/cityflows';
 /** GitHub refuses addresses over about 8,000 characters. */
@@ -49,11 +50,12 @@ export interface Proposal {
 /** The issue that proposes rules for a place. Where they are too long for an address, `paste` is the
  * body, and the address asks for it. */
 export function rulesIssue({ place, at, rules, link }: Proposal): { url: string; paste?: string } {
-  const where = `${at.lat.toFixed(3)}, ${at.lon.toFixed(3)}`;
-  const title = `Rules for ${(place?.name ?? where).slice(0, 80)}`;
+  const where = coordinates(at);
+  const name = nameToTell(place);
+  const title = `Rules for ${name ?? where}`;
   const codes = [place?.country, place?.subdivision].filter(Boolean).join(', ');
   const body = [
-    `Place: ${place ? inert(place.name) : 'not named'}`,
+    `Place: ${name ? inert(name) : 'not named'}`,
     `Country and subdivision: ${codes || 'not known'}`,
     `Latitude, longitude: ${where}`,
     `Your name (as it should be credited): ${rules.author ? inert(rules.author) : ''}`,
@@ -63,7 +65,8 @@ export function rulesIssue({ place, at, rules, link }: Proposal): { url: string;
     rulesFile(rules),
     '```',
     '',
-    `This view with these rules: <${link}>`,
+    // Without a name to tell, the link has none either; the page finds the country by the view.
+    `This view with these rules: <${name ? link : link.replace(/&(name|in|region)=[^&]*/g, '')}>`,
     '',
     RULES_OFFER,
   ].join('\n');

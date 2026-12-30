@@ -21,7 +21,7 @@
  */
 import type { ContextFeature } from '../schema/city';
 
-export const CONTRACT = 6;
+export const CONTRACT = 7;
 
 /** The only zoom of tiles. */
 export const TILE_Z = 14;
@@ -100,9 +100,12 @@ export interface TileFeatures {
   source: BuildingSource;
   /** The data release the features were read from. */
   release: string;
-  /** The `ref`s of buildings whose `roof.shape` is not mapped (contract 4): the schema wants a
-   * shape wherever a roof's colour or material is mapped, so the reader writes `flat` there and
-   * names the building here. The rules decide such a roof's shape; its mapped colour stays. */
+  /** The `ref`s of the outlines and parts whose own `roof.shape` is not mapped (contract 7; until
+   * then, of whole buildings): the schema wants a shape wherever a roof's colour, material or other
+   * detail is mapped, so the reader writes `flat` there and names that outline or that part here.
+   * An outline whose shape is mapped is not named for a part of it that lacks one, nor a part for
+   * its outline; one without any `roof` is not named either. The rules decide a named roof's shape;
+   * its mapped colour stays. */
   roofShapeUnmapped?: string[];
   /** Whether more of this tile is to come (contract 4): a first, quick answer may hold only the
    * buildings that lie wholly inside the tile, read from the tile's own data. The full answer
@@ -143,7 +146,8 @@ export interface Rules {
   source?: string;
   licence?: string;
   credit?: string;
-  /** Height of a building without a mapped height or levels, metres. */
+  /** Mean height of buildings without a mapped height or levels, metres. Below two storeys'
+   * height a building stands at one storey or two, by its seed, as many of each as keep the mean. */
   defaultHeightM: number;
   /** The same for blocks of flats and other large buildings; absent, `defaultHeightM`. */
   apartmentHeightM?: number;

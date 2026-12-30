@@ -76,6 +76,38 @@ describe('the search', () => {
     expect(await search('Rust')).toEqual([rust]);
   });
 
+  it('answers a second press of Go, which gives up the first', async () => {
+    for (const apart of [0, 20]) {
+      const form = new EventTarget();
+      /** As the browser's fetch: given up, it rejects. */
+      const ask = vi.fn(
+        (_: string, signal?: AbortSignal) =>
+          new Promise<Found[]>((resolve, reject) => {
+            const answers = setTimeout(() => resolve([rust]), 50);
+            signal?.addEventListener('abort', () => {
+              clearTimeout(answers);
+              reject(signal.reason as Error);
+            });
+          }),
+      );
+      const on = { asking: vi.fn(), found: vi.fn(), failed: vi.fn() };
+      const search = remembering(ask);
+      bindSearch(form as HTMLFormElement, () => 'Rust', search, on);
+      const go = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
+      go();
+      if (apart) await new Promise((done) => setTimeout(done, apart));
+      go();
+      await vi.waitFor(() => expect(on.found.mock.calls).toEqual([[[rust]]]));
+      expect(on.failed).not.toHaveBeenCalled();
+      expect(ask).toHaveBeenCalledTimes(2);
+      // What was answered stays known, whatever is given up later.
+      go();
+      go();
+      await vi.waitFor(() => expect(on.found).toHaveBeenCalledTimes(2));
+      expect(ask).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it('asks on submit only, and uses the last answer only', async () => {
     const form = new EventTarget();
     let words = '';
