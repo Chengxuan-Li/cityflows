@@ -1877,22 +1877,32 @@ export function createView3d(
     // camera waited behind the ground round the target.
     const height = cam.y - cam.groundY;
     priorityOfKey.clear();
+    // TASK-726: a coarse tile gives way to the detailed levels (every tile under it, the near
+    // buildings too) only once the far, raster ground and far water tiles under it are all in
+    // (`detailReady`), those out of the camera's view too: where it is refined and has not, those
+    // rank as in view, else they came after the whole view (at the street view the near buildings
+    // showed 4 s later on a home link).
     const rank = (key: string, seen: boolean) => {
       let cls: number;
+      let gate = key.startsWith('f:');
       if (key.startsWith('n:')) cls = layerClass('3d', 'near');
-      else if (key.startsWith('f:')) cls = layerClass('far', 'far');
+      else if (gate) cls = layerClass('far', 'far');
       else {
         const name = key.slice(2, key.indexOf(':', 2));
         cls = layerClass(name, layers.get(name)?.manifest?.grid ?? 'ground');
+        gate = name === GROUND_RASTER || name === 'water-far';
         // TASK-726: the mesh ground with the raster ground's class where no raster tile stands in
         // for it (the coarse tile waits for it then: `detailReady`).
-        if (name === 'ground' && !(rasterGround() && key.slice(9) in rasterTiles()))
+        if (name === 'ground' && !(rasterGround() && key.slice(9) in rasterTiles())) {
           cls = layerClass(GROUND_RASTER, 'ground');
+          gate = true;
+        }
       }
       const sq = squareOf(key);
+      const waitedFor = gate && !!sq && detailIn(sq) && !detailShownIn(sq);
       priorityOfKey.set(
         key,
-        priorityOf(cls, seen, sq ? Math.max(0, distanceTo(cam, sq) - height) : 1e7),
+        priorityOf(cls, seen || waitedFor, sq ? Math.max(0, distanceTo(cam, sq) - height) : 1e7),
       );
     };
     for (const k of near) rank(k, inView(k));

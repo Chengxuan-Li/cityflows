@@ -408,10 +408,10 @@ function keepFiles(source: TileSource, extensions: readonly Extension[]): TileSo
  * more at once only share its bandwidth). */
 const REQUESTS = 8;
 /** The bytes in flight at most (beyond one request) while the best waiting request has a
- * priority (`priorityOf`): about half a second of a home link for the ground under the camera,
- * less for what comes later, so that what comes first arrives first and a better request finds the
- * link free. */
-const bytesFor = (priority: number) => (priority < 1000 ? 4e6 : priority < 3000 ? 2.5e6 : 1.5e6);
+ * priority (`priorityOf`): about half a second of a home link for the buildings near the camera,
+ * less for what comes later (TASK-726: the steps follow `CLASS_M`'s), so that what comes first
+ * arrives first and a better request finds the link free. */
+const bytesFor = (priority: number) => (priority < 2000 ? 4e6 : priority < 6000 ? 2.5e6 : 1.5e6);
 /** An archive's opening reads its header and root directory (pmtiles.ts), about this much. */
 const OPEN_BYTES = 16384;
 /** A tile's stored size from its archive's metadata (0 if unknown). */
