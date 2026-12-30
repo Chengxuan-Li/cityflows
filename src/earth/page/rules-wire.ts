@@ -89,8 +89,9 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link }:
     part('own').hidden = given.version === own.version;
   }
 
+  const counted = () => count.in(tilesInView(camera()));
   function tellCount() {
-    const said = count.in(tilesInView(camera()));
+    const said = counted();
     const line = part('count');
     line.ariaBusy = `${!!said?.counting}`;
     line.textContent = !said
@@ -113,11 +114,15 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link }:
   // A slider let go, a colour chosen, a button pressed: the panel has told of it by now.
   for (const type of ['change', 'click']) part('body').addEventListener(type, () => (fresh = true));
 
-  part('own').addEventListener('click', () => {
-    if (!rules.own) return;
+  /** Rules from elsewhere than the panel's controls: a change of its own, which the panel then
+   * shows and its own reset goes back to. */
+  function apply(next: Rules) {
+    fresh = true;
     given = undefined;
-    change(rules.own);
-  });
+    change(next);
+    fresh = true;
+  }
+  part('own').addEventListener('click', () => rules.own && apply(rules.own));
   part('open').addEventListener('click', () => {
     const open = element.toggleAttribute('data-open');
     part('open').ariaExpanded = `${open}`;
@@ -164,5 +169,10 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link }:
     },
     /** The address's `r`. */
     inAddress: () => rules.inAddress,
+    /** The rules on screen; none before a place's are known. */
+    shown: (): Rules | undefined => rules.changed ?? rules.own,
+    apply,
+    /** What the last change did to the buildings in view; none before the first one here. */
+    counted,
   };
 }
