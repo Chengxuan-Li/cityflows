@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { buildTile } from '../../src/earth/build';
+import { changedBetween } from '../../src/earth/contract';
+import { current } from '../../src/earth/rules';
+import type { ContextAreaFeature } from '../../src/schema/city';
+import { building, street, tile } from './made-up';
+
+const square = (x: number, y: number, side: number) => [
+  { x, y },
+  { x: x + side, y },
+  { x: x + side, y: y + side },
+  { x, y: y + side },
+  { x, y },
+];
+const wood = (sub: string): ContextAreaFeature => ({
+  kind: 'area',
+  class: 'green',
+  sub,
+  rings: [square(-500, -500, 300), square(-420, -420, 100)],
+});
+
+describe('trees', () => {
+  it('stand in the woods, not in a clearing nor in a building', () => {
+    const hut = building('hut', -300, -300, 30, 30);
+    const built = buildTile(tile([...street, hut, wood('wood')]), current);
+    const { positions, normals, index, colours, owner } = built.meshes.find(
+      ({ material }) => material === 'trees',
+    )!;
+    expect(owner).toBeUndefined();
+    expect(colours!.length).toBe(positions.length);
+    expect(index.length).toBeGreaterThan(3 * 25 * 300);
+    expect(Math.max(...index)).toBe(positions.length / 3 - 1);
+    // The tips, over the middles of the crowns.
+    for (let i = 0; i < positions.length; i += 3) {
+      if (normals[i + 1] !== 1) continue;
+      const [x, z] = [positions[i]!, positions[i + 2]!];
+      const within = (from: number, side: number) =>
+        x >= from && x <= from + side && z >= from && z <= from + side;
+      expect(within(-500, 300)).toBe(true);
+      expect(within(-420, 100)).toBe(false);
+      expect(within(-300, 30)).toBe(false);
+    }
+    // Each triangle faces out.
+    for (let t = 0; t < index.length; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => index[t + k]! * 3) as [number, number, number];
+      const side = (p: number, k: number) => positions[p + k]! - positions[a + k]!;
+      const up = side(b, 2) * side(c, 0) - side(b, 0) * side(c, 2),
+        x = side(b, 1) * side(c, 2) - side(b, 2) * side(c, 1),
+        z = side(b, 0) * side(c, 1) - side(b, 1) * side(c, 0);
+      const normal = (k: number) => normals[a + k]! + normals[b + k]! + normals[c + k]!;
+      expect(x * normal(0) + up * normal(1) + z * normal(2)).toBeGreaterThan(0);
+    }
+  });
+
+  it('are the same each time, fewer at `light`, and change no building', () => {
+    const features = tile([...street, wood('forest')]);
+    const built = buildTile(features, current);
+    expect(buildTile(features, current)).toEqual(built);
+    expect(changedBetween(built, buildTile(tile(street), current))).toBe(0);
+    const count = (detail: 'town' | 'light') =>
+      buildTile(features, current, { detail }).meshes.at(-1)!.index.length;
+    expect(count('light')).toBeLessThan(0.6 * count('town'));
+  });
+});

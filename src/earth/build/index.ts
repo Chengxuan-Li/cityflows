@@ -9,6 +9,7 @@ import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import type { BuildTile, TileMesh } from '../contract';
 import { churchRoof, dimmed, hexOf, kindColour, kindOf, shadeOf, unpacked } from './colour';
+import { trees } from './trees';
 import { drawWindows } from './windows';
 import { Hashes, MeshWriter } from './writer';
 
@@ -21,7 +22,8 @@ const unused = new MeshBasicMaterial();
 const isBuilding = (f: ContextFeature): f is ContextAreaFeature =>
   f.kind === 'area' && f.class === 'building';
 
-/** The buildings of a tile as the app draws them in its Model city style, on flat ground. The one
+/** The buildings of a tile as the app draws them in its Model city style, on flat ground, and crowns
+ * in its woods. The one
  * place that hands the rules to the generator. */
 export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   // At `light`, windows are bands on plain walls, which need no shader (materials.ts).
@@ -94,11 +96,15 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   if (detail === 'full')
     props(balconies(context.roofs, middle, EVERYWHERE, region, sun).group, false);
 
-  const made: TileMesh[] = Object.values(meshes).flatMap((mesh) => mesh.mesh() ?? []);
+  const areas = tile.features.filter((f): f is ContextAreaFeature => f.kind === 'area');
+  const made: TileMesh[] = [
+    ...Object.values(meshes).map((mesh) => mesh.mesh()),
+    trees(tile.frame, areas, buildings, detail),
+  ].filter((mesh) => mesh !== undefined);
   const transfer = [
     drawn,
     ...made.flatMap(({ positions, normals, colours, index, owner, attributes = {} }) => [
-      ...[positions, normals, colours!, index, owner!],
+      ...[positions, normals, colours!, index, ...(owner ? [owner] : [])],
       ...Object.values(attributes).map(({ array }) => array),
     ]),
   ].map((array) => array.buffer as ArrayBuffer);
