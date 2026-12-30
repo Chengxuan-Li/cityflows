@@ -7,7 +7,7 @@ import {
   polylineLength,
 } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
-import { compileWithoutWalk, type CompiledCity, type Diagnostic } from '../../network';
+import { compileImportPass, type CompiledCity, type Diagnostic } from '../../network';
 import { allocateId, type City, type Connector, type Node, type Road } from '../../schema';
 import type { OsmData } from './parse';
 
@@ -488,7 +488,7 @@ function joinLotAislesOnce(
         sections.filter((road) => (road.streetGroupId ?? road.id) === key),
       );
   }
-  const geometry = compileWithoutWalk({
+  const geometry = compileImportPass({
     ...city,
     places: Object.fromEntries(
       Object.entries(city.places).map(([id, place]) => [id, { ...place, connectors: [] }]),
