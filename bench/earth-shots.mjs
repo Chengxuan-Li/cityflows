@@ -67,7 +67,12 @@ const standInStreet = async (near) => {
   for (const { geometry, properties } of map.querySourceFeatures('openmaptiles', {
     sourceLayer: 'transportation',
   })) {
-    if (!['minor', 'tertiary', 'secondary'].includes(properties.class)) continue;
+    // Old towns' streets are for walking: a `path` to the map.
+    if (
+      !['minor', 'tertiary', 'secondary'].includes(properties.class) &&
+      properties.subclass !== 'pedestrian'
+    )
+      continue;
     if (properties.brunnel) continue;
     const lines =
       geometry.type === 'LineString'
