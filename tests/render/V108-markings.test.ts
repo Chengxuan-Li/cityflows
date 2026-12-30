@@ -99,7 +99,8 @@ const baseline = {
     // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
     // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
     // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (4 Sindelfingen nodes) on 497's side room and 503's bays.
-    compile: '5e6c186a8cccbd83dbb8fdaa4f6242c7a5064d9bf7882150413f06df440332b0',
+    // Car exits found with the city's own gateways: lot pk:1477's ways move from r:1553 to r:499, where cars can leave.
+    compile: '77cbad0f6b60a59d047cb81a051614db98a34de54c05a323f3cc06b8023c02c6',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.

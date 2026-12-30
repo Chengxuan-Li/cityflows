@@ -531,3 +531,17 @@ test.each([false, true])(
     expect(service.reachable(townExit, edge.connectorsIn)).toEqual(edge.connectorsIn);
   },
 );
+
+// The places' connector numbers are those of the whole city, the layout's only its car parks'.
+test('a trapped place is given a way out in a city with a gateway and no car park', () => {
+  const { city, place, loop, trap } = network();
+  place('Home', 'residential', { x: 100, y: -90 }, [{ road: trap, direction: 'both' }]);
+  place('Gateway', 'gateway', { x: 0, y: 0 }, [{ road: loop[0]!, direction: 'both' }]);
+  const barrier = Object.values(city.roads).find((r) => r.from === trap.to)!;
+  barrier.access = { all: 'no' };
+  const before = compile(city);
+  if (!before.ok) throw new Error(JSON.stringify(before.diagnostics));
+  const home = Object.values(city.places).find((p) => p.name === 'Home')!;
+  expect(connectCarExits(city, before.compiled)).toBe(true);
+  expect(home.connectors.some((c) => c.direction !== 'in' && c.roadId !== trap.id)).toBe(true);
+});

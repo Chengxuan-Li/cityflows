@@ -104,7 +104,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
             // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings, with or without context.
             // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-            '02fde6277b38862243a38f8b3c5b20dbad9baee78d4b4b7149fd874f54d98f1b',
+            // Car exits found with the city's own gateways: lot pk:1477's ways move from r:1553 to r:499, where cars can leave.
+            '9fc81d9477c29326b29e7103b83abb522306ca2824b120b01a12ffb894080326',
             // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -131,7 +132,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room.
             // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
             // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (4 Sindelfingen nodes) on 497's side room and 503's bays.
-            '5a6f9da394eaec25d2130ad7227f93091b2aa07698cdb80229fe929b3627ac2e',
+            // Car exits found with the city's own gateways: lot pk:1477's ways move from r:1553 to r:499, where cars can leave.
+            '21f9278b3390a97d2669dc91fb73407caaac86011e45c77f3dc11ab5d1bd45f8',
           ];
     // TASK-372's German country metadata and V114's display setting leave this network unchanged.
     const { markingTheme, country, ...originalCity } = off.city;

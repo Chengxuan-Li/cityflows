@@ -69,7 +69,8 @@ const pins = {
   // TASK-447 merged on main 76de5daa: the archive rebuilt with the parking rules on top.
   // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
   // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room; the walk beside them is re-laid.
-  sindelfingen: '15c00235be08e308a19e0acdaeaf4c04980194a66132c8d4d1e29d0d0712b078',
+  // Car exits found with the city's own gateways: lot pk:1477's ways move from r:1553 to r:499, and the sidewalk opens there.
+  sindelfingen: 'c87c8a683ef353ba5a2dfb63a78169a76a26b82fbc189ca8560b4e10fea380f4',
 };
 
 for (const [name, pin] of Object.entries(pins))

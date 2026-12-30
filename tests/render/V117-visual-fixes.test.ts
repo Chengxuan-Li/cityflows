@@ -293,7 +293,8 @@ const pins = {
     // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
     // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
     // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (4 Sindelfingen nodes) on 497's side room and 503's bays.
-    compile: '04aa6ac8447356ac10db94bc3768be3386f684fb32ca9d287586d2a335e2e2a7',
+    // Car exits found with the city's own gateways: lot pk:1477's ways move from r:1553 to r:499, where cars can leave.
+    compile: 'eb2b7f1be5a785d9cca2589b4e11b424d669f1a2b98036485e2920b8ced86ea5',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
@@ -341,7 +342,8 @@ const pins = {
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
     // TASK-499: the gore at n:462 holds no whole chevron: paved, not hatched.
     // TASK-497 on top: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
-    de: 'dd203e247ae4f62cb9fee6bfbc0b116378295d99e7242ec0d3838ba995f17b33',
+    // Car exits found with the city's own gateways: lot pk:1477's ways move from r:1553 to r:499, where cars can leave.
+    de: '433e3e590821548a7d4d96870b6ec9736e501d1cc3844ffcd5850b85ddda532b',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -368,7 +370,8 @@ const pins = {
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
     // TASK-499: the gore at n:462 holds no whole chevron: paved, not hatched.
     // TASK-497 on top: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room, and US edge lines follow a widened road's kerb.
-    us: '2dfb8d5331d08fccf0827490957edf22aac7dc5dc613615119620d3b12a6a277',
+    // Car exits found with the city's own gateways: lot pk:1477's ways move from r:1553 to r:499, where cars can leave.
+    us: 'ee7b1ae0309496ed910b88382d347e4c503d69bca0a1deff97ad5179cc043e13',
   },
 } as const;
 const hash = (value: unknown) =>
