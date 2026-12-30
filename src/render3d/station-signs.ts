@@ -20,7 +20,7 @@ export function symbol(g:C,id:string,x:number,y:number,size:number){
  g.save();g.translate(x,y);g.scale(size/100,size/100);
  if(id==='DB'){
  g.fillStyle='#fff';g.beginPath();g.roundRect(-70,-49,140,98,12);g.fill();
- g.strokeStyle='#ec0016';g.lineWidth=8;g.strokeRect(-62,-40,124,80);
+ g.strokeStyle='#ec0016';g.lineWidth=8;g.beginPath();g.roundRect(-62,-40,124,80,8);g.stroke();
  text(g,'DB',0,4,106,79,'#ec0016');
  }else if(id==='S'||id==='H'){
  disc(g,0,0,49,id==='S'?'#008c4b':'#13864b');
@@ -60,7 +60,7 @@ export function wayfinding(g:C,brand:RailBrand,p:PlatformFurniture){
  symbol(g,'exit',70,72,110);symbol(g,'stairs',197,72,90);
  text(g,brand==='generic'?'Exit':'Ausgang',410,75,300,79);
  rect(g,'#dae5ff',585,18,3,108);
- symbol(g,p.sbahn?'S':'train',665,72,97);
+ symbol(g,brand==='generic'?'train':p.metro?'U':p.sbahn?'S':'train',665,72,97);
  text(g,p.ref?.replaceAll(';',' / ')??'i',800,75,148,65);
 }
 const compass:Record<string,string>={N:'Norden',NE:'Nordosten',E:'Osten',SE:'Südosten',S:'Süden',SW:'Südwesten',W:'Westen',NW:'Nordwesten'};

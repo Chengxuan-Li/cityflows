@@ -7,7 +7,7 @@ import type { cityHeights } from './heights';
 import { Platforms3D, platformLevel } from './platforms';
 import { canopy,Parts,Signs,canvasTexture,documentCanvas,faces,hex,shift,type CreateCanvas,type Pose } from './station-parts';
 import { Equipment, type PlatformClocks } from './station-amenities';
-import { nameBoard,rect,screen,text,wayfinding } from './station-signs';
+import { nameBoard,rect,screen,symbol,text,wayfinding } from './station-signs';
 
 export {canvasTexture,documentCanvas,hex,type CreateCanvas} from './station-parts';
 export const displayRefreshS=30;
@@ -118,8 +118,27 @@ export class Stations3D{
  for(const e of furniture.entrances){
  const slab=this.platforms.at(e,e.layer);
  const b={...e,heading:e.facing-Math.PI/2,z:heights.terrain.groundAt(e.x,e.y)+(slab?platformLevel(slab,e):e.layer*5)};
- parts.box(b,0,1.5,0,0.16,3,0.16,0x54626b);
- signs.add('entrance'+e.name,shift(b,0,3),3,0.62,0.18,1024,176,g=>nameBoard(g,e.brand??'generic',e.name));
+ const brand=e.brand??'generic', {plate,metal}=liveries[brand];
+ const marks=brand==='generic'?['train']:brand==='vgf'?['U']:['DB',...(e.sbahn?['S']:[]),...(e.metro?['U']:[])];
+ parts.box(b,0,0.086,0,0.65,0.172,0.56,0x8a929a);
+ parts.box(b,0,1.88,0,0.35,3.64,0.26,metal);
+ for(const side of [-1,1])parts.box(b,side*0.177,1.72,0,0.049,3.31,0.31,0xbac3c6);
+ parts.box(b,0,2.67,0,2.74,0.66,0.325,metal);
+ signs.add('entrance'+brand+e.name,shift(b,0,2.67),2.69,0.61,0.34,768,174,g=>{
+ rect(g,hex(plate),0,0,768,174);
+ text(g,e.name,384,93,707,98);
+ });
+ const width=marks.length*1.05+(brand==='db'?0.36:0);
+ parts.box(b,0,3.74,0,width+0.06,1.11,0.35,metal);
+ parts.box(b,0,4.328,0,width+0.12,0.061,0.424,0x9fa8ae);
+ const px=Math.round(width*240);
+ signs.add('marks'+marks.join(),shift(b,0,3.74),width,1.05,0.369,px,252,g=>{
+ rect(g,brand==='generic'?hex(plate):'#fff',0,0,px,252);
+ marks.forEach((id,i)=>symbol(g,id,126+252*i+(brand==='db'?(i?86:43):0),126,id==='DB'?218:229));
+ });
+ if(brand==='vgf')signs.add('vgf',shift(b,0,1.75),0.34,0.25,0.29,192,140,g=>{
+ rect(g,'#fff',0,0,192,140);text(g,'VGF',96,76,165,84,'#007579');
+ });
  }
  equipment.build(this.group,create);
  parts.build(this.group);
