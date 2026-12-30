@@ -81,7 +81,12 @@ export function warmPrograms(map: GlMap): () => number {
     waiting.push({ ...one, projectionShaderVariant: form });
     if (waiting.length === 1) soon();
   };
+  // It is asked for with every draw: what was seen once is passed on at once.
+  const seen = new Set<unknown>();
   cache.getProgram = (asked) => {
+    const program = usual(asked);
+    if (seen.has(program)) return program;
+    seen.add(program);
     const form = asked.projectionShaderVariant;
     if (form && (form.name === flat.name || form.name === globe.name)) {
       known.add(keyOf(asked, form));
@@ -92,7 +97,7 @@ export function warmPrograms(map: GlMap): () => number {
         want(asked, globe);
       }
     }
-    return usual(asked);
+    return program;
   };
   return () => made;
 }

@@ -87,9 +87,15 @@ describe('the map’s shaders', () => {
   const flat = { shaderVariantName: 'mercator', shaderDefine: '', shaderPreludeCode: 2 };
   const round = { shaderVariantName: 'globe', shaderDefine: '#define GLOBE', shaderPreludeCode: 1 };
   const ask = { name: 'fill', showOverdrawInspector: false, useTerrain: false, defines: [] };
+  /** One for each name and form, as maplibre keeps them. */
+  const programs = () =>
+    vi.fn(
+      (asked: { name: string; projectionShaderVariant: { name: string } }) =>
+        `${asked.name} ${asked.projectionShaderVariant.name}`,
+    );
   let moving = false;
   let still = () => {};
-  const made = (getProgram: (variant: object) => unknown, projection: object = flat) =>
+  const made = (getProgram: (variant: never) => unknown, projection: object = flat) =>
     ({
       isMoving: () => moving,
       once: (_: string, then: () => void) => void (still = then),
@@ -101,12 +107,12 @@ describe('the map’s shaders', () => {
 
   it('are compiled for the flat map too, each once, after those of the globe', async () => {
     vi.stubGlobal('window', {});
-    const compiled = vi.fn(() => 'program');
+    const compiled = programs();
     const map = made(compiled);
     const count = warmPrograms(map);
     const { getProgram } = map.painter.programCache;
     for (let i = 0; i < 3; i++)
-      expect(getProgram({ ...ask, projectionShaderVariant: globe })).toBe('program');
+      expect(getProgram({ ...ask, projectionShaderVariant: globe })).toBe('fill globe');
     getProgram({ ...ask, name: 'line', projectionShaderVariant: globe });
     expect(count()).toBe(0);
     await vi.waitFor(() => expect(count()).toBe(2));
@@ -117,7 +123,7 @@ describe('the map’s shaders', () => {
 
   it('are compiled for the globe too where the visitor begins in a town', async () => {
     vi.stubGlobal('window', {});
-    const compiled = vi.fn(() => 'program');
+    const compiled = programs();
     const map = made(compiled);
     const count = warmPrograms(map);
     const variant = { name: 'mercator', define: '', prelude: 2 };
