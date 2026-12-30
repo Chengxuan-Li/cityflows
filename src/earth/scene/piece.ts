@@ -63,11 +63,36 @@ const withoutService = (data: OsmData): OsmData => ({
   way: data.way.filter(({ tag }) => tag.highway !== 'service' && !isParking(tag)),
 });
 
-export function pieceOf({ box, streets, tiles, rules }: PieceInput, told: Told = () => {}): Piece {
+/** A street's corner this near the edge of a piece, metres, is moved out over it. */
+const EDGE_M = 1;
+/** The streets with no corner on the edge of the box or just inside it. The importer cuts a street at the
+ * edge, and stops on the piece of a few centimetres that is left of one that ends there. */
+export function clearOfEdge(data: OsmData, box: Box, mPerUnit: number): OsmData {
+  const reach = EDGE_M / mPerUnit;
+  const corners = new Set(data.way.flatMap(({ tag, nd }) => (tag.highway ? nd : [])));
+  const out = (at: number, min: number, max: number) =>
+    Math.abs(at - min) < reach ? min - reach : Math.abs(at - max) < reach ? max + reach : at;
+  return {
+    ...data,
+    node: data.node.map((node) => {
+      if (!corners.has(node.id)) return node;
+      const [x, y] = lonLatToUnit(node.lon, node.lat);
+      const [toX, toY] = [out(x, box.minX, box.maxX), out(y, box.minY, box.maxY)];
+      return toX === x && toY === y ? node : { ...node, ...unitToLonLat(toX, toY) };
+    }),
+  };
+}
+
+export function pieceOf(
+  { box, streets: given, tiles, rules }: PieceInput,
+  told: Told = () => {},
+): Piece {
   const [first] = tiles;
   const country = tiles.find((tile) => tile.country)?.country;
   const nw = unitToLonLat(box.minX, box.minY),
     se = unitToLonLat(box.maxX, box.maxY);
+  const mPerUnit = (EARTH_M / WORLD) * Math.cos((((nw.lat + se.lat) / 2) * Math.PI) / 180);
+  const streets = clearOfEdge(given, box, mPerUnit);
   const options = {
     importerVersion: 'earth-1',
     bbox: [nw.lon, se.lat, se.lon, nw.lat] as [number, number, number, number],

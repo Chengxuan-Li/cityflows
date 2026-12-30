@@ -493,6 +493,23 @@ describe('the network', () => {
     expect(asked).toBe(7);
   }, 2000);
 
+  it('asks again, past the cache, for a range that ends before all of it is there', async () => {
+    const host = new Host({ pausesMs: [0], answerMs: 500, bodyMs: 500, atOnce: 1 });
+    const caches: (string | undefined)[] = [];
+    vi.stubGlobal('fetch', (_: string, init?: RequestInit) => {
+      caches.push(init?.cache);
+      return Promise.resolve(
+        new Response(new Uint8Array(caches.length > 1 ? 100 : 7), {
+          status: 206,
+          headers: { 'content-range': 'bytes 50-149/9000' },
+        }),
+      );
+    });
+    const got = await host.read('https://made.test/a', undefined, { offset: 50, length: 100 });
+    expect(got.byteLength).toBe(100);
+    expect(caches).toEqual([undefined, 'no-store']);
+  });
+
   it('waits for a slow body as long as pieces of it come', async () => {
     const host = new Host({ pausesMs: [], answerMs: 500, bodyMs: 150, atOnce: 6 });
     const pieces = [1, 2, 3, 4, 5, 6].map((n) => new Uint8Array([n, n]));
