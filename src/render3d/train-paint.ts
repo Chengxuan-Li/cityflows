@@ -30,7 +30,14 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
   float front = vHalf - ((f&1)!=0 ? uCar.w : 0.);
   float rear = -vHalf + ((f&2)!=0 ? uCar.w : 0.);
   float left = rear + uCar.z, right = front - uCar.z;
+  #ifdef TRAIN_REGIONAL
+    if(!loco && y<.87 && abs(x)>7.45) {
+      if(y<.8) discard;
+      c=vec3(.12);
+    }
+  #endif
   if (loco) {
+    if(y<.79) discard;
     float ax = abs(x);
     if(y > 3.41) {
       c = uColours[t*8+4];
@@ -44,9 +51,12 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
     vec3 door = uDoors[t*6+i];
     if(door.z<=0.) continue;
     float centre=door.x*vHalf+door.y, dx=abs(x-centre), w=door.z*.5;
+    #ifdef TRAIN_REGIONAL
+      if (!loco && y>uCar.y+.1 && abs(x)<7.38) {left=-7.38;right=7.38;continue;}
+    #endif
     if (x<centre) right=min(right,centre-w-.13);
     else left=max(left,centre+w+.13);
-    float base=uCar.x, top=uCar.y;
+    float base=loco?1.24:uCar.x, top=loco?3.31:uCar.y;
     if(dx<w+.06 && y>base-.1 && y<top+.06) {
       float d=frame(vec2(dx,y-(top+base)*.5),vec2(w,(top-base)*.5),.07);
       bool twin=door.z>1.2;
@@ -77,7 +87,11 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
   if(loco) return;
   float sill=uWindows.x, head=uWindows.y;
   #ifdef TRAIN_REGIONAL
-    if (abs(x)>7.38) { sill=1.86; head=2.93; }
+    if (abs(x)>7.38) {
+      sill=1.86; head=2.93;
+      if(x>0.) left=max(left,7.38); else right=min(right,-7.38);
+    }
+    else if(abs(x)>7.07 && y<2.8) return;
     else if (y>uUpper.x-.1) { sill=uUpper.x; head=uUpper.y; }
   #endif
   if(y<sill || y>head) return;
@@ -135,6 +149,9 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
     uv=vec2((back-.71)*1.19+.89,y);
     az=uv.x;
   #else
+    #ifdef TRAIN_REGIONAL
+      if(!loco && y<.80 && back>1.21) discard;
+    #endif
     if(y>glass.x-.14 && y<glass.y+.16 && back>uCar.w-.98 && az>uWidth*.79) {
       float a=back-uCar.w+.57+.14*h;
       float d=frame(vec2(a,h-.5),vec2(.455,.492),.095);
@@ -145,6 +162,9 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
     float d=frame(vec2(z,h-.5),vec2(halfGlass,.5),loco?.055:.145);
     #if defined(TRAIN_STREET) || defined(TRAIN_METRO) || defined(TRAIN_COMMUTER)
       if(y>glass.x-.135+.075*az && y<uDisplay.y+.105 && az<halfGlass+.17) c=rubber;
+    #endif
+    #ifdef TRAIN_REGIONAL
+      if(!loco && az<1.05-.05*(y-2.) && y>1.61) c=y<3.95 ? rubber : vec3(.12);
     #endif
     if(d<.045) {
       c=d>0.?rubber:pane(d,h,z);
@@ -162,9 +182,10 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
       if(y>3.55 && az<.128 && y<3.72) {c=vec3(.64);if(head) glow=vec3(2.);return;}
       if(y>1.71 && y<1.96 && az<.99) c=vec3(.08,.094,.111);
     #endif
+    if(loco && y<.79) discard;
     if(loco && y>1.78 && y<2.08 && az<1.19) c=vec3(.82);
     if(abs(y-lamp.x+.37)<.018) c*=.4;
-    if(y<lamp.x-.29 && az<.39 && y>.5) c=rubber;
+    if(y<1.14 && az<.39 && y>.5) c=rubber;
     
     if(loco && az<.123 && abs(y-glass.x+.098)<.059) {
       c=vec3(.65); if(head)glow=vec3(2.);return;

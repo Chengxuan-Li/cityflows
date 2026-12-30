@@ -460,3 +460,24 @@ test('TASK-740 ICE tapers in width and roof height well before its tip', () => {
   expect(slice(3).width).toBeLessThan(v.widthM * 0.94);
   expect(slice(3).height).toBeLessThan(3);
 });
+
+test('TASK-740 regional control car and locomotive bracket two decks and meet at the buffers', () => {
+  const v = builtVariant('doubledeck'),
+    f = formationOf(v);
+  const car = new Float32Array(4),
+    gear = new Float32Array(8);
+  expect(v.windows.headM).toBeLessThan(v.windows.upper!.sillM);
+  expect(v.windows.upper!.headM).toBeLessThan(v.heightM);
+  for (const reversed of [false, true]) {
+    carState(f, 5, 0, 25.3, reversed, false, car, 0, gear, 0);
+    expect(f.types[car[1]!]!.windows).toBe(true);
+    expect(car[2]! & (reversed ? carFlags.tailFront : carFlags.headFront)).toBeTruthy();
+    carState(f, 5, 3, 25.3, reversed, false, car, 0, gear, 0);
+    const coachEnd = car[0]! + v.nose.buffers!.reachM;
+    carState(f, 5, 4, 25.3, reversed, false, car, 0, gear, 0);
+    expect(f.types[car[1]!]!.windows).toBe(false);
+    expect(gear[gearSlots.pantographs]).not.toBe(hidden);
+    expect(car[2]! & (reversed ? carFlags.headFront : carFlags.tailFront)).toBeTruthy();
+    expect(26 + gear[7]! - car[0]! - 0.2 - v.nose.buffers!.reachM).toBeCloseTo(coachEnd);
+  }
+});

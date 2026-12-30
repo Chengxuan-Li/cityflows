@@ -822,19 +822,18 @@ const ice: TrainVariant = {
   },
 };
 
-/** TASK-578: a double-deck regional train for RE and RB (DB Regio's red double-deck sets): 26.8 m
- * cars, 2.78 m wide, roof 4.63 m, a control car's cab at each end. The kit draws one window band:
- * tall here, over both decks. */
+/** The 26 m pitch leaves 0.35 m to the coach joint. The locomotive leaves
+ * 0.85 m before the cab reach, putting the two 0.5 m buffers face to face. */
 const doubledeckLivery: Livery = {
   body: 0xc8141e,
   band: 0xd9d9d6,
   bandTopM: 0.85,
   skirt: 0x3a3d40,
   skirtTopM: 0.45,
-  door: 0xc8141e,
+  door: 0xe4e6e7,
   roof: 0x9a9fa3,
   front: 0xc8141e,
-  windowBand: 0x23272b,
+  windowBand: null,
   gangway: 0x2a2c2e,
 };
 const doubledeckCoach: CarType = {
@@ -848,15 +847,17 @@ const doubledeckCoach: CarType = {
   pantographs: [],
   roofBoxes: [],
   doors: [
-    [0, -4.9, 1.3],
-    [0, 4.9, 1.3],
+    [0, -6.26, 1.45],
+    [0, 6.26, 1.45],
   ],
   windows: true,
   livery: doubledeckLivery,
 };
 const doubledeck: TrainVariant = {
   id: 'doubledeck',
-  reference: 'DB double-deck regional coaches: 26.8 m, 2.78 m wide, roof 4.63 m, floor 0.6 m',
+  cabStyle: 'regional',
+  reference:
+    'DB double-deck regional coaches: 26.8 m with BR 146-like 18.9 m locomotive, 2.78 m wide, roof 4.63 m, floor 0.6 m',
   widthM: 2.78,
   heightM: 4.63,
   floorM: 0.6,
@@ -864,32 +865,60 @@ const doubledeck: TrainVariant = {
     bottomM: 0.32,
     skirtInsetM: 0.1,
     waistM: 0.9,
-    cantM: 3.95,
-    cantInsetM: 0.25,
+    cantM: 4.01,
+    cantInsetM: 0.21,
     roofSquareness: 2.8,
   },
   nose: {
-    lengthM: 1.9,
-    rakeM: 1.0,
-    rakeFromM: 2.6,
+    lengthM: 2.85,
+    bowM: 0.18,
+    rakeM: 1.21,
+    rakeFromM: 1.19,
     cornerM: 0.55,
-    glass: { bottomM: 2.9, topM: 3.9, halfWidthM: 1.0 },
-    lamps: { yM: 1.2, zM: 0.95, radiusM: 0.12 },
+    glass: { bottomM: 2.21, topM: 3.47, halfWidthM: 0.93 },
+    lamps: { yM: 1.94, zM: 0.79, radiusM: 0.097 },
     couplerM: 0.95,
     buffers: { halfSpacingM: 0.875, reachM: 0.5 },
-    display: { bottomM: 4.0, topM: 4.25, halfWidthM: 0.7 },
+    display: { bottomM: 3.56, topM: 3.9, halfWidthM: 0.86 },
   },
-  windows: { sillM: 1.0, headM: 3.9, paneM: 1.9, pillarM: 0.36, endMarginM: 1.1 },
+  locoNose: {
+    lengthM: 2.85,
+    rakeM: 0.71,
+    rakeFromM: 1.79,
+    cornerM: 0.32,
+    bowM: 0.075,
+    glass: { bottomM: 2.39, topM: 3.57, halfWidthM: 1.11 },
+    lamps: { yM: 1.53, zM: 1.025, radiusM: 0.108 },
+    couplerM: 0.95,
+    display: null,
+  },
+  windows: {
+    sillM: 1.02,
+    headM: 2.15,
+    upper: { sillM: 2.94, headM: 4.11 },
+    paneM: 1.82,
+    pillarM: 0.21,
+    endMarginM: 0.62,
+  },
   doorTopM: 2.6,
   bogie: { wheelbaseM: 2.5, wheelDiameterM: 0.92, shoes: false },
-  pantograph: null,
-  roofBox: { lengthM: 0, widthM: 0, heightM: 0 },
-  bellows: false,
+  pantograph: { baseWidthM: 1.32 },
+  roofBox: { lengthM: 3.7, widthM: 1.8, heightM: 0.27 },
+  bellows: true,
   jacobs: false,
-  formation: { unitCars: 0, first: 'control', middle: ['coach'], last: 'control' },
+  formation: { unitCars: 0, first: 'control', middle: ['coach'], last: 'loco' },
   carTypes: {
     coach: doubledeckCoach,
-    control: { ...doubledeckCoach, cabs: 'front', doors: [[0, 3.9, 1.3]] },
+    control: { ...doubledeckCoach, cabs: 'front' },
+    loco: {
+      ...intercity.carTypes.loco!,
+      lengthM: 18.9,
+      coupledGapM: 0.85,
+      doors: [
+        [1, -3.31, 0.65],
+        [-1, 3.31, 0.65],
+      ],
+    },
   },
 };
 

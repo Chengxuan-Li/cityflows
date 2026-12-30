@@ -859,6 +859,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
           return c;
         }
         if(part==0) {
+          if(n.y<-.65 && p.y<.8 && (uLivery[t].w<.5 || (uUpper.x>0. && abs(p.x)>7.45))) discard;
           if(n.y>.62 && p.y>uGlass.w) return uColours[t*8+4];
           if(abs(n.z)>.3) sideFinish(c,glow,t,f,selected);
           return c;
