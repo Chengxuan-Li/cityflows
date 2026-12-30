@@ -4,13 +4,13 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { Camera, FetchTile } from '../contract';
 import { current, currentLight } from '../rules';
+import { countryAt, fetchTile, onSourceChange, stats } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
 import { createStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
 import { bindSearch, remembering } from './search';
-import { fetchTile } from './stand-in-tiles';
 import { TownLayer } from './town-layer';
 
 setWorkerUrl(mapWorkerUrl);
@@ -107,6 +107,7 @@ stream.onChange = (change) => {
   if (!pending && town.report().tiles) times.full ??= performance.now();
   tell();
 };
+onSourceChange(() => (element('fallback').hidden = false));
 town.onShown = () => (times.first ??= performance.now());
 
 // ---------------------------------------------------------------------------------------------
@@ -156,8 +157,17 @@ function readAhead(view: View) {
     fetch(url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`)).catch(() => {});
 }
 
+/** The codes that choose the regional rules, by the borders of the building data. */
+async function findCountry({ lon, lat }: View, chosen: Place) {
+  const { country, subdivision } = await countryAt(lon, lat);
+  if (place !== chosen || !country) return;
+  place = { ...chosen, country, subdivision };
+  keepAddress();
+}
+
 function goTo(view: View, chosen?: Place) {
   place = chosen;
+  if (chosen) void findCountry(view, chosen);
   bound = view;
   Object.assign(times, {
     chosen: performance.now(),
@@ -280,5 +290,5 @@ declare global {
 window.earth = {
   map,
   times,
-  report: () => ({ ...town.report(), pending, failures, times: { ...times } }),
+  report: () => ({ ...town.report(), pending, failures, place, times: { ...times }, net: stats() }),
 };
