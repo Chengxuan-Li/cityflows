@@ -8,7 +8,12 @@ import {
 import { balconies } from '../../render3d/balconies';
 import { buildingSeed } from '../../render/lighting';
 import { lookOf } from '../../render3d/building-look';
-import { buildContext, type RoofSource, type SourceRange } from '../../render3d/context';
+import {
+  buildContext,
+  facadeKinds,
+  type RoofSource,
+  type SourceRange,
+} from '../../render3d/context';
 import { guessedRoofs } from '../../render3d/guessed-roofs';
 import { finishes, roofRegion } from '../../render3d/roof-finish';
 import { rooftopProps } from '../../render3d/rooftops';
@@ -16,7 +21,7 @@ import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import type { BuildTile, TileMesh } from '../contract';
 import { ruledBuildings } from '../rules/apply';
-import { finishColour, hexOf, roofColour, seedOf, shadeOf, wallColour } from './colour';
+import { asDrawn, finishColour, hexOf, kindOf, roofColour, shadeOf, wallColour } from './colour';
 import { trees } from './trees';
 import { drawWindows, gridOf, type Grid } from './windows';
 import { Hashes, MeshWriter, facadeAttributes, gridAttributes } from './writer';
@@ -66,11 +71,11 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
     ...([undefined, false, undefined, undefined, false, region, false, false] as const),
     lookOf(rules),
   );
-  /** The seeds that differ from the generator's own (colour.ts `seedOf`). */
-  const seeds = new Map(
+  /** By the generator's own seed, the building pieces that are drawn otherwise. */
+  const others = new Map(
     (context.roofs as RoofSource[])
-      .map((source) => [buildingSeed(source.piece), seedOf(source)] as const)
-      .filter(([own, drawnBy]) => own !== drawnBy),
+      .map((source) => [buildingSeed(source.piece), asDrawn(source)] as const)
+      .filter(([own, { seed, stone }]) => stone || own !== seed),
   );
   /** Whose each stretch of a generator's mesh is. */
   const each = (ranges: readonly SourceRange[], write: (from: number, to: number) => void) => {
@@ -82,7 +87,7 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
     }
   };
   const surfaces = (geometry: BufferGeometry, ranges: readonly SourceRange[]) => {
-    if (ranges.length) each(ranges, surfaceWriter(geometry, meshes, light, seeds));
+    if (ranges.length) each(ranges, surfaceWriter(geometry, meshes, light, others));
   };
   const props = (group: { children: unknown[] }, standing: boolean) => {
     for (const mesh of group.children as InstancedMesh[])
@@ -93,12 +98,11 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   };
 
   surfaces(context.detailedBuildings, context.sources.detailed);
-  meshes.walls.next.fill(0);
   for (const source of light ? (context.roofs as RoofSource[]) : []) {
     const owner = place.get(source.outline.ref!)!;
     meshes.glass.of(owner);
-    meshes.walls.of(owner);
-    drawWindows(source, meshes.glass, meshes.walls);
+    meshes.roofs.of(owner);
+    drawWindows(source, meshes.glass, meshes.roofs);
   }
   const guessed = guessedRoofs(
     context.roofs,
@@ -159,16 +163,24 @@ function surfaceWriter(
   geometry: BufferGeometry,
   meshes: Meshes,
   plain: boolean,
-  otherSeeds: ReadonlyMap<number, number>,
+  others: ReadonlyMap<number, ReturnType<typeof asDrawn>>,
 ) {
   const array = (name: string) => geometry.getAttribute(name).array as Float32Array;
   const position = array('position'),
     normal = array('normal'),
     painted = array('color'),
     info = array('windowInfo'),
-    seeds = array('windowSeed').map((seed) => otherSeeds.get(seed) ?? seed),
-    facade = array('facade'),
+    seeds = array('windowSeed').slice(),
+    facade = array('facade').slice(),
     style = array('uv');
+  if (others.size)
+    seeds.forEach((own, i) => {
+      const other = others.get(own);
+      if (!other) return;
+      seeds[i] = other.seed;
+      if (other.stone && kindOf(facade[i * 4]!).kind === facadeKinds.curtain)
+        facade[i * 4]! += facadeKinds.stone - facadeKinds.curtain;
+    });
   /** The windows of the wall that `colourAt` saw last. */
   let grid: Grid | undefined;
   const colourAt = (i: number): [MeshWriter, number] => {
@@ -191,13 +203,15 @@ function surfaceWriter(
     const colour = wallColour(x, shade, look, code, !pitch && runL > 0);
     const wall = { heightM: facade[i * 4 + 1]!, pitchM: pitch, runL, colour };
     grid = gridOf(x, shade, [look, code], wall);
-    const { next } = meshes.walls;
-    next.fill(0);
-    if (grid) {
-      const { glass, wide, street, based, sill, head, storeys } = grid;
-      const rgb = (hex: number) => [hex >> 16, (hex >> 8) & 255, hex & 255].map((c) => c / 255);
-      next.set([...rgb(glass), wide, ...rgb(street), +based, sill, head, storeys / 255], 2);
-    }
+    // A wall of one colour needs no numbers: many a tile is of houses too low for a storey's windows.
+    if (!grid) return [meshes.roofs, colour];
+    const { glass, wide, street, based, sill, head, storeys, streetH, pitch: storeyM } = grid;
+    if (!storeys && !streetH && (!based || wall.heightM <= storeyM)) return [meshes.roofs, street];
+    const rgb = (hex: number) => [hex >> 16, (hex >> 8) & 255, hex & 255].map((c) => c / 255);
+    meshes.walls.next.set(
+      [...rgb(glass), wide, ...rgb(street), +based, sill, head, storeys / 255],
+      2,
+    );
     return [meshes.walls, colour];
   };
   return (from: number, to: number) => {

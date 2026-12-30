@@ -31,6 +31,9 @@ export class Hashes {
 /** How many of the last vertices a new one is compared with. A wall's two triangles and a roof's
  * neighbouring ones share corners within it. */
 const REACH = 10;
+/** Normals no farther apart are one: the triangles of a flat roof each reckon theirs from their own
+ * corners, and differ by rounding. */
+const SAME = 1e-3;
 
 /** Further numbers a vertex, by the attribute's name; `share`: from 0 to 1, kept in a byte. */
 export type AttributeSizes = Record<string, { itemSize: number; share?: true }>;
@@ -112,9 +115,9 @@ export class MeshWriter {
         p[at] === v[0] &&
         p[at + 1] === v[1] &&
         p[at + 2] === v[2] &&
-        n[at] === v[3] &&
-        n[at + 1] === v[4] &&
-        n[at + 2] === v[5] &&
+        Math.abs(n[at]! - v[3]!) < SAME &&
+        Math.abs(n[at + 1]! - v[4]!) < SAME &&
+        Math.abs(n[at + 2]! - v[5]!) < SAME &&
         c[at] === red &&
         c[at + 1] === green &&
         c[at + 2] === blue &&
