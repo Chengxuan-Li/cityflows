@@ -4,6 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { tileKey, type BuildReply, type Camera, type FetchTile } from '../contract';
 import { plain } from '../rules';
+import { wireInvitations } from '../invite/dialog';
 import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
@@ -186,6 +187,13 @@ function tell() {
 }
 
 const addressOf = (view: View) => writeAddress({ view, place, rules: rules.inAddress() });
+
+wireInvitations({
+  ...{ panel: element('rules'), rules, label },
+  place: () => place,
+  at: () => bound ?? viewOf(),
+  link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
+});
 
 function keepAddress() {
   if (bound) return;
