@@ -9,9 +9,14 @@ First version. You are an AI coding agent with a shell. A person gives you a 3D 
 place. You turn it into files that stand at the right spot, at the right size, in the page's own
 map tiles, and you write down whose work it is.
 
-**What the page can do today.** It cannot load these files: it draws buildings that it generates
-from map data. What you make is a hand-over for whoever adds that loader. Say this to the person
-before you start. Do not tell them that their model will appear on the page.
+**What the page can do today.** It cannot load these files for its visitors: it draws buildings that
+it generates from map data. What you make is a hand-over for whoever adds that loader. Say this to
+the person before you start. Do not tell them that their model will appear on the page.
+
+One thing works now: a person can drop one self-contained `.glb` or `.gltf` file, of at most 100 MB
+and without Draco, KTX2 or Meshopt compression, on a town in the page. It then stands in the middle
+of the view, in that person's own browser only, and can be moved, turned and scaled by hand. It reads
+no position from the file and leaves the generated buildings standing. Use it to look at a result.
 
 ## Rules for the whole job
 

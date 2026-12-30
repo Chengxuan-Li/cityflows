@@ -1,6 +1,6 @@
 /** What a visitor's AI agent answered, read as data only: it is searched for one JSON object, which
  * is parsed and checked (rules/validate.ts). Nothing in it is run, and no more of it is kept. */
-import { named, validateRules } from '../rules';
+import { validateRules } from '../rules';
 import { limits, type Validated } from '../rules/validate';
 
 /** The first `{...}` whose brackets are balanced, whatever stands round it; null when none ends. */
@@ -39,9 +39,5 @@ export function readAnswer(text: string): Validated {
   } catch {
     return refused('What stands between { and } is not valid JSON. Ask the agent to correct it.');
   }
-  const read = validateRules(json);
-  if (!read.ok) return read;
-  const { author, ...rest } = read.rules;
-  // The prompt's example, left as it was, is nobody's name.
-  return author && /^your name$/i.test(author) ? { ok: true, rules: named(rest) } : read;
+  return validateRules(json);
 }
