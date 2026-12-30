@@ -1266,7 +1266,7 @@ export function rooftopProps(
   const meshes = [blocks, tanks, caps, ...(signs ? [...boards, ...blades, ...stacks] : [])]
     .filter((b) => b.matrices.length)
     .map((b) => b.mesh());
-  group.add(...meshes);
+  if (meshes.length) group.add(...meshes);
   const lit = [...boards, ...blades, ...stacks].map((b) => b.material);
   return {
     group,
