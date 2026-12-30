@@ -1,0 +1,223 @@
+import { MeshBasicMaterial, type BufferGeometry, type InstancedMesh } from 'three';
+import { balconies } from '../../render3d/balconies';
+import { buildContext, type RoofSource, type SourceRange } from '../../render3d/context';
+import { styleBits } from '../../render3d/facade-style';
+import { guessedRoofs } from '../../render3d/guessed-roofs';
+import { finishes, roofRegion } from '../../render3d/roof-finish';
+import { rooftopProps } from '../../render3d/rooftops';
+import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
+import type { BuildTile, TileMesh } from '../contract';
+import type { EarthRules } from '../rules';
+import { churchRoof, dimmed, hexOf, kindColour, kindOf, shadeOf, unpacked } from './colour';
+import { drawWindows } from './windows';
+import { Hashes, MeshWriter } from './writer';
+
+/** The app draws small things on roofs and walls near the camera only; a tile has them all. */
+const EVERYWHERE = Infinity;
+const middle = { x: 0, y: 0 };
+/** The generators ask for the scene's material; the page has its own. */
+const unused = new MeshBasicMaterial();
+
+const isBuilding = (f: ContextFeature): f is ContextAreaFeature =>
+  f.kind === 'area' && f.class === 'building';
+
+/** The buildings of a tile as the app draws them in its Model city style, on flat ground. */
+export const buildTile: BuildTile = (tile, rules: EarthRules) => {
+  const detail = rules.detail ?? 'town';
+  const light = detail === 'light';
+  // In the order of their refs, so that the order the tile came in says nothing.
+  const buildings = tile.features
+    .filter(isBuilding)
+    .sort((a, b) => (a.ref! < b.ref! ? -1 : a.ref! > b.ref! ? 1 : 0));
+  const land = tile.features.filter((f) => f.class === 'landuse');
+  const ids = buildings.map(({ ref }) => ref!);
+  const place = new Map(ids.map((id, i) => [id, i]));
+  const drawn = new Uint32Array(ids.length);
+  const hashes = new Hashes(drawn);
+  const meshes = {
+    walls: new MeshWriter('walls', hashes, 0x10000000),
+    roofs: new MeshWriter('roofs', hashes, 0x20000000),
+    glass: new MeshWriter('glass', hashes, 0x30000000),
+  };
+
+  const region = roofRegion(tile.country?.toLowerCase(), tile.frame);
+  const sun = tile.frame.lat < 0 ? -1 : 1;
+  const context = buildContext(
+    [...land, ...buildings],
+    ...([undefined, false, undefined, undefined, false, region, false, false] as const),
+  );
+  /** Whose each stretch of a generator's mesh is. */
+  const each = (ranges: readonly SourceRange[], write: (from: number, to: number) => void) => {
+    for (const { ref, start, count } of ranges) {
+      const owner = ref === undefined ? undefined : place.get(ref);
+      if (owner === undefined) continue;
+      for (const mesh of Object.values(meshes)) mesh.of(owner);
+      write(start, start + count);
+    }
+  };
+  const surfaces = (geometry: BufferGeometry, ranges: readonly SourceRange[]) => {
+    if (ranges.length) each(ranges, surfaceWriter(geometry, meshes));
+  };
+  const props = (group: { children: unknown[] }, standing: boolean) => {
+    for (const mesh of group.children as InstancedMesh[])
+      each(mesh.userData.sources as SourceRange[], instanceWriter(mesh, meshes.roofs, standing));
+  };
+
+  surfaces(context.detailedBuildings, context.sources.detailed);
+  for (const source of context.roofs as RoofSource[]) {
+    const owner = place.get(source.outline.ref!)!;
+    meshes.glass.of(owner);
+    meshes.walls.of(owner);
+    drawWindows(source, meshes.glass, meshes.walls, light);
+  }
+  const guessed = guessedRoofs(
+    context.roofs,
+    buildings,
+    middle,
+    EVERYWHERE,
+    unused,
+    region,
+    sun,
+    light ? 0 : EVERYWHERE,
+  );
+  for (const mesh of guessed.group.children as InstancedMesh[])
+    surfaces(mesh.geometry, mesh.userData.sources as SourceRange[]);
+  if (!light)
+    props(
+      rooftopProps(guessed.kept, () => 0, middle, EVERYWHERE, false, {
+        ...{ region, sun, roofs: guessed.roofInfo, kitsM: EVERYWHERE },
+      }).group,
+      true,
+    );
+  if (detail === 'full')
+    props(balconies(context.roofs, middle, EVERYWHERE, region, sun).group, false);
+
+  const made: TileMesh[] = Object.values(meshes).flatMap((mesh) => mesh.mesh() ?? []);
+  const transfer = [
+    drawn,
+    ...made.flatMap(({ positions, normals, colours, index, owner }) => [
+      ...[positions, normals, colours!, index, owner!],
+    ]),
+  ].map((array) => array.buffer as ArrayBuffer);
+  return {
+    ...{ tile: tile.tile, frame: tile.frame, rules: rules.version, meshes: made, ids, drawn },
+    bytes: transfer.reduce((sum, { byteLength }) => sum + byteLength, 0),
+    transfer,
+  };
+};
+
+type Meshes = Record<'walls' | 'roofs' | 'glass', MeshWriter>;
+
+/** Writes the triangles of a mesh with the building material's attributes (context.ts
+ * `windowInfo`), each to the mesh and in the colour that the Model city's shader would give it. */
+function surfaceWriter(geometry: BufferGeometry, meshes: Meshes) {
+  const array = (name: string) => geometry.getAttribute(name).array as Float32Array;
+  const [position, normal, info, seeds, facade, style] = [
+    ...['position', 'normal', 'windowInfo', 'windowSeed', 'facade', 'uv'].map(array),
+  ] as [Float32Array, Float32Array, Float32Array, Float32Array, Float32Array, Float32Array];
+  const colourAt = (i: number): [MeshWriter, number] => {
+    const pitch = info[i * 3 + 2]!,
+      up = normal[i * 3 + 1]!,
+      look = style[i * 2]!,
+      code = style[i * 2 + 1]!;
+    const { kind, variant } = kindOf(facade[i * 4]!);
+    const finish = pitch <= 0 && code < 0.5 ? Math.round(facade[i * 4 + 1]!) : 0;
+    if (finish) {
+      const glazed = finish === finishes.glass || finish === finishes.solar;
+      return [glazed ? meshes.glass : meshes.roofs, facade[i * 4 + 2]!];
+    }
+    // An elevator's shaft.
+    if (pitch < 0) return [meshes.glass, 0x9fb1b8];
+    if (kind >= 4 && pitch <= 0 && up > 0.025) return [meshes.roofs, churchRoof(variant)];
+    if (up > 0.12) return [meshes.roofs, 0xb8b5ad];
+    if (kind) return [meshes.walls, kindColour(kind, variant)];
+    const shade = shadeOf(seeds[i]!);
+    const tone = (shade * 3.17) % 1;
+    if (Math.floor(code / styleBits.penthouse) % 2 && pitch > 0) return [meshes.glass, 0x3a4652];
+    const material = Math.floor(code / styleBits.material) % 8;
+    if (!material) return [meshes.walls, 0xaba79f];
+    const own =
+      Math.floor(code / styleBits.mappedFinish) % 2 ||
+      Math.floor(code / styleBits.apartment) % 2 ||
+      Math.floor(code / styleBits.bigBox) % 2;
+    if (material === 7 || (!own && shade >= 9.55 && pitch > 0))
+      return [meshes.walls, dimmed(0x2f3742, 0.94 + 0.12 * tone)];
+    return [meshes.walls, dimmed(unpacked(look), 0.96 + 0.08 * tone)];
+  };
+  return (from: number, to: number) => {
+    let was = -1,
+      mesh = meshes.walls,
+      colour = 0;
+    for (let i = from; i < to; i += 3) {
+      // Neighbouring triangles are mostly of one surface.
+      if (was < 0 || !sameSurface(was, i)) [mesh, colour] = colourAt(i);
+      was = i;
+      for (let k = i * 3; k < i * 3 + 9; k += 3)
+        mesh.corner(
+          ...([
+            position[k]!,
+            position[k + 1]!,
+            position[k + 2]!,
+            normal[k]!,
+            normal[k + 1]!,
+          ] as const),
+          normal[k + 2]!,
+          colour,
+        );
+    }
+  };
+  function sameSurface(a: number, b: number) {
+    for (let k = 0; k < 3; k++) if (facade[a * 4 + k] !== facade[b * 4 + k]) return false;
+    return (
+      normal[a * 3 + 1] === normal[b * 3 + 1] &&
+      info[a * 3 + 2] === info[b * 3 + 2] &&
+      seeds[a] === seeds[b] &&
+      style[a * 2] === style[b * 2] &&
+      style[a * 2 + 1] === style[b * 2 + 1]
+    );
+  }
+}
+
+/** Writes the copies of an instanced mesh out, each in its own colour. `standing`: they stand on
+ * something, so what faces down is left out. */
+function instanceWriter(copies: InstancedMesh, mesh: MeshWriter, standing: boolean) {
+  const position = copies.geometry.getAttribute('position').array,
+    normal = copies.geometry.getAttribute('normal').array;
+  const index: number[] = [];
+  const given = copies.geometry.index!.array;
+  for (let i = 0; i < given.length; i += 3)
+    if (!standing || normal[given[i]! * 3 + 1]! > -0.99) index.push(...given.slice(i, i + 3));
+  // The corners that are left, numbered anew.
+  const kept = [...new Set(index)];
+  const triangles = index.map((v) => kept.indexOf(v));
+  const at = new Float32Array(kept.length * 3),
+    facing = new Float32Array(kept.length * 3);
+  const matrices = copies.instanceMatrix.array as Float32Array,
+    colours = copies.instanceColor!.array;
+  return (from: number, to: number) => {
+    for (let i = from; i < to; i++) {
+      const m = matrices.subarray(i * 16, i * 16 + 16);
+      // A normal goes by the inverse transpose: each axis over the square of its length.
+      const over = [0, 4, 8].map((k) => 1 / (m[k]! ** 2 + m[k + 1]! ** 2 + m[k + 2]! ** 2));
+      kept.forEach((v, k) => {
+        const [x, y, z] = [position[v * 3]!, position[v * 3 + 1]!, position[v * 3 + 2]!];
+        const [a, b, c] = [
+          normal[v * 3]! * over[0]!,
+          normal[v * 3 + 1]! * over[1]!,
+          normal[v * 3 + 2]! * over[2]!,
+        ];
+        let square = 0;
+        for (let j = 0; j < 3; j++) {
+          at[k * 3 + j] = m[j]! * x + m[4 + j]! * y + m[8 + j]! * z + m[12 + j]!;
+          const n = m[j]! * a + m[4 + j]! * b + m[8 + j]! * c;
+          facing[k * 3 + j] = n;
+          square += n * n;
+        }
+        const length = Math.sqrt(square);
+        for (let j = 0; j < 3; j++) facing[k * 3 + j]! /= length;
+      });
+      const colour = hexOf(colours[i * 3]!, colours[i * 3 + 1]!, colours[i * 3 + 2]!);
+      mesh.solid(at, facing, triangles, colour, m);
+    }
+  };
+}
