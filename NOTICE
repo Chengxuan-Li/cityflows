@@ -99,3 +99,21 @@ E190 (e190, E-jet-family), E175 (e170, E-jet-family), CRJ900 (crj900, CRJ700-fam
 flat colours, simplified to two levels of detail (about 15,000 and 1,500 triangles), turned and
 scaled to the catalogue length and span, window panes and door panels added, by
 bench/aircraft-models.ts.
+
+3DGeo-Tiles building style library
+Source: https://github.com/MatthewDWilson/3DGeo-Tiles, the pack files under
+packages/core/src/three_dgeo_tiles/buildings/library/packs/ as read at commit 6107b6ae.
+License: CC BY 4.0 (those pack files only; none of the project's code or schemas was copied).
+Changed: the regional values (roof shapes and their shares, roof pitch, roof and wall colours,
+heights) are converted and simplified to CityFlows rules in src/earth/rules/packs.json by
+bench/earth-packs.ts; src/earth/rules/pack-digests.json holds digests of the converted sets.
+The preview page (earth.html) credits the library wherever one of its sets is in use.
+
+Public preview (earth.html): data read by the visitor's browser
+The preview reads map tiles from OpenFreeMap (OpenMapTiles schema; data © OpenStreetMap
+contributors, ODbL 1.0) and building tiles published by the Overture Maps Foundation (buildings
+theme; its sources and their licences are listed at https://docs.overturemaps.org/attribution/),
+and asks a place search service when the visitor submits a name. None of that data is in the
+repository; the page shows the credits.
+Libraries added for it, as dependencies, with no source copied: pmtiles 4.5.0, pbf 5.2.1 and
+@mapbox/vector-tile 3.0.0 (each BSD-3-Clause; see its folder under node_modules).

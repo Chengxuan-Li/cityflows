@@ -1,4 +1,6 @@
 import { DEFAULT_BUILDING_M, ruleHeightM } from '../../render/building-height';
+import { buildingSeed } from '../../render/lighting';
+import { ruledHeightM } from '../../render3d/building-look';
 import { buildingPieces, tagTopM } from '../../render3d/roofs';
 import type { ContextAreaFeature } from '../../schema/city';
 import type { Rules } from '../contract';
@@ -9,8 +11,10 @@ type Heights = Pick<Rules, 'defaultHeightM' | 'apartmentHeightM'>;
  * nothing. A building in parts is given as the pieces it is drawn in, so that each keeps its own. */
 function withHeight(building: ContextAreaFeature, rules: Heights): ContextAreaFeature {
   const raised = <T extends Parameters<typeof ruleHeightM>[0]>(piece: T): T => {
-    const heightM = ruleHeightM(piece, rules);
-    return heightM === undefined || heightM === DEFAULT_BUILDING_M ? piece : { ...piece, heightM };
+    const meanM = ruleHeightM(piece, rules);
+    return meanM === undefined || meanM === DEFAULT_BUILDING_M
+      ? piece
+      : { ...piece, heightM: ruledHeightM(meanM, buildingSeed(building)) };
   };
   if (!building.parts?.length) return raised(building);
   const pieces = buildingPieces(building);

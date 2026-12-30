@@ -6,12 +6,15 @@ export interface NetOptions {
   pausesMs: readonly number[];
   /** Longest wait for a server to begin its answer, milliseconds. */
   answerMs: number;
+  /** Longest wait for the next piece of an answer that has begun, milliseconds. */
+  bodyMs: number;
   /** Requests at once. */
   atOnce: number;
 }
 export const netDefaults: NetOptions = {
   pausesMs: [300, 1000, 2500],
   answerMs: 8000,
+  bodyMs: 30_000,
   atOnce: 6,
 };
 
@@ -109,10 +112,9 @@ export class Host {
     const abort = new AbortController();
     const stop = () => abort.abort(signal!.reason);
     signal?.addEventListener('abort', stop, { once: true });
-    const late = setTimeout(
-      () => abort.abort(new NoAnswer(`no answer from ${url}`)),
-      this.options.answerMs,
-    );
+    const wait = (ms: number) =>
+      setTimeout(() => abort.abort(new NoAnswer(`no answer from ${url}`)), ms);
+    let late = wait(this.options.answerMs);
     this.requests++;
     try {
       const response = await fetch(url, {
@@ -127,9 +129,30 @@ export class Host {
         abort.abort();
         throw new BadStatus(response.status, url);
       }
-      const data = await response.arrayBuffer();
-      this.bytes += data.byteLength;
-      return data;
+      const pieces: Uint8Array[] = [];
+      const body = response.body?.getReader();
+      // A stalled body must not hold on to the turn, whatever becomes of the body itself.
+      const ended = new Promise<never>((_, reject) => {
+        const end = () => reject(reasonOf(abort.signal));
+        if (abort.signal.aborted) end();
+        abort.signal.addEventListener('abort', end, { once: true });
+      });
+      ended.catch(() => {});
+      while (body) {
+        late = wait(this.options.bodyMs);
+        const { done, value } = await Promise.race([body.read(), ended]);
+        clearTimeout(late);
+        if (done) break;
+        pieces.push(value);
+        this.bytes += value.byteLength;
+      }
+      const data = new Uint8Array(pieces.reduce((sum, { byteLength }) => sum + byteLength, 0));
+      let at = 0;
+      for (const piece of pieces) {
+        data.set(piece, at);
+        at += piece.byteLength;
+      }
+      return data.buffer;
     } finally {
       clearTimeout(late);
       signal?.removeEventListener('abort', stop);

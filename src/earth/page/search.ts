@@ -2,7 +2,8 @@
  * they type, and never twice for the same words in a session. */
 import type { Found, Search } from './place-service';
 
-/** The same search, which remembers its answers. One that failed or was given up is forgotten. */
+/** The same search, which remembers its answers. One that failed or was given up is forgotten: at
+ * once, so that the same words asked next, in the same moment, are asked anew. */
 export function remembering(search: Search): Search {
   const answers = new Map<string, Promise<Found[]>>();
   return (query, signal) => {
@@ -13,7 +14,11 @@ export function remembering(search: Search): Search {
     if (known) return known;
     const answer = search(query.replace(/\s+/g, ' ').trim(), signal);
     answers.set(key, answer);
-    answer.catch(() => answers.delete(key));
+    const forget = () => {
+      if (answers.get(key) === answer) answers.delete(key);
+    };
+    signal?.addEventListener('abort', forget);
+    answer.then(() => signal?.removeEventListener('abort', forget), forget);
     return answer;
   };
 }

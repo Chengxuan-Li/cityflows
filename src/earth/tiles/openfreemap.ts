@@ -4,6 +4,7 @@ import { VectorTile, type VectorTileLayer } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import type { ContextAreaFeature } from '../../schema/city';
 import { TILE_Z, type TileId } from '../contract';
+import { heightOf } from './facts';
 import { Kept, type Host } from './net';
 import {
   EXTENT,
@@ -59,9 +60,11 @@ function outlinesOf(layer: VectorTileLayer | undefined): Outline[] {
     } = feature.properties;
     // The outline of a building whose parts are drawn instead.
     if (feature.type !== 3 || hidden) continue;
+    const heightM = heightOf(top),
+      minHeightM = heightOf(from);
     const look: Look = {
-      ...(typeof top === 'number' && top > 0 && top !== UNMAPPED_M && { heightM: top }),
-      ...(typeof from === 'number' && from > 0 && { minHeightM: from }),
+      ...(heightM && heightM !== UNMAPPED_M && { heightM }),
+      ...(minHeightM && { minHeightM }),
       ...(typeof colour === 'string' && { colour }),
     };
     const looks = `${String(top)} ${String(from)} ${String(colour)}`;

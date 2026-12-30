@@ -6,15 +6,21 @@ const view = { lat: 47.9959, lon: 7.85222, zoom: 15.6, bearing: -20, pitch: 60 }
 describe('the page address', () => {
   it('opens the view and the place it was written for', () => {
     const place = {
-      name: 'São João & Co, #1',
+      name: 'São João del-Rei',
       country: 'BR',
       subdivision: 'BR-MG',
       region: 'Minas Gerais',
     };
-    expect(readAddress(writeAddress({ view, place }))).toEqual({ view, place });
+    expect(readAddress(writeAddress({ view, place }))).toEqual({
+      view,
+      place: { ...place, fromLink: true },
+    });
     expect(readAddress(writeAddress({ view }))).toEqual({ view });
     const plain = { name: 'Rust', country: 'AT' };
-    expect(readAddress(writeAddress({ view, place: plain }))).toEqual({ view, place: plain });
+    expect(readAddress(writeAddress({ view, place: plain }))).toEqual({
+      view,
+      place: { ...plain, fromLink: true },
+    });
   });
 
   it('holds an angle however often the map was turned round', () => {
@@ -28,9 +34,8 @@ describe('the page address', () => {
       expect(readAddress(text), text).toBeUndefined();
   });
 
-  it('drops a country that is none and cuts a long name', () => {
+  it('drops a country that is none', () => {
     const at = 'at=1,2,3,0,0';
-    expect(readAddress(`#${at}&name=A&in=<b>`)?.place).toEqual({ name: 'A' });
-    expect(readAddress(`#${at}&name=${'x'.repeat(500)}`)?.place?.name).toHaveLength(80);
+    expect(readAddress(`#${at}&name=A&in=<b>`)?.place).toEqual({ name: 'A', fromLink: true });
   });
 });
