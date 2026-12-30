@@ -5,6 +5,7 @@ import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { tileAt, tileKey, type BuildReply, type Camera, type FetchTile } from '../contract';
 import { plain } from '../rules';
 import { wireInvitations } from '../invite/dialog';
+import { wireDrop } from '../drop';
 import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
@@ -226,6 +227,8 @@ wireInvitations({
   at: () => bound ?? viewOf(),
   link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
 });
+
+wireDrop(map);
 
 function keepAddress() {
   if (bound) return;
