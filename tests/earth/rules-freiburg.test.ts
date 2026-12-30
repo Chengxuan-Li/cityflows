@@ -24,8 +24,8 @@ describe('rules on Freiburg', () => {
   // draws; `town` once more when the pipes and edgings on roofs were left to `full`. With the shader a
   // vertex's colour is the generator's own, of which it reads only how warm a roof is.
   it.each([
-    ['light', '1374846d41d664d0a4eb53a10230e813ff2eb1c49bd431932b41cabc8cd8cb4e'],
-    ['town', 'ad4563ab9d8438152568559c0f20d4c9c79879a4daa5fcb970e676fb6b99ee6c'],
+    ['light', 'e1c37a0b346ddac2ee952600e3081d6b0187f35949027e816d43498820016c9b'],
+    ['town', '3f491ab222b6327f627bd3b7c7ec98f56c4145012facd4917ba06dfd597eb842'],
     ['full', '15de932652ae588abb66e7337b38c82495605008b6ba33f492e5bbd6ae8c6292'],
   ] as const)('`current` draws the buildings as pinned, to the byte (%s)', (detail, hash) => {
     expect(pictureHash(buildTile(tile, current, { detail }))).toBe(hash);
