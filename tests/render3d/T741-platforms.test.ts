@@ -142,6 +142,9 @@ test('T741 brand follows country and service', () => {
   expect(railBrand({ geo }, 'tram')).toBe('vgf');
   expect(railBrand({ geo }, 'metro')).toBe('vgf');
   expect(railBrand({ geo }, 'rail')).toBe('db');
+  // About 31 km west and 5 km south of Frankfurt: Mainz, in the same region's frame.
+  expect(railBrand({ geo }, 'tram', { x: -31000, y: 5000 })).toBe('generic');
+  expect(railBrand({ geo }, 'tram', { x: 500, y: 500 })).toBe('vgf');
   expect(railBrand({ country: 'de' }, 'rail')).toBe('db');
   expect(railBrand({ country: 'us' }, 'rail')).toBe('generic');
 });

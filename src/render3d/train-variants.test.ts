@@ -10,6 +10,7 @@ import {
   trainAppearance,
   frankfurtBrands,
 } from './train-variants';
+import { vgfTram } from './train-variants';
 
 /** A route over tracks of the given kinds and lengths. */
 function route(kind: TrainRoute['kind'], tracks: [RailKind, number][]) {
@@ -133,4 +134,10 @@ test('TASK-740 operator marks require a local brand and generic trams retain the
   expect(trainAppearance(builtVariant('stadtbahn'), { tram: 'vgf' }).product).toBeUndefined();
   expect(trainAppearance(builtVariant('sbahn'), { rail: 'db' }).product).toBe('sbahn');
   expect(trainAppearance(builtVariant('intercity'), { rail: 'vgf' }).product).toBeUndefined();
+});
+
+test('TASK-740 only Frankfurt tram lines wear the VGF livery', () => {
+  for (const line of ['T11', 'T17', '21']) expect(vgfTram(line)).toBe(true);
+  // Darmstadt, Mainz, an unnamed line and an underground line.
+  for (const line of ['T9', '3', 'T50', '59', 'U1', null]) expect(vgfTram(line)).toBe(false);
 });

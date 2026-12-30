@@ -206,6 +206,7 @@ export function placeStationFurniture(
     const brand = railBrand(
       source,
       metro && !sbahn && !services.some((s) => s?.mainline) ? 'metro' : 'rail',
+      place.centroid,
     );
     for (const id of station.entrances) {
       const node = city.walk.nodes[city.walk.sourceNodes.get(id) ?? -1];
@@ -446,7 +447,7 @@ export function placeStationFurniture(
       r.stops.some((s) => s.platform === platform.id),
     );
     result.platforms.push({
-      brand: railBrand(source, metro && !mainline && !sbahn ? 'metro' : 'rail'),
+      brand: railBrand(source, metro && !mainline && !sbahn ? 'metro' : 'rail', ring[0]),
       sbahn,
       metro,
       stops: route?.stops.map((s) => s.name).filter(Boolean),

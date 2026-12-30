@@ -1136,6 +1136,10 @@ function regionalUnit(id: 'hlb' | 'vias'): TrainVariant {
   };
 }
 
+/** VGF's tram lines in the region's feed, 11 to 21 (`line-badges.ts`): Darmstadt's are 1 to 10,
+ * Mainz's 50 and up. */
+export const vgfTram = (line: string | null) => /^T? ?(1[1-9]|2[01])$/.test(line ?? '');
+
 /** Only published assignments on the Rhine-Main network. Unrecognised routes
  * retain their category's model. */
 export function regionalVariant(line: string | null): 'vias' | 'hlb' | 'doubledeck' {

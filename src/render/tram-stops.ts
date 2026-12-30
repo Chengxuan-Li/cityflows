@@ -94,7 +94,7 @@ export function placeTramStops(
     const shared = stop.platform?.kind === 'mapped' ? decks.get(stop.platform.platform) : undefined;
     const placement: TramStopPlacement = {
       ...(shared && { shared }),
-      brand: railBrand(source, 'tram'),
+      brand: railBrand(source, 'tram', stop.halts[0]?.pos ?? ring[0]),
       bench: stop.bench !== false,
       stop: stop.id,
       name: stop.name,

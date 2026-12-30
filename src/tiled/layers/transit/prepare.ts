@@ -53,11 +53,6 @@ function build(ctx: LayerBuildContext) {
   let crossings: Group | undefined;
   if (city.rail) {
     stations = placeStationFurniture(city, source, platformSlabs(city.rail, rail.heights!, rise!));
-    const frankfurt = /frankfurt|rhein-main|rhine-main/i.test(ctx.place);
-    if (frankfurt) {
-      for (const p of [...stations.platforms, ...stations.entrances])
-        p.brand = p.metro && !p.sbahn ? 'vgf' : 'db';
-    }
     const table = trainTimetable(city.rail);
     boards = Object.fromEntries(
       stations.platforms
@@ -68,7 +63,6 @@ function build(ctx: LayerBuildContext) {
         ]),
     );
     tramStops = placeTramStops(city, source, stations.slabs);
-    if (frankfurt) for (const stop of tramStops) stop.brand = 'vgf';
     // The crossings at rest (aspect 0: open, lamps dark): the tiled view runs no trains.
     const levelCrossings = new LevelCrossings3D(city.rail.facilities ?? [], heights, city.rail);
     levelCrossings.setSnapshot();

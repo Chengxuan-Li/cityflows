@@ -30,6 +30,7 @@ import {
   builtVariant,
   frankfurtBrands,
   regionalVariant,
+  vgfTram,
   type TrainVariantId,
 } from '../../../render3d/train-variants';
 import {
@@ -184,8 +185,10 @@ function create(ctx: LayerViewContext): LayerView {
   const meshesOf = (id: string) => {
     let m = variants.get(id);
     if (m) return m;
-    const variant = builtVariant(id as TrainVariantId);
-    const material = bodyMaterial(variant, lights, atlas, frankfurtBrands);
+    // The trams of Mainz and Darmstadt share the model, not the livery.
+    const generic = id === 'tram-generic';
+    const variant = builtVariant(generic ? 'tram' : (id as TrainVariantId));
+    const material = bodyMaterial(variant, lights, atlas, generic ? {} : frankfurtBrands);
     if (lights.value > 0) material.defines = { CABIN_LIGHTS: '' };
     m = {
       formation: formationOf(variant),
@@ -362,7 +365,11 @@ function create(ctx: LayerViewContext): LayerView {
       const run = categoryRuns[train.category];
       const words = wordsOf(train.trip, train.category);
       const meshes = meshesOf(
-        run.variant === 'doubledeck' ? regionalVariant(words.line) : run.variant,
+        run.variant === 'doubledeck'
+          ? regionalVariant(words.line)
+          : run.variant === 'tram' && !vgfTram(words.line)
+            ? 'tram-generic'
+            : run.variant,
       );
       let display = -1;
       const n = run.cars;

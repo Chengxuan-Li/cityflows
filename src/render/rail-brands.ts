@@ -1,3 +1,5 @@
+import { createGeoReference, localToLonLat } from '../geo/projection';
+import type { Vec2 } from '../geo/vec2';
 import { geographicCountry } from '../importers/country';
 import type { RailGraph } from '../network/rail';
 import { trainTimetable } from '../network/trains';
@@ -10,13 +12,16 @@ export const liveries = {
   generic: { plate: 0x587f77, metal: 0x46605a, accent: 0xeab856 },
 };
 
+/** The brand of what stands at `point` (the place's middle by default): a region's frame may
+ * reach well past Frankfurt, to the trams of Mainz and Darmstadt. */
 export function railBrand(
   source: Pick<CityGeometry, 'country' | 'geo'>,
   mode: 'rail' | 'metro' | 'tram',
+  point?: Vec2,
 ): RailBrand {
   const { geo, country } = source;
   if ((country ?? geographicCountry(geo ?? null)) !== 'de') return 'generic';
-  const at = geo?.origin;
+  const at = geo && (point ? localToLonLat(createGeoReference(geo.origin), point) : geo.origin);
   // Frankfurt's urban network, including the northern branches to the Taunus.
   const frankfurt = at && at.lon >= 8.45 && at.lon <= 8.83 && at.lat >= 50.01 && at.lat <= 50.26;
   if (mode !== 'rail' && frankfurt) return 'vgf';
