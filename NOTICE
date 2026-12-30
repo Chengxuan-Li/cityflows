@@ -103,7 +103,7 @@ bench/aircraft-models.ts.
 3DGeo-Tiles building style library
 Source: https://github.com/MatthewDWilson/3DGeo-Tiles, the pack files under
 packages/core/src/three_dgeo_tiles/buildings/library/packs/ as read at commit 6107b6ae.
-License: CC BY 4.0 (those pack files only; none of the project's code or schemas was copied).
+License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (those pack files only; none of the project's code or schemas was copied).
 Changed: the regional values (roof shapes and their shares, roof pitch, roof and wall colours,
 heights) are converted and simplified to CityFlows rules in src/earth/rules/packs.json by
 bench/earth-packs.ts; src/earth/rules/pack-digests.json holds digests of the converted sets.
