@@ -34,14 +34,14 @@ export interface Load {
 const all: Load = { beforeInFull: true, shadows: true, townReachM: 1200, keep: 1 };
 const alone: Load = { ...all, beforeInFull: false };
 const flat: Load = { ...alone, shadows: false };
-/** What goes, in this order. The last ones each take the furthest tiles of what is left. */
+/** What goes, in this order. The last one takes the furthest
+ * tiles; no more go, for half a town is worse than a slow one. */
 export const LOADS: readonly Load[] = [
   all,
   alone,
   flat,
   { ...flat, townReachM: 600 },
   { ...flat, townReachM: -1 },
-  { ...flat, townReachM: -1, keep: 0.6 },
   { ...flat, townReachM: -1, keep: 0.6 },
 ];
 
@@ -56,7 +56,7 @@ const FRAMES = 4;
 const REST_MS = 700;
 /** A longer gap is no frame: the page was away, or stood still. */
 const GAP_MS = 3000;
-/** Where a session goes on at most: what the last steps keep is told by what is there. */
+/** Where a session goes on at most: what the last step keeps is told by what is there. */
 const LAST_KEPT = LOADS.findLastIndex(({ keep }) => keep === 1);
 
 export class LoadGuard {

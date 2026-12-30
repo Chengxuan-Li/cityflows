@@ -12,8 +12,8 @@ import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arr
 import { retryMap } from './map-retry';
 import { wireCompare } from './compare';
 import { FIRST_NAMES, LETTERS, MAP_SOURCE, mapStyle } from './map-style';
-import { createStream, RingStream } from './ring-stream';
-import { LoadGuard } from './load-guard';
+import { RingStream } from './ring-stream';
+import { LoadGuard, rememberedStep, rememberStep } from './load-guard';
 import { search, searchCredits, type Found } from './place-service';
 import { wireRules } from './rules-wire';
 import { bindSearch, remembering } from './search';
@@ -59,17 +59,13 @@ const map = new GlMap({
 map.on('error', ({ error }) => console.warn('map', error.message));
 retryMap(map);
 
-/** What a weak graphics card is spared, remembered while the page's tab is open. */
-const GUARD_KEY = 'earth-load';
-const guard = new LoadGuard(
-  ({ keep }) => {
-    sessionStorage.setItem(GUARD_KEY, `${guard.step}`);
-    if (keep < 1) spared = Math.min(spared, town.report().bytes) * keep;
-    look();
-    map.triggerRepaint();
-  },
-  Number(sessionStorage.getItem(GUARD_KEY)),
-);
+/** What a weak graphics card is spared. */
+const guard = new LoadGuard(({ keep }) => {
+  rememberStep(guard.step);
+  if (keep < 1) spared = Math.min(spared, town.report().bytes) * keep;
+  look();
+  map.triggerRepaint();
+}, rememberedStep());
 /** What the guard leaves for the tiles, bytes. */
 let spared = Infinity;
 
@@ -126,7 +122,7 @@ const rules = wireRules({
 });
 const detailOf = (distanceM: number) =>
   small || distanceM > guard.load.townReachM ? ('light' as const) : ('town' as const);
-const stream = createStream({
+const stream = new RingStream({
   fetchTile: rules.first(withCountry(fetchTile)),
   fetchTileFirst: rules.first(withCountry(fetchTileFirst)),
   newWorker,
@@ -225,6 +221,8 @@ const label = ({ name, region, country }: Place) => {
 function tell() {
   const near = map.getZoom() >= CHOOSING_ZOOM || bound !== undefined;
   document.body.dataset.at = near ? 'town' : 'globe';
+  // Nearer than this the map lies under the heading, which is told apart from the dark sky only.
+  document.body.toggleAttribute('data-land', map.getZoom() > START.zoom + 0.5);
   element('place').hidden = !near;
   element('place-name').textContent = place?.name ?? 'This place';
   element('place-state').textContent = failures.length
@@ -345,6 +343,8 @@ map.on('move', () => {
 });
 map.on('resize', look);
 map.on('render', () => {
+  // What the last step took away shows in the frames once the lighter tiles are there.
+  if (stream.building) guard.rest(performance.now());
   if (map.isMoving() && !bound && map.getZoom() >= MIN_ZOOM)
     guard.frame(performance.now(), compare.report().state === 'on');
   else guard.still();

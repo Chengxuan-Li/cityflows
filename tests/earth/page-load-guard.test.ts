@@ -29,7 +29,7 @@ describe('the guard of a weak graphics card', () => {
     move(3000, 60);
     expect(loads).toEqual(LOADS.slice(2));
     expect(loads.map(({ shadows }) => shadows)).not.toContain(true);
-    expect(loads.map(({ townReachM }) => townReachM)).toEqual([1200, 600, -1, -1, -1]);
+    expect(loads.map(({ townReachM }) => townReachM)).toEqual([1200, 600, -1, -1]);
     expect(guard.step).toBe(LOADS.length - 1);
   });
 
@@ -66,7 +66,7 @@ describe('the guard of a weak graphics card', () => {
   it('begins where the session was', () => {
     expect(setUp(3).guard.load).toBe(LOADS[3]);
     expect(setUp(NaN).guard.step).toBe(0);
-    // What the last steps keep is told by what is there, so they are found anew.
+    // What the last step keeps is told by what is there, so it is found anew.
     expect(setUp(99).guard.load).toMatchObject({ townReachM: -1, keep: 1 });
   });
 });
