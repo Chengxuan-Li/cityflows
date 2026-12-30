@@ -34,6 +34,9 @@ import type { Vec2 } from '../geo/vec2';
 import { railHeightAt, type RailGraph, type RailHeights } from '../network/rail';
 import { platformServices } from '../render/rail-brands';
 import { platformRing, spine, type PlatformSlab } from '../render/station-furniture';
+import type { CompiledCity } from '../network';
+import { lampColors, platformLights } from '../render/lighting';
+import { tramStopSize, type TramStopPlacement } from '../render/tram-stops';
 import { style } from '../render/style';
 import type { CityGeometry, Pick } from '../render/types';
 import { railEnvelope, type cityHeights } from './heights';
@@ -54,13 +57,13 @@ export function withPlatformRoofs(city: CityGeometry): CityGeometry {
       f.kind !== 'area' ||
       f.class !== 'building' ||
       f.sub !== 'roof' ||
-      f.minHeightM !== undefined
+      (f.minHeightM !== undefined && f.minHeightM !== 3)
     )
       return f;
     const ring = f.rings[0]!;
     const inside = preparePolygon(closed(ring));
     const platform = lines.find((l) => l.line.some(inside));
-    return platform ? { ...f, minHeightM: Math.max(3, platform.layer * 5 + 5.2) } : f;
+    return platform ? { ...f, minHeightM: Math.max(3, platform.layer * 5 + 5.45) } : f;
   });
   return { ...city, context: { ...city.context, features } };
 }
@@ -144,12 +147,15 @@ export function platformSlabs(
   return slabs;
 }
 
-export function platformLevel(s: PlatformSlab, p: Vec2) {
+export function platformLevel(s: PlatformSlab, p: Vec2, ramp = true) {
   const a = Math.max(0, Math.min(s.length, dot(p, s.axis) - s.start));
   const t = (a / Math.max(0.001, s.length)) * (s.rise.length - 1);
   const i = Math.floor(t),
     z = s.rise[i]! + ((s.rise[i + 1] ?? s.rise[i]!) - s.rise[i]!) * (t - i);
-  return z - (s.ramp ? Math.max(0, 1 - Math.min(a, s.length - a) / s.ramp) * (s.depth - 0.13) : 0);
+  return (
+    z -
+    (ramp && s.ramp ? Math.max(0, 1 - Math.min(a, s.length - a) / s.ramp) * (s.depth - 0.13) : 0)
+  );
 }
 
 // A repeating two-metre patch of staggered paving, pale joints and aggregate.
@@ -203,9 +209,15 @@ class Paving {
       max = Math.max(...ds) + 1;
     const cuts = [s.start - 1, s.start + s.length + 1];
     if (s.ramp) cuts.push(s.start + s.ramp, s.start + s.length - s.ramp);
-    if (s.rise.length > 1)
-      for (let k = 1; k < s.rise.length - 1; k++)
-        cuts.push(s.start + (k * s.length) / (s.rise.length - 1));
+    const v0 = rings[0]![0]!;
+    const datum = ground(v0.x, v0.y);
+    const slices =
+      s.rise.length > 1
+        ? s.rise.length - 1
+        : rings.some((r) => r.some((v) => ground(v.x, v.y) !== datum))
+          ? Math.ceil(s.length / 3)
+          : 1;
+    for (let k = 1; k < slices; k++) cuts.push(s.start + (k * s.length) / slices);
     cuts.sort((a, b) => a - b);
     const patches = cuts.slice(1).map((hi, k) => {
       const lo = cuts[k]!;
@@ -237,7 +249,10 @@ class Paving {
     strip(0.74, 1.13, 0x77736e, 0.008);
     strip(0.78, 1.09, 0xf7f3e7, 0.011);
     for (let k = 0; k < 5; k++) strip(0.81 + k * 0.056, 0.824 + k * 0.056, 0xc0b9aa, 0.014);
-    for (const ring of rings)
+    const outlines: Vec2[][] = [];
+    for (const ring of rings) {
+      const outline = [ring[0]!];
+      outlines.push(outline);
       for (let k = 1; k < ring.length; k++) {
         const a = ring[k - 1]!,
           b = ring[k]!,
@@ -249,7 +264,9 @@ class Paving {
           1,
           ...cuts.map((d) => (d - t0) / (t1 - t0)).filter((t) => t > 0 && t < 1),
         ].sort((u, v) => u - v);
+        const at = (t: number) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
         for (let j = 1; j < ts.length; j++) {
+          outline.push(at(ts[j]!));
           const wall = (lo: number, hi: number, hex: number) => {
             color.setHex(hex);
             for (const [t, h] of [
@@ -260,9 +277,9 @@ class Paving {
               [ts[j]!, hi],
               [ts[j - 1]!, hi],
             ] as const) {
-              const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+              const p = at(t);
               const top = level(p),
-                bottom = top - s.depth;
+                bottom = ground(p.x, p.y) + platformLevel(s, p, false) - s.depth;
               vertex(
                 p,
                 h === -Infinity ? Math.min(top - 0.23, bottom) : top + h,
@@ -276,7 +293,9 @@ class Paving {
           wall(-0.15, 0.006, 0xdedace);
         }
       }
+    }
     this.spans.push({ index: s.index, start, end: this.colors.length });
+    return outlines;
   }
   mesh(map: DataTexture) {
     const geometry = new BufferGeometry()
@@ -296,12 +315,13 @@ class Paving {
 export class Platforms3D {
   readonly group = new Group();
   readonly byId = new Map<string, PlatformSlab>();
+  readonly outlines = new Map<string, Vec2[][]>();
   private readonly batches: { mesh: Mesh; spans: Paving['spans']; colors: Float32Array }[] = [];
   private readonly index: Flatbush | null;
   private readonly contains;
   constructor(
     readonly slabs: PlatformSlab[],
-    ground: Ground,
+    private readonly ground: Ground,
   ) {
     const builders = [new Paving(), new Paving()];
     this.index = slabs.length ? new Flatbush(slabs.length) : null;
@@ -310,7 +330,7 @@ export class Platforms3D {
       const b = boxOf(s.rings.flat());
       if (s.rings.length) this.index!.add(b.minX, b.minY, b.maxX, b.maxY);
       else this.index!.add(0, 0, 0, 0);
-      if (s.rings.length) builders[Number(s.tunnel)]!.add(s, ground);
+      if (s.rings.length) this.outlines.set(s.platform, builders[Number(s.tunnel)]!.add(s, ground));
       return s.rings.map((r) => preparePolygon(r));
     });
     this.index?.finish();
@@ -330,6 +350,14 @@ export class Platforms3D {
       if (layer !== undefined && s.layer !== layer) continue;
       if (this.contains[i]!.reduce((inside, test) => test(p) !== inside, false)) return s;
     }
+  }
+  lights(city: CompiledCity, stops: readonly TramStopPlacement[]) {
+    return platformLights(city, stops).flatMap((p) => {
+      const slab = this.at(p, p.layer);
+      if (!p.island && !slab) return [];
+      const top = slab ? platformLevel(slab, p) : p.layer * 5 + tramStopSize.islandM;
+      return [{ ...p, z: this.ground(p.x, p.y) + top + 0.035, color: lampColors.platform }];
+    });
   }
   select(pick: Pick | null) {
     const c = new Color(style.selection);

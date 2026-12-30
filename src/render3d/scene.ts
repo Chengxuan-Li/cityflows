@@ -118,21 +118,19 @@ import {
   defaultVisual,
   climateZone,
   foliageSeason,
-  lampColors,
   lightPlace,
   drawnStyle,
   type DrawnMapStyle,
   type Season,
   lightKey,
   mixWeights,
-  platformLights,
   litBy,
   sceneLight,
   type VisualSettings,
 } from '../render/lighting';
 import type { LonLat } from '../geo/projection';
 import { buildHalos, buildPools, type LightPoint } from './lights';
-import { tramStopSize } from '../render/tram-stops';
+
 import {
   buildVegetation,
   buildVegetationSteps,
@@ -1636,8 +1634,11 @@ export class Scene3D {
       );
       this.content.add(this.trains.group);
       yield 'trains';
-      const furniture = placeStationFurniture(city, renderedSource);
-      furniture.slabs = platformSlabs(city.rail, this.rail.heights!, rise!);
+      const furniture = placeStationFurniture(
+        city,
+        renderedSource,
+        platformSlabs(city.rail, this.rail.heights!, rise!),
+      );
       this.stations = new Stations3D(furniture, city.rail, table, geometry.heights);
       this.content.add(this.stations.group);
       yield 'stations';
@@ -1652,17 +1653,7 @@ export class Scene3D {
       ])
         for (const material of [mesh.material].flat())
           if (material instanceof MeshBasicMaterial) material.userData.lit = true;
-      for (const p of platformLights(city, tramStops)) {
-        const slab = this.stations.platforms.at(p, p.layer);
-        if (!p.island && !slab) continue;
-        this.platformPools.push({
-          ...p,
-          z:
-            terrain.groundAt(p.x, p.y) +
-            (slab ? platformLevel(slab, p) + 0.035 : p.layer * 5 + tramStopSize.islandM + 0.02),
-          color: lampColors.platform,
-        });
-      }
+      this.platformPools = this.stations.platforms.lights(city, tramStops);
       this.levelCrossings = new LevelCrossings3D(
         city.rail.facilities ?? [],
         geometry.heights,
@@ -5244,10 +5235,13 @@ export class Scene3D {
     const ground = labels.pointHeight,
       platforms = this.stations?.platforms;
     if (!platforms) return;
+    const stations = new Set(
+      labels.city.places.filter((p) => p.kind === 'station').map((p) => p.centroid),
+    );
     labels.pointHeight = (p) => {
       const s = platforms.at(p);
       // MapIcons adds the layer itself on platform reference chips.
-      return ground(p) + (s ? platformLevel(s, p) - s.layer * 5 : 0);
+      return ground(p) + (s ? platformLevel(s, p) - (stations.has(p) ? 0 : s.layer * 5) : 0);
     };
   }
   /** TASK-111: the Pedestrians layer. */

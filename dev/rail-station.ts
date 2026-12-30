@@ -19,6 +19,7 @@ import { placeStationFurniture } from '../src/render/station-furniture';
 import { placeTramStops } from '../src/render/tram-stops';
 import { cityHeights } from '../src/render3d/heights';
 import { platformSlabs } from '../src/render3d/platforms';
+import { buildPools } from '../src/render3d/lights';
 import { buildRail } from '../src/render3d/rail';
 import { Stations3D } from '../src/render3d/stations';
 import { fadePaint, TrackDetail3D } from '../src/render3d/track-detail';
@@ -133,8 +134,7 @@ const detail = new TrackDetail3D(cc, heights, rail.heights!, rise);
 fadePaint(rail.paint.material, detail.radius);
 scene.add(rail.group, detail.group, detail.samples);
 await Promise.all([document.fonts.load('700 32px Arimo'), document.fonts.load('400 32px Arimo')]);
-const furniture = placeStationFurniture(cc, city);
-furniture.slabs = platformSlabs(graph, rail.heights!, rise);
+const furniture = placeStationFurniture(cc, city, platformSlabs(graph, rail.heights!, rise));
 const stops = placeTramStops(cc, city);
 if (brand !== 'db' && brand !== 'vgf' && brand !== 'generic') throw Error('Unknown station brand');
 for (const p of [...furniture.platforms, ...furniture.entrances]) p.brand = brand;
@@ -160,6 +160,12 @@ const stations = new Stations3D(
 const tram = new TramStops3D(stops, heights);
 stations.update(seconds);
 scene.add(stations.group, tram.group);
+if (night) {
+  const pools = buildPools(stations.platforms.lights(cc, stops));
+  pools.visible = true;
+  pools.material.opacity = 0.32;
+  scene.add(pools);
+}
 const canvas = document.querySelector('canvas')!;
 const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
 renderer.shadowMap.enabled = !night && params.get('shadows') !== '0';

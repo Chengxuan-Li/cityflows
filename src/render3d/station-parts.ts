@@ -191,7 +191,9 @@ export function canopy(
     if (shared && side < 0) continue;
     const u = side * (length / 2 - (soffit ? 0.14 : 1.35));
     // Paired flange columns, with bolted feet and cap plates.
-    for (const v of soffit ? [-half + 0.28, half - 0.28] : [0]) {
+    // Keep the feet clear of the ribbed strip even on narrow islands.
+    const offset = half - 0.94;
+    for (const v of soffit && offset > 0.4 ? [-offset, offset] : [0]) {
       parts.box(b, u, h / 2, v, 0.045, h, 0.22, metal);
       for (const f of [-1, 1]) parts.box(b, u, h / 2, v + f * 0.108, 0.18, h, 0.033, metal);
       parts.box(b, u, 0.075, v, 0.32, 0.15, 0.36, 0x8c9397);

@@ -52,8 +52,7 @@ function build(ctx: LayerBuildContext) {
   let tramStops: ReturnType<typeof placeTramStops> = [];
   let crossings: Group | undefined;
   if (city.rail) {
-    stations = placeStationFurniture(city, source);
-    stations.slabs = platformSlabs(city.rail, rail.heights!, rise!);
+    stations = placeStationFurniture(city, source, platformSlabs(city.rail, rail.heights!, rise!));
     const frankfurt = /frankfurt|rhein-main|rhine-main/i.test(ctx.place);
     if (frankfurt) {
       for (const p of [...stations.platforms, ...stations.entrances])

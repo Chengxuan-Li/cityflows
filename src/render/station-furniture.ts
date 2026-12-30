@@ -51,7 +51,6 @@ export interface PlatformFurniture extends StationIdentity {
   amenities?: StationAmenities;
   stops?: string[];
   timetable?: { timeS: number; destination: string }[];
-  heightM?: number;
   platform: string;
   station: string;
   name: string;
@@ -177,8 +176,13 @@ export function platformRing(shape: RailPlatform['shape']): Vec2[] | null {
 }
 
 /** Placement is a pure function of the platform shapes, the mapped roofs and the platform id. */
-export function placeStationFurniture(city: CompiledCity, source: CityGeometry): StationFurniture {
-  const result: StationFurniture = { platforms: [], entrances: [] };
+export function placeStationFurniture(
+  city: CompiledCity,
+  source: CityGeometry,
+  slabs?: PlatformSlab[],
+): StationFurniture {
+  const result: StationFurniture = { platforms: [], entrances: [], ...(slabs && { slabs }) };
+  const footprints = new Map(slabs?.map((s) => [s.platform, s.rings]));
   const rail = city.rail;
   if (!rail) return result;
   const calls = platformServices(rail);
@@ -247,6 +251,7 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
         width,
       };
     };
+    const footprint = footprints.get(platform.id);
     const fits = (b: FurnitureBox) => {
       const c = Math.cos(b.heading),
         sn = Math.sin(b.heading);
@@ -263,7 +268,9 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
       ] as const) {
         const dx = (i * b.length) / 2,
           dy = (j * b.width) / 2;
-        if (!deepInside({ x: b.x + dx * c - dy * sn, y: b.y + dx * sn + dy * c }, ring, clearM))
+        const p = { x: b.x + dx * c - dy * sn, y: b.y + dx * sn + dy * c };
+        if (!deepInside(p, ring, clearM)) return false;
+        if (footprint && !footprint.reduce((inside, r) => pointInPolygon(p, r) !== inside, false))
           return false;
       }
       return true;
@@ -434,7 +441,7 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
       const lamp = slot(a, 0.4, 0.4, 6, true);
       if (lamp) amenities.lamps.push(lamp);
     }
-    const { sbahn, metro, mainline, tram } = calls.get(platform.id)!;
+    const { sbahn, metro, mainline } = calls.get(platform.id)!;
     const route = trainTimetable(rail).routes.find((r) =>
       r.stops.some((s) => s.platform === platform.id),
     );
@@ -442,7 +449,6 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
       brand: railBrand(source, metro && !mainline && !sbahn ? 'metro' : 'rail'),
       sbahn,
       metro,
-      heightM: tram ? 0.3 : sbahn && !mainline && !metro ? 0.96 : 0.76,
       stops: route?.stops.map((s) => s.name).filter(Boolean),
       timetable: amenities.poster
         ? platformDepartures(rail, trainTimetable(rail), platform.id, 7 * 3600, 14).map((d) => {
@@ -560,7 +566,7 @@ export function departureDisplay(
       const next = route.stops.slice(route.stops.findIndex((s) => s.platform === platform) + 1);
       const late = Math.floor((d.lateS ?? 0) / 60);
       return {
-        line: d.kind === 'sbahn' ? 'S' : d.kind === 'tram' ? 'Tram' : 'RE',
+        line: d.kind === 'sbahn' ? 'S' : d.kind === 'tram' ? 'Tram' : 'Train',
         destination: route.destination || next.at(-1)?.name || rows[i]!.slice(7, 10).trim(),
         via: next
           .slice(0, -1)

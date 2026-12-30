@@ -31,7 +31,8 @@ export function platformServices(rail: RailGraph) {
       return [
         p.id,
         {
-          metro: kinds.includes('subway'),
+          metro:
+            kinds.includes('subway') || (kinds.includes('light_rail') && !kinds.includes('rail')),
           tram: kinds.includes('tram'),
           sbahn: false,
           mainline: false,
@@ -42,6 +43,7 @@ export function platformServices(rail: RailGraph) {
   for (const route of trainTimetable(rail).routes)
     for (const stop of route.stops) {
       const s = calls.get(stop.platform);
+      // The synthetic timetable calls all stopping trains S-Bahn, even on metro tracks.
       if (s && !(s.metro && route.kind === 'sbahn')) s[route.kind] = true;
     }
   for (const stop of rail.tramStops ?? [])

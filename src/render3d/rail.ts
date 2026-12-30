@@ -33,6 +33,7 @@ import {
 } from '../render/walk-geometry';
 import type { CityGeometry, Pick } from '../render/types';
 import { style, waterwayWidthM } from '../render/style';
+import { tramStopSize } from '../render/tram-stops';
 import { Floats } from './buffers';
 import { asMapped } from './mapped-source';
 import { surfaceTexture } from './vegetation';
@@ -1856,7 +1857,7 @@ export function pickRail3D(
     if (slab) {
       if (slab.tunnel && !belowGround) continue;
       let hit = false;
-      for (const ring of slab.rings) {
+      for (const ring of platforms!.outlines.get(p.id) ?? []) {
         const line = ring.map((v) => project(v, platformLevel(slab, v) - 0.06));
         if (nearestOnPolyline(line, screen).away < 4) return { kind: 'platform', platform };
         if (pointInPolygon(screen, line)) hit = !hit;
@@ -1870,7 +1871,7 @@ export function pickRail3D(
         : p.shape.kind === 'line'
           ? p.shape.line
           : [p.shape.pos]
-    ).map((v) => project(v, p.layer * 5));
+    ).map((v) => project(v, p.layer * 5 + (p.mode === 'tram' ? tramStopSize.islandM - 0.06 : 0)));
     const { away } = nearestOnPolyline(line, screen);
     // Platforms are narrow: their centre and outline remain selectable at overview zoom.
     const centre = {
