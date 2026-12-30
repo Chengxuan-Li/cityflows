@@ -129,10 +129,17 @@ async function listParts(cred, key, uploadId) {
     });
     const xml = await res.text();
     if (!res.ok) throw new Error(`ListParts ${res.status} ${xml.slice(0, 200)}`);
-    for (const m of xml.matchAll(
-      /<Part>[\s\S]*?<PartNumber>(\d+)<\/PartNumber>[\s\S]*?<ETag>"?([^<"]+)"?<\/ETag>[\s\S]*?<Size>(\d+)<\/Size>[\s\S]*?<\/Part>/g,
-    ))
-      done.set(Number(m[1]), { etag: m[2], size: Number(m[3]) });
+    for (const [, part] of xml.matchAll(/<Part>([\s\S]*?)<\/Part>/g)) {
+      // Each field on its own: R2 lists ETag before PartNumber, and quotes it as &quot;.
+      const n = /<PartNumber>(\d+)<\/PartNumber>/.exec(part);
+      const etag = /<ETag>([^<]+)<\/ETag>/.exec(part);
+      const size = /<Size>(\d+)<\/Size>/.exec(part);
+      if (n && etag && size)
+        done.set(Number(n[1]), {
+          etag: etag[1].replace(/&quot;|"/g, ''),
+          size: Number(size[1]),
+        });
+    }
     const next = /<NextPartNumberMarker>(\d+)</.exec(xml);
     if (!/<IsTruncated>true</.test(xml) || !next) return done;
     marker = next[1];
