@@ -44,6 +44,8 @@ const made = vi.hoisted(() => ({
   compiles: 0,
   /** Tiles of streets that were read. */
   streets: 0,
+  /** The makers of what is to be hosted that were called since the last look. */
+  hosted: [] as string[],
   /** Set: called at each compile. */
   atCompile: undefined as (() => void) | undefined,
   /** Set: the next import finds the memory full. */
@@ -81,6 +83,25 @@ vi.mock('../../src/network/compile', async (original) => {
     },
   };
 });
+/** A module whose makers are noted as they are called. */
+const heard = vi.hoisted(() => (...names: string[]) => async (original: () => Promise<object>) => {
+  const real = (await original()) as Record<string, (...args: unknown[]) => unknown>;
+  const noted = names.map((name) => {
+    if (typeof real[name] !== 'function') throw new Error(`no ${name}`);
+    const note = (...args: unknown[]) => (made.hosted.push(name), real[name]!(...args));
+    return [name, note];
+  });
+  return { ...real, ...(Object.fromEntries(noted) as object) };
+});
+vi.mock('../../src/render3d/geometry', heard('buildGeometryParts'));
+vi.mock('../../src/render3d/heights', heard('cityHeights', 'gradedGround'));
+vi.mock('../../src/render3d/rail', heard('buildRail'));
+vi.mock('../../src/render3d/catenary', heard('buildCatenary'));
+vi.mock('../../src/render3d/tunnels', heard('buildTunnels'));
+vi.mock('../../src/render3d/walk', heard('buildWalkParts'));
+vi.mock('../../src/render/street', heard('placeStreetParts'));
+vi.mock('../../src/render/road-paint', heard('paintedCity'));
+vi.mock('../../dev/globe/near-live', heard('summaryOf'));
 vi.mock('../../dev/globe/cancel', async (original) => {
   const real = await original<typeof import('../../dev/globe/cancel')>();
   return {
@@ -248,7 +269,7 @@ const jobOf = (more: Partial<DetailJob> = {}): DetailJob => ({
 });
 /** Does a job: what it draws by layer and block, as text, and what it took. */
 async function run(more: Partial<DetailJob> = {}) {
-  Object.assign(made, { imports: 0, compiles: 0, streets: 0, posted: [] });
+  Object.assign(made, { imports: 0, compiles: 0, streets: 0, posted: [], hosted: [] });
   await detail(jobOf(more));
   const drawn = new Map<string, string>();
   for (const message of made.posted) {
@@ -407,7 +428,7 @@ const hosted = [
   ...['streets: road and junction surfaces', 'streets: places and signals', 'streets: markings'],
   ...['streets: surfaces draped on terrain', 'streets: footpaths', 'streets: parking'],
   ...['streets: kerbs', 'ground: mesh, cut to the tile', 'ground: land cover cut into the mesh'],
-  ...['bridges: tunnels', placement],
+  ...['bridges: tunnels', placement, 'core: what the local half needs'],
 ];
 
 describe('what is to be hosted', () => {
@@ -445,13 +466,20 @@ describe('what is to be hosted', () => {
     // They are the names of the stages that a whole build has.
     const inWhole = hosted.filter((stage) => stage !== placement);
     expect(Object.keys(whole.stages)).toEqual(expect.arrayContaining(inWhole));
+    expect([...new Set(made.hosted)].sort()).toEqual(
+      [
+        ...['buildCatenary', 'buildGeometryParts', 'buildRail', 'buildTunnels', 'buildWalkParts'],
+        ...['cityHeights', 'gradedGround', 'paintedCity', 'placeStreetParts', 'summaryOf'],
+      ].sort(),
+    );
     const only = { ...edit, only: { layers, blocks: [0] } };
     const kept = await run(only);
     expect(hosted.filter((stage) => stage in kept.stages)).toEqual([]);
-    expect([kept.imports, made.compiles]).toEqual([0, 0]);
+    expect([kept.imports, made.compiles, made.hosted]).toEqual([0, 0, []]);
     // It is what a build makes that has nothing, and so again from what the edit leaves.
     const again = await run(only);
     expect(hosted.filter((stage) => stage in again.stages)).toEqual([]);
+    expect(made.hosted).toEqual([]);
     expectSame(again, kept);
     expectSame(kept, await afresh(only));
   });
@@ -672,18 +700,18 @@ describe('the place where it is kept', () => {
     expect(kept.of(basis, [2])).toBeUndefined();
   });
 
-  const left = (cols: number) => ({ left: { terrain: { cols, rows: 10 } } });
+  const left = (bytes: number) => ({ left: { cells: 80, summary: new Uint8Array(bytes) } });
 
   it('goes without what the streets left, where there is room for the city alone', () => {
     const kept = new KeptCity(20_000);
     kept.claim(basis);
     kept.keep(basis, ground, 0, core(10));
     const { bytes } = kept;
-    kept.keep(basis, ground, 0, { ...core(10), ...left(100) } as Core);
+    kept.keep(basis, ground, 0, { ...core(10), ...left(80_000) } as Core);
     expect(kept.of(basis, [0])!.cores.get(0)).toEqual(core(10));
     expect(kept.bytes).toBe(bytes);
     // What fits stays, until the city of another block needs the room.
-    kept.keep(basis, ground, 0, { ...core(10), ...left(10) } as Core);
+    kept.keep(basis, ground, 0, { ...core(10), ...left(8000) } as Core);
     expect(kept.of(basis, [0])!.cores.get(0)).toHaveProperty('left');
     kept.keep(basis, ground, 1, core(150));
     const { cores } = kept.of(basis, [0, 1])!;
@@ -708,7 +736,7 @@ describe('the place where it is kept', () => {
       bytesOf({ walk: { links: [], nodes: line } }),
       bytesOf({ parking: line }),
       bytesOf({}, { waters: [{ kind: 'area', rings: [line] }] }),
-      bytesOf({}, { left: { terrain: { cols: 10, rows: 10 } } }),
+      bytesOf({}, left(8000)),
     ])
       expect(more).toBeGreaterThan(none + 1500);
   });

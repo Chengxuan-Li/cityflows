@@ -1,4 +1,4 @@
-// Prototype (not for main): the baker's packs (dev/globe/bake.ts): their files and manifest, what gets none,
+// Prototype (not for main): the baker's packs (dev/globe/bake-pack.ts): their files and manifest, what gets none,
 // and the way of one through the page's source. The facts are a small town, as an archive has them; nothing
 // comes over the network.
 import { describe, expect, it, vi } from 'vitest';
@@ -16,12 +16,14 @@ import {
   type PackBakery,
   type PackNews,
   type PackOutcome,
-} from '../../dev/globe/bake';
+} from '../../dev/globe/bake-pack';
 import { packTile } from '../../dev/globe/cache';
+import { detailLayers } from '../../dev/globe/detail';
 import type { KeptPart } from '../../dev/globe/job-detail';
-import { summaryBytes, type CutSummary } from '../../dev/globe/near-summary';
+import { limits } from '../../dev/globe/near-limits';
+import { summaryBytes, type Summary } from '../../dev/globe/near-summary';
 import { EXTENT, tileKey, type TileId, type Unit } from '../../dev/globe/overture';
-import { checkFile, readLayer, readSummaryFile } from '../../dev/globe/pack-file';
+import { checkFile, readLayer, readSummaryFile, ROOM } from '../../dev/globe/pack-file';
 import { PackSource } from '../../dev/globe/pack-source';
 import { worldSheet } from '../../dev/globe/sheets';
 import { generatorsOf } from '../../dev/globe/stored';
@@ -37,8 +39,18 @@ import {
   type PageBasis,
 } from '../../dev/globe/street-pack';
 
-/** How many of the next imports stop, and whether the summary can be cut. */
-const fails = vi.hoisted(() => ({ imports: 0, summary: false }));
+/** How many of the next imports stop, whether the summary can be cut, and whether the page's half can be built. */
+const fails = vi.hoisted(() => ({ imports: 0, summary: false, local: false }));
+vi.mock('../../dev/globe/near-city', async (original) => {
+  const real = await original<typeof import('../../dev/globe/near-city')>();
+  return {
+    ...real,
+    cityOf: (...args: Parameters<typeof real.cityOf>) => {
+      if (fails.local) throw new Error('no local half');
+      return real.cityOf(...args);
+    },
+  };
+});
 vi.mock('../../src/importers/osm/index', async (original) => {
   const real = await original<typeof import('../../src/importers/osm/index')>();
   return {
@@ -53,9 +65,9 @@ vi.mock('../../dev/globe/near-live', async (original) => {
   const real = await original<typeof import('../../dev/globe/near-live')>();
   return {
     ...real,
-    cutSummary: (...args: Parameters<typeof real.cutSummary>) => {
+    summaryOf: (...args: Parameters<typeof real.summaryOf>) => {
       if (fails.summary) throw new Error('it cannot be cut, in C:\\Users\\somebody\\a.ts');
-      return real.cutSummary(...args);
+      return real.summaryOf(...args);
     },
   };
 });
@@ -83,7 +95,7 @@ interface Given {
 const jobs = vi.hoisted(() => ({
   page: undefined as Given | undefined,
   pack: undefined as Given | undefined,
-  summary: undefined as CutSummary | undefined,
+  summary: undefined as Summary | undefined,
 }));
 vi.mock('../../dev/globe/detail', async (original) => {
   const real = await original<typeof import('../../dev/globe/detail')>();
@@ -117,6 +129,12 @@ function folder(reads: (tile: TileId) => BakeReads = townReads) {
   const written: string[] = [];
   const news: PackNews[] = [];
   const asked: string[] = [];
+  /** What was read of the facts. */
+  const themes = new Set<string>();
+  const readsOf = (tile: TileId): BakeReads => {
+    const { facts, heights } = reads(tile);
+    return { heights, facts: (theme, at) => (themes.add(theme), facts(theme, at)) };
+  };
   const write = (path: string, bytes: Uint8Array<ArrayBuffer>) => {
     written.push(path);
     files.set(path, bytes);
@@ -135,7 +153,7 @@ function folder(reads: (tile: TileId) => BakeReads = townReads) {
     bake: async (tile): Promise<PackOutcome> => {
       asked.push(tileKey(tile));
       return {
-        made: await bakePack(tile, options, reads(tile), (file, bytes) =>
+        made: await bakePack(tile, options, readsOf(tile), (file, bytes) =>
           write(packPath(tile, file), bytes),
         ),
       };
@@ -144,10 +162,10 @@ function folder(reads: (tile: TileId) => BakeReads = townReads) {
     tell: (one) => void news.push(one),
   };
   const run = (...tiles: TileId[]) => bakePacks(tiles, options, maker, bakery);
-  return { files, written, news, asked, manifest, bakery, run };
+  return { files, written, news, asked, themes, manifest, bakery, run };
 }
 
-const all = { made: 1, incomplete: 0, failed: 0, skipped: 0 };
+const all = { made: 1, incomplete: 0, past: 0, failed: 0, skipped: 0 };
 
 describe('a baked pack', () => {
   it('is its files and then its manifest, which says what each is and where it came from', async () => {
@@ -205,12 +223,32 @@ describe('a baked pack', () => {
       const hosted = all.parts.filter(({ about }) => name !== 'bridges' || !about.rest);
       expect((await readBaked(ours)).parts, name).toEqual(hosted);
     }
-    // The same was read for both, of the neighbour too.
-    expect(jobs.pack).toEqual(jobs.page);
-    expect(jobs.pack!.beside!.map(({ ref }) => ref)).toEqual(['osm:way/960', 'osm:way/961']);
+    // The same was read for both, of the neighbour too, but for the buildings.
+    expect(jobs.page!.beside!.map(({ ref }) => ref)).toEqual(['osm:way/960', 'osm:way/961']);
+    expect(jobs.pack).toEqual({ facts: jobs.page!.facts, features: [], beside: [] });
     // And the summary is what the page's job would hand over.
     const summary = await readSummaryFile(files.get(packPath(here, 'summary.pack'))!);
     expect(Buffer.compare(summaryBytes(summary), summaryBytes(jobs.summary!))).toBe(0);
+  });
+
+  it('has no word of a building: none is read for it, nor is the half made that goes by them', async () => {
+    fails.local = true;
+    const { manifest, themes, run } = folder(neighbourhood);
+    expect(await run(here)).toEqual(all);
+    fails.local = false;
+    expect([...themes].sort()).toEqual(['base', 'transportation']);
+    const { counts } = manifest(here)!;
+    // What the page counts is of its half: both together are what a tile has that is built at once.
+    const whole = await bakeTile(
+      here,
+      { ...options, layers: detailLayers },
+      neighbourhood(here),
+      () => undefined,
+    );
+    const others = Object.keys(whole.counts).filter((name) => !(name in counts));
+    expect(others).toEqual(expect.arrayContaining(['buildings', 'trees', 'roads', 'features']));
+    for (const [name, count] of Object.entries(counts))
+      expect(whole.counts[name], name).toBe(count);
   });
 
   it('is the same each time, its manifest too, whatever was baked in between', async () => {
@@ -257,10 +295,11 @@ describe('a baked pack', () => {
       });
       return townReads(tile, made);
     };
-    const { manifest, run } = folder(reads);
+    const { files, manifest, run } = folder(reads);
     expect(await run(here)).toEqual(all);
-    const { layers, counts } = manifest(here)!;
-    expect(counts.footbridges).toBe(1);
+    const { layers } = manifest(here)!;
+    const summary = await readSummaryFile(files.get(packPath(here, 'summary.pack'))!);
+    expect(summary.walkLinks.length).toBeGreaterThan(0);
     expect(given.get('bridges')?.filter(({ about }) => about.rest) ?? []).toEqual([]);
     expect(layers.bridges).toBeNull();
   });
@@ -295,8 +334,48 @@ describe('no pack', () => {
     expect(await run(here)).toEqual(none);
     fails.summary = false;
     expect(written).toEqual([]);
-    expect(news[0]!.why).toEqual(['core: cut summary: it cannot be cut, in <path>']);
+    expect(news[0]!.why).toEqual(['core: what the local half needs: it cannot be cut, in <path>']);
   });
+
+  it('is written of a tile whose summary a page would refuse, and the run says by what limit', async () => {
+    const { roads } = limits;
+    limits.roads = { ...roads!, all: 1, one: 1 };
+    const { written, news, manifest, run } = folder();
+    try {
+      // It lacks nothing: that is told apart.
+      expect(await run(here)).toEqual({ ...all, made: 0, past: 1 });
+      expect(written).toEqual([]);
+      expect(news).toMatchObject([{ state: 'past', tile: '14/8549/5695' }]);
+      expect(news[0]!.outcome!.made!.lacks).toEqual([]);
+      expect(news[0]!.why).toEqual([
+        expect.stringMatching(/^summary: its roads of \d+, of 1 at most$/),
+        expect.stringMatching(/^summary: its roads: \d+, of 1 at most$/),
+      ]);
+    } finally {
+      limits.roads = roads!;
+    }
+    // It is tried again, and has one once the limit allows it.
+    expect(await run(here)).toEqual(all);
+    expect(manifest(here)!.layers.summary).toBeTruthy();
+  });
+
+  it.each(Object.keys(ROOM) as (keyof typeof ROOM)[])(
+    'is written of a tile whose %s would come to more than a page has room for, which is no lack',
+    async (of) => {
+      const { [of]: room } = ROOM;
+      ROOM[of] = 100;
+      const { written, news, run } = folder();
+      try {
+        expect(await run(here)).toEqual({ ...all, made: 0, past: 1 });
+        expect(written).toEqual([]);
+        expect(news[0]!.why[0]).toMatch(
+          /^(summary|streets): .*(of \d+ bytes, of 100 at most| room for)$/,
+        );
+      } finally {
+        ROOM[of] = room;
+      }
+    },
+  );
 
   it('is written of a tile whose facts do not come, and the run goes on', async () => {
     const { written, news, run } = folder((tile) => ({
@@ -372,7 +451,7 @@ describe('a pack on its way to the page', async () => {
     }
     const summary = await readSummaryFile(whole.files.summary!);
     expect(summary.region).toEqual(whole.manifest.region);
-    expect(summary.lines.length).toBeGreaterThan(0);
+    expect(summary.streets.length).toBeGreaterThan(0);
   });
 
   it('is refused for what is wrong with it, by its reason', async () => {

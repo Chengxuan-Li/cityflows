@@ -9,82 +9,53 @@
 // A tile is imported with a margin round it (seams.ts) and draws what lies on its own ground, cut at its
 // edge. It can also be built in quarters, the nearest first (quarters.ts).
 //
-// The stages of a block are of three kinds, by who may make them. Buildings are of mixed licences, so what
-// is to be hosted knows none:
-// - hosted later, WITHOUT A BUILDING in any of them: the import and the network compile (`coreOf`); and
-//   in `streetsWork` the heights and the graded ground, the streets, the ground, the railways, and of the
-//   bridges the tunnels, slabs and piers;
-// - local later, still from the live network: the footbridges (`footbridgesPart`), an airport
-//   (`airportPart`), and in `localWork` the water, the trees, the greenery and the decor along the streets;
-// - local: the buildings, where they stand, and the second part of the decor (near-buildings.ts
-//   `buildingsWork`), by a summary of the network (near-summary.ts).
-// After an edit of a building only the last two kinds run (`editWork`).
-import {
-  BoxGeometry,
-  DoubleSide,
-  Group,
-  InstancedMesh,
-  Mesh,
-  MeshLambertMaterial,
-  Object3D,
-  Vector3,
-} from 'three';
+// The stages of a block are of two kinds, by who may make them. Buildings are of mixed licences, so what is
+// to be hosted knows none:
+// - hosted later, WITHOUT A BUILDING in any of them: the import and the network compile (`coreOf`); in
+//   `streetsWork` the heights and the graded ground, the streets, the ground, the railways, and of the
+//   bridges the tunnels, slabs and piers; and what all that tells the other half, in bytes (near-live.ts);
+// - local: the buildings, and all that goes by them: the footbridges, the water, the trees, the greenery, an
+//   airport and the decor (near-local.ts), made of those bytes alone, here as anywhere.
+// After an edit of a building only the second kind runs.
+import { BoxGeometry, DoubleSide, InstancedMesh, Mesh, MeshLambertMaterial, Object3D } from 'three';
 import { lonLatToLocal } from '../../src/geo/projection';
-import type { Vec2 } from '../../src/geo/vec2';
 import { importOsmData } from '../../src/importers/osm';
 import { importContext } from '../../src/importers/osm/context';
 import { compileDroppingParking } from '../../src/importers/osm/parking';
 import { project } from '../../src/importers/osm/project';
 import type { CompiledCity } from '../../src/network';
 import { compile } from '../../src/network/compile';
-import { withAllotmentAreas, allotmentLayouts } from '../../src/render/allotments';
+import { withAllotmentAreas } from '../../src/render/allotments';
 import { withRoundaboutIslands } from '../../src/render/islands';
-import { firstVisual, foliageSeason, mixWeights } from '../../src/render/lighting';
 import { paintedCity } from '../../src/render/road-paint';
 import type { CityGeometry } from '../../src/render/types';
-import { placeStreetParts, treeContext, type placeStreet } from '../../src/render/street';
+import { placeStreetParts } from '../../src/render/street';
 import { mapPalettes, markingThemes, style } from '../../src/render/style';
-import { treeCap, vegetationClearance } from '../../src/render/vegetation';
-import { AirfieldLights3D } from '../../src/render3d/airfield-lights';
-import { buildAllotments } from '../../src/render3d/allotments';
-import { Apron3D } from '../../src/render3d/apron';
-import { builtDensity } from '../../src/render3d/built-density';
 import { buildCatenary } from '../../src/render3d/catenary';
 import { blendBands, buildTerrainGround, groundMaterial } from '../../src/render3d/context';
-import { crownTwins, treeSeedOwn } from '../../src/render3d/crowns';
-import { buildFootbridges } from '../../src/render3d/footbridges';
-import { withUnlabelledGarages } from '../../src/render3d/garage-doors';
 import { buildGeometryParts } from '../../src/render3d/geometry';
-import { greeneryParts } from '../../src/render3d/greenery';
 import { groundTier, setGroundTier } from '../../src/render3d/ground-depth';
-import { cityHeights } from '../../src/render3d/heights';
-import { groveDensity, modelShrub } from '../../src/render3d/ground-cover';
-import { groveTrees } from '../../src/render3d/groves';
 import { asMapped, copiedFrom } from '../../src/render3d/mapped-source';
-import { buildBeacons, thinPaint } from '../../src/render3d/markings';
-import { pitchMarkings } from '../../src/render3d/pitches';
+import { thinPaint } from '../../src/render3d/markings';
 import { buildRail } from '../../src/render3d/rail';
-import { signalMountM, signalRotationY } from '../../src/render3d/signals';
-import { slopeTrees } from '../../src/render3d/slopes';
 import { lotGeometry } from '../../src/render3d/stalls';
-import { buildCurbs, buildStreet } from '../../src/render3d/street';
+import { buildCurbs } from '../../src/render3d/street';
 import { stripGeometry } from '../../src/render3d/strips';
-import { clipGround, groundMesh, openGround, type Terrain } from '../../src/render3d/terrain';
+import { clipGround, groundMesh, openGround } from '../../src/render3d/terrain';
 import { trackRise } from '../../src/render3d/track-rise';
 import { buildTunnels } from '../../src/render3d/tunnels';
-import { buildVegetation, surfaceTexture, type TreeLook } from '../../src/render3d/vegetation';
+import { surfaceTexture } from '../../src/render3d/vegetation';
 import { buildWalkParts } from '../../src/render3d/walk';
-import { buildWater } from '../../src/render3d/water';
-import { buildWaterPlants, waterPlantSpots } from '../../src/render3d/water-plants';
 import { cityMarkingTheme } from '../../src/schema/marking-theme';
 import type { City, ContextAreaFeature, ContextFeature } from '../../src/schema/city';
 import { drivingSideAt } from './driving-side';
 import type { HeightAt } from './ground';
-import { housesOf, lampsLeft, type Houses } from './houses';
+import { housesOf } from './houses';
 import type { LaneStreet } from './lanes';
 import { eachOnce, tileOsm, type OsmCounts, type TileFacts } from './osm';
-import { buildingsWork, givenBlock, isLocal, localLayers } from './near-buildings';
-import { cutSummary, summaryOf, type Heights } from './near-live';
+import { withWaters } from './near-city';
+import { summaryOf, type Streets } from './near-live';
+import { givenBlock, isLocal, localLayers, localWork, type LocalOptions } from './near-local';
 import {
   benchOf,
   counted,
@@ -94,7 +65,6 @@ import {
   placeOf,
   secondOf,
   timer,
-  type Asked,
   type Bench,
   type DetailLayer,
   type DetailPart,
@@ -102,14 +72,13 @@ import {
   type PartPlace,
   type Timer,
 } from './near-part';
-import type { CutSummary, Summary } from './near-summary';
+import { readOwnSummary, summaryBytes, type Summary } from './near-summary';
 import { EXTENT, unitToLonLat, type TileFrame } from './overture';
-import { treesToEdge } from './past-edge';
 import { definite } from './quarters';
 import { boundsRound, factsOfUnit } from './seams';
 import { lanesAt, type Sheets } from './sheets';
 import { withSkirt } from './skirt';
-import { boxOf, boxOfUnit, holds, meets, settled, type Box, type Region } from './units';
+import { boxOf, meets, type Box, type Region } from './units';
 
 export {
   detailLayers,
@@ -120,22 +89,21 @@ export {
   type PartPlace,
 } from './near-part';
 
-// The scene's origin moves (scene-frame.ts): a tree's leaf colour comes from its place in its tile.
-treeSeedOwn.value = 1;
-
-export interface DetailOptions extends Asked {
+export interface DetailOptions extends LocalOptions {
   /** Cells of the terrain grid along the tile's side (the app's grid is 10 m). */
   cells: number;
   /** Satellite land cover where OSM maps nothing. */
   landCover: boolean;
-  /** The model city's lobed crowns (about 900 triangles a tree), or the plain kits' (about 60). */
-  crowns: 'model' | 'kit';
   /** Builds the tile in quarters (`quarterAt`), one after the other in this order; without it, the
    * tile at once. */
   quarters?: readonly number[];
   /** The rules, as they hold at the near detail (`sheetsAt`), for the lanes of the streets: `buildings`
    * are drawn by them already. Without them the world's. */
   sheets?: Sheets;
+  /** Nothing of the local half (near-local.ts) is made, whatever the layers: only what is hosted, and the
+   * summary for the rest (`Cores.handOver`). Not with a summary that is there already: of it only the local
+   * half is made. */
+  hostedOnly?: boolean;
 }
 
 // --- The build ----------------------------------------------------------------------------------
@@ -267,36 +235,32 @@ export interface Core extends Notes {
   left?: Left;
 }
 
-/** What the streets of a block leave to an edit of its buildings (`editWork`). The network itself is not in
- * here: with the heights and all that the app keeps by the painted city it would take as much again as the
- * whole `Core` (Freiburg 95 MB, Shinjuku 330 MB). */
+/** What an edit of a block's buildings is made of: all that its streets tell the local half. The network
+ * itself is not in here: with the heights and all that the app keeps by the painted city it would take as
+ * much again as the whole `Core` (Freiburg 95 MB, Shinjuku 330 MB). */
 export interface Left {
   /** `DetailOptions.cells`: another grid is another ground. */
   cells: number;
-  /** The ground as the heights came. */
-  terrain: NonNullable<City['terrain']>;
-  /** It knows where the buildings stand, which no edit changes. */
-  summary: Summary;
-  /** What is paved of an airport, which no building changes. */
-  airside: Geometry['airside'];
+  /** The bytes of the block's `Summary`. */
+  summary: Uint8Array;
 }
 
 /** The cores of a tile, by block: those that a build is to take, and what it does with those it makes.
- * And likewise what the streets of a block tell its buildings (`Summary`): with that `given`, a build of
- * those alone (`isLocal`) neither imports nor compiles, and needs no core, no facts and no heights. */
+ * And likewise what the streets of a block tell its local half (`Summary`): with that `given`, a build of
+ * that half alone (`isLocal`) neither imports nor compiles, and needs no core, no facts and no heights. */
 export interface Cores {
   kept?: ReadonlyMap<number, Core>;
   keep?(block: number, core: Core): void;
   given?: ReadonlyMap<number, Summary>;
-  /** Gets it cut to what lies round the block, so that it can be stored. None comes of a block that had to
-   * do without its streets, or without anything for want of room (`DetailStats.errors` says so): a job from
-   * it would tell nobody what is missing. If it cannot be cut, that is an error of the job, which goes on
-   * without. Nor does one come of an edit that is made of what a block has `left` (`editWork`): a build that
-   * must give one takes no core with that, or asks for the streets. What throws in here is one too, and an error costs the near detail its place in the browser's
-   * store, and after an edit has the whole tile built again: that is for the baker, whose pack is not whole
-   * without its summary. A caller on the page only collects the summary in here, stores it after the job,
-   * and catches its own errors. */
-  handOver?(block: number, summary: CutSummary): void;
+  /** Gets it as it was read from its bytes. None comes of a block that had to do without its streets, or
+   * without anything for want of room (`DetailStats.errors` says so): a job from it would tell nobody what
+   * is missing. Nor does one come of an edit that is made of what a block has `left`: a build that must give
+   * one takes no core with that, or asks for the streets. What throws in here is an error of the job, which
+   * goes on without; and an error costs the near detail its place in the browser's store, and after an edit
+   * has the whole tile built again: that is for the baker, whose pack is not whole without its summary. A
+   * caller on the page only collects the summary in here, stores it after the job, and catches its own
+   * errors. */
+  handOver?(block: number, summary: Summary): void;
 }
 
 /** Whether the sheets give every street the lanes that it was imported with: then an import would give the
@@ -508,7 +472,8 @@ function* coreOf(
       { ...none, landCover: [], water },
       { landCover: false, box: read },
     );
-    return landOf(round.data, city.geo!);
+    // Neither has a building here: a covered reservoir is one, as the importer reads it.
+    return landOf(round.data, city.geo!).filter((feature) => !isBuilding(feature));
   });
   return { ...notes, region, city, compiled: viewOf(compiled), waters };
 }
@@ -536,6 +501,9 @@ export function* detailParts(
   beside: readonly ContextAreaFeature[] = [],
   cores: Cores = {},
 ): Generator<DetailPart | undefined, DetailStats> {
+  const hasSummary = cores.given ?? [...(cores.kept?.values() ?? [])].some(({ left }) => left);
+  if (options.hostedOnly && hasSummary)
+    throw new Error('what is hosted is made of the facts, and not of a summary');
   const stats = newStats();
   const started = performance.now();
   for (const quarter of options.quarters ?? [undefined]) {
@@ -598,7 +566,7 @@ function* blockParts(
   cores: {
     kept: Core | undefined;
     keep(core: Core): void;
-    handOver: ((summary: CutSummary) => void) | undefined;
+    handOver: ((summary: Summary) => void) | undefined;
   },
 ): Generator<DetailPart | undefined, boolean> {
   const { errors } = stats;
@@ -625,189 +593,49 @@ function* blockParts(
   const place = placeOf(frame, core.city.geo!);
   const bench = benchOf(frame, quarter, place, stats, times);
   const houses = housesOf(frame, core.region.read, place, buildings, beside, quarter);
-  if (core.left?.cells === options.cells && isEdit(options)) {
-    yield* editWork(bench, houses, core, core.left, options);
+  // Its own, so not held to the limits for those of a host: it only says what is past one.
+  const readOwn = (bytes: Uint8Array) => {
+    const { summary, past } = bench.stage(READ, () => readOwnSummary(bytes));
+    if (past.length) stats.past = [...new Set([...(stats.past ?? []), ...past])];
+    return summary;
+  };
+  if (core.left?.cells === options.cells && isLocal(options)) {
+    const summary = readOwn(core.left.summary);
+    yield* localWork(bench, houses, summary, options);
     return true;
   }
   const streets = yield* streetsWork(bench, core, heightAt, options);
-  yield* localWork(bench, houses, core, streets, options, (summary) => {
-    if (!lasts) return;
-    const airside = copyOf(streets.drawn.airside);
-    const { cells } = options;
-    cores.keep({ ...core, left: { cells, terrain: streets.land.terrain!, summary, airside } });
-    if (!cores.handOver || core.counts.streetless) return;
-    const own = bench.attempt('core: cut summary', () =>
-      cutSummary(streets.city, summary, houses, bench),
-    );
-    if (own) bench.attempt('core: hand over summary', () => cores.handOver!(own));
+  const { region } = core;
+  const told = bench.attempt(NEEDS, () => {
+    const leftOut = (what: string) => void errors.push(`${NEEDS}: ${what}`);
+    const summary = summaryBytes(summaryOf(streets, region, leftOut));
+    return { summary, read: readOwn(summary) };
   });
+  yield;
+  if (!told) {
+    for (const name of localLayers)
+      if (secondOf(options, name) && !options.hostedOnly)
+        bench.failed(name, 'what it needs of the streets');
+    return true;
+  }
+  // Not one that would tell of no lamp where there should be some: their stage has failed.
+  if (lasts && (told.read.theme || !told.read.streets.length)) {
+    const { cells } = options;
+    cores.keep({ ...core, left: { cells, summary: told.summary } });
+    if (cores.handOver && !core.counts.streetless)
+      bench.attempt('core: hand over summary', () => cores.handOver!(told.read));
+  }
+  if (!options.hostedOnly) yield* localWork(bench, houses, told.read, options);
   return true;
 }
-
-/** An airport's paving for a packer, or to keep while a packer has the other: what is packed leaves this
- * thread, and its numbers with it (pack.ts `done`). Of all that is kept (`Left`) this alone is packed as it
- * is: the ground is text, and of the summary only numbers are read. */
-const copyOf = (paved: Geometry['airside']): Geometry['airside'] =>
-  paved?.map(({ kind, geometry }) => ({ kind, geometry: geometry.clone() }));
-
-/** Whether it asks for no more than an edit of a building does (near-rebuild.ts `nearEdit`). */
-const isEdit = (asked: Asked) =>
-  asked.layers.every((name) => ['buildings', 'airport'].includes(name) || !firstOf(asked, name));
-
-/** The parts that an edit of a building makes of a block, from what the last build has `left`: no stage of
- * `streetsWork` runs. A footbridge is still made of the live network, and goes by its heights: these are
- * worked out in here, without all that the streets make of them. */
-function* editWork(
-  bench: Bench,
-  houses: Houses,
-  core: Core,
-  { terrain, summary, airside }: Left,
-  options: DetailOptions,
-): Generator<DetailPart | undefined> {
-  const land: CityGeometry = { ...core.city, terrain };
-  yield* buildingsWork(bench, houses, summary, options);
-  const drawn = withRoundaboutIslands(land);
-  const { source, rendered } = withHouses(bench, land, drawn, houses);
-  if (secondOf(options, 'bridges')) {
-    yield;
-    const city = paintedCity(viewOf(core.compiled));
-    const heights = bench.attempt('bridges: footbridges, the heights they go by', () =>
-      cityHeights(city, withWaters(drawn, core.waters)),
-    );
-    yield;
-    if (heights) yield footbridgesPart(bench, city, rendered, heights);
-  }
-  if (firstOf(options, 'airport')) {
-    const { airside: field } = viewOf(core.compiled);
-    yield airportPart(bench, field, source, rendered, summary.terrain, copyOf(airside));
-  }
-  countAll(bench, source, rendered, houses);
-}
-
-/** A city as it is drawn, with the water beside its block as well: for the heights. */
-function withWaters(rendered: CityGeometry, waters: readonly ContextFeature[]): CityGeometry {
-  const known = new Set(waters.map(({ ref }) => ref));
-  const features = (rendered.context?.features ?? []).filter(({ ref }) => !known.has(ref));
-  const made = {
-    ...rendered,
-    context: { ...rendered.context, features: [...features, ...waters] },
-  };
-  copiedFrom(made, asMapped(rendered));
-  return made;
-}
-
-/** The city with its buildings: as it is `mapped`, as its sheets drew them (`source`), and as it is drawn.
- * `drawn`: the land as it is drawn. */
-function withHouses({ stage }: Bench, land: CityGeometry, drawn: CityGeometry, houses: Houses) {
-  const mapped: CityGeometry = {
-    ...land,
-    context: { ...land.context, features: [...land.context!.features, ...houses.all] },
-  };
-  // A garage is lower than what it was taken for, and what stands beside it goes by that.
-  const source = stage('core: unlabelled garages', () => withUnlabelledGarages(mapped));
-  const rendered = withRoundaboutIslands(source);
-  // A footbridge stands on the paths as they are drawn.
-  copiedFrom(rendered, drawn);
-  return { mapped, source, rendered };
-}
-
-/** What is said of a block's city, whatever is made of it. */
-function countAll({ count }: Bench, source: CityGeometry, rendered: CityGeometry, houses: Houses) {
-  count('features', rendered.context?.features.length ?? 0);
-  count('roads', Object.keys(source.roads ?? {}).length);
-  count('buildings', houses.count);
-  count('walkLinks', Object.keys(source.walk?.links ?? {}).length);
-  count('railTracks', Object.keys(source.rail?.tracks ?? {}).length);
-}
-
-/** The second part of the bridges: they end at a building that is as high as their deck. */
-function footbridgesPart(
-  { attempt, count, cut, packing, part }: Bench,
-  city: CompiledCity,
-  rendered: CityGeometry,
-  heights: Heights,
-): DetailPart {
-  const packer = packing();
-  const footbridges = attempt('bridges: footbridges', () =>
-    buildFootbridges(city, rendered, heights),
-  );
-  if (footbridges) packer.add('bridges', cut(footbridges.group), undefined, 'deck');
-  const {
-    links = 0,
-    coveredLinks = 0,
-    rampLinks = 0,
-    handrailLinks = 0,
-  } = footbridges?.counts ?? {};
-  count('footbridges', links + coveredLinks + rampLinks + handrailLinks);
-  return { ...part('bridges', packer), rest: true };
-}
-
-/** An airport: what is `paved` of it, its terminals' sides and jet bridges, and its lights. */
-function airportPart(
-  { attempt, count, cut, packing, part }: Bench,
-  airside: CompiledCity['airside'],
-  source: CityGeometry,
-  rendered: CityGeometry,
-  terrain: Terrain,
-  paved: Geometry['airside'],
-): DetailPart {
-  const groundAt = (x: number, y: number) => terrain.groundAt(x, y);
-  const packer = packing();
-  for (const { kind, geometry: shape } of paved ?? []) {
-    const material = new MeshLambertMaterial({
-      color: 0xffffff,
-      side: DoubleSide,
-      vertexColors: true,
-    });
-    setGroundTier(material, groundTier[kind]);
-    packer.add('airport', cut(meshOf(shape, material)), undefined, 'airside');
-  }
-  if (airside) {
-    count('runways', airside.runways.length);
-    const runway = airside.runways[0];
-    const middle = runway?.line[Math.floor(runway.line.length / 2)];
-    const airfieldM = middle ? terrain.groundAt(middle.x, middle.y) : 0;
-    if (source.airport) {
-      const airport = source.airport;
-      const apron = attempt(
-        'airport: apron and stands',
-        () => new Apron3D(airport, airside, rendered.context, airfieldM, groundAt),
-      );
-      if (apron) packer.add('airport', cut(apron.group));
-      // It reads the heights of buildings (near-rebuild.ts).
-      count('aprons', 1);
-    }
-    const lights = attempt(
-      'airport: lights',
-      () => new AirfieldLights3D(airside, source.airport?.approachAids, groundAt),
-    );
-    if (lights) packer.add('airport', cut(lights.group));
-  }
-  return part('airport', packer);
-}
-
-/** What the streets of a block leave to the stages after them: how things lie, without a house. */
-interface Streets {
-  /** The network as it is painted. */
-  city: CompiledCity;
-  /** The imported city on the tile's ground. */
-  land: CityGeometry;
-  /** `land` as it is drawn. */
-  rendered: CityGeometry;
-  heights: Heights;
-  /** Where the ground is open: over a railway's cutting, or a tunnel's ramp. */
-  opened(p: Vec2): boolean;
-  /** The traffic lights, and what is paved of an airport. */
-  drawn: Pick<Geometry, 'heads' | 'supports' | 'airside'>;
-  /** The lamps and signs, as if there were neither houses nor trees; none without a street. */
-  placed: ReturnType<typeof placeStreet> | undefined;
-}
+const READ = 'core: the summary, read';
+const NEEDS = 'core: what the local half needs';
 
 /** Makes the parts of a block that will be hosted: the streets, the ground, the railways, and of the bridges
  * the tunnels, slabs and piers. THESE STAGES GET NO BUILDING, nor does the import or the compile before
  * them: buildings are of mixed licences, and nothing that is hosted may be shaped by one. So a street, a
  * path or a kerb goes on through a house that is mapped across it, and the ground lies under a house as it
- * lies beside it. What a house changes is made after them, in `localWork`. */
+ * lies beside it. What a house changes is made after them (near-local.ts). */
 function* streetsWork(
   bench: Bench,
   core: Core,
@@ -842,7 +670,11 @@ function* streetsWork(
   // its last five: junctions, places and signals, context, draped surfaces, markings). The heights
   // need the water beside the block as well, which nothing after them sees, and nothing after them
   // needs the land.
-  const early = withWaters(rendered, waters);
+  const early: CityGeometry = {
+    ...rendered,
+    context: { ...rendered.context, features: withWaters(features, waters) },
+  };
+  copiedFrom(early, asMapped(rendered));
   const parts = buildGeometryParts(city, early, true, palette);
   const took: number[] = [];
   let geometry;
@@ -910,13 +742,13 @@ function* streetsWork(
 
   // The kerbs, and the lamps and signs beside them: placed once for both layers.
   const hasRoads = Object.keys(land.roads ?? {}).length > 0;
-  const placed =
-    hasRoads && (wanted('streets') || wanted('decor'))
-      ? yield* attemptAll(
-          wanted('streets') ? 'streets: kerbs' : 'decor: lamps and signs, placement',
-          () => placeStreetParts(city, land, []),
-        )
-      : undefined;
+  // Of the lamps and signs the local half is told also where nobody asks for them here.
+  const placed = hasRoads
+    ? yield* attemptAll(
+        wanted('streets') ? 'streets: kerbs' : 'decor: lamps and signs, placement',
+        () => placeStreetParts(city, land, []),
+      )
+    : undefined;
   if (hasRoads && !placed && wanted('streets') && wanted('decor'))
     failed('decor', 'lamps and signs, made with the kerbs');
   if (wanted('streets')) {
@@ -1035,289 +867,12 @@ function* streetsWork(
     yield part('rail', packer);
   }
 
-  const { heads, supports, airside } = geometry;
+  const { heads, supports } = geometry;
   return {
-    ...{ city, land, rendered, heights, placed },
-    opened: (p) => rail.inCutting(p) || tunnels.open(p),
-    drawn: { heads, supports, airside },
+    ...{ city, land: rendered, waters, heights, placed },
+    ...{ cuttings: rail.openedGround, trenches: tunnels.rings },
+    signals: { heads, supports },
   };
-}
-
-/** Makes the parts of a block that hang on its houses: the footbridges, the water, the plants, an airport and
- * the decor, still of the live network, and by a `Summary` of it the buildings and what may stand on them
- * (near-buildings.ts). None of it is hosted. */
-function* localWork(
-  bench: Bench,
-  houses: Houses,
-  core: Core,
-  streets: Streets,
-  options: DetailOptions,
-  told: (summary: Summary) => void,
-): Generator<DetailPart | undefined> {
-  const { stage, attempt, attemptAll, failed, count, packing, part, cut } = bench;
-  const { frame, toOwn, toTile, toWorld, inBlock, centre, extent } = bench;
-  const { city, land, heights, opened, drawn } = streets;
-  const { terrain } = heights;
-  const wanted = (name: DetailLayer) => firstOf(options, name);
-  const inTile = (p: Vec2) => holds(boxOfUnit(frame.tile), settled(toWorld(p)));
-  const geo = land.geo!;
-  const palette = mapPalettes.light;
-  const groundAt = (x: number, y: number) => terrain.groundAt(x, y);
-  const elements = new Map<Object3D, string>();
-
-  const { mapped, source, rendered } = withHouses(bench, land, streets.rendered, houses);
-  const features = rendered.context?.features ?? [];
-
-  const names = localLayers.filter((name) => secondOf(options, name));
-  const summary = attempt(`${names[0] ?? 'core'}: what it needs of the streets`, () =>
-    summaryOf(city, rendered, heights, core.region, houses),
-  );
-  if (summary) {
-    told(summary);
-    yield* buildingsWork(bench, houses, summary, options);
-  } else for (const name of names.slice(1)) failed(name, 'made of the same');
-
-  let water: ReturnType<typeof buildWater> | undefined;
-  if (wanted('water')) {
-    water = attempt('water: bodies, banks and surface', () =>
-      buildWater(
-        source.roads ?? {},
-        features,
-        palette,
-        Object.values(source.walk?.links ?? {}),
-        terrain,
-      ),
-    );
-    const packer = packing();
-    if (water && !water.empty) {
-      elements.set(water.body, 'surroundings');
-      elements.set(water.surface, 'water');
-      for (const child of water.surface.children) elements.set(child, 'other');
-      for (const child of water.body.children)
-        elements.set(
-          child,
-          child.name === 'works gates'
-            ? 'furniture'
-            : child.name === 'water falls' || child.name === 'works foam'
-              ? 'marking'
-              : 'deck',
-        );
-      packer.add('water', cut(water.body), elements);
-      packer.add('water', cut(water.surface), elements);
-    }
-    if (water) yield part('water', packer);
-  }
-
-  // Low plants keep off what the tile's own buildings stand on.
-  const density = wanted('greenery')
-    ? attempt('greenery: built density', () =>
-        builtDensity(features.filter((f) => !(f.kind === 'area' && houses.beside.has(f.ref)))),
-      )
-    : undefined;
-  // A lamp gives way to a tree.
-  const needsTrees = wanted('trees') || wanted('greenery') || wanted('decor');
-  const planted = needsTrees
-    ? yield* attemptAll('trees: placement', () =>
-        treesToEdge(city, treeContext(mapped), toTile, toOwn, frame.sideM / 2, inTile),
-      )
-    : undefined;
-  const clearance = needsTrees
-    ? stage('trees: placement', () => vegetationClearance(city, source, true))
-    : () => true;
-  const clear = (p: Vec2, radius: number, mappedTree = false) =>
-    clearance(p, radius, mappedTree) && !opened(p);
-  const look: TreeLook = {
-    weights: mixWeights(firstVisual, geo.origin),
-    season: foliageSeason(firstVisual, geo.origin),
-    colour: firstVisual.foliageColour,
-    variation: firstVisual.colourVariation,
-    castShadow: true,
-    seasonal: firstVisual.seasonalTrees,
-  };
-  const season = look.season;
-  let trees: NonNullable<typeof planted>['trees'] = [];
-  if (planted) {
-    yield;
-    const kept = planted.trees.filter((t) =>
-      clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
-    );
-    // The banks get what the block itself leaves of the app's most trees, and are planted in it alone:
-    // those of its margin would take it all in steep country.
-    const own = planted.trees.filter((t) => t.source !== 'osm' && inBlock(t.pos)).length;
-    const banks =
-      attempt('trees: placement', () =>
-        slopeTrees(
-          terrain,
-          features,
-          (p, radius) => inBlock(p) && clear(p, radius),
-          kept,
-          Math.max(0, treeCap - own),
-        ),
-      ) ?? [];
-    // Only the block's own: what stands past its edge is the next one's to plant.
-    trees = kept.concat(banks).filter((tree) => inBlock(tree.pos));
-    count('trees', trees.length);
-    yield;
-  }
-  if (wanted('trees') && planted) {
-    const packer = packing();
-    const vegetation = trees.length
-      ? attempt('trees: meshes', () =>
-          buildVegetation(trees, (p) => terrain.groundAt(p.x, p.y), look),
-        )
-      : undefined;
-    if (vegetation) {
-      // The model city's crowns in place of the kits' (the branched trees near the camera follow
-      // it frame by frame in the app and are left out here).
-      if (options.crowns === 'model')
-        attempt('trees: crowns', () =>
-          crownTwins(vegetation.group, season === 'winter').show(true),
-        );
-      packer.add('trees', vegetation.group, undefined, 'tree');
-    }
-    if (vegetation || !trees.length) yield part('trees', packer);
-  }
-
-  if (secondOf(options, 'bridges')) yield footbridgesPart(bench, city, rendered, heights);
-
-  if (wanted('greenery')) {
-    const packer = packing();
-    const plants = yield* attemptAll('greenery: shrubs, hedges and beds', () =>
-      greeneryParts(features, groundAt, centre, extent, season, {
-        clear,
-        shrub: (u: number) => modelShrub(season, u),
-        hub: (p: Vec2) => Math.abs(groveDensity(p.x, p.y) - 0.55) < 0.1,
-        leafy: true,
-      }),
-    );
-    if (plants) {
-      for (const child of plants.group.children)
-        if (child.name.startsWith('shrub-')) elements.set(child, 'tree');
-      packer.add('greenery', cut(plants.group), elements);
-    }
-    const groves = attempt('greenery: groves', () => {
-      const grown = groveTrees(features, centre, extent, clear, density?.at, trees).filter((tree) =>
-        inBlock(tree.pos),
-      );
-      count('groveTrees', grown.length);
-      const vegetation = buildVegetation(grown, (p) => terrain.groundAt(p.x, p.y), look);
-      if (options.crowns === 'model') crownTwins(vegetation.group, season === 'winter').show(true);
-      return vegetation;
-    });
-    if (groves) packer.add('greenery', groves.group, undefined, 'tree');
-    yield;
-    if (water && !water.empty) {
-      const levels = water.levels;
-      const waterPlants = attempt('greenery: water plants', () =>
-        buildWaterPlants(
-          waterPlantSpots(
-            levels,
-            centre,
-            extent,
-            clear,
-            groundAt,
-            features.flatMap((f) =>
-              f.kind === 'area' && (f.class === 'water' || f.sub === 'pier')
-                ? [{ class: f.class, sub: f.sub, rings: f.rings }]
-                : [],
-            ),
-            density?.at,
-          ),
-          season,
-        ),
-      );
-      if (waterPlants) packer.add('greenery', cut(waterPlants.group), undefined, 'tree');
-    }
-    const pitches = attempt('greenery: pitch lines', () =>
-      pitchMarkings(features, groundAt, centre, extent),
-    );
-    if (pitches) packer.add('greenery', cut(pitches.group), undefined, 'marking');
-    const allotments = attempt('greenery: allotments', () =>
-      buildAllotments(allotmentLayouts(mapped).values(), groundAt, (p, radius) => clear(p, radius)),
-    );
-    if (allotments) {
-      elements.set(allotments.hedges, 'tree');
-      packer.add('greenery', cut(allotments.group), elements, 'furniture');
-    }
-    yield part('greenery', packer);
-  }
-
-  if (wanted('airport'))
-    yield airportPart(bench, city.airside, source, rendered, terrain, drawn.airside);
-
-  if (wanted('decor')) {
-    const packer = packing();
-    const furniture = planted && streets.placed;
-    if (furniture) {
-      const lamps = stage('decor: lamps, given way', () =>
-        lampsLeft(furniture.lamps, houses.all, planted.trees),
-      );
-      const street = attempt('decor: lamps and signs, meshes', () => {
-        // The kerbs went with the streets.
-        const made = buildStreet({ ...furniture, lamps, curbs: [] }, city, heights);
-        made.curbs.removeFromParent();
-        made.signs.add(buildBeacons(city, rendered, heights));
-        return made;
-      });
-      if (street) {
-        packer.add('decor', cut(street.group), undefined, 'furniture');
-        count('lamps', lamps.length);
-      }
-      const signals = signalMeshes(drawn.supports, drawn.heads);
-      if (signals) packer.add('decor', cut(signals), undefined, 'furniture');
-      if (signals) count('signalHeads', drawn.heads.length);
-    }
-    yield part('decor', packer);
-  }
-
-  countAll(bench, source, rendered, houses);
 }
 
 const lambertOneSided = (color: number) => new MeshLambertMaterial({ color });
-
-type Geometry =
-  ReturnType<typeof buildGeometryParts> extends Generator<unknown, infer T> ? T : never;
-
-/** The posts, arms and heads of the traffic lights. */
-function signalMeshes(supports: Geometry['supports'], heads: Geometry['heads']) {
-  if (!heads.length) return undefined;
-  const transform = new Object3D();
-  const poles = new InstancedMesh(
-    new BoxGeometry(0.15, 6, 0.15),
-    new MeshLambertMaterial({ color: 0x637773 }),
-    supports.length,
-  );
-  const arms = new InstancedMesh(
-    new BoxGeometry(1, 1, 1),
-    new MeshLambertMaterial({ color: 0x637773 }),
-    supports.length,
-  );
-  const boxes = new InstancedMesh(
-    new BoxGeometry(0.55, 0.95, 0.4),
-    new MeshLambertMaterial({ color: 0x344843 }),
-    heads.length,
-  );
-  supports.forEach((support, i) => {
-    transform.position.set(support.x, support.height + support.clearanceM / 2, support.y);
-    transform.updateMatrix();
-    poles.setMatrixAt(i, transform.matrix);
-    const from = new Vector3(support.x, support.height + support.clearanceM, support.y);
-    const to = new Vector3(support.end.x, support.end.height + support.clearanceM, support.end.y);
-    const direction = to.clone().sub(from);
-    transform.position.copy(from).add(to).multiplyScalar(0.5);
-    transform.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), direction.clone().normalize());
-    transform.scale.set(0.12, direction.length(), 0.12);
-    transform.updateMatrix();
-    arms.setMatrixAt(i, transform.matrix);
-    transform.rotation.set(0, 0, 0);
-    transform.scale.setScalar(1);
-  });
-  heads.forEach((head, i) => {
-    transform.position.set(head.x, head.height + signalMountM, head.y);
-    transform.rotation.set(0, signalRotationY(head.heading), 0);
-    transform.updateMatrix();
-    boxes.setMatrixAt(i, transform.matrix);
-  });
-  poles.castShadow = arms.castShadow = boxes.castShadow = true;
-  return new Group().add(poles, arms, boxes);
-}

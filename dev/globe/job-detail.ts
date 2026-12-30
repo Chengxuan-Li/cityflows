@@ -165,8 +165,14 @@ const under = ([west, north, east, south]: Box, z: number): TileId[] => {
 
 /** Reads what a near detail is made of. A function of its own, so that the decoded tiles are let go of
  * once what is needed of them is joined: the generators then have the room to themselves. With the
- * `known` ground of a city that is kept, only what is not in that: the buildings and the heights. */
-async function factsOf(job: DetailJob, start: number, alive: () => void, known?: Region) {
+ * `known` ground of a city that is kept, only what is not in that: the buildings and the heights.
+ * `hosted`: what the hosted half alone is made of, without a building, which are not even read. */
+export async function factsOf(
+  job: Pick<DetailJob, 'id' | 'tile' | 'sheets' | 'patches' | 'quarters'>,
+  start: number,
+  alive: () => void,
+  { known, hosted = false }: { known?: Region; hosted?: boolean } = {},
+) {
   const { tile } = job;
   const frame = tileFrame(tile);
   const decodedBefore = decodedMs();
@@ -187,7 +193,9 @@ async function factsOf(job: DetailJob, start: number, alive: () => void, known?:
       }),
     );
   const [buildings, bases, streets] = await Promise.all([
-    all(tiles, loadBuildings),
+    hosted
+      ? tiles.map((at) => ({ tile: at, buildings: [], parts: [] }))
+      : all(tiles, loadBuildings),
     known ? [] : all(parentsOf(tiles), loadBase),
     known ? [] : all(tiles, loadStreets),
     loadHeights(tile),
@@ -248,7 +256,7 @@ export async function detail(job: DetailJob) {
     known = undefined;
   // Before others are made in their place: some of these quarters may be there, of a build that was stopped.
   if (!known) cities.drop(blocks);
-  const read = await factsOf(job, start, alive, known?.region);
+  const read = await factsOf(job, start, alive, { known: known?.region });
   // `took` has the record too (`uses`), beside the times.
   const { facts, region, features, beside, ...took } = read;
   // Not within it: until it has returned, its own variables hold the decoded tiles.

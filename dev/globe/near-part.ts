@@ -1,7 +1,7 @@
 // Prototype (not for main): the parts of a near detail, and the bench on which a block's are made: its
 // stages timed, its surfaces cut at its edge, its layers packed. The two halves of the work share it: that
-// of the streets (detail.ts), which needs the imported city, and that of the buildings (near-buildings.ts),
-// which does not.
+// of the streets (detail.ts), which needs the imported city, and that of the buildings and all else that goes
+// by them (near-local.ts), which does not.
 import { Mesh, type BufferGeometry, type Material, type Object3D } from 'three';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { City } from '../../src/schema/city';
@@ -37,6 +37,9 @@ export interface DetailStats {
    * each time, and the near detail is as whole as it can be if all of them do. Counted where they are
    * made, since two errors can read alike and only one of them last. */
   lasting?: number;
+  /** What its own summary has past a limit for those of a host (near-limits.ts), each once: which list, how much,
+   * and the limit. No error: it is built whole, but it can have no street pack. */
+  past?: string[];
   /** Milliseconds a stage, named `layer: what`. Of quarters, the sum. No stage counts what another
    * one within it does, and what is in none is `core: the rest`, so together they are all the work. */
   stages: Record<string, number>;

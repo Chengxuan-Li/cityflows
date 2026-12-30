@@ -27,7 +27,7 @@ scope.OffscreenCanvas ??= Canvas;
 scope.document ??= { createElement: () => new Canvas() };
 
 /** A small town, made anew at each call: streets that cross, a tram, houses, flats and a garage, a
- * hall, a wood, a park, a pond and lamps, on a slope. */
+ * hall, a wood, a park, allotments, a pond and lamps, on a slope. */
 export function town(tile: TileId) {
   const at = (x: number, y: number): Unit => [tile.x * EXTENT + x, tile.y * EXTENT + y];
   const box = (x: number, y: number, w: number, h: number) => [
@@ -95,6 +95,9 @@ export function town(tile: TileId) {
     ],
     landUse: [
       feature(3, 'w501', box(2300, 2600, 700, 600), { class: 'park' }, { leisure: 'park' }),
+      feature(...([3, 'w504', box(600, 600, 300, 180), { class: 'allotments' }] as const), {
+        landuse: 'allotments',
+      }),
     ],
     water: [feature(3, 'w502', box(1300, 2700, 400, 300), { class: 'pond' }, { natural: 'water' })],
     infrastructure: [

@@ -16,11 +16,12 @@ import type { BakedLayer } from './bake';
 import { inflated, packTile, unpackTile } from './cache';
 import type { KeptPart } from './job-detail';
 import { fromLinked, linkable, linked, type Bytes, type LinkHead } from './linked';
-import { readSummary, summaryBytes, type CutSummary } from './near-summary';
+import { readSummary, summaryBytes, type Summary } from './near-summary';
 import { tileFrame, type TileId } from './overture';
 import type { BufferRef, PackedAttribute, PackedGeometry, PackedLayer } from './pack';
 import type { FileCheck } from './pack-source';
 import { packForm } from './street-pack';
+import { TooLarge } from './too-large';
 
 const MAGIC = 0x4b434150;
 const HEAD = 16;
@@ -42,8 +43,8 @@ export const ROOM = {
   /** All arrays of a layer as they are drawn, and what it takes to read the last of them: 2.6 times what the
    * streets of Shinjuku need, which is some 200 MB. */
   drawn: 512 * MB,
-  /** A summary, inflated: 16 times. */
-  summary: 16 * MB,
+  /** A summary, inflated: 4.6 times that of Shinjuku. See `roomFor` too. */
+  summary: 64 * MB,
 };
 
 /** Of a normal's two numbers the bits, and how far one may turn to be one that the triangles foretell. */
@@ -153,6 +154,9 @@ async function orNot<T>(what: string, read: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Of a file of so many bytes no more than this is made: the streets of Shinjuku come to 20 times theirs. */
+const roomOf = (fileBytes: number) => Math.min(ROOM.drawn, 64 * MB + 200 * fileBytes);
+
 async function layerOf(bytes: Bytes): Promise<BakedLayer> {
   must(bytes.length >= HEAD, 'too short');
   const [magic, version, size, length] = new Uint32Array(bytes.slice(0, HEAD).buffer);
@@ -161,10 +165,11 @@ async function layerOf(bytes: Bytes): Promise<BakedLayer> {
     version === Number(packForm.linked),
     `form ${version}, and this code reads ${packForm.linked}`,
   );
-  must(length! <= ROOM.list, `a list of ${length} bytes, of ${ROOM.list} at most`);
+  if (length! > ROOM.list) throw new TooLarge(`a list of ${length} bytes, of ${ROOM.list} at most`);
   const from = HEAD + size!;
   must(from <= bytes.length, 'cut off');
-  const { rest, text, drawn } = ROOM;
+  const { rest, text } = ROOM,
+    drawn = roomOf(bytes.length);
   const [value, all] = await Promise.all([
     unpackTile<BakedLayer>(bytes.subarray(HEAD, from), { inflated: rest, text, drawn }),
     inflated(bytes.subarray(from), ROOM.linked),
@@ -175,7 +180,7 @@ async function layerOf(bytes: Bytes): Promise<BakedLayer> {
     'without its parts',
   );
   const { parts } = value;
-  let room = ROOM.drawn,
+  let room = drawn,
     at = length!;
   for (const { layer } of parts) for (const { byteLength } of layer.buffers) room -= byteLength;
   for (const { part, geometry, head, sizes } of listOf(all.subarray(0, length))) {
@@ -264,11 +269,15 @@ function geometryOf(
   };
 }
 
-export const summaryFile = (summary: CutSummary): Promise<Bytes> =>
+export const summaryFile = (summary: Summary): Promise<Bytes> =>
   gzip(new Uint8Array(summaryBytes(summary)));
 /** Throws where the bytes are of another form, not whole, or come to more than `ROOM`. */
-export const readSummaryFile = (bytes: Bytes): Promise<CutSummary> =>
-  orNot('a summary of a near detail', async () => readSummary(await inflated(bytes, ROOM.summary)));
+export const readSummaryFile = (bytes: Bytes): Promise<Summary> =>
+  orNot('a summary of a near detail', async () =>
+    readSummary(await inflated(bytes, roomFor(bytes.length))),
+  );
+/** What a summary may come to by its file, bytes: those of nine tiles came to 2.2 to 4.2 times theirs. */
+const roomFor = (fileBytes: number) => Math.min(ROOM.summary, MB + 10 * fileBytes);
 
 /** What a page's `PackSource` asks of a file besides its size and its hash (`PackSourceOptions.check`). A
  * summary is looked through because its reader holds only its form: that comes after the hash, and does not

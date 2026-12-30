@@ -8,6 +8,7 @@ import { tileFrame, tileKey, type TileId } from './overture';
 import type { BufferRef, PackedLayer } from './pack';
 import { repeats } from './repeats';
 import type { Level } from './select';
+import { TooLarge } from './too-large';
 
 /** Bump when the generator's output changes. */
 export const GENERATOR = 'g10';
@@ -645,7 +646,7 @@ export async function inflated(bytes: Uint8Array<ArrayBuffer>, most: number) {
     0,
     true,
   );
-  if (size > most) throw new Error(`a gzip of ${size} bytes, of ${most} at most`);
+  if (size > most) throw new TooLarge(`a gzip of ${size} bytes, of ${most} at most`);
   const all = new Uint8Array(size);
   const reader = new Blob([bytes])
     .stream()
@@ -689,11 +690,11 @@ export async function unpackTile<T extends object>(
   const [format, length] = new Uint32Array(all, 0, 2);
   if (format !== FORMAT) throw new Error('another stored form');
   if (room && length! > room.text)
-    throw new Error(`a text of ${length} bytes, of ${room.text} at most`);
+    throw new TooLarge(`a text of ${length} bytes, of ${room.text} at most`);
   let left = room?.drawn ?? Infinity;
   const take = (what: string, size: number) => {
     left -= size;
-    if (!(left >= 0)) throw new Error(`${what} larger than there is room for`);
+    if (!(left >= 0)) throw new TooLarge(`${what} larger than there is room for`);
   };
   const text = new TextDecoder().decode(new Uint8Array(all, 8, length));
   const body = new Uint8Array(all, 8 + length!);

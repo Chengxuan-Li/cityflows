@@ -36,6 +36,7 @@ import {
   type TileId,
   type Unit,
 } from '../../dev/globe/overture';
+import { summaryBytes } from '../../dev/globe/near-summary';
 import { Packer } from '../../dev/globe/pack';
 import { middleOf, nearestFirst, quarterAt } from '../../dev/globe/quarters';
 import { settled } from '../../dev/globe/seams';
@@ -269,21 +270,28 @@ describe('what is to be hosted', () => {
       rings: house.rings.map((ring) => ring.map(({ x, y }) => ({ x: x + 40 + i, y: y - 25 }))),
     }));
     const drawn = (buildings: typeof features, height = heightAt) => {
-      const { parts, stats } = buildDetail(frame, facts, buildings, height, options);
+      let summary = '';
+      const { parts, stats } = buildDetail(frame, facts, buildings, height, options, [], {
+        handOver: (_, made) => void (summary = Buffer.from(summaryBytes(made)).toString('base64')),
+      });
       expect(stats.errors).toEqual([]);
-      return new Map(
-        parts.map((part) => [
-          nameOf(part),
-          JSON.stringify([
-            { ...part.layer, textures: undefined, buffers: undefined },
-            part.place,
-            part.layer.buffers.map((buffer) => Buffer.from(buffer).toString('base64')),
-          ]),
-        ]),
-      );
+      return new Map([
+        ...parts.map(
+          (part) =>
+            [
+              nameOf(part),
+              JSON.stringify([
+                { ...part.layer, textures: undefined, buffers: undefined },
+                part.place,
+                part.layer.buffers.map((buffer) => Buffer.from(buffer).toString('base64')),
+              ]),
+            ] as const,
+        ),
+        ['summary', summary] as const,
+      ]);
     };
     const [as, none, other] = [features, [], moved].map((houses) => drawn(houses));
-    const hosted = ['streets', 'streets rest', 'ground', 'bridges', 'rail'];
+    const hosted = ['streets', 'streets rest', 'ground', 'bridges', 'rail', 'summary'];
     const unlike = (a = as!, b = as!) => hosted.filter((name) => a.get(name) !== b.get(name));
     expect([unlike(none), unlike(other)]).toEqual([[], []]);
     expect(other!.get('buildings')).not.toBe(as!.get('buildings'));
@@ -329,14 +337,16 @@ describe('what a tile costs', () => {
     expect(madeFor('greenery')).toBe(1);
   });
 
-  it('its footpaths are computed once, whoever draws from them', () => {
+  it('its footpaths are computed once, and those round its footbridges once more', () => {
     footpaths.length = 0;
     const { frame, facts, features } = townAt(here);
     const layers: DetailLayer[] = ['streets', 'ground', 'buildings', 'bridges'];
     buildDetail(frame, facts, features, heightAt, { ...options, layers });
-    // The streets, and the footbridges with the canopies over them.
-    expect(footpaths.length).toBeGreaterThan(1);
-    expect(new Set(footpaths).size).toBe(1);
+    // The streets go by all of them, and the footbridges and the canopies over them by those of the summary.
+    const lists = [...new Set(footpaths as unknown[][])];
+    expect(footpaths.length).toBeGreaterThan(2);
+    expect(lists).toHaveLength(2);
+    expect(lists[1]!.length).toBeLessThan(lists[0]!.length);
   });
 
   const { frame, facts, features, heightAt } = townAt(here);
