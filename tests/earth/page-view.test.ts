@@ -90,12 +90,14 @@ describe('going to a place', () => {
     expect(flightMs(globe, arrivalAt({ lon: -170, lat: -40 }))).toBeLessThanOrEqual(6500);
   });
 
-  it('reads the tiles of the way ahead, ending with those of the place', () => {
+  it('reads the tiles of the way ahead, those under the first buildings first', () => {
     const to = { lon: 7.8522, lat: 47.9959 };
-    const tiles = tilesOnTheWay(to, 1.9);
-    expect(tiles).toContainEqual(tileAt(to.lon, to.lat));
-    expect(tiles.length).toBeLessThanOrEqual(36);
-    expect(tilesOnTheWay(to, 15)).toEqual([]);
+    const { under, round, above } = tilesOnTheWay(to, 1.9);
+    expect(under.map(({ z }) => z)).toEqual([12, 13, 14]);
+    expect(under).toContainEqual(tileAt(to.lon, to.lat));
+    expect(round).toHaveLength(9);
+    expect(above.map(({ z }) => z)).toEqual([4, 6, 8, 10, 11].flatMap((z) => [z, z, z, z]));
+    expect(tilesOnTheWay(to, 15)).toEqual({ under: [], round: [], above: [] });
   });
 
   it('means the town near the click, a large one before a small one as near', () => {

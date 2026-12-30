@@ -1,4 +1,5 @@
 import { MeshLambertMaterial, type Material, type MeshLambertMaterialParameters } from 'three';
+import { windowLitGlsl } from '../../render/lighting';
 import { head, looks } from '../../render3d/style-looks';
 import { facadeAttributes } from './writer';
 
@@ -13,7 +14,7 @@ const linearColours = `#include <color_vertex>
     vec3(lessThanEqual(vColor.rgb, vec3(0.04045))));`;
 
 const put = (code: string, chunk: string, by: string) => {
-  if (!code.includes(chunk)) throw new Error(`three's Lambert shader has no ${chunk}`);
+  if (code.split(chunk).length !== 2) throw new Error(`the shader has not one ${chunk}`);
   return code.replace(chunk, by);
 };
 
@@ -26,10 +27,23 @@ function painted(parameters: MeshLambertMaterialParameters = {}) {
 }
 
 /** What the Model city's code sets for a surface: the `base` colour of its wall or roof, and of a
- * window its share of the pixel (`pane`), its glass, and whether and how it is lit. */
-const modelCity = looks.model.base.building!(looks.model.palette, {
-  ...{ e: 'building', lambert: true, coloured: true, windowed: true },
-});
+ * window its share of the pixel (`pane`) and its glass. A building's own two numbers come from an
+ * integer hash instead of a sine, as colour.ts has them for the tiles without this shader. */
+const modelCity = put(
+  put(
+    looks.model.base.building!(looks.model.palette, {
+      ...{ e: 'building', lambert: true, coloured: true, windowed: true },
+    }),
+    'fract(sin(vDioramaSeed * 0.01371 + 1.7) * 43758.5453)',
+    'cfShare(uint(vDioramaSeed))',
+  ),
+  'cfHash2(vec2(fv * 17.0, 2.3))',
+  'cfShare(floatBitsToUint(vFacade.x))',
+);
+const share = `
+${windowLitGlsl}
+float cfShare(uint x) { return float(cfMix32(x) >> 8u) / 16777216.0; }
+`;
 
 const varyings = `
 flat varying float vDioramaSeed;
@@ -66,12 +80,11 @@ function facades() {
     shader.fragmentShader =
       head +
       varyings +
+      share +
       put(
-        put(
-          shader.fragmentShader,
-          '#include <color_fragment>',
-          `#include <color_fragment>
-          vec3 litWindow = vec3(0.0);
+        shader.fragmentShader,
+        '#include <color_fragment>',
+        `#include <color_fragment>
           {
             vec3 sw = normalize(vFacing), wp = vPlace, base = diffuseColor.rgb;
             vec3 litCol = vec3(1.0), winCol = vec3(0.2);
@@ -79,13 +92,9 @@ function facades() {
             vec2 q = abs(sw.y) > 0.6 ? wp.xz
               : vec2(dot(wp.xz, normalize(vec2(-sw.z, sw.x) + 1e-5)), wp.y);
             ${modelCity}
-            float lit = clamp(pane * litw, 0.0, 1.0);
-            diffuseColor.rgb = max(mix(base, winCol, pane) * (1.0 - lit), 0.0);
-            litWindow = litCol * 0.9 * lit;
+            // Without 'litw', its lit windows: the app has a few by day too.
+            diffuseColor.rgb = max(mix(base, winCol, pane), 0.0);
           }`,
-        ),
-        '#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\n  totalEmissiveRadiance += litWindow;',
       );
   };
   return material;
