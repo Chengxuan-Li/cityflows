@@ -2,7 +2,7 @@
 import { Map as GlMap, setWorkerUrl, type VectorTileSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import { tileKey, type BuildReply, type Camera, type FetchTile } from '../contract';
+import { tileAt, tileKey, type BuildReply, type Camera, type FetchTile } from '../contract';
 import { plain } from '../rules';
 import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
@@ -198,10 +198,16 @@ function keepAddress() {
 
 const tilesUrl = () => map.getSource<VectorTileSource>(MAP_SOURCE)?.tiles?.[0];
 
-/** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. */
-function readAhead(view: View) {
+/** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. They
+ * are some megabytes, so on a slow link the first buildings' data goes before them. */
+async function readAhead(view: View) {
+  if (view.zoom >= MIN_ZOOM) {
+    const { z, x, y } = tileAt(view.lon, view.lat);
+    const buildings = fetchTileFirst(z, x, y).catch(() => {});
+    await Promise.race([buildings, new Promise((resolve) => setTimeout(resolve, 2000))]);
+  }
   const url = tilesUrl();
-  if (!url) return;
+  if (!url || bound !== view) return;
   for (const { z, x, y } of tilesOnTheWay(view, map.getZoom()))
     fetch(url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`), {
       priority: 'low',
@@ -236,7 +242,7 @@ function goTo(view: View, chosen?: Place, link?: string) {
     duration: flightMs(viewOf(), view),
     essential: !matchMedia('(prefers-reduced-motion: reduce)').matches,
   });
-  readAhead(view);
+  void readAhead(view);
   if (view.zoom >= MIN_ZOOM) look();
   // After the tiles of the place before are given up, and before one of this place is built.
   rules.choose(view, chosen, link);
