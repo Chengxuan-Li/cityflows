@@ -168,7 +168,9 @@ export function* waterPlantParts(
         yield;
         if (!inWater(level, { x: mid.x + inward.x * 0.5, y: mid.y + inward.y * 0.5 }))
           inward = { x: -inward.x, y: -inward.y };
-        for (let t = 0; t < length; t += step) {
+        for (let t = 0, n = 1; t < length; t += step, n++) {
+          // A long edge of a large water takes long: each look at the ring is as long as the ring.
+          if (n % 8 === 0) yield;
           const x0 = a.x + along.x * t,
             y0 = a.y + along.y * t;
           if (Math.hypot(x0 - focus.x, y0 - focus.y) > radiusM) continue;

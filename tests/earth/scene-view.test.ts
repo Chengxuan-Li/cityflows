@@ -171,6 +171,7 @@ describe('the town in the app’s scene', () => {
     FakeScene.builds = 0;
     news.length = 0;
     tiles = pieces = 'build';
+    vi.stubGlobal('requestAnimationFrame', (then: () => void) => setTimeout(then, 0));
     vi.stubGlobal('Worker', FakeWorker);
     vi.stubGlobal('navigator', { hardwareConcurrency: 12 });
     const element = () => ({

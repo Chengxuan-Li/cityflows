@@ -68,7 +68,7 @@ import { signalMountM, signalRotationY } from './signals';
 import { buildBeacons, paintUniforms, thinPaint } from './markings';
 import { buildingMaterial, groundMaterial, setBuildingLights } from './context';
 import {
-  buildWater,
+  waterParts,
   nearestLevel,
   setReflective,
   shoreDistance,
@@ -198,7 +198,7 @@ import { garageDoorRadiusM, garageDoors, withUnlabelledGarages } from './garage-
 import { asMapped } from './mapped-source';
 import { themeExtras, themeRadiusM } from './themes/extras';
 import { greeneryParts, type greenery } from './greenery';
-import { advance, type Steps } from './steps';
+import { advance, finish, type Steps } from './steps';
 import { CROP_FADE_M, cropPlantsSteps, cropReach, type Crops } from './crops';
 import { solarTables } from '../render/solar';
 import { SolarField, solarReach } from './solar';
@@ -391,7 +391,7 @@ export class Scene3D {
   private surroundings: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
   private surroundingsVisible = true;
   /** TASK-488: the lowered water and its banks, and the footprint the ground skips. */
-  private water: ReturnType<typeof buildWater> | undefined;
+  private water: Water | undefined;
   private buildingsVisible = true;
   private buildingDetails = true;
   private lamps: InstancedMesh | undefined;
@@ -1163,7 +1163,7 @@ export class Scene3D {
     setGroundTier(this.ground.material, groundTier.base);
     // TASK-488: water below the land behind its banks; on terrain it follows the ground.
     yield;
-    this.water = this.addWater(renderedSource, this.palette);
+    this.water = yield* this.waterParts(renderedSource, this.palette);
     yield;
     this.applyWater();
     if (!renderedSource.terrain) {
@@ -2104,7 +2104,7 @@ export class Scene3D {
         mesh.geometry.dispose();
         for (const m of [mesh.material].flat()) m.dispose();
       }
-      this.water = this.addWater(rendered, palette);
+      this.water = finish(this.waterParts(rendered, palette));
     }
     const walk = this.walk!;
     walk.sidewalks.material.color.set(palette.walk.sidewalk);
@@ -2568,8 +2568,11 @@ export class Scene3D {
     this.canvas.dataset.streetTrees = String(streetTrees ? counts.street : 0);
   }
   /** TASK-488: build the lowered water, add it and cut the ground's footprint. */
-  private addWater(source: CityGeometry, palette: MapPalette) {
-    const water = buildWater(
+  private *waterParts(
+    source: CityGeometry,
+    palette: MapPalette,
+  ): Generator<undefined, Water | undefined> {
+    const water = yield* waterParts(
       source.roads ?? {},
       source.context?.features ?? [],
       palette,

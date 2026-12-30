@@ -51,6 +51,7 @@ import {
 } from '../render/style';
 import { valueNoise } from './ground-cover';
 import { currentMS, waterMaterial } from './water-shader';
+import { finish } from './steps';
 import type { Terrain } from './terrain';
 import { structureWidth } from '../render/waterworks';
 import { buildWaterworks } from './waterworks';
@@ -579,7 +580,23 @@ export function bankProfile(
   return { rows, run, fitted: fit < 1 };
 }
 
-export function buildWater(
+/** `list` mapped, a little at a time. */
+function* mapped<T, U>(
+  list: readonly T[],
+  make: (item: T, i: number) => U,
+): Generator<undefined, U[]> {
+  const out: U[] = [];
+  for (let i = 0; i < list.length; i++) {
+    out.push(make(list[i]!, i));
+    if (i % 64 === 63) yield;
+  }
+  return out;
+}
+
+export const buildWater = (...args: Parameters<typeof waterParts>) => finish(waterParts(...args));
+
+/** `buildWater`, a little at a time (steps.ts). */
+export function* waterParts(
   roads: Record<string, Road>,
   features: readonly ContextFeature[],
   palette: MapPalette,
@@ -635,10 +652,11 @@ export function buildWater(
     canalLines.map((c) => c.half),
   );
   const land = landAt(features, palette);
+  yield;
 
   // The plan: every ring rounded, keeping the mean width of the polygon it bounds in the OSM
   // outline. A rounding stays within its corner's triangle, so rings that did not cross do not.
-  const rings = outlineRings.map(({ points, widthM }) => {
+  const rings = yield* mapped(outlineRings, ({ points, widthM }) => {
     if (model) return { points, widthM, deviationM: 0 };
     const deviation = Math.min(2.5, Math.max(0.3, 0.1 * widthM));
     const rounded = smoothRing(points, Math.min(40, Math.max(6, 1.5 * widthM)), (p) =>
@@ -646,7 +664,9 @@ export function buildWater(
     );
     return { points: rounded, widthM, deviationM: deviation };
   });
+  yield;
   const shore = segmentIndex(rings.flatMap((ring) => ringSegments(ring.points, true)));
+  yield;
 
   /** A pier's side is a wall and a beach slopes in sand. Then a building, a road or a paved
    * walk at the edge, or a harbour, dock, lock or basin, walls it; green land at the edge slopes
@@ -781,7 +801,7 @@ export function buildWater(
       }
     return [...new Set(ts.filter((t) => t >= 0 && t < 1 - 1e-6))].sort((x, y) => x - y);
   };
-  rings.forEach((ring, r) => {
+  for (const [r, ring] of rings.entries()) {
     const body = ringBody[r]!;
     const flatM = waterLevelM(ring.widthM);
     const waterAt = (p: Vec2) => (model ? model.at(body, p).level : flatM);
@@ -822,6 +842,7 @@ export function buildWater(
         if (bank === 'wall') stats.wallM += pieceM;
         else stats.slopeM += pieceM;
       }
+      if (i % 16 === 15) yield;
     }
     // Each piece start's profile, along the mean of its two pieces' normals (mitred): a wall's
     // where either piece is walled; a beach's where both are beaches, its width halved until its
@@ -830,7 +851,7 @@ export function buildWater(
     // a metre (from a wall's foot too), so a cap or a wall does not step it. On terrain its top is
     // the ground's and its foot lies below the lower of the two pieces' water, so a bank reaches
     // below the pool under a fall.
-    const plans = pieces.map((piece, i) => {
+    const plans = yield* mapped(pieces, (piece, i) => {
       const before = pieces[(i - 1 + pieces.length) % pieces.length]!;
       const top = topAt(piece.a);
       const waterM = Math.min(piece.level, before.level, top - 0.1);
@@ -867,7 +888,7 @@ export function buildWater(
         const gap = Math.hypot(plan.piece.a.x - last.piece.a.x, plan.piece.a.y - last.piece.a.y);
         plan.reach = Math.min(plan.reach, last.reach + BANK_SPREAD * gap);
       }
-    const profiles = plans.map((plan) => {
+    const profiles = yield* mapped(plans, (plan) => {
       const { piece, top, waterM, along, mitre, walled, grassy, noise } = plan;
       const { footM, slopeS, wallRows } = profileRows(top, waterM);
       let rows: [number, number][];
@@ -950,7 +971,7 @@ export function buildWater(
       const damp = Math.min(1, Math.max(0, (waterM + dampM - y) / dampM));
       return tone.lerp(wetEarth, 0.9 * damp * damp);
     };
-    pieces.forEach((piece, i) => {
+    yield* mapped(pieces, (piece, i) => {
       const from = profiles[i]!,
         to = profiles[(i + 1) % pieces.length]!;
       const facing = [piece.n.x, 0.3, piece.n.y] as const;
@@ -1022,7 +1043,8 @@ export function buildWater(
         );
       }
     });
-  });
+    yield;
+  }
   // The land the rounding gave back (water in the OSM outline, land beside the rounded edge), at
   // the ground's level in the colour of the land beside the nearest piece.
   const apron =
@@ -1036,6 +1058,7 @@ export function buildWater(
           ) as Vec2[][],
         )
       : [];
+  yield;
   const nearest = new Flatbush(Math.max(1, sides.length));
   for (const { at } of sides) nearest.add(at.x, at.y, at.x, at.y);
   if (!sides.length) nearest.add(0, 0, 0, 0);
@@ -1067,6 +1090,7 @@ export function buildWater(
   const foam = { positions: new Floats(), normals: new Floats(), colours: new Floats() };
   if (model) terrainSurfaces(model, water, { surface, flow, fetch, levels, foam, stats });
   const wallVertices = positions.length / 3;
+  yield;
   // The surface and the footprint: one triangulation, at the water's level and at the banks' top
   // (the ground plane's level, so the footprint's edge and the banks' meet on screen).
   const currentAt = waterCurrents(features);
@@ -1103,6 +1127,7 @@ export function buildWater(
         fetch.push(2 * outer.widthM);
       }
     }
+    yield;
   }
   for (let i = 0; i < surface.length; i += 3) {
     colours.push(water.r, water.g, water.b);
@@ -1166,6 +1191,7 @@ export function buildWater(
   reflective.add(wet);
   // Owner 2026-12-19: the piers, as decks on piles over the water (a child of the body, so it
   // shows and is reflected with it).
+  yield;
   const docks = dockDecks(features, outline, levels, palette, terrain);
   if (docks) {
     body.add(docks.group);

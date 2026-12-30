@@ -42,6 +42,8 @@ const WARM_VIEWS: View[] = [
 ];
 /** The fade from one scene to the other (scene.css), ms. */
 const FADE_MS = 700;
+/** What a frame may spend on reading a piece from its worker, ms. */
+const READ_MS = 8;
 
 interface Parts extends BarParts {
   map: GlMap;
@@ -269,7 +271,18 @@ export function openAppView(parts: Parts) {
         mine.onmessage = mine.onerror = mine.onmessageerror = null;
       };
       const receive = pieceReceiver();
-      mine.onmessage = ({ data }: MessageEvent<PieceReply>) => {
+      // An answer is read when its data is first asked for: a few of them a frame.
+      const letters: MessageEvent<PieceReply>[] = [];
+      const read = () => {
+        const until = performance.now() + READ_MS;
+        while (letters.length && busy && worker === mine && performance.now() < until)
+          answer(letters.shift()!.data);
+        if (letters.length && busy && worker === mine) requestAnimationFrame(read);
+      };
+      mine.onmessage = (letter: MessageEvent<PieceReply>) => {
+        if (letters.push(letter) === 1) requestAnimationFrame(read);
+      };
+      const answer = (data: PieceReply) => {
         if (data.type === 'failed') {
           done();
           return data.bare ? resolve(undefined) : reject(new Error(data.error));
