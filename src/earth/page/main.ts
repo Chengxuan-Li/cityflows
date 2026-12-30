@@ -11,7 +11,7 @@ import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View }
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { retryMap } from './map-retry';
 import { wireCompare } from './compare';
-import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
+import { FIRST_NAMES, LETTERS, MAP_SOURCE, mapStyle } from './map-style';
 import { createStream, RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
 import { wireRules } from './rules-wire';
@@ -328,6 +328,9 @@ map.on('move', () => {
 });
 map.on('resize', look);
 map.once('load', () => {
+  // A tile's streets are drawn when the letters of its names are there. The globe needs none of
+  // these, and on a slow link they would be asked for in the middle of the flight.
+  for (const url of LETTERS) fetch(url, { priority: 'low' }).catch(() => {});
   if (start) times.arrived = performance.now();
   if (start?.place || start?.rules || opening.zoom >= MIN_ZOOM)
     rules.choose(opening, start?.place, start?.rules);
