@@ -24,41 +24,16 @@ import { walkGeometry, type WalkShape } from '../render/walk-geometry';
 import type { ContextAreaFeature, ContextFeature, HandrailSide } from '../schema';
 import { roadSurfaceAt, type cityHeights } from './heights';
 import { asMapped } from './mapped-source';
+import { footbridgeSize } from '../render/deck-sizes';
 import { buildingHeights } from './roofs';
 import { walkHeight } from './walk';
 import { Floats } from './buffers';
 import { groundFootprint } from './water';
+import { finish } from './steps';
 
 type Heights = ReturnType<typeof cityHeights>;
 
-/** TASK-262: a footbridge's parts, in metres. */
-export const footbridgeSize = {
-  /** Deck depth under the paving, with a fascia on each open side. */
-  deckM: 0.5,
-  /** Handrail height above the paving. */
-  railM: 1.0,
-  postSpacingM: 1.5,
-  /** At most this far between piers along a deck. */
-  pierSpacingM: 15,
-  /** A pier moves at most this far along its deck to clear a carriageway or a track. */
-  pierSlideM: 7,
-  /** Piers closer than this to one already placed are dropped (parallel decks share one). */
-  pierMergeM: 5,
-  /** Clear distance from a track's centre line to a pier's centre. */
-  trackClearM: 2.2,
-  /** A canopy's clear height above the deck. */
-  canopyM: 3,
-  /** A roof is a deck's canopy when most of it lies within this of the deck's centre line. */
-  canopyReachM: 4,
-  canopyPostSpacingM: 5,
-  /** TASK-275: a covered way's own canopy (no roof mapped over it): its slab depth. */
-  lightCanopyDepthM: 0.12,
-  /** TASK-275: a bridge track's deck reaches this far from its centre line (half a bed, the
-   * deck's 1 m beyond it, and a margin). */
-  trackOverM: 3.5,
-  /** TASK-519: a bank path's retaining edge stands this far above the ground, a kerb's height. */
-  copingM: 0.1,
-};
+export { footbridgeSize };
 
 /** The walk's paving over its surface, as `walk.ts` draws it. */
 const paving = 0.14;
@@ -359,8 +334,13 @@ export interface FootbridgeCounts {
 
 /** Decks with depth and fascias, railings along open edges, piers and canopy posts; TASK-275:
  * railings by the mapped `handrail`, and a light canopy over covered ways with nothing over them. */
-export function buildFootbridges(city: CompiledCity, source: CityGeometry, heights: Heights) {
+export const buildFootbridges = (city: CompiledCity, source: CityGeometry, heights: Heights) =>
+  finish(footbridgeParts(city, source, heights));
+
+/** `buildFootbridges`, a little at a time (steps.ts). */
+export function* footbridgeParts(city: CompiledCity, source: CityGeometry, heights: Heights) {
   const m = model(city, source, heights);
+  yield;
   const size = footbridgeSize;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
   /** TASK-518: what a deck's edge drops to, the drawn water surface where it is below the ground. */
@@ -596,6 +576,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     }
   };
   for (const way of m.bridges) {
+    yield;
     const { shape, z, handrail } = way;
     // Over the drawn water a deck at the bank's level still stands above it (owner 2026-12-19).
     const raised = (p: Vec2) => z(p) - below(p);
@@ -660,6 +641,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   }
   // TASK-275: stair flights off the decks carry their mapped handrails on the sides it names.
   for (const way of m.flights) {
+    yield;
     const { shape, z, handrail } = way;
     counts.handrailLinks++;
     let run = false;
@@ -683,6 +665,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // paving is cut square to the link where open runs begin and end.
   const top = size.canopyM + size.lightCanopyDepthM;
   for (const way of [...m.bridges.filter((w) => w.covered), ...m.coveredGround]) {
+    yield;
     const { shape, z } = way;
     const l = shape.link;
     counts.coveredLinks++;
@@ -798,6 +781,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // the river wall seldom leave, and a dip of at most 1.4 m reads as a wall.
   const open: number[] = [];
   for (const { shape, z } of m.cuts) {
+    yield;
     // The ground opens only over paving below it (within 2 cm), split to 0.5 m so the opening
     // follows the dip: where the paving is still above the ground the ground stays, so no gap shows
     // under the paving's edge at the cut's ends.
@@ -870,6 +854,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     railToM = 0.5;
   const pointKey = (p: Vec2) => `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`;
   for (const { shape, z } of m.ramps) {
+    yield;
     const pieces: WallPiece[] = [];
     boundary(
       shape,
@@ -1032,6 +1017,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     end: boolean;
   }[] = [];
   for (const { shape, z } of m.bridges) {
+    yield;
     const l = shape.link;
     if (l.kind === 'steps') continue;
     const at = (s: number) => pointOn(l, s);
@@ -1061,6 +1047,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   }
   candidates.sort((a, b) => Number(b.end) - Number(a.end));
   for (const c of candidates) {
+    yield;
     for (let offset = 0; offset <= size.pierSlideM; offset += 0.5) {
       const options = offset ? [c.s - offset, c.s + offset] : [c.s];
       const s = options.find((s) => {

@@ -1,0 +1,517 @@
+/** The town in the app's own scene, behind `scene=app` in the page's address. main.ts loads this only
+ * with that switch.
+ *
+ * What the visitor sees, in order: the plain town (outskirts.ts) as soon as the tiles near the place
+ * stand, mostly before the flight ends; then the full piece in one cut, once a second scene, hidden, has
+ * it whole. The two scenes take turns: the next piece is built in the one that is not shown. */
+import './scene.css';
+import type { Map as GlMap } from 'maplibre-gl';
+import { tileKey, type Rules, type TileId } from '../contract';
+import type { View } from '../page/address';
+import { distanceTo, tilesInView } from '../page/footprint';
+import { wireBar, type BarParts } from './bar';
+import type { Outskirts } from './outskirts';
+import { PIECE_M, PIECE_SIDES_M } from './piece-size';
+import { SPECIMEN_AT } from './specimen';
+import type { SceneLimits, SceneTimes, TownScene } from './town-scene';
+import { fovAt } from './view';
+import { pieceReceiver, type BuiltPiece, type PieceReply, type PieceRequest } from './wire';
+
+/** Below this zoom a town is a small part of the view: the map stands alone. */
+const LEAST_ZOOM = 13.5;
+/** Below this one the visitor has left the town. */
+const LEFT_ZOOM = 10;
+/** So far from its middle the visitor gets another piece, as a share of its side. */
+const LEAVE = 0.4;
+/** A new flight that ends so near the place before keeps what is shown, metres. */
+const STAY_M = 3000;
+/** The plain town gets another origin so far from the one before, metres: its bare ground and its grid of
+ * how built up the land is reach a few kilometres. */
+const MOVE_M = 2000;
+/** A full piece that fails is tried so often in all. */
+const TRIES = 2;
+/** The plain town is shown once the tiles this near the middle of the view stand, metres. */
+const NEAR_M = 900;
+/** The scene's own limit; the map's is a little lower over the ground. */
+const MAX_PITCH = 80;
+/** As a flight arrives, near the streets, and among them. */
+const WARM_VIEWS: View[] = [
+  { ...SPECIMEN_AT, zoom: 16, bearing: 0, pitch: 50 },
+  { ...SPECIMEN_AT, zoom: 18, bearing: 30, pitch: 60 },
+  { ...SPECIMEN_AT, zoom: 20, bearing: 120, pitch: 78 },
+];
+/** The fade from one scene to the other (scene.css), ms. */
+const FADE_MS = 700;
+/** What a frame may spend on reading a piece from its worker, ms. */
+const READ_MS = 8;
+
+interface Parts extends BarParts {
+  map: GlMap;
+  viewOf(): View;
+  /** The rules of the address or of the visitor; none while they are the place's own. */
+  rules(): Rules | undefined;
+  /** A phone, or a graphics card that showed itself too slow: it gets the plain town alone. */
+  weak(): boolean;
+  /** There is memory for a piece larger than the first. */
+  roomy: boolean;
+  /** What the page allows on this device: bytes for the tiles, the shadows' picture and whether there are any. */
+  room(): number;
+  look: SceneLimits;
+  /** Where the visitor's place is, as far as the search or the address said it. */
+  place(): PieceRequest['place'];
+  /** The app's scene cannot be had, and is gone: the page's own drawing of the town is to stand in. */
+  giveUp(): void;
+  /** Told as `failing` may have changed. */
+  onNews(): void;
+  /** Told as `covers` changes. */
+  onCover(): void;
+}
+
+/** What the timings read; ms since the page opened. */
+interface Marks {
+  asked?: number;
+  /** The plain town starts to fade in. */
+  plain?: number;
+  /** The piece came back from its worker. */
+  built?: number;
+  /** The full piece starts to fade in. */
+  shown?: number;
+  worker?: Record<string, number>;
+  scene?: SceneTimes;
+  /** When each side of the piece stood. */
+  sides?: Record<number, number>;
+  without?: string[];
+  error?: string;
+}
+
+/** The threads left beside the page's own, the map's and the piece's. */
+const spare = (navigator.hardwareConcurrency || 4) - 3;
+/** On a machine of few cores the piece waits for the plain town, which is what is seen first. */
+const few = spare < 2;
+
+export function openAppView(parts: Parts) {
+  const { map, viewOf, rules, weak, onNews } = parts;
+  const sides = few || !parts.roomy ? PIECE_SIDES_M.slice(0, 1) : PIECE_SIDES_M;
+  document.body.dataset.scene = 'app';
+  const holder = document.createElement('div');
+  holder.id = 'scenes';
+  holder.setAttribute('aria-hidden', 'true');
+  document.getElementById('map')!.after(holder);
+  const bar = wireBar(parts);
+
+  let outskirts: Outskirts | undefined;
+  /** The one shown, or about to be, and the one a piece is built in, if there is to be one. */
+  let front: TownScene | undefined, back: TownScene | undefined;
+  let worker: Worker | undefined;
+  /** The worker builds a piece now, and tells who waits for it that it will not come. */
+  let busy = false;
+  let givenUp: (error: Error) => void = () => {};
+  let marks: Marks = {};
+  /** The middle of the piece that is asked for or shown, and the rules it was asked with. */
+  let at: { lon: number; lat: number } | undefined;
+  let ruled = '';
+  let last = 0;
+  let building = false;
+  /** The view a flight ends at. */
+  let bound: View | undefined;
+  /** The tiles without which the plain town is not shown. */
+  let near: TileId[] = [];
+  /** The plain town stands, or the full piece. */
+  let standing = false;
+  let stood: () => void = () => {};
+  let preparing: Promise<void> | undefined;
+  /** The side of the full piece that stands, metres; 0, none. */
+  let full = 0;
+  /** Ends when the scene that was shown before is free. */
+  let faded: Promise<void> = Promise.resolve();
+  /** The app's scene is given up. */
+  let over = false;
+
+  // Only where it differs by more than rounding: each change says that the map rests, which starts the
+  // next leg of the globe's idle turn.
+  const widen = (fov = fovAt(map.getZoom())) => {
+    if (Math.abs(map.getVerticalFieldOfView() - fov) > 1e-3) map.setVerticalFieldOfView(fov);
+  };
+  const lowest = map.getMaxPitch();
+  map.setMaxPitch(MAX_PITCH);
+  const moved = () => {
+    widen();
+    showing();
+  };
+  map.on('move', moved);
+
+  /** Ends the app's scene for good and frees what it holds. */
+  function close() {
+    if (over) return;
+    over = true;
+    last++;
+    clearTimeout(covering);
+    covers = false;
+    building = false;
+    map.off('move', moved);
+    map.setMaxPitch(lowest);
+    widen(fovAt(0));
+    endPiece();
+    worker?.terminate();
+    outskirts?.close();
+    for (const scene of [front, back]) scene?.destroy();
+    front = back = outskirts = worker = undefined;
+    holder.remove();
+    bar.remove();
+    delete document.body.dataset.scene;
+  }
+  const giveUp = (why: string) => {
+    if (over) return;
+    marks.error ??= why;
+    console.warn('scene', why);
+    close();
+    parts.giveUp();
+  };
+
+  /** When the scene has faded in over the ground, and the wait for that. */
+  let covers = false;
+  let covering: ReturnType<typeof setTimeout> | undefined;
+  const hidden = () => {
+    front?.hide();
+    clearTimeout(covering);
+    covering = undefined;
+    if (!covers) return;
+    covers = false;
+    parts.onCover();
+  };
+  const showing = () => {
+    if (map.getZoom() < LEAST_ZOOM) return hidden();
+    if (!standing || !front) return;
+    front.show();
+    covering ??= setTimeout(() => {
+      covers = true;
+      parts.onCover();
+    }, FADE_MS);
+  };
+
+  /** The tiles for the view as it is, or as the flight will end, nearest its middle first. */
+  function surround() {
+    const { clientWidth: widthPx, clientHeight: heightPx } = holder;
+    const view = bound ?? viewOf();
+    const { zoom, pitch: pitchDeg, bearing: bearingDeg } = view;
+    const wanted = tilesInView(
+      {
+        ...{ lon: view.lon, lat: view.lat, zoom, pitchDeg, bearingDeg, widthPx, heightPx },
+        minZoom: 12,
+      },
+      0.6,
+    );
+    near = wanted.filter((tile) => distanceTo(tile, view) < NEAR_M);
+    outskirts?.want(wanted, rules(), parts.place());
+    settle();
+  }
+
+  /** Shows the plain town once enough of it stands. */
+  function settle() {
+    if (outskirts?.broken) return giveUp(outskirts.broken);
+    onNews();
+    // Without a view over a town there is none to wait for.
+    if (standing || !at || !outskirts || !near.length) return;
+    if (!near.every((tile) => outskirts!.settled(tile))) return;
+    if (!near.some(outskirts.stands)) {
+      // Nothing of this town could be read: the map stands alone, and the page says so (`failing`).
+      marks.error ??= [...outskirts.failed.values()][0];
+      bar.say('');
+      return stood();
+    }
+    if (preparing) return;
+    const id = last;
+    const ready = front!.prepare().catch((error: unknown) => console.warn('scene', error));
+    preparing = ready.then(() => {
+      preparing = undefined;
+      if (over) return;
+      if (id !== last) return settle();
+      if (standing) return;
+      standing = true;
+      marks.plain = performance.now();
+      showing();
+      stood();
+    });
+  }
+
+  const scenes = (async () => {
+    const [{ TownScene }, { Outskirts }] = await Promise.all([
+      import('./town-scene'),
+      import('./outskirts'),
+    ]);
+    if (over) return;
+    outskirts = new Outskirts(Math.max(1, Math.min(4, spare)), parts.room);
+    outskirts.onChange = settle;
+    const scene = () => new TownScene(holder, map, viewOf, parts.look, giveUp);
+    front = scene();
+    if (!weak()) back = scene();
+  })();
+  scenes.catch((error: unknown) => giveUp(String(error)));
+
+  /** Gives up the piece that is being built, with its worker. */
+  function endPiece() {
+    if (!busy) return;
+    busy = false;
+    worker?.terminate();
+    worker = undefined;
+    givenUp(new Error('given up'));
+  }
+
+  /** The piece of a request, from the worker that is kept for the next one; none where there is no
+   * street. */
+  function pieceOf(request: PieceRequest): Promise<BuiltPiece | undefined> {
+    endPiece();
+    worker ??= new Worker(new URL('./city.worker.ts', import.meta.url), { type: 'module' });
+    busy = true;
+    const mine = worker;
+    return new Promise<BuiltPiece | undefined>((resolve, reject) => {
+      givenUp = reject;
+      const done = () => {
+        if (worker === mine) busy = false;
+        mine.onmessage = mine.onerror = mine.onmessageerror = null;
+      };
+      const receive = pieceReceiver();
+      // An answer is read when its data is first asked for: a few of them a frame.
+      const letters: MessageEvent<PieceReply>[] = [];
+      const read = () => {
+        const until = performance.now() + READ_MS;
+        while (letters.length && busy && worker === mine && performance.now() < until)
+          answer(letters.shift()!.data);
+        if (letters.length && busy && worker === mine) requestAnimationFrame(read);
+      };
+      mine.onmessage = (letter: MessageEvent<PieceReply>) => {
+        if (letters.push(letter) === 1) requestAnimationFrame(read);
+      };
+      const answer = (data: PieceReply) => {
+        if (data.type === 'failed') {
+          done();
+          return data.bare ? resolve(undefined) : reject(new Error(data.error));
+        }
+        const piece = receive(data);
+        if (!piece) return;
+        done();
+        if (!request.specimen)
+          Object.assign(marks, {
+            built: performance.now(),
+            worker: piece.ms,
+            without: piece.without,
+          });
+        resolve(piece);
+      };
+      // It never answers again: the next piece gets a new one.
+      const end = (why: string) => {
+        done();
+        mine.terminate();
+        if (worker === mine) worker = undefined;
+        reject(new Error(why));
+      };
+      mine.onerror = ({ message }) => end(message || 'The worker failed');
+      mine.onmessageerror = () => end('An answer could not be read');
+      mine.postMessage(request);
+    });
+  }
+
+  /** Nothing of the town by the view could be read. */
+  const none = () => near.length > 0 && near.every((tile) => outskirts?.failed.has(tileKey(tile)));
+  const afterFade = () => new Promise((resolve) => setTimeout(resolve, FADE_MS));
+
+  /** Shows the scene that was built, in place of the one before, which is cleared once it is faded. */
+  function turnOver() {
+    const gone = front!;
+    [front, back] = [back!, gone];
+    // The plain town may not stand yet: the full piece is there first, with what there is round it.
+    standing = true;
+    showing();
+    faded = afterFade().then(() => {
+      if (over) return;
+      gone.hide();
+      outskirts!.leave(gone.around);
+      return gone.plain(at ?? SPECIMEN_AT);
+    });
+  }
+
+  async function ask(view: { lon: number; lat: number }) {
+    const id = ++last;
+    const current = () => id === last;
+    const wanted = rules();
+    at = { lon: view.lon, lat: view.lat };
+    ruled = wanted?.version ?? '';
+    marks = { asked: performance.now() };
+    await scenes;
+    if (!current()) return;
+    // The plain town goes with the visitor; a full piece has its own origin.
+    if (!standing || (!full && metres(front!.origin, at) > MOVE_M)) {
+      full = 0;
+      await front!.plain(at);
+      if (!current()) return;
+      outskirts!.use(front!.around);
+    }
+    surround();
+    building = true;
+    let quiet = '';
+    try {
+      if (few && !standing) await new Promise<void>((resolve) => (stood = resolve));
+      if (!current()) return;
+      // Where a full piece stands, the visitor went on from it: the next is one of the large ones at once.
+      for (const sideM of full && sides.length > 1 ? sides.slice(1) : sides) {
+        if (!back || weak()) return;
+        if (!full) bar.say('The streets get their details');
+        const place = parts.place();
+        const request = {
+          ...{ id, ...at, sideM },
+          ...(wanted && { rules: wanted }),
+          ...(place && { place }),
+        };
+        const piece = await tried(() => pieceOf(request), current);
+        await faded;
+        if (!current()) return;
+        if (!piece) {
+          await leaveBehind();
+          return;
+        }
+        outskirts!.use(back.around);
+        const times = await back.build(piece, current, full > 0);
+        if (!times) return;
+        marks.scene = times;
+        (marks.sides ??= {})[sideM] = Math.round(performance.now());
+        marks.shown ??= performance.now();
+        turnOver();
+        full = sideM;
+        bar.say('');
+      }
+    } catch (error) {
+      if (!current()) return;
+      marks.error = String(error);
+      console.warn('scene', error);
+      quiet = 'The streets stay plain here: their details could not be loaded.';
+      await leaveBehind();
+    } finally {
+      if (current()) {
+        building = false;
+        bar.say(none() ? '' : quiet);
+      }
+    }
+  }
+  /** The plain town has its place where the visitor is now, not by a piece whose ground ends a few
+   * kilometres off. */
+  async function leaveBehind() {
+    if (!full || !at || metres(front!.origin, at) <= STAY_M) return;
+    await front!.plain(at);
+    full = 0;
+  }
+  async function tried<T>(work: () => Promise<T>, current: () => boolean): Promise<T> {
+    for (let i = 1; ; i++)
+      try {
+        return await work();
+      } catch (error) {
+        if (i === TRIES || !current()) throw error;
+        console.warn('scene', error);
+      }
+  }
+
+  /** The visitor is back on the globe: nothing is built any more, and what stood is freed once it has
+   * faded. */
+  function leave() {
+    if (!at) return;
+    last++;
+    at = undefined;
+    building = standing = false;
+    full = 0;
+    near = [];
+    bar.say('');
+    endPiece();
+    hidden();
+    outskirts?.want([]);
+    faded = Promise.all([faded, afterFade()]).then(async () => {
+      if (at || over) return;
+      outskirts?.clear();
+      await Promise.all([front, back].map((scene) => scene?.plain(SPECIMEN_AT)));
+    });
+    onNews();
+  }
+
+  /** While the visitor looks at the globe: both scenes draw a few made-up houses, hidden, so that their
+   * programs are compiled before the first flight ends. */
+  async function warm() {
+    await scenes;
+    const idle = () => !last;
+    if (!idle()) return;
+    const piece = await pieceOf({ id: 0, ...SPECIMEN_AT, specimen: true });
+    const { made, frame } = piece!.plain!;
+    for (const scene of [front, back]) {
+      if (!idle()) return;
+      if (!scene) continue;
+      scene.around.add('specimen', { made, frame });
+      await scene.warm(piece!, WARM_VIEWS, idle);
+      scene.around.remove('specimen');
+    }
+    await front!.plain(SPECIMEN_AT);
+    warmed = performance.now();
+  }
+  let warmed: number | undefined;
+
+  const metresTo = (view: LonLat) => metres(at, view);
+
+  return {
+    /** A flight to a view begins. */
+    goingTo(view: View) {
+      bound = view;
+      if (metresTo(view) > STAY_M || view.zoom < LEAST_ZOOM) {
+        hidden();
+        standing = false;
+      }
+      if (view.zoom >= LEAST_ZOOM) return void ask(view);
+      leave();
+    },
+    /** The map has come to rest; `landed`, after such a flight or as the page opened. */
+    rested(landed: boolean) {
+      // A flight goes on: the map says that it rests, too, where its opening is changed on the way.
+      if (over || (bound && !landed)) return;
+      bound = undefined;
+      const view = viewOf();
+      if (view.zoom < LEFT_ZOOM) return leave();
+      if (view.zoom < LEAST_ZOOM) return;
+      if (
+        !at ||
+        (!landed &&
+          (metresTo(view) > LEAVE * Math.max(full, PIECE_M) || (rules()?.version ?? '') !== ruled))
+      )
+        void ask(view);
+      else surround();
+      showing();
+    },
+    /** A piece is on its way or grows: frames are slow for that. */
+    building: () => building,
+    warm: () => void warm().catch((error: unknown) => last || console.warn('scene', error)),
+    /** Some of the town by the view could not be loaded, and is not there. */
+    failing: () => !full && !!at && near.some((tile) => outskirts?.failed.has(tileKey(tile))),
+    retry() {
+      marks.error = undefined;
+      outskirts?.retry();
+      if (at && !full) void ask(viewOf());
+    },
+    /** The page allows less than before. */
+    lighter() {
+      for (const scene of [front, back]) scene?.relight();
+      if (at) surround();
+    },
+    /** What the tiles hold, bytes. */
+    get bytes() {
+      return outskirts?.bytes ?? 0;
+    },
+    /** The scene hides the map's own ground whole. */
+    get covers() {
+      return covers;
+    },
+    close,
+    report: () => ({ ...marks, at, standing, warmed, outskirts: outskirts?.report() }),
+  };
+}
+type LonLat = { lon: number; lat: number };
+/** The larger of the distances east and north. */
+function metres(from: LonLat | undefined, to: LonLat) {
+  if (!from) return Infinity;
+  const east = (to.lon - from.lon) * Math.cos((from.lat * Math.PI) / 180);
+  return Math.max(Math.abs(east), Math.abs(to.lat - from.lat)) * 111_320;
+}
+export type AppView = ReturnType<typeof openAppView>;

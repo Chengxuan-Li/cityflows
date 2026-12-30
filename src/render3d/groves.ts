@@ -5,6 +5,7 @@ import { mix32 } from '../render/lighting';
 import type { Tree } from '../render/vegetation';
 import type { City } from '../schema';
 import { groveDensity } from './ground-cover';
+import { finish } from './steps';
 
 // The model city's groves (docs/decisions/2026-12-09-model-city-style.md): more trees on parks,
 // meadows and open urban ground, in clumps and groves with clearings between them rather than an
@@ -40,7 +41,10 @@ export const yardChance = (built: number) =>
  * crown of radius r may stand (roads, paths, buildings, water, pitches, track beds); `built(x, y)`
  * the share built up around a point, which keeps groves out of dense residential land and puts
  * yard trees round its houses (`yardChance`); `existing` trees keep the new ones off their crowns. */
-export function groveTrees(
+export const groveTrees = (...args: Parameters<typeof groveParts>) => finish(groveParts(...args));
+
+/** `groveTrees`, a little at a time (steps.ts). */
+export function* groveParts(
   features: Features,
   focus: Vec2,
   radiusM: number,
@@ -48,7 +52,7 @@ export function groveTrees(
   built: ((x: number, y: number) => number) | undefined,
   existing: readonly Tree[],
   budget = 6000,
-): Tree[] {
+): Generator<undefined, Tree[]> {
   const cell = 8;
   const taken = new Set<string>();
   for (const t of existing)
@@ -115,7 +119,8 @@ export function groveTrees(
   for (const { f, ring, minX, minY, maxX, maxY, share } of areas) {
     const holes = f.rings.slice(1);
     const urban = f.class === 'landuse';
-    for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step)
+    for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step) {
+      yield;
       for (let gy = Math.floor(minY / step) * step; gy < maxY; gy += step) {
         let h = mix32((Math.imul(gx | 0, 0x9e3779b1) ^ Math.imul(gy | 0, 0x85ebca6b)) >>> 0);
         const u = () => (h = mix32(h + 0x6d2b79f5)) / 4294967296;
@@ -148,6 +153,7 @@ export function groveTrees(
         found.push({ tree, d });
         if (!urban) understory(tree, g, u, d);
       }
+    }
   }
   if (built) {
     // Yard trees on land the map leaves untagged round houses (about half of Ithaca's houses
@@ -164,7 +170,12 @@ export function groveTrees(
     }
     if (!tagged.length) index.add(0, 0, 0, 0);
     index.finish();
-    for (let gx = Math.floor((focus.x - radiusM) / step) * step; gx < focus.x + radiusM; gx += step)
+    for (
+      let gx = Math.floor((focus.x - radiusM) / step) * step;
+      gx < focus.x + radiusM;
+      gx += step
+    ) {
+      yield;
       for (
         let gy = Math.floor((focus.y - radiusM) / step) * step;
         gy < focus.y + radiusM;
@@ -190,6 +201,7 @@ export function groveTrees(
         };
         found.push({ tree, d });
       }
+    }
   }
   found.sort((a, b) => a.d - b.d);
   return found.slice(0, budget).map((f) => f.tree);

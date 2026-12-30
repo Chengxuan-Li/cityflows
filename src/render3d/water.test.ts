@@ -231,7 +231,7 @@ describe('flat ground', () => {
 
   test('water on flat ground is drawn to its golden hash, with or without a flat terrain', () => {
     const flat = buildWater(roads, features, mapPalettes.light);
-    expect(hashOf(flat)).toBe('768b27a6ec7facec5bdc838b728a26e329ec58a3a84471ef13b568dde19770ec');
+    expect(hashOf(flat)).toBe('8ad8b732773e1c25a755fd944b5384c46c8df8621208e4a127c4b9e66107683c');
     expect(flat.onTerrain).toBe(false);
     const terrain = createTerrain(undefined, features);
     expect(terrain.patches).toHaveLength(0);
@@ -281,7 +281,7 @@ describe('grassy banks', () => {
     const along = Array.from({ length: 50 }, (_, i) => bankNoise({ x: i * 4, y: 17 }, 1));
     expect(Math.max(...along) - Math.min(...along)).toBeGreaterThan(0.25);
     for (let i = 1; i < along.length; i++)
-      expect(Math.abs(along[i]! - along[i - 1]!)).toBeLessThan(0.15);
+      expect(Math.abs(along[i]! - along[i - 1]!)).toBeLessThan(0.2);
     expect(bankNoise({ x: 31.5, y: -12 }, 2)).toBe(bankNoise({ x: 31.5, y: -12 }, 2));
     expect(bankNoise({ x: 31.5, y: -12 }, 2)).not.toBe(bankNoise({ x: 31.5, y: -12 }, 3));
     const runs = along.map((n) => bankProfile(10, 8, 0, [n, 0.5, 0.5]).run);

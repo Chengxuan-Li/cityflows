@@ -21,6 +21,6 @@ export function drawStructures(
     g.circle(f.pos.x, f.pos.y, r)
       .fill(roofed ? building : buildingEdge)
       .stroke({ color: roofed ? buildingEdge : building, width: Math.min(0.6, r * 0.25) });
-    for (const a of guyAnchors(f.pos, s)) g.circle(a.x, a.y, 0.3).fill(buildingEdge);
+    for (const a of guyAnchors(f, s)) g.circle(a.x, a.y, 0.3).fill(buildingEdge);
   }
 }

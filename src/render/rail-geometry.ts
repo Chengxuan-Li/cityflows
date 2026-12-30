@@ -1,5 +1,6 @@
 import Flatbush from 'flatbush';
 import { earcut } from 'pixi.js';
+import { bedWidthM } from './deck-sizes';
 import {
   areaD,
   booleanOpD,
@@ -22,7 +23,6 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import { railHeights } from '../network/rail';
-import type { RailTrack } from '../schema/rail';
 import { cityGrades } from './grades';
 import { platformRing } from './station-furniture';
 import { style } from './style';
@@ -59,18 +59,7 @@ export interface RailShape {
 }
 /** TASK-132: bridge decks, and the dashed outline and portal marks of tunnel and covered track. */
 const structureStyle = { deck: 0xd8d5cb, edge: 0x7d817b, tunnelEdge: 0x6d716b, portal: 0x5d615c };
-export const bedWidthM = (t: {
-  kind: RailTrack['kind'];
-  service?: string;
-  form?: RailTrack['form'];
-}) =>
-  t.kind === 'tram'
-    ? t.form === 'embedded' || !t.form
-      ? 2.2
-      : style.tram.bedWidthM
-    : t.service
-      ? 2.1
-      : 2.7;
+export { bedWidthM };
 /** TASK-232: the widest gap between embedded track's street paving and a road beside it that the
  * paving fills (the importer's `alongsideM`, the reach of a one-lane street's band). */
 export const pavingGapM = 2.5;
@@ -100,11 +89,23 @@ const box = (points: Vec2[]) =>
 
 /** Both views consume the same triangles, clipped clear of same-grade roads except trams. */
 export function railGeometry(city: CompiledCity, source?: CityGeometry): RailShape[] {
+  const parts = railGeometryParts(city, source);
+  for (;;) {
+    const { done, value } = parts.next();
+    if (done) return value;
+  }
+}
+
+/** `railGeometry`, a track at a time. */
+export function* railGeometryParts(
+  city: CompiledCity,
+  source?: CityGeometry,
+): Generator<undefined, RailShape[]> {
   if (!city.rail) return [];
   const places = source?.places;
   const cached = railShapes.get(city);
   if (cached && cached.rail === city.rail && cached.places === places) return cached.shapes;
-  const shapes = buildRailGeometry(city, city.rail, places);
+  const shapes = yield* buildRailGeometry(city, city.rail, places);
   railShapes.set(city, { rail: city.rail, places, shapes });
   return shapes;
 }
@@ -114,11 +115,11 @@ const railShapes = new WeakMap<
   { rail: CompiledCity['rail']; places: CityGeometry['places'] | undefined; shapes: RailShape[] }
 >();
 
-function buildRailGeometry(
+function* buildRailGeometry(
   city: CompiledCity,
   rail: NonNullable<CompiledCity['rail']>,
   places: CityGeometry['places'] | undefined,
-): RailShape[] {
+): Generator<undefined, RailShape[]> {
   const { roadGrades, nodeGrades } = cityGrades(city);
   const obstacles = [
     ...city.roads.map((r) => ({ ring: positive(r.surface), layer: roadGrades[r.idx]! })),
@@ -298,6 +299,7 @@ function buildRailGeometry(
     );
   }
   for (const t of rail.tracks) {
+    yield;
     const grade = heights.grades[t.idx]!;
     const alpha = grade === 'tunnel' || grade === 'covered' ? 0.4 : 1;
     // Tunnel and covered track also show a dashed outline above the ground's roads and beds.

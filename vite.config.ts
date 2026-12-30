@@ -64,7 +64,9 @@ export default defineConfig({
   base: process.env.CITYFLOWS_BASE_PATH ?? '/',
   plugins: [react(), sitePages()],
   worker: { format: 'es' },
-  build: { rolldownOptions: { input: ['index.html', 'docs.html'] } },
+  build: {
+    rolldownOptions: { input: ['index.html', 'docs.html', 'earth.html', 'earth-bring.html'] },
+  },
   test: {
     environment: 'node',
     // Real-city imports (corridors, relaxation, junction polygons) take 5 to 25 s per test on

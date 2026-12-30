@@ -42,6 +42,14 @@ export function createManifest(city: City, metadata: SaveMetadata): Manifest {
     files: {},
     licenses: metadata.licenses ?? (city.geo?.source.kind === 'osm' ? ['ODbL-1.0'] : []),
     attribution:
-      [city.geo?.source.attribution, city.terrain?.source].filter(Boolean).join('; ') || null,
+      [
+        ...new Set(
+          [
+            city.geo?.source.attribution,
+            city.terrain?.source,
+            ...Object.values(city.sources ?? {}).map((source) => source.attribution),
+          ].filter(Boolean),
+        ),
+      ].join('; ') || null,
   };
 }

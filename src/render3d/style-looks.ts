@@ -1898,6 +1898,9 @@ uniform vec4 waterShoreRect;
 // Metres to the nearest bank (water.ts shoreDistance); far where there is no grid.
 float cfShore(vec2 xz) {
   if (waterShoreRect.z <= 0.0) return 48.0;
+#ifdef CF_OPEN_WATER
+  return 48.0; // Water of no city's (src/earth/), which has no grid.
+#endif
   return texture2D(waterShore, (xz - waterShoreRect.xy) * waterShoreRect.zw).r * 48.0;
 }
 `;

@@ -230,7 +230,9 @@ const baselines = {
   'sindelfingen-a81': 'eb2b7f1be5a785d9cca2589b4e11b424d669f1a2b98036485e2920b8ced86ea5',
 };
 const lampCounts = {
-  grid: [0, 0],
+  // TASK-593: a generated lamp stands only where the street trees leave 8 m free, which on the
+  // grid's short streets they do at one station with the trees' new seeds (none with the old).
+  grid: [0, 1],
   town: [0, 410],
   'munich-donnersberger': [113, 430], // TASK-119 mapped bands move generated furniture outward.
   'sindelfingen-a81': [47, 531],

@@ -258,6 +258,45 @@ unitTest(
 );
 
 unitTest(
+  'V183 a city whose labels were dropped half set leaves no names with the city given again',
+  async () => {
+    const { compiled, city } = town();
+    // Another town, with other street names.
+    const b = buildCity('labels-other', 1);
+    const [west, east] = [b.node(0, 0), b.node(400, 0)];
+    for (const road of b.street(west, east)) road.name = 'Andere Gasse';
+    const other = compile(b.city);
+    if (!other.ok) throw Error('compile');
+    const atlas: LabelAtlas = {
+      measure,
+      glyph: () => ({ x: 0, y: 0, width: 10, height: 18 }),
+      width: 1024,
+      height: 256,
+      texture: new Texture(),
+      upload: () => {},
+    };
+    const loaded = Promise.resolve(atlas);
+    const settled = (labels: Labels3D) => {
+      const v = view({ x: 600, y: -60 }, 300, 55);
+      labels.update(v, 0);
+      for (let frame = 1; frame <= settleFrames; frame++) labels.update(v, settleMs + frame);
+      return labels.counts;
+    };
+    const fresh = new Labels3D(loaded),
+      disturbed = new Labels3D(loaded);
+    await loaded;
+    fresh.setCity(compiled, city, cityHeights(compiled, city));
+    disturbed.setCity(compiled, city, cityHeights(compiled, city));
+    // The other town's build stops at its first pause and is dropped, as when a build is replaced.
+    disturbed.cityParts(other.compiled, b.city, cityHeights(other.compiled, b.city)).next();
+    disturbed.setCity(compiled, city, cityHeights(compiled, city));
+    const want = settled(fresh);
+    expect(want.street).toBeGreaterThan(0);
+    expect(settled(disturbed)).toEqual(want);
+  },
+);
+
+unitTest(
   'V183 3D labels place once the camera settles, never while it is still, and hide with their layers',
   async () => {
     const { compiled, city } = town();

@@ -1,0 +1,41 @@
+/* The page with the recording: one column that scrolls, the credits under it. */
+[data-fallback] {
+  overflow: auto;
+}
+[data-fallback] :is(#map, .hint) {
+  display: none;
+}
+[data-fallback] .over {
+  display: block;
+}
+[data-fallback] .ask {
+  width: min(480px, 100%);
+  margin: 24px auto;
+}
+.recording {
+  margin-top: 16px;
+}
+.clip {
+  display: block;
+  width: 100%;
+  max-height: 66vh;
+  aspect-ratio: 3 / 4;
+  background: #0d1a30;
+}
+.clip-why {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: var(--panel);
+}
+[data-fallback] .said a {
+  color: var(--accent);
+}
+@media (max-width: 640px) {
+  [data-fallback] .ask {
+    margin: 12px 0;
+  }
+  [data-fallback] h1 {
+    margin-bottom: 12px;
+    font-size: 26px;
+  }
+}

@@ -1,5 +1,7 @@
+import { stream } from '../geo/seed';
 import { Color } from 'three';
 import type { City, RoofShape } from '../schema';
+import { ruledKind, ruledRoof, type BuildingLook } from './building-look';
 import { industrialKinds, isBigBox, type Age } from './facade-style';
 import { tagTopM } from './roofs';
 
@@ -167,10 +169,7 @@ function mappedFinish(material: string, pitched: boolean): FinishName | undefine
 }
 
 /** A hash of `seed` in [0, 1): the same building, the same roof. */
-export const roofHash = (seed: number, salt: number) => {
-  const x = Math.sin(seed * 0.0173 + salt * 12.9898) * 43758.5453;
-  return x - Math.floor(x);
-};
+export const roofHash = stream('roof');
 
 function pick(weights: Weights, u: number): FinishName {
   const entries = Object.entries(weights) as [FinishName, number][];
@@ -372,6 +371,7 @@ export function roofFinish(
   seed: number,
   age?: Age,
   theme?: ThemeRoofFinish,
+  look?: BuildingLook,
 ): RoofFinish {
   const pitched = shape !== 'flat';
   const mapped = piece.roof?.material ? mappedFinish(piece.roof.material, pitched) : undefined;
@@ -418,6 +418,7 @@ export function roofFinish(
       : palette[finish === 'plain' ? 'membrane' : finish]);
   const colour =
     (piece.roof?.colour ? mutedMapped(piece.roof.colour) : undefined) ??
+    (!green && roofRuled(piece, look) ? ruledRoof(look, !pitched, seed) : undefined) ??
     colours[Math.floor(roofHash(seed, 2) * colours.length)]!;
   return {
     finish,
@@ -425,6 +426,17 @@ export function roofFinish(
     tone: finish === 'ribbed' && !pitched && ring ? longAxis(ring) : roofHash(seed, 3),
   };
 }
+
+/** Whether the rules' roof colours reach this building: the map gives its roof neither a colour nor a
+ * material, and it is of a kind that follows the rules. */
+export const roofRuled = (
+  piece: Partial<Pick<Area, 'roof' | 'sub'>>,
+  look: BuildingLook | undefined,
+) =>
+  !!look &&
+  ruledKind(piece.sub) &&
+  !(piece.roof?.colour && mutedMapped(piece.roof.colour) !== undefined) &&
+  !(piece.roof?.material && mappedFinish(piece.roof.material, true));
 
 function ringArea(ring: readonly { x: number; y: number }[]) {
   let area = 0;

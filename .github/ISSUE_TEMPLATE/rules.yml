@@ -1,0 +1,52 @@
+name: Rules for a place
+description: Propose how buildings look in a town where the map does not say it.
+title: 'Rules for '
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        The preview page fills all of this in for you: choose the place there and press "Fix this
+        place with your agent". This issue is public.
+  - type: input
+    id: place
+    attributes:
+      label: Place
+      description: Its name, region and country.
+      placeholder: Freiburg im Breisgau, Baden-Württemberg, Germany
+    validations:
+      required: true
+  - type: input
+    id: position
+    attributes:
+      label: Latitude, longitude
+      placeholder: 47.996, 7.852
+    validations:
+      required: true
+  - type: input
+    id: author
+    attributes:
+      label: Your name (as it should be credited)
+  - type: textarea
+    id: rules
+    attributes:
+      label: The rules
+      description: The JSON object, from { to }.
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Link to the view with these rules
+      description: From "Copy link" on the page.
+  - type: textarea
+    id: why
+    attributes:
+      label: What they improve, and what you know it from
+  - type: checkboxes
+    id: licence
+    attributes:
+      label: Licence
+      options:
+        - label: I offer these rules under CC BY 4.0, credited to the name above.
+          required: true
