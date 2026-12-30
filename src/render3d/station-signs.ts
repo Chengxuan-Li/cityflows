@@ -193,7 +193,7 @@ export function screen(g: C, p: PlatformFurniture, data: DepartureDisplay) {
       ink,
       'left',
     );
-    if (big) text(g, r.via || p.name, 357, 184, 620, 31, v ? ink : '#cadbff', 'left', false);
+    if (big && r.via) text(g, r.via, 357, 184, 620, 31, v ? ink : '#cadbff', 'left', false);
     if (r.note) {
       const label = en
         ? r.note

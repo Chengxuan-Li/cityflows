@@ -129,8 +129,8 @@ import {
   type VisualSettings,
 } from '../render/lighting';
 import type { LonLat } from '../geo/projection';
+import { railBrand } from '../render/rail-brands';
 import { buildHalos, buildPools, type LightPoint } from './lights';
-
 import {
   buildVegetation,
   buildVegetationSteps,
@@ -1631,6 +1631,11 @@ export class Scene3D {
         railTimetable(city.rail),
         city.drivingSide,
         rise,
+        {
+          rail: railBrand(renderedSource, 'rail'),
+          metro: railBrand(renderedSource, 'metro'),
+          tram: railBrand(renderedSource, 'tram'),
+        },
       );
       this.content.add(this.trains.group);
       yield 'trains';
