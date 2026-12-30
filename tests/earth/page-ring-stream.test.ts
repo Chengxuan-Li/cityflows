@@ -71,7 +71,7 @@ function setUp({
   maxBytes = 1e9,
   workers = 1,
   detailOf,
-  settle,
+  hold,
   heedsDetail = true,
   late,
 }: {
@@ -80,7 +80,7 @@ function setUp({
   maxBytes?: number;
   workers?: number;
   detailOf?: (distanceM: number) => Detail;
-  settle?: 'direct';
+  hold?: () => boolean;
   heedsDetail?: boolean;
 } = {}) {
   const asked: BuildRequest[] = [];
@@ -110,7 +110,7 @@ function setUp({
       rules: rules('r'),
       maxBytes,
       detailOf,
-      settle,
+      hold,
       ...(late !== undefined && { fetchTileFirst }),
     },
     workers,
@@ -287,14 +287,33 @@ describe('the ring stream', () => {
     ]);
   });
 
-  it('builds each tile once, at its own level, where nobody waits to see it', async () => {
-    const { stream, all, asked } = setUp({ detailOf: far, settle: 'direct' });
+  it('keeps every tile light until it is told not to', async () => {
+    let hold = true;
+    const { stream, all, asked } = setUp({ detailOf: far, hold: () => hold });
     stream.setView(camera());
     await all();
-    const order = levels(asked);
-    expect(order.length).toBe(tilesInView(camera()).length);
-    for (const [key, detail] of order)
+    expect(new Set(levels(asked).map(([, detail]) => detail))).toEqual(new Set(['light']));
+    expect(asked.length).toBe(tilesInView(camera()).length);
+    hold = false;
+    stream.setView(camera());
+    await all();
+    for (const [key, detail] of new Map(levels(asked)))
       expect(detail, key).toBe(far(distanceTo(tileOf(key), camera())));
+  });
+
+  it('builds for new rules at the level that is shown, then at its own', async () => {
+    let hold = true;
+    const { stream, all, asked, changes } = setUp({ detailOf: () => 'town', hold: () => hold });
+    stream.setView(camera());
+    await all();
+    const count = tilesInView(camera()).length;
+    [asked.length, changes.length, hold] = [0, 0, false];
+    stream.setRules(rules('s'));
+    await all();
+    expect(levels(asked).map(([, detail]) => detail)).toEqual([
+      ...Array.from({ length: count }, () => 'light'),
+      ...Array.from({ length: count }, () => 'town'),
+    ]);
   });
 
   it('keeps a level until a tile is well past the limit', async () => {

@@ -12,7 +12,10 @@ interface Shown {
   /** As it was before the change. */
   before: Drawn;
   changed: number;
-  /** The change came with another level: how many buildings it drew otherwise is not known. */
+  /** The rules when the change began; none if it was not there yet. */
+  began?: string;
+  /** Some of it could not be compared with what stood before the change: it came later, or with
+   * another level or more buildings in one build. */
   unknown?: boolean;
   /** The rules it could not be built with. */
   failed?: string;
@@ -35,7 +38,8 @@ export class ChangeCount {
   /** A change begins: what stands now is what it is compared with. */
   begin() {
     for (const tile of this.tiles.values()) {
-      Object.assign(tile, { before: tile.now, changed: 0, unknown: false });
+      const { now } = tile;
+      Object.assign(tile, { before: now, changed: 0, began: now.rules, unknown: false });
     }
   }
 
@@ -77,14 +81,24 @@ export class ChangeCount {
     const now: Drawn = { ids, drawn, rules, detail };
     const shown = this.tiles.get(key);
     if (!shown) {
-      this.tiles.set(key, { now, before: now, changed: 0 });
+      this.tiles.set(key, { now, before: now, changed: 0, unknown: this.wanted !== undefined });
       return;
     }
+    if (rules === shown.began) {
+      Object.assign(shown, { now, before: now, changed: 0, unknown: false });
+      return;
+    }
+    // A fuller answer of the tile: its further buildings were never seen under the earlier rules.
+    if (ids.length > shown.before.ids.length) shown.unknown = true;
     // Another level draws every building otherwise: it is compared from here on.
     const otherLevel = levelOf(shown.before) !== levelOf(now);
-    if (otherLevel && shown.now.rules !== rules) shown.unknown = true;
+    if (shown.now.rules !== rules) {
+      const changed = otherLevel ? 0 : changedIn(shown.before, now);
+      const whole = !otherLevel && shown.before.rules === shown.began;
+      shown.changed = whole ? changed : Math.max(shown.changed, changed);
+      if (!whole) shown.unknown = true;
+    }
     if (shown.now.rules === rules || otherLevel) shown.before = now;
-    else shown.changed = changedIn(shown.before, now);
     shown.now = now;
   }
 }

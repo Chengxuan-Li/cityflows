@@ -139,13 +139,13 @@ const compare = wireCompare({
   town,
   panel: element('rules'),
   camera: () => cameraOf(bound ?? viewOf()),
-  ahead: !small && gigabytes >= 8 && guard.load.beforeInFull,
+  ahead: () => !small && gigabytes >= 8 && guard.load.beforeInFull,
   onNews: () => card.show(),
   // The large one is 128 MB on the graphics card, the small one 32.
   shadowPx: small || gigabytes < 8 ? 2048 : 4096,
   shadows: () => guard.load.beforeInFull && guard.load.shadows,
   // Tiles are read once for both: this one asks for the full answers, which are kept.
-  stream: (own) =>
+  stream: (own, hold) =>
     new RingStream(
       {
         fetchTile: withCountry(fetchTile),
@@ -153,7 +153,7 @@ const compare = wireCompare({
         rules: own,
         maxBytes: Math.max(room / 3, room - town.report().bytes),
         detailOf: (distanceM) => (guard.load.beforeInFull ? detailOf(distanceM) : 'light'),
-        settle: 'direct',
+        hold,
       },
       small ? 1 : 3,
     ),

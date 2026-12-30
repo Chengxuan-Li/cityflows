@@ -56,12 +56,20 @@
   color: var(--muted);
   font-weight: 400;
 }
-.side-mapped {
+.side-mapped,
+.side-credit {
   color: var(--muted);
   font-size: 12px;
 }
+/* One line says what the rules do here: once they were changed, the count. */
+.side-count:not(:empty) + .side-mapped {
+  display: none;
+}
 .side-name {
   font-weight: 600;
+}
+.side-name,
+.side-credit {
   overflow-wrap: anywhere;
 }
 .side-body {
@@ -83,13 +91,6 @@
   .side-body {
     scrollbar-color: var(--field-edge) #e6ebf2;
   }
-}
-.side-credit {
-  margin: 0;
-  padding: 10px 16px 0;
-  overflow-wrap: anywhere;
-  color: var(--muted);
-  font-size: 12px;
 }
 .side-own {
   width: calc(100% - 32px);
@@ -117,7 +118,7 @@
   .side-open {
     display: block;
   }
-  .side:not([data-open]) :is(.side-body, .side-mapped, .side-name) {
+  .side:not([data-open]) :is(.side-body, .side-mapped, .side-name, .side-credit) {
     display: none;
   }
 }
