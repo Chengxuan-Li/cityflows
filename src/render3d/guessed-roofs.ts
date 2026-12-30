@@ -3,6 +3,7 @@ import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Materi
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City, RoofShape } from '../schema';
+import { hasShapes, ruledKind, ruledShape, ruledSlope, type BuildingLook } from './building-look';
 import { addRange, type RoofSource, type SourceRange } from './context';
 import {
   ageOfStyle,
@@ -116,12 +117,19 @@ export function guessRoof(
   piece: Area,
   region: RoofRegion = 'neutral',
   verdict?: Pick<BuildingVerdict, 'age' | 'roof'>,
+  look?: BuildingLook,
 ) {
   if (mappedRoofShape(piece.roof) || verdict?.roof === 'flat' || verdict?.roof === 'mapped') return;
   const sub = piece.sub ?? '';
+  // The rules' shares, where they give any and the building is of a kind that follows them.
+  const ruled =
+    look && hasShapes(look) && ruledKind(sub) ? ruledShape(look, buildingSeed(piece)) : undefined;
+  if (ruled === 'flat') return;
   const heightM = tagTopM(piece);
   if (piece.rings.length !== 1)
-    return verdict ? courtyardRoof(piece, region, verdict.age, heightM) : undefined;
+    return verdict
+      ? courtyardRoof(piece, region, ruled ? 'old' : verdict.age, heightM, look)
+      : undefined;
   const ring = piece.rings[0]!;
   let area = 0,
     longest = 0;
@@ -139,6 +147,12 @@ export function guessRoof(
   const oldBlock =
     blockKinds.has(sub) && verdict?.age === 'old' && (region === 'tile' || region === 'slate');
   const oldShed = industrialKinds.has(sub) && verdict?.age === 'old';
+  if (ruled) {
+    if (heightM > 25 || heightM < 2.4 || area < 30 || area > 1500 || longest < 4) return;
+    const depth = Math.min(area / longest, longest);
+    const slope = (ruledSlope(look) ?? regionPitch[region]) * (0.9 + 0.2 * roll(seed, 4));
+    return { shape: ruled, roofM: ruledRise(piece, ruled, depth, slope), heightM, seed };
+  }
   if (flatKinds.has(sub) && !oldBlock && !oldShed) return;
   if (heightM > (oldBlock ? 25 : oldShed ? 15 : 20) || heightM < 2.4) return;
   if (area < 30 || area > (oldBlock ? 1500 : oldShed ? 3000 : 450) || longest < 4) return;
@@ -165,7 +179,11 @@ export function guessRoof(
           : heightM >= 12 && area >= 150 && u < mansardShare[region]
             ? 'mansard'
             : weighted(regionShapes[region], roll(seed, 3));
-  const slope = regionPitch[region] * (0.9 + 0.2 * roll(seed, 4)) * (modern || oldShed ? 0.6 : 1);
+  const pitch = ruledKind(sub) ? ruledSlope(look) : undefined;
+  const slope =
+    (pitch ?? regionPitch[region] * (modern || oldShed ? 0.6 : 1)) * (0.9 + 0.2 * roll(seed, 4));
+  if (pitch !== undefined)
+    return { shape, roofM: ruledRise(piece, shape, depth, slope), heightM, seed };
   // A lean-to at some 15 degrees over the whole depth; a mansard about a storey and a half; a
   // gambrel's steep lower slopes a little taller than a gable over the same depth.
   const roofM =
@@ -178,6 +196,15 @@ export function guessRoof(
             Math.max(oldShed ? 1.5 : 2, depth * slope * (shape === 'gambrel' ? 1.1 : 1)),
           );
   return { shape, roofM, heightM, seed };
+}
+
+/** The rise of a roof whose slope the rules give, m: the mapped `roof:height` where there is one. A
+ * mansard keeps its storey and a half, a lean-to half the slope over its whole depth. */
+function ruledRise(piece: Area, shape: Shape, depth: number, slope: number) {
+  if ((piece.roof?.heightM ?? 0) > 0) return piece.roof!.heightM!;
+  if (shape === 'mansard') return Math.min(4.5, Math.max(2.8, depth * 0.33));
+  if (shape === 'skillion') return Math.min(3, Math.max(0.3, depth * slope * 0.6));
+  return Math.min(9, Math.max(0.4, depth * slope * (shape === 'gambrel' ? 1.1 : 1)));
 }
 
 /** TASK-546: residential blocks, for the older ones' pitched and ring roofs. */
@@ -245,7 +272,13 @@ function lowRoof(
  * deep or more and the block 12 m tall. Residential and untagged blocks of 6 to 25 m and up to
  * 12,000 m²; older ones on four in five, post-war ones on two in five, half as often outside the
  * tile and slate regions; none where the verdict makes the walls new. */
-function courtyardRoof(piece: Area, region: RoofRegion, age: Age, heightM: number) {
+function courtyardRoof(
+  piece: Area,
+  region: RoofRegion,
+  age: Age,
+  heightM: number,
+  look?: BuildingLook,
+) {
   if (!['apartments', 'residential', 'yes', ''].includes(piece.sub ?? '')) return;
   if (heightM < 6 || heightM > 25 || (age !== 'old' && age !== 'postwar')) return;
   let area = 0,
@@ -271,7 +304,7 @@ function courtyardRoof(piece: Area, region: RoofRegion, age: Age, heightM: numbe
     region === 'slate' && depth >= 8 && heightM >= 12 && roll(seed, 2) < 0.45
       ? 'mansard'
       : 'hipped';
-  const slope = regionPitch[region] * (0.9 + 0.2 * roll(seed, 4));
+  const slope = (ruledSlope(look) ?? regionPitch[region]) * (0.9 + 0.2 * roll(seed, 4));
   const roofM =
     shape === 'mansard'
       ? Math.min(4.5, Math.max(2.8, depth * 0.33))
@@ -289,7 +322,7 @@ function weighted<T extends string>(weights: Partial<Record<T, number>>, u: numb
 /** The guessed roof over `source`'s piece, as the model city draws it (and lays snow on it), on
  * the piece's base: its roof and gable walls, or undefined where the piece keeps its flat roof. */
 export function guessedRoof(source: RoofSource, region: RoofRegion) {
-  const guess = guessRoof(source.piece, region, source.verdict);
+  const guess = guessRoof(source.piece, region, source.verdict, source.look);
   if (!guess) return undefined;
   const built = buildRoof({
     ...source.piece,
@@ -319,6 +352,7 @@ export const finishOf = (source: RoofSource, shape: RoofShape, region: RoofRegio
         buildingSeed(source.outline),
         source.style ? ageOfStyle(source.style[1]) : undefined,
         source.theme && themes[source.theme].roof,
+        source.look,
       );
 
 /** TASK-544: the penthouse on `source`'s roof (facade-style.ts `penthouseOf`), if it has one: a

@@ -1,0 +1,63 @@
+import { hashText } from '../../geo/seed';
+import { roofOrder } from '../../render3d/building-look';
+import type { Rules } from '../contract';
+
+/** What a set of rules draws, without who made it. */
+export type RuleValues = Pick<
+  Rules,
+  | 'defaultHeightM'
+  | 'apartmentHeightM'
+  | 'roofShapes'
+  | 'roofPitchDeg'
+  | 'roofColours'
+  | 'flatRoofColours'
+  | 'wallColours'
+>;
+
+/** A name for the values of a set of rules: equal values, equal version, whatever the set is called. */
+export function versionOf(rules: RuleValues): string {
+  const colours = (list: Rules['wallColours'] | undefined) =>
+    list?.map(({ colour, share }) => [colour.toLowerCase(), share]) ?? null;
+  const text = JSON.stringify([
+    rules.defaultHeightM,
+    rules.apartmentHeightM ?? rules.defaultHeightM,
+    roofOrder.map((shape) => rules.roofShapes[shape] ?? 0),
+    rules.roofPitchDeg,
+    ...[rules.roofColours, rules.flatRoofColours, rules.wallColours].map(colours),
+  ]);
+  return [hashText(text), hashText(`${text}#`)]
+    .map((n) => n.toString(36).padStart(7, '0'))
+    .join('');
+}
+
+/** The rules with the version of their values. */
+export const named = (rules: Omit<Rules, 'version'>): Rules => ({
+  ...rules,
+  version: versionOf(rules),
+});
+
+/** The app's own look: every choice left to the generators. */
+export const current: Rules = named({
+  name: 'current',
+  defaultHeightM: 10,
+  roofShapes: {},
+  roofPitchDeg: 0,
+  roofColours: [],
+  wallColours: [],
+});
+
+const evenly = (...colours: string[]) => colours.map((colour) => ({ colour, share: 1 }));
+
+/** A simple default for anywhere in the world: houses of two storeys and blocks of four, as many
+ * flat roofs as pitched ones, in quiet colours. */
+export const plain: Rules = named({
+  name: 'plain',
+  author: 'CityFlows',
+  defaultHeightM: 6,
+  apartmentHeightM: 12,
+  roofShapes: { flat: 0.5, gabled: 0.33, hipped: 0.17 },
+  roofPitchDeg: 25,
+  roofColours: evenly('#8c6f60', '#9a8478', '#7a7570', '#a39a90'),
+  flatRoofColours: evenly('#b8b4ac', '#c6c2ba', '#a9a6a0'),
+  wallColours: evenly('#e8e2d6', '#ddd5c6', '#d2c8b8', '#efece6', '#c9c2b8'),
+});
