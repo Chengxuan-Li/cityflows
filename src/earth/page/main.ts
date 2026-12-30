@@ -5,6 +5,7 @@ import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { tileAt, tileKey, type BuildReply, type Camera, type FetchTile } from '../contract';
 import { plain } from '../rules';
 import { wireInvitations } from '../invite/dialog';
+import { watchLoss } from '../fallback/trouble';
 import { wireDrop } from '../drop';
 import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
@@ -259,6 +260,8 @@ function keepAddress() {
   const text = addressOf(viewOf());
   if (text !== location.hash) history.replaceState(null, '', text);
 }
+// On the way the place that was chosen is what counts.
+watchLoss(map, () => history.replaceState(null, '', addressOf(bound ?? viewOf())));
 
 // ---------------------------------------------------------------------------------------------
 // Going to a place.
