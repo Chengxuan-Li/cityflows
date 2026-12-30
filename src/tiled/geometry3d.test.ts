@@ -365,5 +365,25 @@ describe('3D tiles', () => {
       FAR_STEP_M,
     );
     expect(again.bytes).toEqual(stepped.bytes);
+    // On the world's grid: a vertex comes back the same from a tile whose corner is on no grid of
+    // the step (two tiles' shared edge stays closed).
+    const odd = { x: 1000.3, z: 1999.71 };
+    const c = decodeTile3d(
+      encodeTile3d(
+        FAR3D_KIND,
+        [0, 0],
+        odd,
+        { farBuildings: building },
+        [],
+        undefined,
+        undefined,
+        FAR_STEP_M,
+      ).bytes,
+    ).meshes.farBuildings!;
+    const world = (m: typeof b, o: { x: number; z: number }) =>
+      [...m.attributes.position!.array].map(
+        (v, i) => v + (i % 3 === 0 ? o.x : i % 3 === 2 ? o.z : 0),
+      );
+    world(c, odd).forEach((v, i) => expect(v).toBeCloseTo(world(b, origin)[i]!, 3));
   });
 });

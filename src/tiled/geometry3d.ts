@@ -111,7 +111,7 @@ export interface Tile3dMeta {
       triangles: number;
       /** 2 or 4: the index's bytes a value (`<mesh>:index`, byte planes). */
       indexBytes: number;
-      /** TASK-728: stored by steps (`stepMeshes`): the index in `<mesh>:index:steps`, and each
+      /** TASK-728: stored by steps (`storedMesh`): the index in `<mesh>:index:steps`, and each
        * attribute with a `step` in `<mesh>:<attribute>:steps`. */
       steps?: boolean;
       attributes: StoredAttribute[];
@@ -374,13 +374,15 @@ function quantised(
   stepM?: number,
 ): { array: TiledArray; normalized: boolean } {
   const values = attribute.array;
+  // To the step on the world's grid, so a vertex two tiles share stays one (a tile's corner is on
+  // no grid of the step).
   const round = (v: number) => (stepM && STEPPED.has(name) ? Math.round(v / stepM) * stepM : v);
   if (name === 'position') {
     const out = new Float32Array(values.length);
     for (let i = 0; i < values.length; i += 3) {
-      out[i] = round(values[i]! - origin.x);
+      out[i] = round(values[i]!) - origin.x;
       out[i + 1] = round(values[i + 1]!);
-      out[i + 2] = round(values[i + 2]! - origin.z);
+      out[i + 2] = round(values[i + 2]!) - origin.z;
     }
     return { array: out, normalized: false };
   }
@@ -426,11 +428,15 @@ export function unplanes(bytes: Uint8Array, size: number): Uint16Array | Uint32A
 }
 
 /** TASK-728: the far tiers' meshes (the far tiles, the far water) are stored by steps
- * (`stepMeshes`): their positions and the far buildings' and roads' middles (`farCentre`) to this
- * many metres. Seen from where those tiers show (hundreds of metres out at the nearest; the far
- * tier's error is 5 m, lod.ts), 6 cm is nothing; the far water also lies under the near water
- * (its own tile's, the same triangles), where it moves by 3 cm at most. */
+ * (`storedMesh`): their positions and the far buildings' and roads' middles (`farCentre`) to this
+ * many metres, on the world's grid. Seen from where those tiers show (hundreds of metres out at
+ * the nearest; the far tier's error is 5 m, lod.ts), 6 cm is nothing; the far water also lies
+ * under the near water (its own tile's, the same triangles), where it moves by 3 cm at most. */
 export const FAR_STEP_M = 1 / 16;
+/** TASK-728: the terrain ground (layer `ground`, drawn near) stored by steps to this many metres:
+ * 4 mm, where its x and z were on a 1/1024 m grid already (ground/build.ts `snapped`) and the
+ * paths and roads lie 5 cm and more over it. A third of its bytes. */
+export const GROUND_STEP_M = 1 / 256;
 /** The Float32 attributes rounded to the step; the others are stored by steps exactly (their
  * bits). */
 const STEPPED = new Set(['position', 'farCentre']);
@@ -445,13 +451,20 @@ const unzigzag = (z: number) => (z >>> 1) ^ -(z & 1);
  * middle, seed and facade: the steps are small or 0, a third to a half of the bytes gzipped of the
  * floats as they are (Frankfurt's centre).
  */
-export function toSteps(values: Float32Array, itemSize: number, stepM: number): Uint8Array {
+export function toSteps(
+  values: Float32Array,
+  itemSize: number,
+  stepM: number,
+  offsets: readonly number[] = [],
+): Uint8Array {
   const n = values.length / itemSize;
   const bits = new Int32Array(values.buffer, values.byteOffset, values.length);
   const out = new Uint32Array(values.length);
   for (let c = 0; c < itemSize; c++)
     for (let v = 0, last = 0; v < n; v++) {
-      const k = stepM ? Math.round(values[v * itemSize + c]! / stepM) : bits[v * itemSize + c]!;
+      const k = stepM
+        ? Math.round((values[v * itemSize + c]! - (offsets[c] ?? 0)) / stepM)
+        : bits[v * itemSize + c]!;
       out[c * n + v] = zigzag((k - last) | 0);
       last = k;
     }
@@ -459,7 +472,12 @@ export function toSteps(values: Float32Array, itemSize: number, stepM: number): 
 }
 
 /** `toSteps` read back. */
-export function fromSteps(bytes: Uint8Array, itemSize: number, stepM: number): Float32Array {
+export function fromSteps(
+  bytes: Uint8Array,
+  itemSize: number,
+  stepM: number,
+  offsets: readonly number[] = [],
+): Float32Array {
   const steps = unplanes(bytes, 4);
   const n = steps.length / itemSize;
   const out = new Float32Array(steps.length);
@@ -467,7 +485,7 @@ export function fromSteps(bytes: Uint8Array, itemSize: number, stepM: number): F
   for (let c = 0; c < itemSize; c++)
     for (let v = 0, last = 0; v < n; v++) {
       last = (last + unzigzag(steps[c * n + v]!)) | 0;
-      if (stepM) out[v * itemSize + c] = last * stepM;
+      if (stepM) out[v * itemSize + c] = last * stepM + (offsets[c] ?? 0);
       else bits[v * itemSize + c] = last;
     }
   return out;
@@ -498,17 +516,39 @@ export function indexFromSteps(bytes: Uint8Array, vertices: number): Uint16Array
   return out;
 }
 
+/** Where the world's grid of `stepM` lies from a tile's corner (`origin`), by position component:
+ * its positions are on it (`quantised`). */
+const gridOffsets = (origin: { x: number; z: number }, stepM: number) =>
+  stepM
+    ? [
+        Math.round(origin.x / stepM) * stepM - origin.x,
+        0,
+        Math.round(origin.z / stepM) * stepM - origin.z,
+      ]
+    : [];
+
 /** TASK-728: a welded mesh's stored arrays (by name, from `prefix`, e.g. `farBuildings:`) and its
  * attributes' entries: by steps where `stepM` is given (`toSteps`: its Float32 attributes, with
- * `STEPPED` ones in whole `stepM`; `indexToSteps`), else as they are (the index in byte planes). */
-export function storedMesh(mesh: PlainMesh, prefix: string, stepM?: number) {
+ * `STEPPED` ones in whole `stepM`, the positions on the world's grid from the tile's corner
+ * `origin`; `indexToSteps`), else as they are (the index in byte planes). */
+export function storedMesh(
+  mesh: PlainMesh,
+  prefix: string,
+  origin: { x: number; z: number },
+  stepM?: number,
+) {
   const arrays: Record<string, TiledArray> = {};
   const attributes: StoredAttribute[] = [];
   for (const [name, a] of Object.entries(mesh.attributes)) {
     const entry: StoredAttribute = { name, itemSize: a.itemSize, normalized: a.normalized };
     if (stepM !== undefined && a.array instanceof Float32Array) {
       entry.step = STEPPED.has(name) ? stepM : 0;
-      arrays[`${prefix}${name}:steps`] = toSteps(a.array, a.itemSize, entry.step);
+      arrays[`${prefix}${name}:steps`] = toSteps(
+        a.array,
+        a.itemSize,
+        entry.step,
+        name === 'position' ? gridOffsets(origin, entry.step) : [],
+      );
     } else arrays[`${prefix}${name}`] = a.array;
     attributes.push(entry);
   }
@@ -522,12 +562,13 @@ export function storedMesh(mesh: PlainMesh, prefix: string, stepM?: number) {
   return { arrays, attributes, extra, ...(stepM !== undefined && { steps: true as const }) };
 }
 
-/** A stored mesh read back (`storedMesh`): its index and attributes from `arrays`, those by steps
- * decoded; `what` names it in an error. */
+/** A stored mesh read back (`storedMesh`, its tile's corner `origin`): its index and attributes
+ * from `arrays`, those by steps decoded; `what` names it in an error. */
 export function readMesh(
   arrays: Record<string, TiledArray>,
   prefix: string,
   m: { vertices: number; indexBytes: number; steps?: boolean; attributes: StoredAttribute[] },
+  origin: { x: number; z: number },
   what: string,
 ): PlainMesh {
   const bytesOf = (name: string) => {
@@ -544,7 +585,12 @@ export function readMesh(
   for (const { name, itemSize, normalized, step } of m.attributes) {
     if (step !== undefined) {
       mesh.attributes[name] = {
-        array: fromSteps(bytesOf(`${prefix}${name}:steps`), itemSize, step),
+        array: fromSteps(
+          bytesOf(`${prefix}${name}:steps`),
+          itemSize,
+          step,
+          name === 'position' ? gridOffsets(origin, step) : [],
+        ),
         itemSize,
         normalized,
       };
@@ -559,7 +605,7 @@ export function readMesh(
 
 /** The mesh's attributes (as `quantised` keeps them) and its vertices welded: equal ones made one
  * through the index, the triangles as they were; with `stepM`, its positions and `farCentre` to
- * that many metres first (`FAR_STEP_M`). */
+ * that many metres on the world's grid first (`FAR_STEP_M`, `GROUND_STEP_M`). */
 export function welded(
   mesh: MeshSource,
   origin: { x: number; z: number },
@@ -685,7 +731,7 @@ export function encodeTile3d(
         if (v < min[k]!) min[k] = v;
         if (v > max[k]!) max[k] = v;
       }
-    const stored = storedMesh(mesh, `${name}:`, stepM);
+    const stored = storedMesh(mesh, `${name}:`, origin, stepM);
     meta.meshes[name] = {
       vertices: p.length / 3,
       triangles: mesh.index.length / 3,
@@ -733,7 +779,7 @@ export function decodeTile3d(file: TiledFile | Uint8Array) {
   const meta = tiled.meta;
   const meshes: Partial<Record<MeshKind, PlainMesh>> = {};
   for (const [name, m] of Object.entries(meta.meshes)) {
-    const mesh = readMesh(tiled.arrays, `${name}:`, m, '3D tile');
+    const mesh = readMesh(tiled.arrays, `${name}:`, m, meta.origin, '3D tile');
     // TASK-722: a palette's index, stored as its steps.
     const index = mesh.attributes.colourIndex;
     if (meta.palette && index?.array instanceof Uint8Array)

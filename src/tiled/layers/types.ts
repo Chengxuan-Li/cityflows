@@ -51,8 +51,8 @@ export interface LayerBuilder {
    * (`layerCacheName`), so a new format is built again rather than taken from the cache under the
    * same builder version. Without it, the layer's cache key is as before. */
   format?: number;
-  /** TASK-728: its meshes stored by steps to this many metres (geometry3d.ts `FAR_STEP_M`: a far
-   * tier's layer; a page before it cannot read them). */
+  /** TASK-728: its meshes stored by steps to this many metres (geometry3d.ts `storedMesh`: the far
+   * water, the terrain ground; a page before it cannot read them). */
   stepM?: number;
   /** Once a place, before its tiles (whole-place work to cut later). */
   prepare?(ctx: LayerBuildContext): void | Promise<void>;

@@ -33,7 +33,8 @@ export interface LayerTileMeta {
 }
 
 /** A layer tile's file (before gzip), or null when the content holds nothing; with `stepM`
- * (TASK-728: the far water, geometry3d.ts `FAR_STEP_M`), its meshes stored by steps. */
+ * (TASK-728: the far water, the terrain ground: geometry3d.ts `FAR_STEP_M`, `GROUND_STEP_M`), its
+ * meshes stored by steps. */
 export function encodeLayerTile(
   layer: string,
   key: string,
@@ -57,7 +58,7 @@ export function encodeLayerTile(
         if (v < min[k]!) min[k] = v;
         if (v > max[k]!) max[k] = v;
       }
-    const stored = storedMesh(mesh, `m:${name}:`, stepM);
+    const stored = storedMesh(mesh, `m:${name}:`, origin, stepM);
     meta.meshes[name] = {
       vertices: p.length / 3,
       triangles: mesh.index.length / 3,
@@ -104,7 +105,7 @@ export function decodeLayerTile(bytes: Uint8Array): LayerTile {
   const meta = tiled.meta;
   const meshes: Record<string, PlainMesh> = {};
   for (const [name, m] of Object.entries(meta.meshes))
-    meshes[name] = readMesh(tiled.arrays, `m:${name}:`, m, 'layer tile');
+    meshes[name] = readMesh(tiled.arrays, `m:${name}:`, m, meta.origin, 'layer tile');
   const instances: LayerTile['instances'] = {};
   for (const [set, { attributes }] of Object.entries(meta.instances)) {
     const out: LayerTile['instances'][string] = {};
