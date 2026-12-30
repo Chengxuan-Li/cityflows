@@ -53,13 +53,29 @@ const levels = (asked: BuildRequest[]) =>
   );
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+const featuresAt = (tile: TileId, buildings: number): TileFeatures => ({
+  tile,
+  frame: frameOf(tile),
+  features: Array.from({ length: buildings }, (_, i) => ({
+    kind: 'area',
+    class: 'building',
+    rings: [],
+    ref: `${i}`,
+  })),
+  source: 'overture',
+  release: 'test',
+});
+
 /** A stream with workers that answer when told to. */
 function setUp({
   maxBytes = 1e9,
   workers = 1,
   detailOf,
   heedsDetail = true,
+  late,
 }: {
+  /** With quick first answers, that lack so many of a tile's three buildings. */
+  late?: number;
   maxBytes?: number;
   workers?: number;
   detailOf?: (distanceM: number) => Detail;
@@ -69,13 +85,10 @@ function setUp({
   const waiting: { reply: (answer: BuildReply) => void; request: BuildRequest }[] = [];
   let ended = 0;
   const fetchTile = vi.fn((z: 14, x: number, y: number): Promise<TileFeatures> =>
-    Promise.resolve({
-      tile: { z, x, y },
-      frame: frameOf({ z, x, y }),
-      features: [],
-      source: 'overture',
-      release: 'test',
-    }),
+    Promise.resolve(featuresAt({ z, x, y }, 3)),
+  );
+  const fetchTileFirst = vi.fn((z: 14, x: number, y: number) =>
+    Promise.resolve({ ...featuresAt({ z, x, y }, 3 - late!), partial: true }),
   );
   const stream = new RingStream(
     {
@@ -95,6 +108,7 @@ function setUp({
       rules: rules('r'),
       maxBytes,
       detailOf,
+      ...(late !== undefined && { fetchTileFirst }),
     },
     workers,
   );
@@ -127,6 +141,7 @@ function setUp({
   return {
     stream,
     fetchTile,
+    fetchTileFirst,
     asked,
     changes,
     answer,
@@ -241,11 +256,12 @@ describe('the ring stream', () => {
     const { stream, all, asked, changes } = setUp({ detailOf: far });
     stream.setView(camera());
     await all();
-    const first = levels(asked);
-    expect(first[0]![1]).toBe('town');
+    // The last level each tile was asked for.
+    const first = new Map(levels(asked));
+    expect([...first.values()]).toContain('town');
     for (const [key, detail] of first)
       expect(detail, key).toBe(far(distanceTo(tileOf(key), camera())));
-    const light = first.filter(([, detail]) => detail === 'light').map(([key]) => key);
+    const light = [...first].filter(([, detail]) => detail === 'light').map(([key]) => key);
     expect(light.length).toBeGreaterThan(0);
     changes.length = 0;
     stream.setView(camera({ lon: 7.87 }));
@@ -253,6 +269,19 @@ describe('the ring stream', () => {
     const rebuilt = changes.flatMap((change) => change.rebuilt);
     expect(rebuilt.map(({ tile }) => tileKey(tile)).some((key) => light.includes(key))).toBe(true);
     expect(changes.reduce((sum, { buildingsChanged }) => sum + buildingsChanged, 0)).toBe(0);
+  });
+
+  it('fetches the nearest tile alone, and shows every tile light before any is built again', async () => {
+    const { stream, all, asked, fetchTile } = setUp({ detailOf: () => 'town' });
+    stream.setView(camera());
+    expect(fetchTile).toHaveBeenCalledTimes(1);
+    await all();
+    const count = tilesInView(camera()).length;
+    const order = levels(asked).map(([, detail]) => detail);
+    expect(order).toEqual([
+      ...Array.from({ length: count }, () => 'light'),
+      ...Array.from({ length: count }, () => 'town'),
+    ]);
   });
 
   it('keeps a level until a tile is well past the limit', async () => {
@@ -276,11 +305,57 @@ describe('the ring stream', () => {
 
   it('does not build for ever with a build that does not heed the level', async () => {
     const { stream, all, asked } = setUp({ detailOf: far, heedsDetail: false });
+    stream.setView(camera());
+    await all();
+    const count = levels(asked).length;
     for (let i = 0; i < 3; i++) {
       stream.setView(camera());
       await all();
     }
-    expect(levels(asked)).toHaveLength(tilesInView(camera()).length);
+    expect(levels(asked)).toHaveLength(count);
+  });
+
+  it('shows every first answer, then the full ones, without a change of the rules', async () => {
+    const { stream, all, asked, changes, list } = setUp({ late: 1, workers: 9 });
+    stream.setView(camera());
+    await all();
+    const count = tilesInView(camera()).length;
+    const partial = asked.flatMap((request) =>
+      request.type === 'build' ? [request.features.partial ?? false] : [],
+    );
+    expect(partial).toEqual([
+      ...Array.from({ length: count }, () => true),
+      ...Array.from({ length: count }, () => false),
+    ]);
+    expect(list('added')).toHaveLength(count);
+    expect(list('rebuilt')).toHaveLength(count);
+    expect(changes.reduce((sum, { buildingsChanged }) => sum + buildingsChanged, 0)).toBe(0);
+  });
+
+  it('does not build a full answer that has nothing more', async () => {
+    const { stream, all, builds, fetchTile } = setUp({ late: 0 });
+    stream.setView(camera());
+    await all();
+    const count = tilesInView(camera()).length;
+    expect(fetchTile).toHaveBeenCalledTimes(count);
+    expect(builds()).toHaveLength(count);
+  });
+
+  it('does without a first answer that fails, and keeps one whose full answer fails', async () => {
+    const { stream, all, fetchTile, fetchTileFirst, list, dropped, changes } = setUp({
+      late: 1,
+      workers: 9,
+    });
+    fetchTileFirst.mockRejectedValueOnce(new Error('503'));
+    fetchTile.mockResolvedValueOnce(featuresAt(tilesInView(camera())[0]!, 3));
+    fetchTile.mockRejectedValueOnce(new Error('503'));
+    stream.setView(camera());
+    await all();
+    const count = tilesInView(camera()).length;
+    expect(list('added')).toHaveLength(count);
+    expect(list('rebuilt')).toHaveLength(count - 2);
+    expect(dropped()).toHaveLength(0);
+    expect(changes.flatMap(({ failed }) => failed)).toHaveLength(1);
   });
 
   it('says nothing after it was ended', async () => {
