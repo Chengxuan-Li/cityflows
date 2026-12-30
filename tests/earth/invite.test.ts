@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Rules } from '../../src/earth/contract';
 import { firstObject, readAnswer } from '../../src/earth/invite/answer';
 import { creditLine } from '../../src/earth/invite/credit';
+import { whose } from '../../src/earth/page/whose';
 import {
   MAX_URL,
   REPOSITORY,
@@ -112,7 +113,15 @@ describe('the issue that proposes rules', () => {
     // Only our own fence opens and closes a block.
     expect(lines.filter((line) => /^\s*```/.test(line))).toEqual(['```json', '```']);
     expect(lines.filter((line) => line.includes('<')).length).toBe(5);
-    expect(creditLine(rules)).toBe(`${rules.name}, by ${rules.author}`);
+  });
+
+  it('is told as the page tells it: what the file says of itself is its claim', () => {
+    expect(creditLine(whose(rulesOf(text), 'pasted', plain))).toBe(
+      'Pasted rules: Test town\nsays: by Zoë',
+    );
+    expect(creditLine(whose(named({ ...plain, defaultHeightM: 9 }), 'pasted', plain))).toMatch(
+      /^Pasted rules: /,
+    );
   });
 
   it('stays under the length an address may have, also for the largest file', () => {

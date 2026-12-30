@@ -24,9 +24,9 @@ interface Parts {
   /** The rules panel (rules-wire.ts), which has made its parts. */
   panel: HTMLElement;
   camera(): Camera;
-  stream(own: Rules): Stream;
-  /** Whether "before" is built before it is asked for. */
-  ahead: boolean;
+  stream(own: Rules, hold: () => boolean): Stream;
+  /** Whether "before" may be built before it is asked for, now. */
+  ahead(): boolean;
   /** The side of the second shadow map, and whether it has shadows now. */
   shadowPx: number;
   shadows(): boolean;

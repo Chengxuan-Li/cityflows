@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { Vector4 } from 'three';
 import { buildTile } from '../../src/earth/build';
 import type { TileFeatures } from '../../src/earth/contract';
-import { linesOf, sourceOf } from '../../src/earth/page/building-card';
+import { linesOf, origin, sourceOf } from '../../src/earth/page/building-card';
 import { mappedRoofs } from '../../src/earth/page/mapped-roofs';
 import { buildingOfVertices, hitOf, onePixel } from '../../src/earth/page/picking';
 import { plain } from '../../src/earth/rules';
@@ -83,11 +83,29 @@ describe("the building's card", () => {
       'x',
     );
     expect(lines).toEqual([
-      { name: 'Height', value: '12 m', from: 'mapped (A survey)' },
-      { name: 'Roof shape', value: 'Half hipped', from: 'mapped' },
-      { name: 'Roof pitch', value: 'Roof 3.5 m high', from: 'mapped' },
-      { name: 'Roof colour', value: 'Roof tiles', from: 'mapped' },
-      { name: 'Wall colour', value: '#c8b9a0', colour: '#c8b9a0', from: 'mapped' },
+      { name: 'Height', value: '12 m', from: 'from A survey' },
+      { name: 'Roof shape', value: 'Half hipped', from: 'mapped (OpenStreetMap)' },
+      { name: 'Roof pitch', value: 'Roof 3.5 m high', from: 'mapped (OpenStreetMap)' },
+      { name: 'Roof colour', value: 'Roof tiles', from: 'mapped (OpenStreetMap)' },
+      { name: 'Wall colour', value: '#c8b9a0', colour: '#c8b9a0', from: 'mapped (OpenStreetMap)' },
+    ]);
+  });
+
+  it('does not call mapped what a machine worked out', () => {
+    expect(
+      [
+        'osm:way/1',
+        'Microsoft ML Buildings',
+        'Google Open Buildings',
+        'USGS Lidar',
+        'constructor',
+      ].map(origin),
+    ).toEqual([
+      'mapped (OpenStreetMap)',
+      'estimated (Microsoft ML Buildings)',
+      'estimated (Google Open Buildings)',
+      'from USGS Lidar',
+      'from constructor',
     ]);
   });
 

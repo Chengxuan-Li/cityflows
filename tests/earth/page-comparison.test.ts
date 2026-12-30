@@ -33,7 +33,7 @@ const told = (change: Partial<StreamChange>): StreamChange => ({
 function setUp({ ahead = false } = {}) {
   const town = { clipTo: vi.fn<Side['clipTo']>() };
   const sides: { shown: Set<string>; clip?: number[]; open: boolean; rules: Rules }[] = [];
-  const streams: (Stream & { disposed: boolean })[] = [];
+  const streams: (Stream & { disposed: boolean; hold: () => boolean })[] = [];
   const comparison: Comparison = new Comparison({
     town,
     camera: () => camera,
@@ -47,22 +47,22 @@ function setUp({ ahead = false } = {}) {
       };
     },
     close: () => void (sides.at(-1)!.open = false),
-    stream(rules) {
+    stream(rules, hold) {
       sides.at(-1)!.rules = rules;
       const stream = {
-        ...{ setView: vi.fn(), setRules: vi.fn(), onChange: null, disposed: false },
+        ...{ setView: vi.fn(), setRules: vi.fn(), onChange: null, disposed: false, hold },
         dispose: () => void (stream.disposed = true),
       };
       streams.push(stream);
       return stream;
     },
-    ahead,
+    ahead: () => ahead,
     onNews: () => {},
   });
   /** The town on screen stands, at `town`; and the second one's loader reports. */
   comparison.heard(told({ added: tiles.map((tile) => built(tile, 'town')) }));
   const report = (change: Partial<StreamChange>) => streams.at(-1)!.onChange!(told(change));
-  return { comparison, town, sides, streams, report };
+  return { comparison, town, sides, streams, report, weak: () => void (ahead = false) };
 }
 
 beforeEach(() => void vi.useFakeTimers());
@@ -149,6 +149,51 @@ describe('comparing before and after', () => {
     drawn(next);
     vi.advanceTimersByTime(5000);
     expect([streams.length, streams[0]!.disposed]).toEqual([1, true]);
+  });
+
+  /** Built ahead, and all of it light. */
+  function aheadOf() {
+    const all = setUp({ ahead: true });
+    all.comparison.setRules(own, changed);
+    all.comparison.heard(
+      told({ added: tiles.map((tile) => ({ ...built(tile, 'town'), rules: changed.version })) }),
+    );
+    vi.advanceTimersByTime(500);
+    all.report({ added: tiles.map((tile) => built(tile, 'light')) });
+    return { ...all, asked: vi.mocked(all.streams[0]!.setView).mock.calls };
+  }
+
+  it('is light until it is asked for, and then opens as it is', () => {
+    const { comparison, streams, asked } = aheadOf();
+    vi.advanceTimersByTime(3000);
+    expect([streams[0]!.hold(), asked.length]).toEqual([true, 1]);
+    comparison.toggle();
+    expect([comparison.state, streams[0]!.hold(), asked.length]).toEqual(['on', false, 2]);
+  });
+
+  it('gets its windows ahead only when the visitor rests', () => {
+    const { comparison, streams, asked } = aheadOf();
+    vi.advanceTimersByTime(4000);
+    comparison.setView(camera);
+    vi.advanceTimersByTime(4000);
+    expect(streams[0]!.hold()).toBe(true);
+    vi.advanceTimersByTime(2000);
+    expect([comparison.state, streams[0]!.hold(), asked.length]).toEqual(['off', false, 3]);
+  });
+
+  it('is given up at the next look where the graphics card proves weak, unless it is shown', () => {
+    for (const open of [false, true]) {
+      const { comparison, sides, streams, weak } = aheadOf();
+      if (open) comparison.toggle();
+      weak();
+      comparison.setView(camera);
+      expect([sides[0]!.open, streams[0]!.disposed]).toEqual([open, !open]);
+      if (open) continue;
+      vi.advanceTimersByTime(20_000);
+      expect(streams.length).toBe(1);
+      comparison.toggle();
+      expect([comparison.state, streams.length]).toEqual(['preparing', 2]);
+    }
   });
 
   it('gives up what it built ahead when the rules are the place’s own again', () => {

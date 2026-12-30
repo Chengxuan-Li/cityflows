@@ -138,7 +138,8 @@
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 8;
+  white-space: pre-line;
 }
 .fix-count {
   font-weight: 600;

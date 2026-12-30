@@ -41,9 +41,9 @@ const markup = `
     <p class="side-count" role="status"></p>
     <p class="side-mapped"></p>
     <p class="side-name"></p>
+    <p class="side-credit"></p>
   </div>
   <div class="side-body" id="side-body">
-    <p class="side-credit"></p>
     <button type="button" class="side-own">Reset to this place's own rules</button>
   </div>`;
 

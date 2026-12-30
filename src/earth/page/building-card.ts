@@ -17,6 +17,28 @@ export interface Line {
   from: string;
 }
 
+/** What the sources that Overture names for its buildings are; the page asked sixteen towns round the
+ * world for them. `estimated`: worked out by a machine, mostly from pictures taken from above. */
+const SOURCES: Record<string, 'mapped' | 'estimated' | 'from'> = {
+  OpenStreetMap: 'mapped',
+  'Microsoft ML Buildings': 'estimated',
+  'Google Open Buildings': 'estimated',
+  // Buildings of East Asia, from satellite pictures.
+  'doi:10.5281/zenodo.8174931': 'estimated',
+  // Measured, or drawn by an office or a community.
+  'USGS Lidar': 'from',
+  'Esri Community Maps': 'from',
+  'City of Vancouver': 'from',
+  'Instituto Geográfico Nacional (España)': 'from',
+};
+
+/** Where a value of the map is from, and of which kind that is. */
+export function origin(source: string) {
+  const name = source.startsWith('osm:') ? 'OpenStreetMap' : source;
+  const kind = Object.hasOwn(SOURCES, name) ? SOURCES[name]! : 'from';
+  return kind === 'from' ? `from ${name}` : `${kind} (${name})`;
+}
+
 const words = (text: string) => {
   const plain = text.replace(/[_-]+/g, ' ').trim();
   return plain.charAt(0).toUpperCase() + plain.slice(1);
@@ -27,11 +49,12 @@ const metres = (m: number) => `${Number(m.toFixed(1))} m`;
 /** The card's values. Whose the rules are comes from the page, not from the rules themselves. */
 export function linesOf(said: Explained, building: ContextAreaFeature, ruleName: string): Line[] {
   const { sources = {}, roof } = building;
-  /** A mapped value names its source where that is not the building's. */
+  /** A value without a source of its own has the building's. */
   const from = (how: From, ...fields: AreaSourced[]) => {
     if (how !== 'mapped') return how === 'rule' ? `rule: ${ruleName}` : 'generated';
-    const source = fields.map((field) => sources[field]?.source).find(Boolean);
-    return source ? `mapped (${source.startsWith('osm:') ? 'OpenStreetMap' : source})` : 'mapped';
+    const source = [...fields, 'rings' as const].map((field) => sources[field]?.source);
+    const first = source.find(Boolean);
+    return first ? origin(first) : 'mapped';
   };
   const { heightM, roofShape, roofPitchDeg, roofColour, wallColour } = said;
   const colour = (
@@ -230,7 +253,7 @@ export function wireCard({ map, town, compare, features, told, panel, minZoom }:
       const link = make('a', '', osm.name);
       Object.assign(link, { href: osm.href, target: '_blank', rel: 'noopener' });
       notes.push(make('p', '', 'OpenStreetMap: ', link));
-    } else if (dataset) notes.push(make('p', '', `Outline: ${dataset}`));
+    } else if (dataset) notes.push(make('p', '', `Outline: ${origin(dataset)}`));
     if (overture) notes.push(make('p', 'card-id', `Overture: ${overture}`));
     notes.push(
       make('p', 'card-end', 'Mapped values always win. Edit the map, or change the rules.'),

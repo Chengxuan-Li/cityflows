@@ -223,10 +223,11 @@ describe('the count of buildings changed', () => {
     expect(count.in(inView)).toEqual({ changed: 2, counting: false });
   });
 
-  it('leaves out other levels, fuller answers and tiles that are gone', () => {
+  it('leaves out other levels and tiles that are gone', () => {
     const count = begun();
     count.heard(told({ rebuilt: [built(one, 'a', [5, 5, 5], { detail: 'light' })] }));
-    count.heard(told({ rebuilt: [built(one, 'b', [5, 5, 6, 7], { detail: 'light' })] }));
+    count.heard(told({ rebuilt: [built(one, 'b', [5, 5, 6], { detail: 'light' })] }));
+    count.heard(told({ rebuilt: [built(one, 'b', [1, 2, 9])] }));
     count.heard(told({ dropped: [two] }));
     expect(count.in(inView)).toEqual({ changed: 1, counting: false });
   });
@@ -241,6 +242,32 @@ describe('the count of buildings changed', () => {
     count.heard(told({ rebuilt: [built(one, 'c', [5, 5, 6], { detail: 'light' })] }));
     count.heard(told({ rebuilt: [built(two, 'c', [1, 2, 9])] }));
     expect(count.in(inView)).toEqual({ changed: 1, counting: false });
+  });
+
+  it('says so where buildings or a tile came after the change', () => {
+    const more = begun();
+    more.heard(told({ rebuilt: [built(one, 'b', [1, 2, 9]), built(two, 'b', [1, 2, 3])] }));
+    more.heard(told({ rebuilt: [built(one, 'b', [1, 2, 9, 4])] }));
+    expect(more.in(inView)).toEqual({ changed: 1, counting: false, atLeast: true });
+    const later = begun();
+    later.heard(told({ rebuilt: [built(one, 'b', [1, 2, 9])], dropped: [two] }));
+    later.heard(told({ added: [built(two, 'b', [1, 2, 3])] }));
+    expect(later.in(inView)).toEqual({ changed: 1, counting: false, atLeast: true });
+  });
+
+  it('loses no building where a tile changes its level between two steps of a slider', () => {
+    const count = begun();
+    count.heard(told({ rebuilt: inView.map((tile) => built(tile, 'b', [1, 8, 8])) }));
+    count.heard(told({ rebuilt: [built(one, 'b', [5, 5, 5], { detail: 'light' })] }));
+    count.want('c');
+    count.heard(told({ rebuilt: [built(one, 'c', [5, 5, 6], { detail: 'light' })] }));
+    count.heard(told({ rebuilt: [built(two, 'c', [1, 9, 9])] }));
+    expect(count.in(inView)).toEqual({ changed: 4, counting: false, atLeast: true });
+    // Back where the slider began.
+    count.want('a');
+    count.heard(told({ rebuilt: [built(one, 'a', [5, 5, 4], { detail: 'light' })] }));
+    count.heard(told({ rebuilt: [built(two, 'a', [1, 2, 3])] }));
+    expect(count.in(inView)).toEqual({ changed: 0, counting: false });
   });
 
   it('does not wait for a tile that cannot be built', () => {

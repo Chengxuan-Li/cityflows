@@ -3,6 +3,7 @@
 import './invite.css';
 import type { Rules } from '../contract';
 import type { Place } from '../page/address';
+import type { Whose } from '../page/whose';
 import { agentPrompt } from '../rules';
 import { readAnswer } from './answer';
 import { creditLine } from './credit';
@@ -12,10 +13,12 @@ import { RULES_OFFER, rulesIssue } from './issue';
 export interface PageRules {
   /** The rules on screen. */
   shown(): Rules | undefined;
+  /** Whose they are, by where they came from. */
+  told(): { whose: Whose } | undefined;
   /** Sets rules as the panel does. */
   apply(rules: Rules): void;
   /** The buildings in view that the last change drew otherwise. */
-  counted(): { changed: number; counting: boolean } | undefined;
+  counted(): { changed: number; counting: boolean; atLeast?: true } | undefined;
   /** What the address holds of them: nothing while they are the place's own. */
   inAddress(): string | undefined;
 }
@@ -179,14 +182,14 @@ export function wireInvitations({ panel, rules, place, label, at, link }: Parts)
     const now = rules.shown();
     // Back at the place's own rules there is nothing to propose.
     if (part('done').hidden || !now || !rules.inAddress()) return setDone(false);
-    part('name').textContent = creditLine(now);
+    part('name').textContent = creditLine(rules.told()!.whose);
     const count = rules.counted();
     const buildings = count?.changed === 1 ? 'building' : 'buildings';
     part('count').textContent = !count
       ? ''
       : count.counting
         ? 'Counting the buildings changed in view'
-        : `${count.changed.toLocaleString('en')} ${buildings} changed in view`;
+        : `${count.atLeast ? 'At least ' : ''}${count.changed.toLocaleString('en')} ${buildings} changed in view`;
     const issue = rulesIssue({ place: chosen, at: at(), rules: now, link: link() });
     const propose = part<HTMLAnchorElement>('propose');
     propose.href = issue.url;

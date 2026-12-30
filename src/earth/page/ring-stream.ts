@@ -81,8 +81,8 @@ const nothing = (): StreamChange => ({
 
 /** This loader's own options, beside the contract's. */
 interface RingOptions extends StreamOptions {
-  /** `direct`: each tile is built once, at its own level, for tiles nobody waits to see. */
-  settle?: 'direct';
+  /** While it says so, tiles stay at the level they are first built at. `setView` asks again. */
+  hold?: () => boolean;
 }
 
 export class RingStream implements Stream {
@@ -238,12 +238,14 @@ export class RingStream implements Stream {
         void this.fetch(entry);
       }
     const ready = inOrder.filter(({ features, job }) => features && !job);
-    const { detailOf, settle } = this.options;
-    const light = detailOf && settle !== 'direct';
+    const { detailOf, hold } = this.options;
     for (const entry of ready)
-      if (!entry.shown) this.build(entry, light ? FIRST_LEVEL : entry.detail);
+      if (!entry.shown) this.build(entry, detailOf ? FIRST_LEVEL : entry.detail);
+    // At the level they are shown at, so that what the rules changed can be counted.
     for (const entry of ready)
-      if (entry.shown && entry.shown.rules !== this.rulesCount) this.build(entry, entry.detail);
+      if (entry.shown && entry.shown.rules !== this.rulesCount)
+        this.build(entry, entry.shown.asked);
+    if (hold?.()) return;
     if (inOrder.some(({ rank, shown }) => rank < ASIDE && !shown)) return;
     for (const entry of ready) {
       // One build does for the level and for the full answer, if that is still to come.
