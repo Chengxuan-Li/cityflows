@@ -48,6 +48,18 @@ describe("a built tile's materials", () => {
     expect([depth('{', '}'), depth('(', ')')]).toEqual([0, 0]);
   });
 
+  it("reads in the light walls' shader what their mesh carries", () => {
+    const walls = buildTile(tile(street), current, { detail: 'light' }).meshes[0]!;
+    const { vertexShader, fragmentShader } = compiled(materialFor(walls.material));
+    const declared = [...vertexShader.matchAll(/^attribute \w+ (\w+);$/gm)].map(([, name]) => name);
+    expect(declared).toEqual(Object.keys(walls.attributes!));
+    for (const [, names] of fragmentShader.matchAll(/varying \w+ (vWindow[^;]*);/g))
+      for (const name of names!.split(', ')) expect(vertexShader).toContain(`${name} = `);
+    const depth = (open: string, close: string) =>
+      fragmentShader.split(open).length - fragmentShader.split(close).length;
+    expect([depth('{', '}'), depth('(', ')')]).toEqual([0, 0]);
+  });
+
   it('draws at `light` in the colours that the shader finds from the same numbers', () => {
     const churches = Array.from({ length: 12 }, (_, i) =>
       building(`church${i}`, i * 60, 0, 20, 40, {

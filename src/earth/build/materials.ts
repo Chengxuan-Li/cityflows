@@ -1,7 +1,7 @@
 import { MeshLambertMaterial, type Material, type MeshLambertMaterialParameters } from 'three';
 import { windowLitGlsl } from '../../render/lighting';
 import { head, looks } from '../../render3d/style-looks';
-import { facadeAttributes } from './writer';
+import { facadeAttributes, gridAttributes, type AttributeSizes } from './writer';
 
 // How the page draws the meshes of a built tile, by their `material`. `facades` are the walls and
 // roofs with the numbers the app's building shader reads: its windows, shopfronts, doors, brick and
@@ -17,6 +17,11 @@ const put = (code: string, chunk: string, by: string) => {
   if (code.split(chunk).length !== 2) throw new Error(`the shader has not one ${chunk}`);
   return code.replace(chunk, by);
 };
+
+const declared = (sizes: AttributeSizes) =>
+  Object.entries(sizes)
+    .map(([name, { itemSize: n }]) => `attribute ${n === 1 ? 'float' : `vec${n}`} ${name};\n`)
+    .join('');
 
 function painted(parameters: MeshLambertMaterialParameters = {}) {
   const material = new MeshLambertMaterial({ vertexColors: true, ...parameters });
@@ -62,11 +67,8 @@ function facades() {
       styleBuildingHue: { value: 0 },
       styleThemes: { value: null },
     });
-    const declared = Object.entries(facadeAttributes).map(
-      ([name, size]) => `attribute ${size === 1 ? 'float' : `vec${size}`} ${name};\n`,
-    );
     shader.vertexShader =
-      declared.join('') +
+      declared(facadeAttributes) +
       varyings +
       put(
         put(shader.vertexShader, '#include <color_vertex>', linearColours),
@@ -100,11 +102,57 @@ function facades() {
   return material;
 }
 
-// Bands of windows lie on their walls: from afar the depth cannot tell the two apart.
+/** The light level's walls: plain windows in bays and storeys (windows.ts `Grid`), which from afar
+ * fade to the mean of the wall as the app's do. */
+const gridVaryings = `
+varying vec2 vWindowAt;
+flat varying vec4 vWindowGlass, vWindowStreet, vWindowRows;
+`;
+function walls() {
+  const material = painted();
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      declared(gridAttributes) +
+      gridVaryings +
+      put(
+        put(shader.vertexShader, '#include <color_vertex>', linearColours),
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vWindowAt = windowAt;
+        vWindowGlass = windowGlass; vWindowStreet = windowStreet; vWindowRows = windowRows;`,
+      );
+    shader.fragmentShader =
+      gridVaryings +
+      `vec3 cfLinear(vec3 c) { return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, vec3(lessThanEqual(c, vec3(0.04045)))); }
+      ` +
+      put(
+        shader.fragmentShader,
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          float storeys = floor(vWindowRows.z * 255.0 + 0.5), wide = vWindowGlass.a;
+          vec2 at = vWindowAt, in1 = fract(at), px = max(fwidth(at), vec2(1e-5));
+          if (at.y < -0.001 || (vWindowStreet.a > 0.5 && at.y < 1.0))
+            diffuseColor.rgb = cfLinear(vWindowStreet.rgb);
+          float cols = 1.0 - smoothstep(0.5 * wide - px.x, 0.5 * wide + px.x, abs(in1.x - 0.5));
+          float rows = smoothstep(vWindowRows.x - px.y, vWindowRows.x + px.y, in1.y)
+            * (1.0 - smoothstep(vWindowRows.y - px.y, vWindowRows.y + px.y, in1.y));
+          float far = smoothstep(0.18, 0.42, max(px.x, px.y));
+          float pane = mix(cols * rows, wide * (vWindowRows.y - vWindowRows.x), far)
+            * step(0.0, at.y) * (1.0 - step(storeys, at.y));
+          diffuseColor.rgb = mix(diffuseColor.rgb, cfLinear(vWindowGlass.rgb), pane);
+        }`,
+      );
+  };
+  return material;
+}
+
+// The panes of a church lie on its walls: from afar the depth cannot tell the two apart.
 const panes = { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 };
 const made: Record<string, Material> = {};
 const makers: Record<string, () => Material> = {
   facades,
+  walls,
   glass: () => painted(panes),
 };
 

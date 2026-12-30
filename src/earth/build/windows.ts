@@ -20,15 +20,15 @@ import {
   ramp,
   shadeOf,
   toneOf,
-  wallColour,
 } from './colour';
 import type { MeshWriter } from './writer';
 
 // The app draws windows, shopfronts and doors in its building shader (src/render3d/style-looks.ts),
-// and so does a tile's mesh `facades`. A `light` tile has no such mesh: here flat panes stand a
-// hand's breadth before the wall, by the shader's own measures: the storeys of `facadeLayout`, and
-// its bays, widths, sills and heads. A home's windows are one band a storey, as dark as the shader's
-// windows, frames, blinds and wall are together over that height; a shop is one panel of its mean.
+// and so does a tile's mesh `facades`. The walls of a `light` tile carry a few numbers in its place
+// (`Grid`), from which a much smaller shader (materials.ts) draws plain windows, by the same storeys,
+// bays, widths, sills and heads, each in the mean colour of its glass, frame and blind. The openings
+// of churches, sheds and retail boxes, which are no grid, are flat panes a hand's breadth before the
+// wall.
 
 /** So far before the wall, metres: enough that a pane does not flicker with it from far off. */
 const PROUD_M = 0.06;
@@ -48,7 +48,6 @@ interface Pane {
 const plainGlass = ramp(0x232b35, 0x6f8496);
 const shopGlass = ramp(0x29313a, 0x4d5862);
 const ribbonGlass = ramp(0x3c4c5b, 0x8ea4b6);
-const curtainGlass = ramp(0x2b3845, 0x41566a);
 const stoneGlass = ramp(0x26303a, 0x7a91a3);
 const churchGlass = ramp(0x1c232b, 0x3e4a57);
 const shedGlass = ramp(0x2b333b, 0x6f8496)(0.3);
@@ -68,34 +67,103 @@ interface Wall {
   /** The walls' style (facade-style.ts `wallStyle`). */
   look: number;
   code: number;
-  levels: number | undefined;
-  /** The wall's own colour. */
-  colour: number;
-  /** The shader's `fh`. */
-  tone: number;
 }
 
-/** The openings of one wall run, `runL` long, which starts at `start` round the outline. */
-function panesOf(wall: Wall, start: number, runL: number): Pane[] {
-  const { heightM, kind, code } = wall;
-  if (kind >= 4) return churchPanes(wall, start, runL);
-  if (kind === 0 && has(code, styleBits.bigBox)) return boxPanes(wall, start, runL);
-  if (kind === 0 && has(code, styleBits.industrial)) return shedPanes(wall, start, runL);
-  const lay = Math.floor(wall.look / 65536);
+/** The windows of one wall run: `bays` along it and `storeys` over the street storey, `streetH`
+ * tall (none: 0), each `pitch` tall. Of a bay the window has the share `wide`, of a storey what is
+ * between `sill` and `head`. `street`: the colour of the street storey, which with `based` is the
+ * first of the storeys, a darker stone round the windows. */
+export interface Grid {
+  bays: number;
+  storeys: number;
+  streetH: number;
+  pitch: number;
+  wide: number;
+  sill: number;
+  head: number;
+  glass: number;
+  street: number;
+  based: boolean;
+}
+
+/** Of a building piece's wall: `x` as `facade.x` has it, its height and window pitch, the numbers of
+ * its style, its colour, and the length of the run. Undefined: its openings are no grid, or it has
+ * none. */
+export function gridOf(
+  x: number,
+  shade: number,
+  [look, code]: readonly [number, number],
+  { heightM, pitchM, runL, colour }: Record<'heightM' | 'pitchM' | 'runL' | 'colour', number>,
+): Grid | undefined {
+  const { kind } = kindOf(x);
+  if (!(pitchM > 0) || !(runL > 0.4) || kind >= 4) return undefined;
+  if (!kind && (has(code, styleBits.bigBox) || has(code, styleBits.industrial))) return undefined;
+  const none = { street: colour, streetH: 0, based: false };
+  const glassy = !kind && isGlass(shade, code);
+  if (code < 0.5) {
+    const [wide, sill, head] = glassy ? [0.86, 0.06, 0.9] : [0.5, 0.31, 0.76];
+    return {
+      ...{ ...none, wide, sill, head, pitch: pitchM, storeys: Math.round(heightM / pitchM) },
+      ...{ bays: runL / (glassy ? 1.6 : 2.8), glass: homeGlass(glassy, heightM / 2) },
+    };
+  }
+  const lay = Math.floor(look / 65536);
   const ground = kind ? 0 : Math.floor(code / styleBits.ground) % 4;
   const { streetH, storeys, pitch } = facadeLayout(
     heightM,
-    has(code, styleBits.mappedLevels) ? wall.levels : undefined,
+    has(code, styleBits.mappedLevels) ? Math.round(heightM / pitchM) : undefined,
     ground === grounds.shop,
     lay % 8,
     Math.floor(lay / 8) % 4,
   );
-  if (kind) return officePanes(wall, start, runL, storeys, pitch);
-  const panes = streetH ? shopPanels(wall, runL, streetH) : [];
-  return [
-    ...panes,
-    ...homeBands(wall, runL, { streetH, storeys, pitch, base: ground === grounds.base }),
-  ];
+  const grid = { ...none, streetH, storeys, pitch };
+  if (kind) {
+    const bays = Math.max(1, Math.floor(runL / [1.35, 1.5, 2.7][kind - 1]! + 0.5));
+    // Ribbon windows, a curtain wall, or windows in stone.
+    if (kind === 1) {
+      const glass = ribbonGlass(0.275 + 0.25 * smooth(3, 40, heightM / 2));
+      return { ...grid, bays, wide: 0.95, sill: 0.36, head: 0.9, glass };
+    }
+    if (kind === 2) return { ...grid, bays, wide: 0.96, sill: 0.03, head: 0.97, glass: 0x35475a };
+    const own = Math.min(bays, Math.floor(runL / 2.3));
+    return {
+      ...{ ...grid, bays: own, wide: Math.min(0.8, (1.6 * own) / runL), sill: 0.24, head: 0.84 },
+      glass: stoneGlass(0.28 + 0.2 * smooth(3, 30, heightM / 2)),
+    };
+  }
+  const tone = toneOf(x);
+  const age = glassy ? 0 : Math.floor(code / styleBits.age) % 4;
+  const house = has(code, styleBits.house);
+  const based = ground === grounds.base && tone >= 0.4 && !(age === 3 && house);
+  const street = based
+    ? // With the darker plinth at its foot.
+      mean([between(0x8d867b, 0xa39a8b, (tone * 7.7) % 1), 0.85], [0x5f5a52, 0.15])
+    : streetH
+      ? shopColour(colour, runL, streetH)
+      : colour;
+  const { bays, wideM, sillM, headM, frame } = homeWindows(code, look, age, runL, pitch, glassy);
+  // Too short for a window.
+  if (!bays || wideM < 0.3)
+    return {
+      ...grid,
+      street,
+      based,
+      bays: 0,
+      storeys: 0,
+      wide: 0,
+      sill: 0,
+      head: 0,
+      glass: colour,
+    };
+  const width = runL / bays;
+  // The frame counts to the window, which has the mean of the two.
+  const framed = Math.max(0, Math.min(frame[1], width - wideM));
+  const glass = homeGlass(glassy || age === 3, heightM / 2);
+  return {
+    ...{ ...grid, street, based, bays },
+    ...{ wide: (wideM + framed) / width, sill: sillM / pitch, head: headM / pitch },
+    glass: mean([glass, wideM], [frame[0], framed]),
+  };
 }
 
 /** The glass of homes, with the blinds that are drawn down over some of it. */
@@ -107,159 +175,80 @@ const accents = [
   ...[0x3e4247, 0x8e8a83, 0xb5653f, 0xc9a25a, 0x8c9a80, 0xa77b52, 0x4f6f78, 0xe8e6e0],
 ];
 
-/** `modelBays` and `modelApartment` over the storeys, with the stone base of `modelBase`. */
-function homeBands(
-  { code, look, shade, colour, tone }: Wall,
+/** `modelBays` and `modelApartment`: the bays of a run, the window in each, and what stands round it
+ * (its colour, and its width on both sides together). */
+function homeWindows(
+  code: number,
+  look: number,
+  age: number,
   runL: number,
-  storey: { streetH: number; storeys: number; pitch: number; base: boolean },
-): Pane[] {
-  const { streetH, storeys, pitch } = storey;
-  const flats = has(code, styleBits.apartment);
-  const glassy = isGlass(shade, code);
-  const age = glassy ? 0 : Math.floor(code / styleBits.age) % 4;
-  const house = has(code, styleBits.house);
-  const newHouse = age === 3 && house && !flats;
-  /** Of each bay: how wide it is and its window, from where to where in the storey, and what stands
-   * round the window, in which colour. */
-  let count: number, wide: number, sill: number, head: number;
-  let frame: readonly [colour: number, widthM: number];
-  const inset = !flats && !glassy && age > 1 ? 0.5 : 0;
-  const along = runL - 2 * inset;
-  const bays = (widthM: number) => Math.max(0, Math.floor(along / widthM + 0.5));
-  if (flats) {
-    count = runL >= 3 ? Math.max(1, bays(3.6)) : 0;
-    const width = along / count;
-    const lay = Math.floor(look / 65536);
+  pitch: number,
+  glassy: boolean,
+): {
+  bays: number;
+  wideM: number;
+  sillM: number;
+  headM: number;
+  frame: readonly [colour: number, widthM: number];
+} {
+  const bays = (widthM: number) => Math.max(0, Math.floor(runL / widthM + 0.5));
+  if (has(code, styleBits.apartment) && !glassy) {
+    const count = runL >= 3 ? Math.max(1, bays(3.6)) : 0;
+    const width = runL / count;
+    const [sillM, headM] = [0.06, pitch - 0.35];
+    if (has(code, styleBits.penthouse))
+      return { bays: count, wideM: width - 0.4, sillM, headM, frame: [0x3b4046, 0.12] };
     const [tall, low] = [Math.min(2.2, width - 0.9), Math.min(1.4, width - 1)];
-    [sill, head] = [0.06, pitch - 0.35];
-    // Every other window is low, or none.
-    wide = lay >= 64 ? tall : (tall + (low * (head - 0.9)) / (head - sill)) / 2;
     const accent = accents[Math.floor(code / styleBits.accent) % 8]!;
     const variant = Math.floor(code / styleBits.apartmentVariant) % 4;
-    frame = [accent, [0.6, 0.44, 1.8, 0][variant]!];
-  } else if (glassy) {
-    count = Math.max(1, bays(1.6));
-    wide = along / count - 0.1;
-    [sill, head] = [0.1, pitch - 0.12];
-    frame = [0xefeae0, 0.03];
-  } else if (newHouse) {
-    count = runL >= 2 ? Math.max(1, bays(3)) : 0;
-    wide = Math.min(2.4, along / count - 0.8);
-    [sill, head] = [0.45, pitch - 0.3];
-    frame = [0x2f3236, 0.1];
-  } else if (age === 3) {
-    // Fins between the windows, dark glass over and under them: a storey is all one.
-    count = bays(1.8);
-    wide = (along / count - 0.3) * 0.85;
-    [sill, head] = [0, pitch];
-    frame = [0x565d65, 0.2];
-  } else if (age === 2) {
-    count = runL >= 1.5 ? bays(1.45) : 0;
-    wide = along / count - 0.08;
-    [sill, head] = [1, pitch - 0.55];
-    frame = [0x8d9196, 0.08];
-  } else {
-    wide = age ? 1.1 : 1.4;
-    count = Math.min(bays(age ? 2.6 : 2.8), Math.floor(runL / (wide + 0.7)));
-    [sill, head] = age ? [0.8, pitch - 0.45] : [0.85, pitch - 0.6];
-    frame = age ? [mean([colour, 0.3], [0xe9e1cf, 0.7]), 0.34] : [0xefeae0, 0.2];
+    return {
+      ...{ bays: count, sillM, headM },
+      // Every other window is lower, or none.
+      wideM:
+        Math.floor(look / 65536) >= 64
+          ? tall
+          : (tall + (low * (headM - 0.9)) / (headM - sillM)) / 2,
+      frame: [accent, [0.6, 0.44, 1.8, 0][variant]!],
+    };
   }
-  const width = along / Math.max(count, 1);
-  if (count && wide < 0.3) count = 0;
-  const framed = Math.max(0, Math.min(frame[1], width - wide));
-  const stone =
-    tone >= 0.4 && !(age === 3 && house)
-      ? between(0x8d867b, 0xa39a8b, (tone * 7.7) % 1)
-      : undefined;
-  const panes: Pane[] = [];
-  for (let s = 0; s < storeys; s++) {
-    const floor = streetH + s * pitch;
-    const glass = homeGlass(glassy || age === 3, floor + pitch / 2);
-    const banded = (wall: number, rows: number) =>
-      mean(
-        ...([
-          [glass, wide * rows],
-          [frame[0], framed * rows],
-        ] as const),
-        ...([[wall, width - (wide + framed) * rows]] as const),
-      );
-    if (storey.base && s === 0 && stone !== undefined) {
-      // The plinth and the stone to the sills; over them the windows and their stone in one.
-      const all = { from: 0, to: runL, solid: true };
-      const foot = count ? Math.max(0.55, sill) : pitch;
-      const colour = mean([0x5f5a52, 0.55 * 0.85], [stone, foot - 0.55 * 0.85]);
-      panes.push({ ...all, low: floor, high: floor + foot, colour });
-      if (count)
-        panes.push({
-          ...{ ...all, low: floor + foot, high: floor + pitch },
-          colour: banded(stone, (head - foot) / (pitch - foot)),
-        });
-    } else if (count)
-      panes.push({
-        ...{ from: inset + 0.3, to: runL - inset - 0.3, low: floor + sill, high: floor + head },
-        colour: banded(colour, 1),
-      });
+  if (glassy) {
+    const count = Math.max(1, bays(1.6));
+    const wideM = runL / count - 0.1;
+    return { bays: count, wideM, sillM: 0.1, headM: pitch - 0.12, frame: [0xefeae0, 0.03] };
   }
-  return panes;
+  if (age === 3 && has(code, styleBits.house)) {
+    const count = runL >= 2 ? Math.max(1, Math.floor((runL - 1) / 3 + 0.5)) : 0;
+    const wideM = Math.min(2.4, runL / count - 0.8);
+    return { bays: count, wideM, sillM: 0.45, headM: pitch - 0.3, frame: [0x2f3236, 0.1] };
+  }
+  if (age === 3) {
+    // Fins between the windows, dark glass over and under them.
+    const count = bays(1.8);
+    const wideM = runL / count - 0.3;
+    return { bays: count, wideM, sillM: 0.05, headM: pitch - 0.1, frame: [0x565d65, 0.06] };
+  }
+  if (age === 2) {
+    const count = runL >= 1.5 ? bays(1.45) : 0;
+    const wideM = runL / count - 0.08;
+    return { bays: count, wideM, sillM: 1, headM: pitch - 0.55, frame: [0x8d9196, 0.04] };
+  }
+  const wideM = age ? 1.1 : 1.4;
+  const count = Math.min(bays(age ? 2.6 : 2.8), Math.floor(runL / (wideM + 0.7)));
+  return age
+    ? { bays: count, wideM, sillM: 0.8, headM: pitch - 0.45, frame: [0xe9e1cf, 0.2] }
+    : { bays: count, wideM, sillM: 0.85, headM: pitch - 0.6, frame: [0xefeae0, 0.1] };
 }
 
-/** `modelShopfront` from far off: units with their glass, and a sign over it in some shop's colour. */
-function shopPanels({ colour }: Wall, runL: number, streetH: number): Pane[] {
+/** `modelShopfront` from far off: the mean of its glass, its piers and its sign, in some shop's
+ * colour. */
+function shopColour(colour: number, runL: number, streetH: number) {
   const wall = dimmed(colour, 0.82);
-  const all = { from: 0, to: runL, solid: true };
-  if (runL < 3) return [{ ...all, low: 0, high: streetH, colour: wall }];
+  if (runL < 3) return wall;
   const unit = runL / Math.max(1, Math.floor(runL / 6.5 + 0.5));
-  const glazed = ((streetH - 1.45) / streetH) * ((unit - 2 * Math.min(0.35, 0.1 * unit)) / unit);
-  const panel = (low: number, high: number, own: number): Pane => ({
-    ...{ ...all, low, high },
-    colour: mean([shopGlass(0.31), glazed], [own, 1 - glazed]),
-  });
-  return [
-    panel(0, streetH - 0.92, wall),
-    panel(streetH - 0.92, streetH - 0.22, mean([wall, 0.3], [0x5f4d43, 0.7])),
-  ];
-}
-
-/** The offices of `modelFacadeKinds`: ribbon windows, a curtain wall, or windows in stone. */
-function officePanes(
-  { kind, variant, colour, heightM }: Wall,
-  start: number,
-  runL: number,
-  storeys: number,
-  pitch: number,
-): Pane[] {
-  // A curtain wall: glass from the ground to the eaves, but for its mullions and transoms.
-  if (kind === 2) {
-    const glass = mean([curtainGlass(0.45), 0.96], [0x9fb3c3, 0.04]);
-    const pane = { from: 0.03, to: runL - 0.03, low: 0, high: heightM };
-    return runL > 0.4 ? [{ ...pane, colour: mean([dimmed(glass, 0.93), 0.9], [colour, 0.1]) }] : [];
-  }
-  const panes: Pane[] = [];
-  const count =
-    kind === 3 ? Math.min(Math.floor(runL / 2.7 + 0.5), Math.floor(runL / 2.3)) : +(runL > 0.4);
-  const width = runL / Math.max(count, 1);
-  for (let s = 0; s < storeys; s++) {
-    const y = s * pitch,
-      street = s === 0 && pitch > 3.2;
-    const [low, high] =
-      kind === 1 ? (street ? [0.05, 0.86] : [0.36, 0.9]) : street ? [0.1, 0.86] : [0.24, 0.84];
-    const half = kind === 3 ? Math.min(street ? 1.1 : 0.8, 0.4 * width) : width / 2 - 0.035;
-    for (let k = 0; k < count; k++) {
-      const middle = (k + 0.5) * width;
-      const tone = hash2(s + 0.37 + variant * 57, k + start * 1.618 + variant * 57);
-      panes.push({
-        from: middle - half,
-        to: middle + half,
-        low: y + low * pitch,
-        high: y + high * pitch,
-        colour:
-          kind === 1
-            ? mean([ribbonGlass(0.275 + 0.25 * smooth(3, 40, y)), 0.95], [colour, 0.05])
-            : stoneGlass(0.18 + 0.3 * tone + 0.2 * smooth(3, 30, y)),
-      });
-    }
-  }
-  return panes;
+  const glazed =
+    (Math.max(0, streetH - 1.45) / streetH) * ((unit - 2 * Math.min(0.35, 0.1 * unit)) / unit);
+  const sign = (1 - glazed) * Math.min(1, 0.49 / streetH);
+  return mean([shopGlass(0.31), glazed], [0x5f4d43, sign], [wall, 1 - glazed - sign]);
 }
 
 /** A church's or a chapel's windows, in tiers, each with a pointed head. */
@@ -363,18 +352,28 @@ const signedArea = (ring: readonly Vec2[]) => {
   return area;
 };
 
-/** The openings in the walls of one building piece, as buildContext gives it. */
+/** The openings that are no grid in the walls of one building piece, as buildContext gives it. */
 export function drawWindows(source: RoofSource, glass: MeshWriter, walls: MeshWriter) {
   const { piece, outline, style, wallM, base } = source;
   const low = piece.minHeightM ?? 0;
   if (!style || wallM === undefined || piece.sub === 'roof' || !(wallM > low)) return;
   if (!hasWindows(piece, wallM - low)) return;
-  const shade = shadeOf(buildingSeed(piece)),
-    x = Math.fround(source.kind ?? 0);
+  const { kind, variant } = kindOf(Math.fround(source.kind ?? 0));
+  const [look, code] = style;
+  const draw =
+    kind >= 4
+      ? churchPanes
+      : kind
+        ? undefined
+        : has(code, styleBits.bigBox)
+          ? boxPanes
+          : has(code, styleBits.industrial)
+            ? shedPanes
+            : undefined;
+  if (!draw) return;
   const wall: Wall = {
-    ...{ heightM: wallM - low, ...kindOf(x), shade, tone: toneOf(x) },
-    colour: wallColour(x, shade, style[0], style[1]),
-    ...{ seed: buildingSeed(outline), look: style[0], code: style[1], levels: piece.levels },
+    ...{ heightM: wallM - low, kind, variant, look, code },
+    ...{ shade: shadeOf(buildingSeed(piece)), seed: buildingSeed(outline) },
   };
   piece.rings.forEach((given, r) => {
     // As context.ts `facade` lays it.
@@ -392,7 +391,7 @@ export function drawWindows(source: RoofSource, glass: MeshWriter, walls: MeshWr
       distance += length;
       if (length < 0.2) continue;
       let panes = made.get(start);
-      if (!panes) made.set(start, (panes = panesOf(wall, start, runL)));
+      if (!panes) made.set(start, (panes = draw(wall, start, runL)));
       const dx = (b.x - a.x) / length,
         dy = (b.y - a.y) / length;
       const x0 = a.x + dy * PROUD_M,

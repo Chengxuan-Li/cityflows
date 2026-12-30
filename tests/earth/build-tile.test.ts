@@ -133,6 +133,34 @@ describe('buildTile', () => {
       ).toBe(false);
   });
 
+  it('gives a wall at `light` its storeys and whole bays', () => {
+    const { attributes, positions } = mesh(
+      buildTile(tile([building('b', 0, 0, 12, 10, { heightM: 14, levels: 4 })]), current, {
+        detail: 'light',
+      }),
+      'walls',
+    );
+    const { windowAt, windowRows } = attributes!;
+    expect(windowAt!.array.every(Number.isFinite)).toBe(true);
+    const windowed = [...Array(positions.length / 3).keys()].filter(
+      (v) => windowRows!.array[v * 4 + 2]! > 0,
+    );
+    expect(windowed.length).toBeGreaterThan(0);
+    for (const v of windowed) {
+      expect(windowRows!.array[v * 4 + 2]).toBe(4);
+      // A wall's corner is at the start or the end of its bays.
+      expect(windowAt!.array[v * 2]! % 1).toBeCloseTo(0, 3);
+    }
+  });
+
+  it('leaves the thin things on roofs to `full`', () => {
+    const low = tile([building('low', 0, 0, 12, 10, { heightM: 4, roof: { shape: 'flat' } })]);
+    const count = (detail: 'town' | 'full') =>
+      buildTile(low, current, { detail }).meshes.reduce((n, m) => n + m.index.length / 3, 0);
+    // The edging of its four sides, five faces each.
+    expect(count('full') - count('town')).toBeGreaterThanOrEqual(4 * 10);
+  });
+
   it('gives an empty tile without meshes', () => {
     const built = buildTile(tile([]), current);
     expect(built.meshes).toEqual([]);

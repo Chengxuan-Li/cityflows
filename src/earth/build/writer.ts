@@ -32,11 +32,26 @@ export class Hashes {
  * neighbouring ones share corners within it. */
 const REACH = 10;
 
-/** What the facades' shader reads at a vertex beside its place, normal and colour, by attribute:
- * the numbers of context.ts `windowInfo`, with the walls' style under a name of its own (there it
- * stands in `uv`). `materials.ts` declares the same. */
-export const facadeAttributes = { windowInfo: 3, windowSeed: 1, facade: 4, wallStyle: 2 } as const;
-const EXTRAS = 10;
+/** Further numbers a vertex, by the attribute's name; `share`: from 0 to 1, kept in a byte. */
+export type AttributeSizes = Record<string, { itemSize: number; share?: true }>;
+/** What the facades' shader reads at a vertex beside its place, normal and colour: the numbers of
+ * context.ts `windowInfo`, with the walls' style under a name of its own (there it stands in `uv`).
+ * `materials.ts` declares the same. */
+export const facadeAttributes = {
+  windowInfo: { itemSize: 3 },
+  windowSeed: { itemSize: 1 },
+  facade: { itemSize: 4 },
+  wallStyle: { itemSize: 2 },
+} as const;
+/** What the light level's walls carry for theirs (windows.ts `Grid`): how many bays along and how
+ * many storeys up a vertex is; the windows' colour and share of a bay; the street storey's colour,
+ * and whether the first storey has it too; the sill, the head and the number of storeys. */
+export const gridAttributes = {
+  windowAt: { itemSize: 2 },
+  windowGlass: { itemSize: 4, share: true },
+  windowStreet: { itemSize: 4, share: true },
+  windowRows: { itemSize: 4, share: true },
+} as const;
 
 /** One mesh as it is written: triangles, each of one building, vertices shared where they are the
  * same. What is written is mixed into the building's hash. */
@@ -52,18 +67,21 @@ export class MeshWriter {
   /** The vertex as 32-bit floats, and their bits. */
   private readonly v = new Float32Array(6);
   private readonly bits = new Uint32Array(this.v.buffer);
-  /** With `facades`: the facade attributes of the vertex that `corner` writes next, one after the
-   * other, and of all vertices written. */
-  readonly next = new Float32Array(EXTRAS);
-  private readonly nextBits = new Uint32Array(this.next.buffer);
+  /** The further numbers of the vertex that `corner` writes next, one attribute after the other, and
+   * those of all vertices written. */
+  readonly next: Float32Array;
+  private readonly nextBits: Uint32Array;
   private readonly extras = new Grown(new Float32Array(1));
 
   constructor(
     readonly material: string,
     private readonly hashes: Hashes,
     private readonly salt: number,
-    private readonly facades = false,
-  ) {}
+    private readonly sizes: AttributeSizes = {},
+  ) {
+    this.next = new Float32Array(Object.values(sizes).reduce((n, { itemSize }) => n + itemSize, 0));
+    this.nextBits = new Uint32Array(this.next.buffer);
+  }
 
   /** What follows is of this building. */
   of(owner: number) {
@@ -100,7 +118,7 @@ export class MeshWriter {
         c[at] === red &&
         c[at + 1] === green &&
         c[at + 2] === blue &&
-        (!this.facades || this.sameExtras(i))
+        this.sameExtras(i)
       ) {
         this.point(i);
         return;
@@ -120,19 +138,18 @@ export class MeshWriter {
     colours.size += 3;
     for (const word of bits) this.hashes.mix(this.owner, word);
     this.hashes.mix(this.owner, colour);
-    if (this.facades) {
-      this.extras.room(EXTRAS);
-      this.extras.array.set(this.next, this.extras.size);
-      this.extras.size += EXTRAS;
-      for (const word of this.nextBits) this.hashes.mix(this.owner, word);
-    }
+    this.extras.room(this.next.length);
+    this.extras.array.set(this.next, this.extras.size);
+    this.extras.size += this.next.length;
+    for (const word of this.nextBits) this.hashes.mix(this.owner, word);
     this.point(count);
   }
 
   private sameExtras(vertex: number) {
     const { next } = this,
       { array } = this.extras;
-    for (let k = 0; k < EXTRAS; k++) if (array[vertex * EXTRAS + k] !== next[k]) return false;
+    for (let k = 0, at = vertex * next.length; k < next.length; k++)
+      if (array[at + k] !== next[k]) return false;
     return true;
   }
 
@@ -182,15 +199,20 @@ export class MeshWriter {
 
   private attributes() {
     const { array, size } = this.extras,
-      count = size / EXTRAS;
+      stride = this.next.length,
+      count = size / stride;
     let from = 0;
     return Object.fromEntries(
-      Object.entries(facadeAttributes).map(([name, itemSize]) => {
-        const own = new Float32Array(count * itemSize);
+      Object.entries(this.sizes).map(([name, { itemSize, share }]) => {
+        const own = new (share ? Uint8Array : Float32Array)(count * itemSize);
+        const scale = share ? 255 : 1;
         for (let i = 0; i < count; i++)
-          for (let k = 0; k < itemSize; k++) own[i * itemSize + k] = array[i * EXTRAS + from + k]!;
+          for (let k = 0; k < itemSize; k++) {
+            const value = array[i * stride + from + k]! * scale;
+            own[i * itemSize + k] = share ? Math.round(value) : value;
+          }
         from += itemSize;
-        return [name, { array: own, itemSize }];
+        return [name, { array: own, itemSize, ...(share && { normalized: true }) }];
       }),
     );
   }
@@ -205,7 +227,7 @@ export class MeshWriter {
       colours: this.colours.cut(),
       index: this.index.cut(),
       owner: this.owners.cut(),
-      ...(this.facades && { attributes: this.attributes() }),
+      ...(this.next.length && { attributes: this.attributes() }),
     };
   }
 }

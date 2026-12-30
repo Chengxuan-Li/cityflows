@@ -19,7 +19,8 @@ const only = (keep: (f: ContextAreaFeature) => boolean): TileFeatures => ({
 describe('rules on Freiburg', () => {
   // Pinned anew since proto/earth 670fc025, before the generators read any rules, and not for any
   // rule: `town` and `full` when their walls and roofs went to the app's building shader; `light` for
-  // its colours and window bands, which are now what that shader shows from afar. With the shader a
+  // its colours, which are now what that shader shows from afar, and its windows, which a small shader
+  // draws; `town` once more when the pipes and edgings on roofs were left to `full`. With the shader a
   // vertex's colour is the generator's own, of which it reads only how warm a roof is.
   it.each([
     ['light', '1374846d41d664d0a4eb53a10230e813ff2eb1c49bd431932b41cabc8cd8cb4e'],
