@@ -1,3 +1,5 @@
+import '@fontsource/arimo/latin-700.css';
+import '@fontsource/arimo/latin-ext-700.css';
 import {
   AmbientLight,
   BoxGeometry,
@@ -173,5 +175,5 @@ renderer.setAnimationLoop(() => {
     camera.updateProjectionMatrix();
   }
   renderer.render(scene, camera);
-  (window as { railModelsReady?: boolean }).railModelsReady = true;
+  (window as { railModelsReady?: boolean }).railModelsReady = document.fonts.status === 'loaded';
 });

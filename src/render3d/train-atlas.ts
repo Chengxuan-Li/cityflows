@@ -16,6 +16,7 @@ export const marks = {
   second: 10,
   first: 11,
 };
+const family = 'Arimo, Arial, sans-serif';
 const capacity = ((2048 - 256) / 32) * 4;
 
 export class TrainAtlas {
@@ -37,9 +38,21 @@ export class TrainAtlas {
     this.texture.anisotropy = 4;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const print = (id: number, word: string, color: string, font = 'bold 54px Arial') => {
+    this.paintMarks();
+    // Canvas retains the fallback glyphs even after the bundled face becomes available.
+    void document.fonts.load('bold 54px Arimo', 'DB Ł').then(() => {
+      this.paintMarks();
+      this.labels.forEach((label, slot) => this.paintDisplay(slot, label));
+      this.texture.needsUpdate = true;
+    });
+  }
+
+  private paintMarks() {
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, 1024, 256);
+    const print = (id: number, word: string, color: string, font = 'bold 54px') => {
       ctx.fillStyle = color;
-      ctx.font = font;
+      ctx.font = font + ' ' + family;
       ctx.fillText(word, 128 + 256 * (id % 4), 34 + 64 * Math.floor(id / 4), 245);
     };
     // Typeset the signs here, with no images or external typefaces.
@@ -49,18 +62,28 @@ export class TrainAtlas {
     ctx.fill();
     ctx.fillStyle = '#fff';
     ctx.fillRect(85, 9, 86, 46);
-    print(marks.db, 'DB', '#df001a', '900 45px Arial');
-    print(marks.ice, 'ICE', '#676b70', 'italic 900 65px Arial');
-    print(marks.sbahn, 'S-Bahn', '#fff', 'bold 46px Arial');
-    print(marks.doubledeck, 'DB Regio', '#fff', 'bold 46px Arial');
-    print(marks.intercity, 'Intercity', '#494c50', 'italic bold 49px Arial');
-    print(marks.vgf, 'VGF', '#fff', 'italic 900 63px Arial');
-    print(marks.nightjet, 'nightjet', '#fff', 'bold 55px Arial');
-    print(marks.flixtrain, 'FLIXTRAIN', '#fff', 'bold 48px Arial');
-    print(marks.hlb, 'HLB', '#bd1728', 'italic 900 62px Arial');
-    print(marks.vias, 'VIAS', '#184676', 'italic 900 62px Arial');
+    print(marks.db, 'DB', '#df001a', '900 45px');
+    print(marks.ice, 'ICE', '#676b70', 'italic 900 65px');
+    print(marks.sbahn, 'S-Bahn', '#fff', 'bold 46px');
+    print(marks.doubledeck, 'DB Regio', '#fff', 'bold 46px');
+    print(marks.intercity, 'Intercity', '#494c50', 'italic bold 49px');
+    print(marks.vgf, 'VGF', '#fff', 'italic 900 63px');
+    print(marks.nightjet, 'nightjet', '#fff', 'bold 55px');
+    print(marks.flixtrain, 'FLIXTRAIN', '#fff', 'bold 48px');
+    print(marks.hlb, 'HLB', '#bd1728', 'italic 900 62px');
+    print(marks.vias, 'VIAS', '#184676', 'italic 900 62px');
     print(marks.second, '2', '#fff');
     print(marks.first, '1', '#fff');
+  }
+
+  private paintDisplay(slot: number, label: string) {
+    const ctx = this.ctx,
+      x = 256 * (slot % 4),
+      y = 256 + 32 * Math.floor(slot / 4);
+    ctx.clearRect(x, y, 256, 32);
+    ctx.font = 'bold 26px ' + family;
+    ctx.fillStyle = '#ffcb55';
+    ctx.fillText(label, x + 128, y + 17, 248);
   }
 
   beginFrame() {
@@ -87,13 +110,7 @@ export class TrainAtlas {
       if (old !== undefined) this.slots.delete(old);
       this.labels[slot] = label;
       this.slots.set(label, slot);
-      const ctx = this.ctx,
-        x = 256 * (slot % 4),
-        y = 256 + 32 * Math.floor(slot / 4);
-      ctx.clearRect(x, y, 256, 32);
-      ctx.font = 'bold 26px Arial';
-      ctx.fillStyle = '#ffcb55';
-      ctx.fillText(label, x + 128, y + 17, 248);
+      this.paintDisplay(slot, label);
       this.texture.needsUpdate = true;
     }
     this.used[slot] = this.frame;
