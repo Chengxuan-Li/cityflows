@@ -12,7 +12,7 @@ import type {
 import { between } from '../build/mix';
 import { COARSE, TOWN_STEPS } from '../tiles/coarse-form';
 import { COVER_LAYER } from '../tiles/cover';
-import { BLOCKS_FROM, BLOCKS_WHOLE, FAR_FROM, FAR_WHOLE, HOUSES_FROM } from './handover';
+import { BLOCKS_FROM, FAR_FROM, FAR_WHOLE, HOUSES_FROM, TINT_FROM, TINT_TO } from './handover';
 import { FAR_HAZE, HAZE, SKY } from './light';
 import { LEVELS } from './tile-levels';
 
@@ -201,8 +201,6 @@ const borders = (id: string, from: string): LineLayerSpecification => ({
   paint: { 'line-color': colours.border, 'line-width': zoomed(1, 0, 0.4, 8, 1.4) },
 });
 
-/** Not before the blocks are there: between the two the town would be a green field. */
-const TINT = [BLOCKS_WHOLE - 0.2, BLOCKS_WHOLE + 0.3] as const;
 /** The tint of the built-up ground by zoom: a town's tone from afar, `0xrrggbb`, which gives way to the
  * ground between its blocks when they are there (handover.ts). As one colour and not as a thin one, so that
  * areas that lie over each other are not seen. */
@@ -210,7 +208,8 @@ export function townTint(tone?: number, end: string = near.town): ExpressionSpec
   const [from, to] = tonesOf(tone, end);
   return [
     ...['interpolate', ['linear'], ['zoom'], TURNS[0], from],
-    ...[BLOCKS_FROM, to, TINT[0], to, TINT[1], end],
+    // Not before the blocks are there: between the two the town would be a green field.
+    ...[BLOCKS_FROM, to, TINT_FROM, to, TINT_TO, end],
   ] as ExpressionSpecification;
 }
 function tonesOf(tone: number | undefined, end: string) {
@@ -219,10 +218,10 @@ function tonesOf(tone: number | undefined, end: string) {
 }
 const css = (hex: number) => `#${hex.toString(16).padStart(6, '0')}`;
 
-/** The colours of the layers that stand for a town from afar. `tone`: its ground's from so far, `block`:
- * its blocks', flat. Those of the archive's towns give way to the blocks sooner, and to the same tint
- * under them. */
-export function townTints(towns: boolean, tone?: number, block?: number) {
+/** The colours of the layers that stand for a town from afar, `tone` its ground's. Those of the archive's
+ * towns give way to the blocks sooner, and to the same tint under them; its blocks have that tint while they
+ * are flat, so that a town is no other where the archive ends. */
+export function townTints(towns: boolean, tone?: number) {
   const [ground, works, cover] = TOWN_GROUND;
   const own = {
     [ground]: townTint(tone),
@@ -238,11 +237,7 @@ export function townTints(towns: boolean, tone?: number, block?: number) {
       ...['interpolate', ['linear'], ['zoom'], minzoom, seeThrough(from), minzoom + 0.8, from],
       ...[maxzoom, from, maxzoom + 0.5, to, FAR_FROM, to, FAR_WHOLE, seeThrough(to)],
     ] as ExpressionSpecification,
-    // Their own tone once the map round them has its own.
-    [TOWNS_GROUND[1]]: [
-      ...['interpolate', ['linear'], ['zoom'], maxzoom, from],
-      ...[FAR_FROM, block === undefined ? near.town : css(block)],
-    ] as ExpressionSpecification,
+    [TOWNS_GROUND[1]]: own[ground],
   };
 }
 const seeThrough = (colour: string) =>

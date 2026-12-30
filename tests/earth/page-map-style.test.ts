@@ -94,14 +94,12 @@ describe('with an archive of towns', () => {
     expect(own.sources).toEqual({ ...sources, towns: own.sources.towns });
   });
   it('has them go without a step: to nothing where they end', () => {
-    const tints = townTints(true, 0x123456, 0x654321);
+    const tints = townTints(true, 0x123456);
     const ground = tints[TOWNS_GROUND[0] as keyof typeof tints] as unknown[];
     expect(ground.slice(-2)).toEqual([only[0]!.maxzoom, 'rgba(18,52,86, 0)']);
     expect(ground).toContain('#123456');
-    const flat = tints[TOWNS_GROUND[1] as keyof typeof tints] as unknown[];
-    expect(flat.at(-1)).toBe('#654321');
-    // They come in the tone of the ground they come over.
-    expect(flat.slice(3, 5)).toEqual([11, ground[8]]);
+    // Where the archive ends the map's own ground goes on: its flat blocks are in the same tone.
+    expect(tints[TOWNS_GROUND[1] as keyof typeof tints]).toEqual(tints.town);
   });
   it('has its areas, which lie in each other, together as strong as they are to be', () => {
     const opacity = (only[0]!.paint as { 'fill-opacity': unknown[] })['fill-opacity'];
