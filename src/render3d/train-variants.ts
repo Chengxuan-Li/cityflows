@@ -1140,11 +1140,13 @@ function regionalUnit(id: 'hlb' | 'vias'): TrainVariant {
  * retain their category's model. */
 export function regionalVariant(line: string | null): 'vias' | 'hlb' | 'doubledeck' {
   switch (line?.replace(/ /g, '')) {
-    // VIAS, RheingauLinie and Rheingau-Loreley-Express (vias-online.de).
+    // https://www.vias-online.de/rheingaulinie/
+    // https://www.vias-online.de/rheingau-loreley-express/
     case 'RB10':
     case 'RE19':
       return 'vias';
-    // HLB, Mittelhessen-Express and Main-Sieg / Main-Weser (hlb-online.de).
+    // https://hlb-online.de/2023/01/hlb-uebernimmt-mittelhessenexpress-ab-2023/
+    // https://hlb-online.de/pressemitteilung/hessische-landesbahn-betreibt-weiterhin-regionalexpress-nach-siegen-und-kassel/
     case 'RB37':
     case 'RB40':
     case 'RB41':

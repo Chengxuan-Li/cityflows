@@ -95,8 +95,12 @@ test('TASK-332 the variant rule gives each of the seven variants', () => {
 
 test('TASK-740 only named regional assignments replace the DB set', () => {
   for (const [line, operator] of [
-    ['RE 99', 'hlb'],
+    ['RB37', 'hlb'],
+    ['RB40', 'hlb'],
     ['RB41', 'hlb'],
+    ['RB49', 'hlb'],
+    ['RE98', 'hlb'],
+    ['RE 99', 'hlb'],
     ['RB 10', 'vias'],
     ['RE19', 'vias'],
     ['RE50', 'doubledeck'],
