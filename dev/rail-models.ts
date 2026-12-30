@@ -30,7 +30,7 @@ import { TrainAtlas } from '../src/render3d/train-atlas';
 import { trainVariants, type TrainVariantId } from '../src/render3d/train-variants';
 
 /** The rail models by themselves (TASK-740), for judging and screenshots:
- * `?variant=ice&cars=8&pitch=25&view=front|side|top|rear|quarter|close|medium|distant|platform&night=1&far=1&line=S8&to=Wiesbaden`. The camera
+ * `?variant=ice&cars=8&pitch=25&view=front|side|top|rear|quarter|close|medium|distant|platform&night=1&far=1&selected=1&line=S8&to=Wiesbaden`. The camera
  * orbits. `window.railModelsReady` is set after the first frame. */
 const query = new URLSearchParams(location.search);
 const id = (query.get('variant') ?? 'sbahn') as TrainVariantId;
@@ -61,7 +61,22 @@ scene.add(track);
 
 const formation = formationOf(variant);
 const atlas = new TrainAtlas();
-const display = atlas.display(query.get('line') ?? 'S8', query.get('to') ?? 'Wiesbaden Hbf');
+const samples: Partial<Record<TrainVariantId, [string, string]>> = {
+  ice: ['ICE', 'Frankfurt Hbf'],
+  intercity: ['IC', 'Hamburg Hbf'],
+  sbahn: ['S8', 'Wiesbaden Hbf'],
+  doubledeck: ['RE50', 'Fulda'],
+  tram: ['17', 'Rebstockbad'],
+  stadtbahn: ['U5', 'Preungesheim'],
+  nightjet: ['NJ', 'Wien Hbf'],
+  flixtrain: ['FLX', 'Berlin Hbf'],
+  hlb: ['RE99', 'Siegen'],
+  vias: ['RB10', 'Neuwied'],
+};
+const display = atlas.display(
+  query.get('line') ?? samples[id]?.[0] ?? null,
+  query.get('to') ?? samples[id]?.[1] ?? null,
+);
 const material = bodyMaterial(variant, { value: night ? 1 : 0 }, atlas);
 if (night) material.defines = { CABIN_LIGHTS: '' };
 const body = new InstancedMesh(
@@ -75,7 +90,18 @@ const car = new Float32Array(cars * 4),
   gear0 = new Float32Array(cars * 4),
   gear1 = new Float32Array(cars * 4);
 for (let j = 0; j < cars; j++) {
-  const turn = carState(formation, cars, j, pitch - 0.7, false, false, car, j * 4, gears, 0);
+  const turn = carState(
+    formation,
+    cars,
+    j,
+    pitch - 0.7,
+    false,
+    query.has('selected'),
+    car,
+    j * 4,
+    gears,
+    0,
+  );
   if (!query.has('far')) car[4 * j + 1]! += 4 * display;
   if (query.has('far')) car[4 * j + 2] = car[4 * j + 2]! & ~(carFlags.cabFront | carFlags.cabRear);
   gear0.set(gears.subarray(0, 4), j * 4);
@@ -97,11 +123,14 @@ const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuf
 const camera = new PerspectiveCamera(view === 'close' ? 52 : 32, 1, 0.1, 2000);
 const total = cars * pitch;
 const tip = variant.formation.first === 'loco' ? -4.9 : -0.35;
+// Measured from the leading end, two metres above the rail.
+const atDistance = (m: number, x: number, y: number, z: number) =>
+  new Vector3(x, y, z).setLength(m).add(new Vector3(tip, 2, 0));
 const poses: Record<string, [Vector3, Vector3]> = {
-  close: [new Vector3(tip + 3.65, 2.25, 3.4), new Vector3(tip - 1.15, 2.08, 0)],
+  close: [atDistance(5, 3.65, 0.25, 3.4), new Vector3(tip - 1.15, 2.08, 0)],
   platform: [new Vector3(tip - 7, 1.8, 6.45), new Vector3(tip - 6, 1.94, 0)],
-  medium: [new Vector3(12, 5.2, 27), new Vector3(-10, 1.98, 0)],
-  distant: [new Vector3(22, 31, 145), new Vector3(-Math.min(62, total / 2), 1.9, 0)],
+  medium: [atDistance(30, 12, 3.2, 27), new Vector3(-10, 1.98, 0)],
+  distant: [atDistance(150, 22, 29, 145), new Vector3(-Math.min(62, total / 2), 1.9, 0)],
   quarter: [new Vector3(15, 5.5, 14), new Vector3(-7, 1.9, 0)],
   front: [new Vector3(17, 2.6, 0.01), new Vector3(0, 2.1, 0)],
   rear: [new Vector3(-total - 15, 5.5, 14), new Vector3(-total + 7, 1.9, 0)],

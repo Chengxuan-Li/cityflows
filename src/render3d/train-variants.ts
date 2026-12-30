@@ -119,7 +119,7 @@ export interface Nose {
   couplerM: number;
   /** Side buffers on coupled ends without bellows, at the coupler height. */
   buffers?: { halfSpacingM: number; reachM: number };
-  /** Destination display above the windscreen (blank: no route numbers). */
+  /** Destination display above the windscreen. */
   display: { bottomM: number; topM: number; halfWidthM: number } | null;
   /** Central door from the floor to `topM`, on cab fronts and coupled end walls. */
   endDoor?: { topM: number; halfWidthM: number };
@@ -148,6 +148,8 @@ export interface TrainVariant {
   floorM: number;
   profile: Profile;
   nose: Nose;
+  /** Index of the first-class coach in the illustrated formation. */
+  firstClassCar?: number;
   product?:
     | 'ice'
     | 'sbahn'
@@ -161,6 +163,8 @@ export interface TrainVariant {
   cabStyle?: 'express' | 'commuter' | 'regional' | 'ic' | 'street' | 'metro';
   /** Same anchor length as the driving trailer, different contour and glazing. */
   locoNose?: Nose;
+  /** Roof of a locomotive shorter in height than the passenger cars. */
+  locoHeightM?: number;
   windows: {
     upper?: { sillM: number; headM: number };
     sillM: number;
@@ -213,7 +217,7 @@ const tram: TrainVariant = {
   id: 'tram',
   product: 'vgf',
   cabStyle: 'street',
-  reference: 'VGF S-Wagen: 30.04 ? 2.40 ? 3.49 m over equipment, four 9 m simulation modules',
+  reference: 'VGF S-Wagen: 30.04 x 2.40 x 3.49 m over equipment, four 9 m simulation modules',
   widthM: 2.4,
   heightM: 3.2,
   floorM: 0.35,
@@ -531,6 +535,7 @@ const intercityCoach: CarType = {
 /** Push-pull Intercity set: a BR 101-like electric locomotive, coaches and a control car. */
 const intercity: TrainVariant = {
   id: 'intercity',
+  firstClassCar: 1,
   product: 'intercity',
   cabStyle: 'ic',
   reference:
@@ -788,6 +793,7 @@ const iceCar: CarType = {
 };
 const ice: TrainVariant = {
   id: 'ice',
+  firstClassCar: 1,
   product: 'ice',
   cabStyle: 'express',
   reference: 'ICE 3-like EMU: eight 24.3 m cars, 2.95 m wide, roof 3.89 m, floor 1.26 m',
@@ -888,8 +894,10 @@ const doubledeckCoach: CarType = {
 };
 const doubledeck: TrainVariant = {
   id: 'doubledeck',
+  firstClassCar: 1,
   product: 'doubledeck',
   cabStyle: 'regional',
+  locoHeightM: 4.15,
   reference:
     'DB double-deck regional coaches: 26.8 m with BR 146-like 18.9 m locomotive, 2.78 m wide, roof 4.63 m, floor 0.6 m',
   widthM: 2.78,
@@ -983,7 +991,7 @@ const stadtbahn: TrainVariant = {
   roofBox: { lengthM: 4.53, widthM: 1.8, heightM: 0.24 },
   id: 'stadtbahn',
   product: 'vgf',
-  reference: 'VGF U5-25: 25 ? 2.65 ? 3.6 m, floor 0.87 m, articulated over a centre truck',
+  reference: 'VGF U5-25: 25 x 2.65 x 3.6 m, floor 0.87 m, articulated over a centre truck',
   heightM: 3.4,
   floorM: 0.87,
   bogie: { wheelbaseM: 1.9, wheelDiameterM: 0.68, shoes: false },
@@ -1020,6 +1028,7 @@ const stadtbahn: TrainVariant = {
 function longDistance(id: 'nightjet' | 'flixtrain', livery: Livery): TrainVariant {
   return {
     ...intercity,
+    firstClassCar: undefined,
     id,
     product: id,
     reference: id + ' livery on ' + intercity.reference,

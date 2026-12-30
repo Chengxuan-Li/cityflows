@@ -22,7 +22,7 @@ import type { CarPosition, TrainVariant, Nose } from './train-variants';
  *   Vertices carry an anchor (-1 the rear end, 0 the middle, 1 the front end) and an offset from
  *   it, so the vertex shader places them at any drawn length without stretching a nose, and a
  *   part number, so the shader hides the parts a car does not show (`carFlags`).
- * - `gear`: three bogies, two pantographs and two roof housings, each at x = 0; the shader moves
+ * - `gear`: underframe boxes, three bogies, two pantographs and two roof housings at x = 0. It moves
  *   each slot to the car's own position (`aGear`) or hides it.
  * - `far`: the body as one box, for the far level of detail.
  *
@@ -62,6 +62,8 @@ export const carFlags = {
   coupledRear: 1024,
   closedGangwayFront: 2048,
   closedGangwayRear: 4096,
+  firstClass: 8192,
+  exposedCouplers: 16384,
 } as const;
 
 /** Gear slots: bogies 0-2, pantographs 3-4, roof housings 5-6. A slot at `hidden` is not drawn. */
@@ -558,7 +560,7 @@ export function gearGeometry(v: TrainVariant) {
       }
     }
   }
-  const top = v.windows.upper ? 4.15 : v.heightM,
+  const top = v.locoHeightM ?? v.heightM,
     wire = catenaryRule.contactM;
   if (v.pantograph)
     for (let s = 0; s < 2; s++) {
@@ -585,10 +587,17 @@ export function gearGeometry(v: TrainVariant) {
             slot,
           );
           add(box(0.09 * dir + side * 0.14, wire - 0.025, 0, 0.05, 0.05, 1.72), 0x292b30, slot);
-          add(box(0.09 * dir, wire - 0.1, side * 0.61, 0.34, 0.075, 0.05), 0x42454b, slot);
-          add(box(0.09 * dir, wire - 0.11, side * 0.94, 0.06, 0.045, 0.26), 0x47494b, slot);
+          add(box(0.09 * dir, wire - 0.081, side * 0.61, 0.34, 0.094, 0.05), 0x42454b, slot);
+          add(
+            new BoxGeometry(0.065, 0.048, 0.31)
+              .rotateX(side * 0.48)
+              .translate(0.09 * dir, wire - 0.105, side * 0.95),
+            0x47494b,
+            slot,
+          );
         }
-        add(box(0, base, 0, 1.52, 0.085, 1.03), 0x515557, slot);
+        add(box(0.09 * dir, wire - 0.103, 0, 0.069, 0.067, 1.76), 0x42454b, slot);
+        add(box(0, base, 0, 1.52, 0.085, v.pantograph.baseWidthM), 0x515557, slot);
         add(bar(0.65 * dir, base, -0.86 * dir, knee, 0.098), 0x693b34, slot);
         add(box(-0.86 * dir, knee, 0, 0.11, 0.12, 0.52), 0x2c3033, slot);
         continue;
@@ -733,7 +742,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }, atlas?:
             float end = uBufferReachM > 0.0 ? uBufferReachM + cab * reach : min(aCar.w + 0.02, ${defaultCouplerMaxM});
             transformed.x = aAnchor * (aCar.x + mix(-0.3,end,position.x));
           } else transformed.x += aAnchor * (aCar.x - cab * (uCar.w - reach));
-          bool shown = part < 3 || (part == 3 && (f & 4) != 0) || (part == 4 && (f & 8) != 0)
+          bool shown = part == 0 || (part < 3 && cab == 0.0) || (part == 3 && (f & 4) != 0) || (part == 4 && (f & 8) != 0)
             || (part == 5 && (f & 1) != 0) || (part == 6 && (f & 2) != 0)
             || ((part == 7 || part == 9) && (f & 512) != 0)
             || ((part == 8 || part == 10) && (f & 1024) != 0);
@@ -742,16 +751,11 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }, atlas?:
               ? `
           bool loco = uLivery[int(mod(aCar.y,4.0)+0.5)].w < 0.5;
           if(aDesign > 0.5 && loco != (aDesign > 1.5)) shown=false;
-          ${v.windows.upper ? 'if(loco) transformed.y = 1.2 + (position.y-1.2)*0.86;' : ''}
+          ${v.locoHeightM ? `if(loco) transformed.y = 1.2 + (position.y-1.2)*${(v.locoHeightM - 1.2) / (v.heightM - 1.2)};` : ''}
           `
               : ''
           }
-          ${
-            cabStyle && cabStyle !== 'express' && cabStyle !== 'street'
-              ? `
-          if(part>=7 && (f & (aAnchor>0.0 ? 48 : 192))!=0) shown=true;`
-              : ''
-          }
+          if(part>=7 && (f&16384)!=0 && (f & (aAnchor>0.0 ? 48 : 192))!=0) shown=true;
           if (!shown) transformed = vec3(0.0);
           vCar = transformed; vCarNormal = objectNormal;
           vPart = aPart; vType = mod(aCar.y,4.0); vSign=floor(aCar.y/4.0); vFlags = aCar.z; vHalf = aCar.x;
@@ -892,7 +896,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }, atlas?:
             : ''
         }
         if (part == 3 || part == 4) return vec3(0.17) * (0.8 + 0.4 * step(0.5, fract(p.x * 14.0)));
-        if (part >= 7) return vec3(abs(n.x)>.8 ? .058 : .034);
+        if (part >= 7) return vec3(${cabStyle ? 'abs(n.x)>.8 ? .058 : .034' : '0.14'});
         if (part == 1 || part == 2) {
           bool front = part == 1;
           if ((f & (front ? 2048 : 4096)) != 0) {
@@ -1051,6 +1055,10 @@ function layoutOf(f: FormationOf, n: number) {
       type: self.type,
       flip: self.flip,
       flags:
+        (j === v.firstClassCar ? carFlags.firstClass : 0) |
+        (v.cabStyle && v.cabStyle !== 'express' && v.cabStyle !== 'street'
+          ? carFlags.exposedCouplers
+          : 0) |
         bits(self.cabFront, self.cabRear, [carFlags.cabFront, carFlags.cabRear]) |
         bits(bellowsFr, bellowsRr, [carFlags.bellowsFront, carFlags.bellowsRear]) |
         bits(coupledFr, coupledRr, [carFlags.coupledFront, carFlags.coupledRear]) |
@@ -1136,13 +1144,15 @@ export function placedX(
   const coupled = anchor > 0.5 ? (flags >> 9) & 1 : anchor < -0.5 ? (flags >> 10) & 1 : 0;
   const reach = coupled * Math.min(0.2, Math.max(0, gapM - 0.12));
   const shown =
-    part < 3 ||
+    part === 0 ||
+    (part < 3 && !cab) ||
     (part === 3 && flags & 4) ||
     (part === 4 && flags & 8) ||
     (part === 5 && flags & 1) ||
     (part === 6 && flags & 2) ||
     ((part === 7 || part === 9) && flags & 512) ||
-    ((part === 8 || part === 10) && flags & 1024);
+    ((part === 8 || part === 10) && flags & 1024) ||
+    (part >= 7 && flags & carFlags.exposedCouplers && flags & (anchor > 0 ? 48 : 192));
   if (!shown) return null;
   if (part >= 9) return x + anchor * (halfM + cab * reach);
   if (part >= 7) {
