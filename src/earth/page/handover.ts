@@ -37,6 +37,13 @@ export const blocksAt = (zoom: number, far = false) =>
     ? smooth((zoom - FAR_FROM) / (FAR_WHOLE - FAR_FROM))
     : smooth((zoom - BLOCKS_FROM) / (BLOCKS_WHOLE - BLOCKS_FROM));
 
+/** Between these the ground's tint, which stands for the town, gives way to what lies between its blocks. */
+export const TINT_FROM = BLOCKS_WHOLE - 0.2;
+export const TINT_TO = BLOCKS_WHOLE + 0.3;
+/** How much the blocks are still in the tint's tone, 1 to 0. While the tint is all there of a town whose
+ * blocks are not, one whose blocks are is no darker for it. */
+export const tintedAt = (zoom: number) => 1 - smooth((zoom - TINT_FROM) / (TINT_TO - TINT_FROM));
+
 /** The coarse tile over a tile, and which quarter of it that is: 1 for the east, 2 for the south. */
 export function parentOf({ z, x, y }: CoarseId | TileId): { parent: CoarseId; quarter: number } {
   return {

@@ -256,8 +256,8 @@ function lookFromAfar() {
   if (now.version === farRules?.version || !map.getLayer(TOWN_GROUND[0])) return;
   farRules = now;
   blocks.setRules(now);
-  const { ground, blocks: flat } = farLook(now);
-  for (const [layer, colour] of Object.entries(townTints(hasTowns, ground, flat)))
+  const { ground } = farLook(now);
+  for (const [layer, colour] of Object.entries(townTints(hasTowns, ground)))
     map.setPaintProperty(layer, 'fill-color', colour);
 }
 /** The town under the place's own rules beside it, while the visitor compares. */

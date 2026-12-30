@@ -26,7 +26,7 @@ import { EXTENT } from '../tiles/shapes';
 import { mean } from '../build/mix';
 import { farLook, SIZES, type Tone } from './far-look';
 import { coarseKey, furthestBlocksM, type CoarseId } from './footprint';
-import { blocksAt, Handover, HOUSES_Z } from './handover';
+import { blocksAt, Handover, HOUSES_Z, tintedAt } from './handover';
 import { HAZE, hazeOf, hazeOver, skyLight, sunLight } from './light';
 import { lookFrom, viewFrom, type TownLayer } from './town-layer';
 
@@ -40,6 +40,9 @@ const SENT_AT_ONCE = 2;
 const uniforms = () => ({
   heights: { value: [8, 14] as [number, number] },
   wall: { value: new Color() },
+  /** The tone of the ground's tint, and how much of it the blocks have (handover.ts `tintedAt`). */
+  tint: { value: new Color() },
+  tinted: { value: 0 },
   /** Of each size (far-look.ts `SIZES`): the mean of its roofs, and their tones one size after the other. */
   middles: { value: SIZES.map(() => new Color()) },
   roofs: { value: SIZES.flatMap(() => tonesOf([])) },
@@ -100,6 +103,8 @@ function blocksMaterial(
         uniform vec4 covers;
         uniform float each;
         uniform vec3 wall;
+        uniform vec3 tint;
+        uniform float tinted;
         uniform vec3 middles[${SIZES.length}];
         uniform vec4 roofs[${SIZES.length * TONES}];
         varying vec4 vBlock;
@@ -157,6 +162,11 @@ function blocksMaterial(
         // Rows of windows, and the shadows that houses cast on each other, are a darker wall from afar.
         float shade = 0.4 + 0.12 * drawn(vec3(number, 5.0, 3.0));
         vec3 side_ = wall * mix(shade + 0.1, shade, rows);
+        // In the tint's tone a roof is still lighter or darker than others.
+        const vec3 LIGHT = vec3(0.2126, 0.7152, 0.0722);
+        float lighter = dot(roof, LIGHT) / dot(middles[rows > 0.5 ? kind : itsKind], LIGHT);
+        roof = mix(roof, tint * clamp(lighter, 0.7, 1.3), tinted);
+        side_ = mix(side_, tint * 0.8, tinted);
         diffuseColor.rgb = mix(side_, roof, vBlock.w);`,
       );
   };
@@ -206,9 +216,10 @@ export class BlocksLayer implements CustomLayerInterface {
 
   setRules(rules: Rules) {
     const look = farLook(rules);
-    const { heights, wall, middles, roofs } = this.own;
+    const { heights, wall, tint, middles, roofs } = this.own;
     heights.value = [look.houseM, look.largeM];
     wall.value.set(look.wall);
+    tint.value.set(look.ground);
     middles.value = SIZES.map((size) => new Color(mean(...look.roofs[size])));
     roofs.value = SIZES.flatMap((size) => tonesOf(look.roofs[size]));
     this.map?.triggerRepaint();
@@ -318,6 +329,7 @@ export class BlocksLayer implements CustomLayerInterface {
     if (changes) map.triggerRepaint();
     for (const tile of this.handover.spent) this.onSpent?.(tile);
     if (this.compiled !== 'yes') return;
+    this.own.tinted.value = tintedAt(zoom);
     let most = blocksAt(zoom);
     const seen = [...this.tiles].filter(([key, { tile, mesh, covers }]) => {
       mesh.visible = false;
