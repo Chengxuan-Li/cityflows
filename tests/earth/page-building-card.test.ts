@@ -147,8 +147,11 @@ it('counts the roofs that the card calls mapped', () => {
   );
   const said = whole.filter((f) => explainBuilding(f, plain, tile).roofShape.from === 'mapped');
   expect(said.length).toBeGreaterThan(20);
-  expect(mappedRoofs({ ...tile, features: whole })).toEqual({
-    buildings: whole.length,
-    mapped: said.length,
-  });
+  expect(mappedRoofs({ ...tile, features: whole })).toEqual(new Set(said.map(({ ref }) => ref)));
+  // A part's own shape counts also where the outline's was filled in, and a filled-in one does not.
+  const roof = { shape: 'flat' as const };
+  const one = building({ ref: 'a', roof, parts: [{ rings: [], ref: 'a:1', roof }] });
+  const of = (...roofShapeUnmapped: string[]) =>
+    mappedRoofs({ features: [one], roofShapeUnmapped }).size;
+  expect([of('a'), of('a:1'), of('a', 'a:1')]).toEqual([1, 1, 0]);
 });

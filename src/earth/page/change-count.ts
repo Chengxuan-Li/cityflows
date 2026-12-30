@@ -11,7 +11,8 @@ interface Shown {
   now: Drawn;
   /** As it was before the change. */
   before: Drawn;
-  changed: number;
+  /** The buildings that look otherwise. */
+  changed: string[];
   /** The rules when the change began; none if it was not there yet. */
   began?: string;
   /** Some of it could not be compared with what stood before the change: it came later, or with
@@ -27,7 +28,7 @@ const levelOf = ({ detail = 'town' }: Drawn) => detail;
  * the tile, not with the rules. */
 function changedIn(before: Drawn, after: Drawn) {
   const was = new Map(before.ids.map((id, i) => [id, before.drawn[i]]));
-  return after.ids.filter((id, i) => was.has(id) && was.get(id) !== after.drawn[i]).length;
+  return after.ids.filter((id, i) => was.has(id) && was.get(id) !== after.drawn[i]);
 }
 
 export class ChangeCount {
@@ -39,7 +40,7 @@ export class ChangeCount {
   begin() {
     for (const tile of this.tiles.values()) {
       const { now } = tile;
-      Object.assign(tile, { before: now, changed: 0, began: now.rules, unknown: false });
+      Object.assign(tile, { before: now, changed: [], began: now.rules, unknown: false });
     }
   }
 
@@ -62,13 +63,19 @@ export class ChangeCount {
     }
   }
 
-  /** The buildings changed in these tiles, whether some are still to be built again, and whether
-   * there may be more than could be counted. */
-  in(view: TileId[]): { changed: number; counting: boolean; atLeast?: true } | undefined {
+  /** The buildings changed in these tiles, those that are `seen`; whether some are still to be built
+   * again, and whether there may be more than could be counted. */
+  in(
+    view: TileId[],
+    seen: (tile: TileId, id: string) => boolean = () => true,
+  ): { changed: number; counting: boolean; atLeast?: true } | undefined {
     if (this.wanted === undefined) return;
     const shown = view.flatMap((tile) => this.tiles.get(tileKey(tile)) ?? []);
     return {
-      changed: shown.reduce((sum, { changed }) => sum + changed, 0),
+      changed: view.reduce((sum, tile) => {
+        const { changed = [] } = this.tiles.get(tileKey(tile)) ?? {};
+        return sum + changed.filter((id) => seen(tile, id)).length;
+      }, 0),
       counting: shown.some(
         ({ now, failed }) => now.rules !== this.wanted && failed !== this.wanted,
       ),
@@ -81,11 +88,11 @@ export class ChangeCount {
     const now: Drawn = { ids, drawn, rules, detail };
     const shown = this.tiles.get(key);
     if (!shown) {
-      this.tiles.set(key, { now, before: now, changed: 0, unknown: this.wanted !== undefined });
+      this.tiles.set(key, { now, before: now, changed: [], unknown: this.wanted !== undefined });
       return;
     }
     if (rules === shown.began) {
-      Object.assign(shown, { now, before: now, changed: 0, unknown: false });
+      Object.assign(shown, { now, before: now, changed: [], unknown: false });
       return;
     }
     // A fuller answer of the tile: its further buildings were never seen under the earlier rules.
@@ -93,9 +100,9 @@ export class ChangeCount {
     // Another level draws every building otherwise: it is compared from here on.
     const otherLevel = levelOf(shown.before) !== levelOf(now);
     if (shown.now.rules !== rules) {
-      const changed = otherLevel ? 0 : changedIn(shown.before, now);
+      const changed = otherLevel ? [] : changedIn(shown.before, now);
       const whole = !otherLevel && shown.before.rules === shown.began;
-      shown.changed = whole ? changed : Math.max(shown.changed, changed);
+      if (whole || changed.length > shown.changed.length) shown.changed = changed;
       if (!whole) shown.unknown = true;
     }
     if (shown.now.rules === rules || otherLevel) shown.before = now;
