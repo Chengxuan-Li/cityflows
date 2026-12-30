@@ -79,7 +79,10 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
       float d=frame(vec2(dx,y-(top+base)*.5),vec2(w,(top-base)*.5),.07);
       bool twin=door.z>1.2;
       if(d<.037) {
+        // An express train's stripe runs across its doors.
+        #ifndef TRAIN_EXPRESS
         c=selected?uSelection:uColours[t*8+3];
+        #endif
         if(d>-.025 || (twin && dx<.022)) c=rubber;
         else if(y<base+.06) c=vec3(.34);
         else {
@@ -153,35 +156,57 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
   float face=abs(normalize(vCarNormal).x);
 
   #ifdef TRAIN_EXPRESS
+    // The stripe narrows and dips below the lamps, round the front. The product name breaks it.
     if (!selected) {
-      float band=1.38-.385*(1.-smoothstep(.38,3.95,back));
-      c=y<band-.14 ? uColours[t*8+2] : uColours[t*8];
-      if(abs(y-band)<.14 && abs(back-6.61)>.72) c=uColours[t*8+1];
+      float dip=1.-smoothstep(.35,4.3,back);
+      float band=1.38-.2*dip, wide=.14-.065*dip;
+      c=y<band-wide ? uColours[t*8+2] : uColours[t*8];
+      if(abs(y-band)<wide && abs(back-5.17)>.72) c=uColours[t*8+1];
     }
-    // Swept black visor seen from above, narrowing towards the hatch.
-    float a=(back-4.45)/1.62;
-    float rim=length(vec2(z/(1.065+.19*a),a))-1.;
-    if(y>2.14 && rim<.08) {
-      c=rim>-.025 ? rubber : pane(-.18,.48+a*.45,z);
-      if(abs(a+.62)<.012 || blade(vec2(z,a),vec2(-.67,-.61),vec2(.48,-.47))<.023) c=rubber;
+    // The windscreen: a wide oval seen from the front, high in the curve below the roof.
+    float a=(y-2.93)/.6;
+    float rim=length(vec2(z/(1.02-.07*a),a))-1.;
+    if(rim<.03) {
+      c=rim>-.045 ? rubber : pane(-.18,.46+a*.4,z);
+      if(blade(vec2(z,a),vec2(-.5,-.76),vec2(.42,-.5))<.022) c=rubber;
       return;
     }
-    if(y>1.82 && y<3.18 && back>4.45 && az>.87) {
-      float d=frame(vec2(back-6.15,y-2.39-.22*clamp(back-5.9,-.95,.95)),vec2(1.11,.4),.17);
-      if(d<0.) {c=pane(d,(y-2.)/.97,back);return;}
+    // The lounge's side window, its top falling to a point beside the windscreen.
+    if(back>2.62 && y>1.86 && y<3. && az>.8) {
+      float u=clamp((back-2.66)/3.02,0.,1.);
+      float top=1.97+.93*u*(2.-u);
+      float d=max(max(1.96-y,y-top),back-5.68);
+      if(d<0.) {
+        c=pane(d,(y-1.96)/.97,back);
+        if(abs(fract((back-2.98)/.9)-.5)>.474) c=rubber;
+        return;
+      }
     }
-    if(abs(z)<.156 && abs(back-2.41)<.095 && y>2.) {
-      c=abs(z)>.12 || abs(back-2.41)>.064 ? rubber:vec3(.78);
-      if(head) glow=vec3(1.8,1.76,1.6);
+    float third=length(vec2(z,y-2.19));
+    if(third<.085) {
+      c=third>.056 ? rubber : vec3(.8,.81,.74);
+      if(head && third<.056) glow=vec3(1.8,1.76,1.6);
       return;
     }
-    if(back<2.4) {
-      float seam=back-.52-.36*pow(abs(y-1.24),2.);
-      if(abs(seam)<.014 || (abs(y-1.02)<.012 && back<.56)) c*=.36;
+    if(y<1.9) {
+      // Joints of the nose cone and of the coupler doors.
+      if(abs(back-1.25)<.012 || (az<.008 && y<1.5)) c*=.55;
     }
-    if(y<.66) c*=mix(1.,.56,smoothstep(0.,.6,uCar.w-back));
-    if(back>1.68 || az<.46) return;
-    az=(back-.55)*.84+.903;
+    if(y<.64) c*=mix(1.,.56,smoothstep(0.,.6,uCar.w-back));
+    // The lamps: dark slanted wedges, tops outwards, ribbed above the lenses.
+    vec2 wedge=vec2(az-lamp.y-.45*(y-lamp.x),y-lamp.x);
+    float edge=frame(wedge,vec2(.165,.165),.035);
+    if(back>1.3 || edge>.012) return;
+    c=edge>0. ? vec3(.33) : rubber;
+    if(edge<-.02 && wedge.y>.02 && fract(wedge.y*21.)<.3) c=vec3(.13);
+    if(length(wedge-vec2(-.055,-.062))<lamp.z) {
+      c=vec3(.9,.91,.84);
+      if(head) glow=vec3(2.4,2.3,2.);
+    } else if(length(wedge-vec2(.082,-.066))<.046) {
+      c=vec3(.2,.012,.012);
+      if(tail) glow=vec3(1.8,.06,.025);
+    }
+    return;
   #else
     #ifdef TRAIN_REGIONAL
       if(!loco && y<.80 && back>1.21) discard;
@@ -266,9 +291,6 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
   #endif
   vec2 lens=vec2(az-lamp.y,y-lamp.x);
   float r=lamp.z;
-  #ifdef TRAIN_EXPRESS
-    lens.x-=.88*lens.y; lens.y*=.94;
-  #endif
   #ifdef TRAIN_METRO
     lens=vec2(-lens.y,lens.x-.44*lens.y);
   #endif
@@ -311,9 +333,8 @@ void cabMarks(inout vec3 c,inout vec3 glow,int t,bool front) {
   float x=front?-p.z:p.z, back=vHalf-(front?p.x:-p.x);
   bool loco=uLivery[t].w<.5;
   #ifdef TRAIN_EXPRESS
-    if(vSign>.5 && p.y>2.72) led(c,glow,vec2(x,4.92-back),vec2(1.26,.31));
-    if(back<.38) decal(c,vec2(x,1.424-p.y),vec2(1.12,.238),0);
-    if(back>5.1 && abs(p.z)>1.1) decal(c,vec2((6.61-back)*sign(-x),1.436-p.y),vec2(2.35,.566),uProduct);
+    if(back<.8) decal(c,vec2(x,1.5-p.y),vec2(1.12,.238),0);
+    if(back>3.8 && abs(p.z)>1.1) decal(c,vec2((5.17-back)*sign(-x),1.4-p.y),vec2(2.35,.62),uProduct);
     return;
   #endif
   if(abs(vCarNormal.x)<.45) return;
