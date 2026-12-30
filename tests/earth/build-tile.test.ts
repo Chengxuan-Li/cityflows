@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildTile } from '../../src/earth/build';
+import { shadeOf } from '../../src/earth/build/colour';
 import { answer } from '../../src/earth/build/queue';
 import {
   changedBetween,
@@ -151,6 +152,26 @@ describe('buildTile', () => {
       // A wall's corner is at the start or the end of its bays.
       expect(windowAt!.array[v * 2]! % 1).toBeCloseTo(0, 3);
     }
+  });
+
+  it('never draws a small building all of glass by chance, and a large one sometimes', () => {
+    const row = (side: number, heightM: number) =>
+      tile(
+        Array.from({ length: 200 }, (_, i) =>
+          building(`p${i}`, (i % 20) * 40 - 400, Math.floor(i / 20) * 40, side, side, { heightM }),
+        ),
+      );
+    const glassy = (features: TileFeatures) => {
+      const { attributes, index, owner } = mesh(buildTile(features, current), 'facades');
+      const shades = new Map<number, number>();
+      for (const [t, i] of owner!.entries())
+        shades.set(i, shadeOf(attributes!.windowSeed!.array[index[t * 3]!]!));
+      expect(shades.size).toBe(200);
+      return [...shades.values()].filter((shade) => shade >= 9.55).length;
+    };
+    expect(glassy(row(10, 15))).toBe(0);
+    expect(glassy(row(25, 8))).toBe(0);
+    expect(glassy(row(25, 15))).toBeGreaterThan(0);
   });
 
   it('leaves the thin things on roofs to `full`', () => {

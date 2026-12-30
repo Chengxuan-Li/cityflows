@@ -18,6 +18,7 @@ import {
   kindOf,
   mean,
   ramp,
+  seedOf,
   shadeOf,
   toneOf,
 } from './colour';
@@ -373,7 +374,7 @@ export function drawWindows(source: RoofSource, glass: MeshWriter, walls: MeshWr
   if (!draw) return;
   const wall: Wall = {
     ...{ heightM: wallM - low, kind, variant, look, code },
-    ...{ shade: shadeOf(buildingSeed(piece)), seed: buildingSeed(outline) },
+    ...{ shade: shadeOf(seedOf(source)), seed: buildingSeed(outline) },
   };
   piece.rings.forEach((given, r) => {
     // As context.ts `facade` lays it.

@@ -6,6 +6,7 @@ import {
   type InstancedMesh,
 } from 'three';
 import { balconies } from '../../render3d/balconies';
+import { buildingSeed } from '../../render/lighting';
 import { lookOf } from '../../render3d/building-look';
 import { buildContext, type RoofSource, type SourceRange } from '../../render3d/context';
 import { guessedRoofs } from '../../render3d/guessed-roofs';
@@ -15,7 +16,7 @@ import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import type { BuildTile, TileMesh } from '../contract';
 import { ruledBuildings } from '../rules/apply';
-import { finishColour, hexOf, roofColour, shadeOf, wallColour } from './colour';
+import { finishColour, hexOf, roofColour, seedOf, shadeOf, wallColour } from './colour';
 import { trees } from './trees';
 import { drawWindows, gridOf, type Grid } from './windows';
 import { Hashes, MeshWriter, facadeAttributes, gridAttributes } from './writer';
@@ -65,6 +66,12 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
     ...([undefined, false, undefined, undefined, false, region, false, false] as const),
     lookOf(rules),
   );
+  /** The seeds that differ from the generator's own (colour.ts `seedOf`). */
+  const seeds = new Map(
+    (context.roofs as RoofSource[])
+      .map((source) => [buildingSeed(source.piece), seedOf(source)] as const)
+      .filter(([own, drawnBy]) => own !== drawnBy),
+  );
   /** Whose each stretch of a generator's mesh is. */
   const each = (ranges: readonly SourceRange[], write: (from: number, to: number) => void) => {
     for (const { ref, start, count } of ranges) {
@@ -75,7 +82,7 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
     }
   };
   const surfaces = (geometry: BufferGeometry, ranges: readonly SourceRange[]) => {
-    if (ranges.length) each(ranges, surfaceWriter(geometry, meshes, light));
+    if (ranges.length) each(ranges, surfaceWriter(geometry, meshes, light, seeds));
   };
   const props = (group: { children: unknown[] }, standing: boolean) => {
     for (const mesh of group.children as InstancedMesh[])
@@ -148,13 +155,18 @@ type Meshes = Record<'facades' | 'walls' | 'roofs' | 'glass', MeshWriter>;
  * `windowInfo`): with those attributes, for the facades' shader (materials.ts), a building's curved
  * walls with smooth normals as the Model city's; or `plain`, each to the mesh and in the colour that
  * the shader would give it from far off. */
-function surfaceWriter(geometry: BufferGeometry, meshes: Meshes, plain: boolean) {
+function surfaceWriter(
+  geometry: BufferGeometry,
+  meshes: Meshes,
+  plain: boolean,
+  otherSeeds: ReadonlyMap<number, number>,
+) {
   const array = (name: string) => geometry.getAttribute(name).array as Float32Array;
   const position = array('position'),
     normal = array('normal'),
     painted = array('color'),
     info = array('windowInfo'),
-    seeds = array('windowSeed'),
+    seeds = array('windowSeed').map((seed) => otherSeeds.get(seed) ?? seed),
     facade = array('facade'),
     style = array('uv');
   /** The windows of the wall that `colourAt` saw last. */

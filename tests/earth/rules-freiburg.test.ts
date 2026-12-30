@@ -21,12 +21,13 @@ describe('rules on Freiburg', () => {
   // Pinned anew since proto/earth 670fc025, before the generators read any rules, and not for any
   // rule: `town` and `full` when their walls and roofs went to the app's building shader; `light` for
   // its colours, which are now what that shader shows from afar, and its windows, which a small shader
-  // draws; `town` once more when the pipes and edgings on roofs were left to `full`. With the shader a
-  // vertex's colour is the generator's own, of which it reads only how warm a roof is.
+  // draws; `town` once more when the pipes and edgings on roofs were left to `full`; all three when
+  // small buildings were no longer drawn all of glass by chance. With the shader a vertex's colour is
+  // the generator's own, of which it reads only how warm a roof is.
   it.each([
-    ['light', 'e1c37a0b346ddac2ee952600e3081d6b0187f35949027e816d43498820016c9b'],
-    ['town', '3f491ab222b6327f627bd3b7c7ec98f56c4145012facd4917ba06dfd597eb842'],
-    ['full', '15de932652ae588abb66e7337b38c82495605008b6ba33f492e5bbd6ae8c6292'],
+    ['light', '073989df4176eb4ece442f1ccbcd63780832becff997e53c744dc7c18edeff79'],
+    ['town', 'f0a1d33b98820c0525e934c6e86971c43c288781cf55f5dc3df31e3ede246459'],
+    ['full', '5e8b40c1b02b6b4e63729af70e3f3142378c025ee074a10808950ff4b1b4681d'],
   ] as const)('`current` draws the buildings as pinned, to the byte (%s)', (detail, hash) => {
     expect(pictureHash(buildTile(tile, current, { detail }))).toBe(hash);
   });
