@@ -65,7 +65,9 @@ test.for([
   // TASK-503: rebuilt; lot capacities follow the bays left out where a turning van sweeps them.
   // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
   // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
-  ['london-city-airport', '0bd32759eaba5898943b56ee411b7ea9ff0909852f217ba31c93edaf3b5fb404'],
+  // Car exits found with the city's own gateways: rebuilt; five car parks and seven places leave by other ways, and later ids move.
+  // Merge of TASK-593's refs with the gateway exits: rebuilt; without its refs it equals the exits' archive.
+  ['london-city-airport', 'a864450cb28583e55816021172cc0fcb40a3b6062084e20ee3d3d6f018f8eac0'],
   // TASK-449/439: rebuilt with the slip-lane placement (Zurich's motorway trunks, Boston r:2840,
   // r:4300, Heathrow r:7529, r:9638) and the guessed widths fitted to the mapped spacing, every lane
   // 2.5 m or more (Zurich r:4129 to r:4132, Boston r:3907, r:3910, Heathrow's r:5070 to r:5079,
@@ -79,7 +81,9 @@ test.for([
   // TASK-509: rebuilt; five waterway lines keep their `boat` tag (navigation clearance), nothing else.
   // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
   // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
-  ['zurich-airport', '797f78ec0c2252c1f13ce70fd4d4a5434d1212f00ced22dbc9d753392a7043af'],
+  // Car exits found with the city's own gateways: rebuilt; two garages and three places leave by other ways.
+  // Merge of TASK-593's refs with the gateway exits: rebuilt; without its refs it equals the exits' archive.
+  ['zurich-airport', 'c486e8de33366fde689c4dc2fafacd3d1bd6e6f733cbeeae370a8fb208a66112'],
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
   // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
   // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.
@@ -98,7 +102,9 @@ test.for([
   // TASK-503: rebuilt; lot capacities follow the bays left out where a turning van sweeps them.
   // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
   // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
-  ['heathrow', '217955374e8569743d1cc379831917ef0487d308eaa074667b1e83ad02010063'],
+  // Car exits found with the city's own gateways: rebuilt; one way out of lot pk:11441 moves.
+  // Merge of TASK-593's refs with the gateway exits: rebuilt; without its refs it equals the exits' archive.
+  ['heathrow', 'f584d51c6bb3d56af5ace9e65e31270dc10b47f60506c2f0feeae89cf823bd88'],
   // Map objects (query 17): the four airports rebuilt; context only (tanks, silos, towers' plain
   // walls, a lock gate, a substation yard); city, places and ids unchanged.
   // TASK-593: the four airports rebuilt; context only (every feature and building part carries its

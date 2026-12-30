@@ -66,7 +66,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
           // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
           // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (4 Sindelfingen nodes) on 497's side room and 503's bays.
-          'cf3d25bafe2fc8e362824d0e8d1e69a41355c5c92edf34f9f4dee59234370d0f',
+          // Car exits found with the city's own gateways: lot pk:1477's ways move from r:1553 to r:499, where cars can leave.
+          '24762ee54cb846d73da1e5fc6af36f57e408e779f09a68a72497c6fb13155550',
     );
     const g = result.compiled.walk;
     const expected = name.startsWith('munich')
