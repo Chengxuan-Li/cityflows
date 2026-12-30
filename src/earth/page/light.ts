@@ -13,8 +13,10 @@ import { furthestM } from './footprint';
 
 /** Where the sun stands: a warm one in the south-west, 38 degrees high; x east, y up, z south. */
 export const SUN = new Vector3(-0.64, 0.78, 0.77).normalize();
-/** The sky over the horizon and the haze below it are one colour, so the horizon is no line. */
-export const HAZE = '#edebe5';
+/** The sky over the horizon and the haze below it are one colour, so the horizon is no line: the one
+ * that the app's scene has there, as it is on the screen. From far off the map has a paler one. */
+export const HAZE = '#a99f8f';
+export const FAR_HAZE = '#edebe5';
 export const SKY = '#86b3da';
 
 /** Sun and sky. On level ground the two together are near white: a colour of the rules stays what it

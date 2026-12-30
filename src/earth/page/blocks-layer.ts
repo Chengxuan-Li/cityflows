@@ -146,10 +146,10 @@ function blocksMaterial(
         vec3 roof = roofOf(drawn(vec3(cell, number)), drawn(vec3(cell.yx, number + 3.0)) < vBlock.x);
         float slope = (fract(at.y / size.y) < 0.5 ? 1.07 : 0.9);
         roof *= mix(slope, 1.0, vBlock.x) * (0.94 + 0.12 * drawn(vec3(cell, number + 9.0)));
-        roof *= 1.0 - 0.5 * lane;
+        roof *= 1.0 - 0.35 * lane;
         vec3 one = roofOf(drawn(vec3(number, 4.0, 1.0)), drawn(vec3(1.0, number, 7.0)) < vBlock.x);
         // From afar the houses of a town are nearer to one tone than single roofs are.
-        roof = mix(middle, mix(one, roof, rows), each > 0.5 ? 0.8 : 0.55);
+        roof = mix(middle, mix(one, roof, rows), each > 0.5 ? 0.8 : 0.68);
         // Rows of windows are a darker wall from afar.
         float shade = 0.76 + 0.12 * drawn(vec3(number, 5.0, 3.0));
         vec3 side_ = wall * mix(shade + 0.1, shade, rows);

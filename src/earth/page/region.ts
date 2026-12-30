@@ -31,11 +31,17 @@ export class Region {
     void this.ask(++this.asked, this.at);
   }
 
-  private async ask(mine: number, at: { lon: number; lat: number }) {
+  /** The visitor is on the way to a place: its region's towns are what comes into view. */
+  goTo(at: { lon: number; lat: number }, known?: Where) {
+    this.at = { lon: at.lon, lat: at.lat };
+    void this.ask(++this.asked, this.at, known?.country ? known : undefined);
+  }
+
+  private async ask(mine: number, at: { lon: number; lat: number }, known?: Where) {
     const { countryAt, regional, onRules } = this.options;
     try {
       const [{ country, subdivision }, sets] = await Promise.all([
-        countryAt(at.lon, at.lat),
+        known ?? countryAt(at.lon, at.lat),
         regional(),
       ]);
       if (mine !== this.asked || !country) return;

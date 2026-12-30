@@ -33,7 +33,7 @@ import { BlockStream } from './block-stream';
 import { BlocksLayer } from './blocks-layer';
 import { wireCard } from './building-card';
 import { farLook } from './far-look';
-import { coarseInView, coarseKey, furthestBlocksM } from './footprint';
+import { coarseInView, furthestBlocksM } from './footprint';
 import { BLOCKS_FROM, BLOCKS_Z, HOUSES_FROM, NEAR_ZOOM } from './handover';
 import { wireCompare } from './compare';
 import { discPx, globeBeside, hasGrown, movedFor, zoomFor } from './first-globe';
@@ -58,7 +58,7 @@ import { coordinates, label } from './place-words';
 import { RULES_ZOOM, wireRules } from './rules-wire';
 import { turnGlobe, type Turning } from './idle-turn';
 import { bindSearch, remembering } from './search';
-import { LEVELS, sparing } from './tile-levels';
+import { LEVELS, nearOnly, sparing } from './tile-levels';
 import { atItsCentre } from './town-centre';
 import { TownLayer } from './town-layer';
 import { warmPrograms } from './warm-programs';
@@ -137,7 +137,10 @@ map.on('load', () => {
   map.addLayer(town, FIRST_NAMES);
   map.addLayer(blocks, town.id);
 });
-map.once('load', () => sparing(map, MAP_SOURCE, () => bound && { slow: slowLink }));
+map.once('load', () => {
+  sparing(map, MAP_SOURCE, () => bound && { slow: slowLink });
+  nearOnly(map, COVER.protocol, () => !!bound);
+});
 let compiledAhead = () => 0;
 map.once('load', () => (compiledAhead = warmPrograms(map)));
 
@@ -295,6 +298,12 @@ const cameraOf = (view: View): Camera => ({
   minZoom: MIN_ZOOM,
 });
 const ahead = new Ahead();
+/** Has the ground cover round a view read that begins to zoom out of a town: the map asks for it too
+ * late, and piece by piece. */
+function coverRound(camera: Camera) {
+  for (const tile of coarseInView({ ...camera, zoom: BLOCKS_FROM }, COVER.maxzoom).slice(0, 4))
+    fetchCover(tile).catch(() => {});
+}
 const look = () => {
   const camera = cameraOf(bound ?? viewOf());
   if (bound || !map.isMoving()) ahead.rest();
@@ -302,6 +311,7 @@ const look = () => {
   stream.setView(camera, soon);
   // In a flight they come after the first buildings (`readAhead`).
   if (!bound) {
+    if (camera.zoom >= HOUSES_FROM && soon.zoom < HOUSES_FROM) coverRound(soon);
     blockStream.setView(camera, soon);
     region.look(viewOf());
   }
@@ -448,6 +458,12 @@ function slowIs(slow: boolean) {
     map.setLayerZoomRange(layer, 0, until);
 }
 
+/** In a flight the ground cover, which is only a tint, waits until the link has shown that it is fast. A
+ * layer that is not shown asks for no tiles. */
+const showCover = (shown: boolean) =>
+  map.getLayer(TOWN_GROUND[1]) &&
+  map.setLayoutProperty(TOWN_GROUND[1], 'visibility', shown ? 'visible' : 'none');
+
 /** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. On a
  * slow link the order counts: the streets under the first buildings go with those buildings' data,
  * then comes the region they lie in, and the streets round them last. */
@@ -469,7 +485,10 @@ async function readAhead(view: View) {
   const buildings = view.zoom >= MIN_ZOOM ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
   slowIs(false);
   const late = setTimeout(() => slowIs(true), SLOW_LINK_MS);
-  await Promise.all([read(under, 'high'), buildings]);
+  const streets = read(under, 'high').then(() => {
+    if (!slowLink && bound === view) showCover(true);
+  });
+  await Promise.all([streets, buildings]);
   clearTimeout(late);
   if (bound !== view) return;
   const end = cameraOf(view);
@@ -502,7 +521,9 @@ function goTo(view: View, chosen?: Place, link?: string) {
   place = chosen;
   wait.end();
   if (chosen) void findCountry(view, chosen);
+  if (view.zoom >= BLOCKS_FROM) region.goTo(view, chosen);
   bound = view;
+  showCover(false);
   Object.assign(times, {
     chosen: performance.now(),
     arrived: undefined,
@@ -533,26 +554,14 @@ map.on('moveend', () => {
   if (bound && !map.isMoving()) {
     bound = undefined;
     slowIs(false);
+    showCover(true);
     times.arrived = performance.now();
   }
   look();
-  coverRound();
   rules.moved();
   keepAddress();
   tell();
 });
-/** Has the ground of the way out read while the visitor looks at the town. */
-function coverRound() {
-  const view = viewOf();
-  if (bound || slowLink || view.zoom < HOUSES_FROM) return;
-  const wide = { ...cameraOf(view), zoom: BLOCKS_FROM };
-  for (const tile of coarseInView(wide, COVER.maxzoom).slice(0, 4))
-    if (!covered.has(coarseKey(tile))) {
-      covered.add(coarseKey(tile));
-      fetchCover(tile).catch(() => {});
-    }
-}
-const covered = new Set<string>();
 let looked = 0;
 map.on('move', () => {
   if (bound || performance.now() - looked < 120) return;
@@ -579,7 +588,6 @@ map.once('load', () => {
   if (start?.place || start?.rules || opening.zoom >= RULES_ZOOM)
     rules.choose(opening, start?.place, start?.rules);
   look();
-  coverRound();
   tell();
 });
 window.addEventListener('hashchange', () => {

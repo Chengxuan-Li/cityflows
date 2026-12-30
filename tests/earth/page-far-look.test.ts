@@ -42,6 +42,19 @@ describe('a town from afar', () => {
 
 describe('the region under the view', () => {
   const view = { lon: 7.85, lat: 48, zoom: 9 };
+  it('is that of the place a flight goes to, without asking where its country is known', async () => {
+    const countryAt = vi.fn(() => Promise.resolve({ country: 'DE', subdivision: 'DE-BW' }));
+    const onRules = vi.fn();
+    const regional = () => Promise.resolve({ rulesFor });
+    const region = new Region({ countryAt, regional, onRules });
+    const there = { lon: 139.8, lat: 35.7 };
+    region.goTo(there, { country: 'JP', subdivision: 'JP-13' });
+    await vi.waitFor(() => expect(onRules).toHaveBeenCalledTimes(1));
+    expect(onRules).toHaveBeenCalledWith(rulesFor('JP', 'JP-13', undefined, there));
+    expect(countryAt).not.toHaveBeenCalled();
+    region.goTo(view);
+    await vi.waitFor(() => expect(onRules).toHaveBeenCalledTimes(2));
+  });
   it('is asked for once near enough, and again only further on or after a failure', async () => {
     const countryAt = vi.fn(() => Promise.resolve({ country: 'DE', subdivision: 'DE-BW' }));
     const onRules = vi.fn();

@@ -12,7 +12,7 @@ import type {
 import { between } from '../build/mix';
 import { COVER_LAYER } from '../tiles/cover';
 import { BLOCKS_FROM, BLOCKS_WHOLE, HOUSES_FROM } from './handover';
-import { HAZE, SKY } from './light';
+import { FAR_HAZE, HAZE, SKY } from './light';
 import { LEVELS } from './tile-levels';
 
 const HOST = 'https://tiles.openfreemap.org';
@@ -64,18 +64,18 @@ const colours = {
 
 /** Near the ground: what the app's scene makes of its own ground in daylight. */
 const near = {
-  land: '#84984c',
-  town: '#84984c',
+  land: '#869b4b',
+  town: '#869b4b',
   field: '#9c9c58',
-  grass: '#7a9145',
-  wood: '#627a38',
+  grass: '#7c9446',
+  wood: '#718a3b',
   sand: '#c6b78f',
   rock: '#a39d90',
   ice: '#e4e8e8',
   water: '#6b7e84',
-  road: '#978677',
-  edge: '#b09a86',
-  farMajor: '#8f7f71',
+  road: '#b09a85',
+  edge: '#c4b09b',
+  farMajor: '#b09a85',
   rail: '#86796c',
 } satisfies Partial<typeof colours>;
 /** Between these zooms the one colours become the others. */
@@ -216,7 +216,7 @@ export function mapStyle(): StyleSpecification {
   const roads = [
     road('path', ['path', 'track'], 14.5, 2.2, 0.6),
     road('service', ['service'], 13.5, 4, 0.5),
-    road('street', ['minor'], 12, 7, 0.5),
+    road('street', ['minor'], 12, 7, 0.8),
     road('collector', ['tertiary', 'secondary'], 9, 10, 0.5),
     road('main', ['primary', 'trunk'], 7, 13, 0.6),
     road('motorway', ['motorway'], 5, 20, 0.6),
@@ -336,8 +336,8 @@ export function mapStyle(): StyleSpecification {
     projection: { type: 'globe' },
     sky: {
       'sky-color': SKY,
-      'horizon-color': HAZE,
-      'fog-color': HAZE,
+      'horizon-color': turned(FAR_HAZE, HAZE),
+      'fog-color': turned(FAR_HAZE, HAZE),
       'sky-horizon-blend': 0.7,
       'horizon-fog-blend': 0.6,
       'fog-ground-blend': 0.85,

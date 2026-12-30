@@ -48,7 +48,7 @@ function roofs(rules: Rules, flat: number): Tone[] {
 
 /** A colour of the rules as the app's scene shows it: its daylight is warm, and its film takes some of
  * the strength out of a colour. */
-const WARMTH = [1.03, 0.89, 0.71] as const;
+const WARMTH = [1.18, 1.0, 0.8] as const;
 const STRENGTH = 0.85;
 export function inTheApp(colour: number): number {
   const [r, g, b] = [colour >> 16, (colour >> 8) & 255, colour & 255].map((c) => linear[c]!) as [
@@ -76,8 +76,8 @@ export interface FarLook {
 /** In a town seen from above, how much of what is between its roofs is seen with them: walls, streets
  * and gardens, these two as the app's scene has them (map-style.ts). */
 const BETWEEN = 0.45;
-const STREETS = 0x978677;
-const GARDENS = 0x84984c;
+const STREETS = 0xb09a85;
+const GARDENS = 0x869b4b;
 
 export function farLook(rules: Rules): FarLook {
   const houses = shown(roofs(rules, flatShare(rules.roofShapes, FLAT.houses)));
