@@ -13,6 +13,7 @@ export type RuleValues = Pick<
   | 'defaultHeightM'
   | 'apartmentHeightM'
   | 'roofShapes'
+  | 'apartmentRoofShapes'
   | 'roofPitchDeg'
   | 'roofColours'
   | 'flatRoofColours'
@@ -26,7 +27,9 @@ export function versionOf(rules: RuleValues): string {
   const text = JSON.stringify([
     rules.defaultHeightM,
     rules.apartmentHeightM ?? rules.defaultHeightM,
-    roofOrder.map((shape) => rules.roofShapes[shape] ?? 0),
+    ...[rules.roofShapes, rules.apartmentRoofShapes ?? rules.roofShapes].map((shares) =>
+      roofOrder.map((shape) => shares[shape] ?? 0),
+    ),
     rules.roofPitchDeg,
     ...[rules.roofColours, rules.flatRoofColours, rules.wallColours].map(colours),
   ]);

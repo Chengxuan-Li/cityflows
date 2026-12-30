@@ -8,8 +8,12 @@ export function agentPrompt(place: string, rules: Rules): string {
   const example = {
     ...{ name: `${line(place)}, my rules`, defaultHeightM: rules.defaultHeightM },
     apartmentHeightM: rules.apartmentHeightM ?? rules.defaultHeightM,
-    ...{ roofShapes: rules.roofShapes, roofPitchDeg: rules.roofPitchDeg },
-    ...{ roofColours: rules.roofColours, wallColours: rules.wallColours },
+    roofShapes: rules.roofShapes,
+    apartmentRoofShapes: rules.apartmentRoofShapes ?? rules.roofShapes,
+    roofPitchDeg: rules.roofPitchDeg,
+    roofColours: rules.roofColours,
+    ...(rules.flatRoofColours && { flatRoofColours: rules.flatRoofColours }),
+    wallColours: rules.wallColours,
   };
   const [low, high] = limits.heightM;
   return `Write building rules for a 3D map of ${line(place)}. They say how buildings look where the map gives no height, roof or colour; what is mapped always stays.
@@ -20,7 +24,8 @@ Fields, all optional except that at least one rule must be there. A rule you lea
 - "name", "author", "source", "licence": short texts (up to ${limits.text} characters). Give an author only if you were told a name, and a source and its licence only if you used one.
 - "defaultHeightM": height of a house to the eaves, metres, ${low} to ${high}.
 - "apartmentHeightM": the same for blocks of flats and other large buildings.
-- "roofShapes": the share of each roof shape. Shapes: ${roofOrder.join(', ')}. A share is a number from ${limits.share[0]} to ${limits.share[1]}; only their proportions count.
+- "roofShapes": the share of each roof shape among houses. Shapes: ${roofOrder.join(', ')}. A share is a number from ${limits.share[0]} to ${limits.share[1]}; only their proportions count.
+- "apartmentRoofShapes": the same for blocks of flats and other large buildings; without it they take "roofShapes".
 - "roofPitchDeg": pitch of sloping roofs, ${limits.pitchDeg[0]} to ${limits.pitchDeg[1]} degrees; 0 leaves it to the map.
 - "roofColours" (sloping roofs), "flatRoofColours" (flat roofs), "wallColours": up to ${limits.colours} each, as {"colour": "#rrggbb", "share": number}. Weathered, muted colours look best.
 
