@@ -80,6 +80,8 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link }:
       given = now;
       if (panel) panel.set(now);
       else panel = mountRulesPanel(part('body'), now, change);
+      // An `r` that could not be read, or is the place's own, goes out of the address.
+      keepAddress();
     }
     part('name').textContent = titleOf(now);
     part('credit').textContent = now.credit ?? '';
