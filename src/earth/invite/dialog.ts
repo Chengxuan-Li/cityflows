@@ -5,7 +5,7 @@ import type { Rules } from '../contract';
 import type { Place } from '../page/address';
 import { AWAY_KM, awayKm } from '../page/arrival';
 import { copied } from '../page/copy';
-import { nameToTell, placeWords } from '../page/place-words';
+import { nameToTell, placeToTell } from '../page/place-words';
 import type { Whose } from '../page/whose';
 import { agentPrompt } from '../rules';
 import { basisOf } from '../rules/origin';
@@ -136,7 +136,7 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
     // Opened again over an answer, the prompt still goes back to what that was made from.
     basis = basisOf(now) ?? (isElsewhere() ? undefined : basis);
     opened = { name: chosen?.name, at: at() };
-    prompt.value = agentPrompt(placeWords(chosen, at()), now);
+    prompt.value = agentPrompt(placeToTell(chosen, at()), now);
     paste.value = '';
     part('refusal').replaceChildren();
     setDone(false);

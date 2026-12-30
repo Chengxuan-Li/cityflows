@@ -1,6 +1,7 @@
 /** The words for a place, on the page and in what leaves it. Anyone can write a name into a link, and
  * plain words are orders too for an AI agent: a place of a link is told outside the page by its
  * coordinates and its country's code alone. */
+import type { Spot } from '../rules';
 import type { Place } from './address';
 
 interface At {
@@ -40,4 +41,12 @@ export function placeWords(place: Place | undefined, { lat, lon }: At): string {
   const land = place && landOf(place);
   const where = `the place at latitude ${lat.toFixed(3)}, longitude ${lon.toFixed(3)}`;
   return land ? `${where}, in ${land}` : where;
+}
+
+/** A place for the agent's prompt: by its name where the page may tell it, else by its coordinates
+ * and its country's code, which the prompt words itself. */
+export function placeToTell(place: Place | undefined, { lat, lon }: At): string | Spot {
+  const name = nameToTell(place);
+  if (place && name) return label({ ...place, name, region: cleanName(place.region) });
+  return { lat, lon, country: place?.country };
 }
