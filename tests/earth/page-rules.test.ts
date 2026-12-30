@@ -231,6 +231,18 @@ describe('the count of buildings changed', () => {
     expect(count.in(inView)).toEqual({ changed: 1, counting: false });
   });
 
+  it('says that there may be more where the level changed with the rules', () => {
+    const count = begun();
+    count.heard(told({ rebuilt: [built(one, 'b', [5, 5, 5], { detail: 'light' })] }));
+    count.heard(told({ rebuilt: [built(two, 'b', [1, 2, 9])] }));
+    expect(count.in(inView)).toEqual({ changed: 1, counting: false, atLeast: true });
+    count.begin();
+    count.want('c');
+    count.heard(told({ rebuilt: [built(one, 'c', [5, 5, 6], { detail: 'light' })] }));
+    count.heard(told({ rebuilt: [built(two, 'c', [1, 2, 9])] }));
+    expect(count.in(inView)).toEqual({ changed: 1, counting: false });
+  });
+
   it('does not wait for a tile that cannot be built', () => {
     const count = begun();
     count.heard(told({ rebuilt: [built(one, 'b', [1, 2, 9])] }));

@@ -111,7 +111,7 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
       ? ''
       : said.counting
         ? `Counting: ${buildings(said.changed)} changed in view so far`
-        : `${buildings(said.changed)} changed in view`;
+        : `${said.atLeast ? 'At least ' : ''}${buildings(said.changed)} changed in view`;
   }
 
   let resting: ReturnType<typeof setTimeout> | undefined;

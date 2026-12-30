@@ -39,13 +39,16 @@
 .side-open {
   display: none;
 }
-.side-count {
+.side-head p {
   width: 100%;
   margin: 0;
+}
+.side-count {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .side-count:empty,
+.side-mapped:empty,
 .side-credit:empty {
   display: none;
 }
@@ -53,21 +56,38 @@
   color: var(--muted);
   font-weight: 400;
 }
-.side-body {
-  min-height: 0;
-  overflow-y: auto;
-}
-.side-name,
-.side-credit {
-  margin: 0;
-  padding: 0 16px;
-  overflow-wrap: anywhere;
+.side-mapped {
+  color: var(--muted);
+  font-size: 12px;
 }
 .side-name {
-  padding-top: 12px;
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.side-body {
+  min-height: 0;
+  overflow-y: scroll;
+}
+/* A bar that is always there, also where the system hides it until something is scrolled. */
+.side-body::-webkit-scrollbar {
+  width: 10px;
+}
+.side-body::-webkit-scrollbar-track {
+  background: #e6ebf2;
+}
+.side-body::-webkit-scrollbar-thumb {
+  border: 2px solid #e6ebf2;
+  background: var(--field-edge);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .side-body {
+    scrollbar-color: var(--field-edge) #e6ebf2;
+  }
 }
 .side-credit {
+  margin: 0;
+  padding: 10px 16px 0;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 12px;
 }
@@ -97,7 +117,7 @@
   .side-open {
     display: block;
   }
-  .side:not([data-open]) .side-body {
+  .side:not([data-open]) :is(.side-body, .side-mapped, .side-name) {
     display: none;
   }
 }

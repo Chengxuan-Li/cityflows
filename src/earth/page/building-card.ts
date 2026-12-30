@@ -133,6 +133,9 @@ const make = <K extends keyof HTMLElementTagNameMap>(
   return node;
 };
 
+/** Between the card and a building that would lie under it, CSS pixels. */
+const CLEAR_PX = 50;
+
 export function wireCard({ map, town, compare, features, told, panel, minZoom }: Parts) {
   const card = make('section', 'card');
   card.ariaLabel = 'The chosen building';
@@ -181,6 +184,17 @@ export function wireCard({ map, town, compare, features, told, panel, minZoom }:
     chosen = { building, tile: tile!, before: !!before };
     if (panel.hasAttribute('data-open')) panel.querySelector<HTMLElement>('.side-open')!.click();
     show();
+    uncover(x, y);
+  }
+
+  /** Moves the map where the card covers what was clicked: aside, or up on a narrow view. */
+  function uncover(x: number, y: number) {
+    const view = map.getContainer().getBoundingClientRect(),
+      { left, right, top, bottom } = card.getBoundingClientRect();
+    const [atX, atY] = [view.left + x * view.width, view.top + y * view.height];
+    if (atX < left || atX > right || atY < top || atY > bottom) return;
+    const aside = right + CLEAR_PX < view.right - CLEAR_PX;
+    map.panBy(aside ? [atX - right - CLEAR_PX, 0] : [0, atY - top + CLEAR_PX]);
   }
 
   function show() {

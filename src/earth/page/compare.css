@@ -69,14 +69,12 @@
 .compare[data-low] .compare-name {
   top: 164px;
 }
-.side-head .side-compare {
-  flex-basis: 100%;
+.side-head .side-compare,
+.side-head .side-compare ~ button {
+  padding: 0 10px;
 }
 @media (max-width: 640px) {
   /* The three buttons share a row. */
-  .side-head .side-compare {
-    flex-basis: auto;
-  }
   .side-head button {
     padding: 0 8px;
   }
