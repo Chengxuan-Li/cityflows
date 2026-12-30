@@ -89,7 +89,7 @@ import {
   elevatorTopM,
   isElevator,
 } from './elevators';
-import { footbridgeSize } from './footbridges';
+import { footbridgeSize } from '../render/deck-sizes';
 import { buildingBase, plinthWalls } from './footing';
 import { structureOutlines } from '../render/structures';
 import type { WalkGraph } from '../network';

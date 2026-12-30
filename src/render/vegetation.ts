@@ -15,12 +15,11 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { CityGeometry } from './types';
 import { cityGrades } from './grades';
-import { bedWidthM } from './rail-geometry';
+import { bedWidthM, monorailDeckM } from './deck-sizes';
 import { groundFeature, waterwayWidthM } from './style';
 import { isStructure, structureSize } from './structures';
 import { allotmentLayouts } from './allotments';
 import { towerBaseM } from './layers/turbines';
-import { monorailDeckM } from './monorail';
 import { cliffBackM, cliffBand, cliffWidthM, isCliff } from './landforms';
 import {
   coverAxis,
