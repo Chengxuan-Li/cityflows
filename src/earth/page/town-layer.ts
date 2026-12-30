@@ -33,8 +33,8 @@ import {
   type TileId,
   type TileMesh,
 } from '../contract';
+import { materialFor } from '../build/materials';
 import { metresPerPixel } from './footprint';
-import { materialOf } from './materials';
 
 const SIDE = 2 ** TILE_Z;
 /** The scene moves to a tile near the view when its own is this many tiles away. */
@@ -92,6 +92,9 @@ interface TownOptions {
   shadowPx?: number;
 }
 
+/** The meshes of a built tile that are drawn by the walls' shader. */
+const FACADES = 'facades';
+
 export class TownLayer implements CustomLayerInterface {
   readonly id: string;
   readonly type = 'custom' as const;
@@ -146,6 +149,7 @@ export class TownLayer implements CustomLayerInterface {
   }
 
   onRemove() {
+    this.waiting.clear();
     for (const { tile } of [...this.tiles.values()]) this.remove(tile);
     this.ground.geometry.dispose();
     (this.ground.material as ShadowMaterial).dispose();
@@ -169,9 +173,42 @@ export class TownLayer implements CustomLayerInterface {
     renderer.setScissorTest(true);
   }
 
+  /** The walls' shader takes seconds to compile, and drawing with it before that is done stops the
+   * picture. So it is compiled aside as soon as the map is there, and tiles that need it wait:
+   * what stood in their place goes on standing. */
+  private compiled: 'no' | 'asked' | 'yes' = 'no';
+  private readonly waiting = new Map<string, TileBuilt>();
+  private compiling?: Promise<void>;
+  private compile(renderer: WebGLRenderer) {
+    // The materials of a borrowed renderer are compiled once, by the layer that lends it.
+    this.compiling = this.beside ? this.beside.compiling : this.compileAside(renderer);
+    if (!this.compiling) return;
+    this.compiled = 'asked';
+    void this.compiling.then(() => {
+      this.compiled = 'yes';
+      const waiting = [...this.waiting.values()];
+      this.waiting.clear();
+      for (const built of waiting) this.add(built);
+    });
+  }
+  private async compileAside(renderer: WebGLRenderer) {
+    const plane = new PlaneGeometry(1, 1);
+    const each = new Group();
+    for (const name of [FACADES, 'walls', 'glass'])
+      each.add(Object.assign(new Mesh(plane, materialFor(name)), { receiveShadow: true }));
+    // Compiled for the lights of the scene it is drawn in.
+    await renderer.compileAsync(each, this.camera, this.scene);
+    plane.dispose();
+  }
+
   /** Shows a tile, in the place of the same tile as it was. */
   add(built: TileBuilt) {
     const key = tileKey(built.tile);
+    this.waiting.delete(key);
+    if (this.compiled !== 'yes' && built.meshes.some(({ material }) => material === FACADES)) {
+      this.waiting.set(key, built);
+      return;
+    }
     const before = this.tiles.get(key);
     if (before) this.free(before);
     const group = new Group();
@@ -189,6 +226,7 @@ export class TownLayer implements CustomLayerInterface {
 
   remove(tile: TileId) {
     const key = tileKey(tile);
+    this.waiting.delete(key);
     const shown = this.tiles.get(key);
     if (!shown) return;
     this.free(shown);
@@ -241,7 +279,7 @@ export class TownLayer implements CustomLayerInterface {
     for (const attribute of Object.values(geometry.attributes))
       (attribute as BufferAttribute).onUpload(drop);
     geometry.index!.onUpload(drop);
-    const mesh = new Mesh(geometry, materialOf(material, colours !== undefined));
+    const mesh = new Mesh(geometry, materialFor(material));
     mesh.receiveShadow = true;
     // A pane casts no shadow that its wall does not.
     mesh.castShadow = material !== 'glass';
@@ -254,6 +292,7 @@ export class TownLayer implements CustomLayerInterface {
     { defaultProjectionData }: CustomRenderMethodInput,
   ) {
     const { map, renderer } = this;
+    if (renderer && this.compiled === 'no') this.compile(renderer);
     // On the globe itself, far out, no building is drawn.
     if (!map || !renderer || !this.tiles.size || defaultProjectionData.projectionTransition > 0)
       return;

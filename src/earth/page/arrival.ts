@@ -28,13 +28,12 @@ export function flightMs(from: Pick<View, 'lon' | 'lat' | 'zoom'>, to: View) {
   return Math.round(Math.min(6500, 1200 + Math.abs(to.zoom - from.zoom) * 260 + climb));
 }
 
-/** The map's tiles for the lower half of the way down, coarse to fine: at each second zoom the four
- * round the place. Fetched as the flight begins, they are there when the camera is. Those further
- * up are large, and the map asks for them itself. */
+/** The map's tiles the way down goes through, coarse to fine: at each second zoom the four round
+ * the place. Fetched as the flight begins, they are there when the camera is. */
 export function tilesOnTheWay(to: { lon: number; lat: number }, from: number) {
   const { x, y } = middleOf(to);
   const found: { z: number; x: number; y: number }[] = [];
-  for (let z = Math.max(8, Math.ceil(from) + 1); z <= TILE_Z; z += z < 10 ? 2 : 1) {
+  for (let z = Math.max(4, Math.ceil(from) + 1); z <= TILE_Z; z += z < 10 ? 2 : 1) {
     const side = 2 ** z;
     const at = (n: number) => Math.round((n * side) / 2 ** TILE_Z);
     for (const dy of [-1, 0])

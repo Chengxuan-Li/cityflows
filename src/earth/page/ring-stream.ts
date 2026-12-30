@@ -9,7 +9,6 @@ import {
   type Camera,
   type CreateStream,
   type Detail,
-  type FetchTile,
   type Rules,
   type Stream,
   type StreamChange,
@@ -36,12 +35,6 @@ const REST_MS = 4000;
 
 /** The rank of a tile kept though it is out of the view: after all others. */
 const ASIDE = 1e9;
-
-export interface RingOptions extends StreamOptions {
-  /** A quick answer that may lack some of a tile's buildings (`partial`): shown until the full one
-   * is there. */
-  fetchTileFirst?: FetchTile;
-}
 
 interface Entry {
   tile: TileId;
@@ -104,7 +97,7 @@ export class RingStream implements Stream {
   private over = false;
 
   constructor(
-    private readonly options: RingOptions,
+    private readonly options: StreamOptions,
     private readonly workers = poolSize(),
   ) {
     this.rules = options.rules;
@@ -388,5 +381,4 @@ export class RingStream implements Stream {
   }
 }
 
-export const createStream = ((options: RingOptions) =>
-  new RingStream(options)) satisfies CreateStream;
+export const createStream: CreateStream = (options) => new RingStream(options);

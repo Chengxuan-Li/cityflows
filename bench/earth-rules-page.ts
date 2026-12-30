@@ -1,6 +1,6 @@
 /** The rules panel on the bundled Freiburg, with the map's own buildings and nothing fetched
  * (`npm run dev`, then /bench/earth-rules.html). The address takes `?rules=` with what
- * `encodeRules` writes, or `country=DE&subdivision=DE-BW`, `at=x,z,towards x,towards z`, and `bare`
+ * `encodeRules` writes, or `country=DE&subdivision=DE-BW`, `at=x,z,towards x,towards z,height`, and `bare`
  * for a picture without the panel. */
 import {
   BufferAttribute,
@@ -28,6 +28,7 @@ import { changedBetween, type TileFeatures } from '../src/earth/contract';
 import { materialOf } from '../src/earth/page/materials';
 import { current, decodeRules } from '../src/earth/rules';
 import { mountRulesPanel } from '../src/earth/rules/panel';
+import { rulesFor } from '../src/earth/rules/regional';
 import type { City } from '../src/schema';
 
 const query = new URLSearchParams(location.search);
@@ -126,7 +127,10 @@ worker.onmessage = ({ data }: MessageEvent<BuildReply>) => {
   if (next) build(next);
 };
 
-const start = decodeRules(query.get('rules') ?? '') ?? current;
+const country = query.get('country');
+const start =
+  decodeRules(query.get('rules') ?? '') ??
+  (country ? rulesFor(country, query.get('subdivision') ?? undefined) : current);
 mountRulesPanel(document.getElementById('panel')!, start, build);
 fit();
 build(start);

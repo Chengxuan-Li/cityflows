@@ -1,0 +1,149 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import type { Rules } from '../../src/earth/contract';
+import { firstObject, readAnswer } from '../../src/earth/invite/answer';
+import { creditLine } from '../../src/earth/invite/credit';
+import {
+  MAX_URL,
+  REPOSITORY,
+  RULES_OFFER,
+  reconstructionQuestions,
+  rulesFile,
+  rulesIssue,
+} from '../../src/earth/invite/issue';
+import { limits, named, plain, validateRules } from '../../src/earth/rules';
+
+const file = { name: 'Test town', author: 'Zoë', defaultHeightM: 7, wallColours: ['#aabbcc'] };
+const text = JSON.stringify(file);
+const rulesOf = (answer: string): Rules => {
+  const read = readAnswer(answer);
+  if (!read.ok) throw new Error(read.errors.join(' '));
+  return read.rules;
+};
+const reasonsOf = (answer: string) => {
+  const read = readAnswer(answer);
+  return read.ok ? '' : read.errors.join(' ');
+};
+const at = { lat: 47.99591, lon: 7.85222 };
+const place = { name: 'Freiburg im Breisgau', country: 'DE', subdivision: 'DE-BW' };
+const link = 'https://x.test/earth.html#at=47.99591,7.85222,15.60,0,60&r=r~7';
+const bodyOf = (rules: Rules, name = place.name) => {
+  const { url, paste } = rulesIssue({ place: { ...place, name }, at, rules, link });
+  return paste ?? new URL(url).searchParams.get('body')!;
+};
+
+describe("an agent's answer", () => {
+  it('is read from a clean object, a code fence and prose', () => {
+    expect(rulesOf(`Here you are:\n\`\`\`json\n${text}\n\`\`\`\nHope it helps {really}!`)).toEqual(
+      rulesOf(text),
+    );
+    expect(rulesOf(text)).toMatchObject({ name: 'Test town', author: 'Zoë', defaultHeightM: 7 });
+  });
+
+  it('gives the first of two objects, and is not misled by brackets in texts', () => {
+    expect(rulesOf(`${text} or ${JSON.stringify({ defaultHeightM: 30 })}`).defaultHeightM).toBe(7);
+    const odd = JSON.stringify({ name: 'a } " { \\', roofPitchDeg: 3 });
+    expect(firstObject(`x ${odd} }`)).toBe(odd);
+  });
+
+  it('is refused before it is parsed when it is too long', () => {
+    const long = `${text}${' '.repeat(100_000)}`;
+    expect(reasonsOf(long)).toContain('20,000');
+    expect(rulesOf(text.padEnd(limits.file)).defaultHeightM).toBe(7);
+  });
+
+  it.each([
+    ['nothing', '  ', 'first'],
+    ['no JSON', 'I cannot do that.', 'no rules'],
+    ['JSON that is cut off', text.slice(0, -1), 'cut off'],
+    ['code', '{ alert(1) }', 'not valid JSON'],
+    ['NaN', '{"defaultHeightM": NaN}', 'not valid JSON'],
+    ['a number as text', '{"defaultHeightM": "7"}', 'must be a number'],
+    ['a number without end', '{"defaultHeightM": 1e999}', 'must be a number'],
+    ['a huge list', `{"wallColours": [${'"#aabbcc",'.repeat(1500)}"#aabbcc"]}`, 'at most 12'],
+    ['deep brackets', '{"a":'.repeat(3000) + '1' + '}'.repeat(3000), 'not a rule'],
+    ['a prototype', '{"__proto__": {"x": 1}, "defaultHeightM": 7}', 'not a rule'],
+    [
+      'a constructor',
+      '{"constructor": {"prototype": {"x": 1}}, "defaultHeightM": 7}',
+      'not a rule',
+    ],
+    ['a prototype among shapes', '{"roofShapes": {"__proto__": 1}}', 'not a roof shape'],
+  ])('is refused with a reason: %s', (_, answer, reason) => {
+    expect(reasonsOf(answer)).toContain(reason);
+  });
+
+  it('is copied by known fields: a prototype inside a colour reaches nothing', () => {
+    const rules = rulesOf(
+      '{"wallColours": [{"colour": "#aabbcc", "__proto__": {"x": 1}, "constructor": 2}]}',
+    );
+    expect(Object.keys(rules.wallColours[0]!)).toEqual(['colour', 'share']);
+    expect(Object.getPrototypeOf(rules.wallColours[0]!)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(rules)).toBe(Object.prototype);
+    expect(({} as { x?: number }).x).toBeUndefined();
+  });
+
+  it("does not take the prompt's example name for the author", () => {
+    expect(rulesOf('{"author": "Your name", "roofPitchDeg": 3}').author).toBeUndefined();
+  });
+});
+
+describe('the issue that proposes rules', () => {
+  it('holds the place, the credit, our own copy of the rules and the link', () => {
+    const { url, paste } = rulesIssue({ place, at, rules: rulesOf(text), link });
+    const { origin, pathname, searchParams } = new URL(url);
+    expect(paste).toBeUndefined();
+    expect(origin + pathname).toBe(`${REPOSITORY}/issues/new`);
+    expect(searchParams.get('title')).toBe('Rules for Freiburg im Breisgau');
+    const body = searchParams.get('body')!;
+    expect(body).toContain('DE, DE-BW');
+    expect(body).toContain('47.996, 7.852');
+    expect(body).toContain('Your name (as it should be credited): `Zoë`');
+    expect(body).toContain(`<${link}>`);
+    expect(body).toContain('CC BY 4.0');
+    const json = /^```json\n([^]*?)\n```$/m.exec(body)![1]!;
+    expect(validateRules(json)).toEqual({ ok: true, rules: rulesOf(text) });
+    expect(json).toContain('{ "colour": "#aabbcc", "share": 1 }');
+  });
+
+  it('keeps markup, mentions and fences of a name as inert text', () => {
+    const bad = '<img src=x onerror=alert(1)> @someone [x](//y) ` ```\n``` <script>';
+    const rules = rulesOf(JSON.stringify({ ...file, name: bad, author: bad }));
+    const lines = bodyOf(rules, bad).split('\n');
+    const credit = lines.find((line) => line.startsWith('Your name'))!;
+    expect(credit).toMatch(/^[^`]*`[^`]+`$/);
+    expect(lines[0]).toMatch(/^Place: `[^`]+`$/);
+    // Only our own fence opens and closes a block.
+    expect(lines.filter((line) => /^\s*```/.test(line))).toEqual(['```json', '```']);
+    expect(lines.filter((line) => line.includes('<')).length).toBe(5);
+    expect(creditLine(rules)).toBe(`${rules.name}, by ${rules.author}`);
+  });
+
+  it('stays under the length an address may have, also for the largest file', () => {
+    const colours = Array.from({ length: limits.colours }, () => ({ colour: '#aabbcc', share: 1 }));
+    const most = { ...plain, roofColours: colours, flatRoofColours: colours, wallColours: colours };
+    expect(rulesIssue({ place, at, rules: named(most), link }).paste).toBeUndefined();
+    const wordy = named({
+      ...most,
+      name: '界'.repeat(200),
+      author: '界'.repeat(200),
+      source: '界',
+    });
+    const { url, paste } = rulesIssue({ place, at, rules: wordy, link });
+    expect(url.length).toBeLessThan(MAX_URL);
+    expect(new URL(url).searchParams.get('body')).toContain('Paste');
+    expect(paste).toContain(rulesFile(wordy));
+  });
+});
+
+describe('the forms on GitHub', () => {
+  const form = (name: string) =>
+    readFileSync(new URL(`../../.github/ISSUE_TEMPLATE/${name}.yml`, import.meta.url), 'utf8');
+
+  it("ask what the page's own links ask, on the same terms", () => {
+    const asked = [...form('reconstruction').matchAll(/^ {6}label: (.+)$/gm)].map(([, l]) => l);
+    expect(asked).toEqual([...reconstructionQuestions]);
+    const terms = /- label: (I offer .+)/.exec(form('rules'))![1]!;
+    expect(RULES_OFFER.endsWith(terms)).toBe(true);
+  });
+});

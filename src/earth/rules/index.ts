@@ -1,3 +1,4 @@
+import { maker } from './credit';
 import { hashText } from '../../geo/seed';
 import { roofOrder } from '../../render3d/building-look';
 import type { Rules } from '../contract';
@@ -56,7 +57,7 @@ const evenly = (...colours: string[]) => colours.map((colour) => ({ colour, shar
  * flat roofs as pitched ones, in quiet colours. */
 export const plain: Rules = named({
   name: 'plain',
-  author: 'CityFlows',
+  author: maker,
   defaultHeightM: 6,
   apartmentHeightM: 12,
   roofShapes: { flat: 0.5, gabled: 0.33, hipped: 0.17 },

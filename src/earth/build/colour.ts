@@ -1,3 +1,5 @@
+import { latticeUnit, unit } from '../../geo/seed';
+
 /** Colours as the Model city's building shader (src/render3d/style-looks.ts `modelBuilding`) finds
  * them, for a page whose materials take a colour a vertex. sRGB in and out, `0xrrggbb`; mixed and
  * dimmed in linear light, as there. */
@@ -28,12 +30,11 @@ export function ramp(a: number, b: number) {
   return (t: number) => steps[Math.max(0, Math.min(15, Math.round(t * 15)))]!;
 }
 
-const fract = (x: number) => x - Math.floor(x);
-/** The shader's `cfHash2`. */
-export const hash2 = (x: number, y: number) =>
-  fract(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453);
-/** The shader's `sh`, 0 to 10, of a building's window seed. */
-export const shadeOf = (seed: number) => fract(Math.sin(seed * 0.01371 + 1.7) * 43758.5453) * 10;
+/** What the shader draws from sines, 0 to 1 (`cfHash2`) and 0 to 10 (`sh`, of a building's window
+ * seed), is drawn here from the app's integer hashes (TASK-593): as evenly, but not the same for one
+ * building. No sum in float64 follows a sine hash that a GPU reckons in float32. */
+export const hash2 = (x: number, y: number) => latticeUnit(x, y);
+export const shadeOf = (seed: number) => unit(seed) * 10;
 
 /** A facade as `facade.x` carries it: its kind (context.ts `facadeKinds`) and its variant. */
 export function kindOf(x: number) {

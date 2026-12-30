@@ -29,7 +29,9 @@ describe('buildTile', () => {
     for (const detail of ['light', 'town', 'full'] as const) {
       const built = buildTile(tile(street), current, { detail });
       expect(built.detail).toBe(detail);
-      expect(built.meshes.map((m) => m.material)).toEqual(['walls', 'roofs', 'glass']);
+      expect(built.meshes.map((m) => m.material)).toEqual(
+        detail === 'light' ? ['walls', 'roofs', 'glass'] : ['facades', 'roofs'],
+      );
       const seen = new Set<number>();
       for (const { positions, normals, colours, index, owner } of built.meshes) {
         expect(positions.every(Number.isFinite) && normals.every(Number.isFinite)).toBe(true);
@@ -54,6 +56,7 @@ describe('buildTile', () => {
       expect(seen.size).toBe(street.length);
       const arrays = built.meshes.flatMap((m) => [
         ...[m.positions, m.normals, m.colours!, m.index, m.owner!],
+        ...Object.values(m.attributes ?? {}).map(({ array }) => array),
       ]);
       expect(built.transfer).toEqual([built.drawn, ...arrays].map((a) => a.buffer));
       expect(built.bytes).toBe(built.transfer.reduce((n, b) => n + b.byteLength, 0));
@@ -77,20 +80,32 @@ describe('buildTile', () => {
       ] as const),
       Infinity,
     );
-    const key = (p: ArrayLike<number>, i: number) =>
-      [0, 1, 2].map((k) => Math.fround(p[i * 3 + k]!)).join();
-    const ours = new Set<string>();
-    for (const { positions } of built.meshes)
-      for (let i = 0; i < positions.length / 3; i++) ours.add(key(positions, i));
-    const geometries = [
+    // Each vertex by its place and every number that the app's building shader reads there.
+    const names = ['windowInfo', 'windowSeed', 'facade', 'uv'];
+    const key = (arrays: ArrayLike<number>[], i: number) =>
+      [3, 3, 1, 4, 2]
+        .flatMap((n, a) => Array.from({ length: n }, (_, k) => Math.fround(arrays[a]![i * n + k]!)))
+        .join();
+    const facades = mesh(built, 'facades');
+    const arrays = [
+      facades.positions,
+      ...names.map((n) => facades.attributes![n === 'uv' ? 'wallStyle' : n]!.array),
+    ];
+    const ours = new Set(
+      Array.from({ length: facades.positions.length / 3 }, (_, i) => key(arrays, i)),
+    );
+    let triangles = 0;
+    for (const geometry of [
       context.detailedBuildings,
       ...roofs.group.children.map((m) => (m as Mesh).geometry),
-    ];
-    for (const geometry of geometries) {
-      const { array, count } = geometry.getAttribute('position');
+    ]) {
+      const theirs = ['position', ...names].map((n) => geometry.getAttribute(n).array);
+      const { count } = geometry.getAttribute('position');
       expect(count).toBeGreaterThan(0);
-      for (let i = 0; i < count; i++) expect(ours.has(key(array, i))).toBe(true);
+      triangles += count / 3;
+      for (let i = 0; i < count; i++) expect(ours.has(key(theirs, i))).toBe(true);
     }
+    expect(facades.index.length / 3).toBe(triangles);
   });
 
   it('shows the mapped roof, the parts and the courtyard', () => {
