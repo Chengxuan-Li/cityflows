@@ -4,7 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { tileKey, type BuildReply, type Camera, type FetchTile } from '../contract';
 import { current } from '../rules';
-import { countryAt, fetchTile, onSourceChange, stats } from '../tiles';
+import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } from '../tiles';
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
@@ -69,21 +69,24 @@ const times: {
   chosen?: number;
   arrived?: number;
   first?: number;
-  /** Every tile in view stands; and the last change of what is drawn, windows and all. */
+  /** Every tile in view stands; the last of `builds` brings the last windows. */
   full?: number;
-  last?: number;
   /** When each tile's features were there, and when it came back from its worker. */
   features: Mark[];
   builds: (Mark & { ms: number; detail?: string; bytes: number })[];
 } = { features: [], builds: [] };
 
+void warm();
+
 /** The country chooses the regional rules; where a tile does not say its own, the place does. */
-const fetchWithCountry: FetchTile = async (z, x, y, signal) => {
-  const features = await fetchTile(z, x, y, signal);
-  times.features.push({ at: performance.now(), tile: tileKey({ z, x, y }) });
-  if (features.country || !place?.country) return features;
-  return { ...features, country: place.country, subdivision: place.subdivision };
-};
+const withCountry =
+  (fetchIt: FetchTile): FetchTile =>
+  async (z, x, y, signal) => {
+    const features = await fetchIt(z, x, y, signal);
+    times.features.push({ at: performance.now(), tile: tileKey({ z, x, y }) });
+    if (features.country || !place?.country) return features;
+    return { ...features, country: place.country, subdivision: place.subdivision };
+  };
 const newWorker = () => {
   const worker = new Worker(new URL('../build.worker.ts', import.meta.url), { type: 'module' });
   worker.addEventListener('message', ({ data }: MessageEvent<BuildReply>) => {
@@ -94,7 +97,8 @@ const newWorker = () => {
   return worker;
 };
 const stream = createStream({
-  fetchTile: fetchWithCountry,
+  fetchTile: withCountry(fetchTile),
+  fetchTileFirst: withCountry(fetchTileFirst),
   newWorker,
   rules: current,
   maxBytes: room,
@@ -139,7 +143,6 @@ onSourceChange(() => (element('fallback').hidden = false));
 town.onShown = () => {
   times.first ??= performance.now();
   if (!pending) times.full ??= performance.now();
-  times.last = performance.now();
 };
 
 // ---------------------------------------------------------------------------------------------
