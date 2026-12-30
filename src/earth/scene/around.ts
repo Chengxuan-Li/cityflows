@@ -26,6 +26,8 @@ import type { Vec2 } from '../../geo/vec2';
 import { mapPalettes, style } from '../../render/style';
 import { buildingMaterial, groundMaterial } from '../../render3d/context';
 import { groundTier, setGroundTier } from '../../render3d/ground-depth';
+
+import { lightBreeze, setWaterWind, waterMaterial } from '../../render3d/water-shader';
 import { geometryOf } from './arrays';
 import type { Drawing, Standing } from './outskirts';
 
@@ -44,7 +46,7 @@ const GRID = 1024,
 /** From a tile's middle to the furthest of what it draws, metres; a tile is at most 2.5 km wide. */
 const TILE_REACH_M = 2_600;
 /** Heights over the scene's ground, metres, as the app's own layers lie: the bare ground lowest. */
-const HEIGHT = { plain: -0.04, walks: -0.01, roads: 0 };
+const HEIGHT = { plain: -0.04, water: -0.02, walks: -0.01, roads: 0 };
 
 interface Shown extends Standing {
   group: Group;
@@ -58,7 +60,10 @@ export class Around implements Drawing {
   private ground: Ground | undefined;
   /** The box that is cut out, in the scene's x and z: min, max. */
   private readonly cut = { value: new Vector4() };
-  private readonly materials: Record<'ground' | 'walks' | 'roads' | 'buildings', Material>;
+  private readonly materials: Record<
+    'ground' | 'water' | 'walks' | 'roads' | 'buildings',
+    Material
+  >;
   private readonly crown = new SphereGeometry(1, 7, 4);
   private readonly leaves = new MeshLambertMaterial();
   private readonly plain: Mesh;
@@ -83,8 +88,12 @@ export class Around implements Drawing {
     const { background, walk, buildings } = mapPalettes.light;
     const walls = buildingMaterial(buildings.window);
     walls.side = DoubleSide;
+    const water = waterMaterial(mapPalettes.light.context.water);
+    water.defines = { CF_OPEN_WATER: '' };
+    setGroundTier(water, groundTier.places);
     this.materials = {
       ground: this.cutOut(groundMaterial()),
+      water: this.cutOut(water),
       walks: this.cutOut(flat(walk.sidewalk, groundTier.runway)),
       roads: this.cutOut(flat(style.asphalt, 0)),
       buildings: walls,
@@ -131,8 +140,9 @@ export class Around implements Drawing {
       group.add(mesh);
       return mesh;
     };
-    const { ground, walks, roads, buildings } = this.materials;
+    const { ground, water, walks, roads, buildings } = this.materials;
     add(geometryOf(made.ground), ground, 'surroundings', 0, 3);
+    if (made.water.fetch.length) add(waterOf(made.water), water, 'water', HEIGHT.water);
     add(flatOf(made.walks), walks, 'walk', HEIGHT.walks);
     add(flatOf(made.roads), roads, 'road', HEIGHT.roads);
     const houses = add(geometryOf(made.buildings), buildings, 'building');
@@ -265,6 +275,16 @@ export class Around implements Drawing {
     material.customProgramCacheKey = () => `cut-out:${key}`;
     return material;
   }
+}
+
+/** Still water: no current. */
+function waterOf({ corners, fetch }: Standing['made']['water']) {
+  const geometry = flatOf(corners);
+  geometry.setAttribute('flow', new BufferAttribute(new Int8Array(fetch.length * 4), 4));
+  geometry.setAttribute('wave', new BufferAttribute(new Float32Array(fetch.length * 2), 2));
+  geometry.userData.fetch = fetch;
+  setWaterWind(geometry, lightBreeze);
+  return geometry;
 }
 
 /** Loose triangles flat on the ground. */

@@ -68,6 +68,7 @@ import {
   shoreDistance,
   skipWater,
   type Water,
+  banksWithin,
 } from './water';
 import { reflect, reflectInStyles, WaterReflection } from './reflection';
 import { setWaterWind, waterUniforms, waterWindOf } from './water-shader';
@@ -323,6 +324,8 @@ export class Scene3D {
   statefulTrains = false;
   /** Off, the rails carry no trains: the town of src/earth/scene has no timetable to keep. */
   trainsRun = true;
+  /** The ground that greenery and the banks of water stand on; absent, all. */
+  standsWithin: { min: Vec2; max: Vec2 } | undefined;
   /** Off, the style's extras (roof props, groves and the like) stay where they were built when the view
    * moves on: a town of src/earth/scene is small enough to have them all. */
   extrasFollow = true;
@@ -1211,8 +1214,12 @@ export class Scene3D {
     if (this.clearance?.city !== city || this.clearance.source !== source)
       this.clearance = { city, source, clear: vegetationClearance(city, source, true) };
     const clear = this.clearance.clear;
+    const within = this.standsWithin;
+    const planted = (p: Vec2) =>
+      !within ||
+      (p.x > within.min.x && p.x < within.max.x && p.y > within.min.y && p.y < within.max.y);
     return (p: Vec2, radius: number, mapped = false) =>
-      clear(p, radius, mapped) && !this.rail?.inCutting(p) && !this.tunnels?.open(p);
+      planted(p) && clear(p, radius, mapped) && !this.rail?.inCutting(p) && !this.tunnels?.open(p);
   }
 
   /** TASK-341: the trees in the settings' look, rebuilt only when it changes. */
@@ -2501,6 +2508,7 @@ export class Scene3D {
     );
     this.canvas.dataset.water = JSON.stringify(water.stats);
     if (water.empty) return undefined;
+    if (this.standsWithin) banksWithin(water, this.standsWithin);
     this.content.add(water.body, water.footprint, water.surface);
     reflect(water.body);
     reflect(...water.surface.children);

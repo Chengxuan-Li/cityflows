@@ -10,6 +10,7 @@ import type { City, ContextAreaFeature } from '../../schema/city';
 import type { Rules, TileFeatures } from '../contract';
 import { ruledBuildings } from '../rules/apply';
 import { drivesLeft } from './driving-side';
+import { overTheEdge, type Extent } from './open-water';
 import { PIECE_M } from './piece-size';
 import { EARTH_M, EXTENT, lonLatToUnit, unitToLonLat, WORLD, type Box } from './streets/facts';
 
@@ -62,6 +63,10 @@ const withoutService = (data: OsmData): OsmData => ({
   ...withoutParking(data),
   way: data.way.filter(({ tag }) => tag.highway !== 'service' && !isParking(tag)),
 });
+
+/** A piece's water goes on under the plain town's for this far, metres: further than the scene looks for
+ * a bank (water.ts `SHORE_MAX_M`). */
+const WATER_OVER_M = 60;
 
 /** A street's corner this near the edge of a piece, metres, is moved out over it. */
 const EDGE_M = 1;
@@ -128,6 +133,12 @@ export function pieceOf(
       }
       if (!result.ok) throw new Error(result.diagnostics.at(-1)?.message);
       told('compile');
+      // For the scene alone: the network was made with what lies on the piece.
+      const { features } = city.context!;
+      city.context = {
+        ...city.context,
+        features: overTheEdge(features, extentOf(city), WATER_OVER_M),
+      };
       if (first) city.geo!.source.snapshotDate = null;
       if (left) without.push(`${left}: ${String(failed)}`);
       return { city, compiled: result.compiled, without };
@@ -138,6 +149,15 @@ export function pieceOf(
   throw failed;
 }
 
+/** The ground of a city that was cut to its box. */
+export function extentOf({ geo }: Pick<City, 'geo'>): Extent {
+  const [west, south, east, north] = geo!.bbox;
+  return {
+    min: lonLatToLocal(geo!, { lon: west, lat: north }),
+    max: lonLatToLocal(geo!, { lon: east, lat: south }),
+  };
+}
+
 /** The tiles' buildings that stand in the city's box, under the rules, in the city's frame. */
 function buildingsOf(
   city: City,
@@ -145,9 +165,7 @@ function buildingsOf(
   rules: Rules,
 ): ContextAreaFeature[] {
   const geo = city.geo!;
-  const [west, south, east, north] = geo.bbox;
-  const min = lonLatToLocal(geo, { lon: west, lat: north }),
-    max = lonLatToLocal(geo, { lon: east, lat: south });
+  const { min, max } = extentOf(city);
   return tiles.flatMap(({ frame, features, roofShapeUnmapped }) => {
     const at = lonLatToLocal(geo, frame);
     // Both frames are Mercator, each true to scale at its own latitude.

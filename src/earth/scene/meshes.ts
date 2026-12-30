@@ -37,7 +37,9 @@ export function meshesOf(
   const drawn = withRoundaboutIslands(withUnlabelledGarages(source));
   const heights = cityHeights(compiled, drawn);
   const context = buildMapContext(compiled, drawn, heights, false, mapPalettes.light);
-  smoothFacadeNormals(context.detailedBuildings);
+  const houses = context.detailedBuildings;
+  // Where there is none, the mesh has no directions.
+  if (houses.getAttribute('normal')) smoothFacadeNormals(houses);
   const markings = buildMarkings(compiled, asMapped(drawn), heights);
   return { made: { context, markings }, walks };
 }

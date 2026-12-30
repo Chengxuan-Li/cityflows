@@ -66,6 +66,14 @@ describe('the made-up town that compiles the programs', () => {
   });
 });
 
+describe('a piece without a building', () => {
+  it('has its land and streets', () => {
+    const { city, compiled } = pieceOf({ box, streets, tiles: [], rules });
+    const { context } = meshesOf(city, compiled, rules).made;
+    expect(context.ground.getAttribute('position').count).toBeGreaterThan(0);
+  });
+});
+
 describe('a tile of the plain town', () => {
   it('has a stretch of corners for each building, end to end', () => {
     const { stretches, buildings, roads, trees } = plainTile(houses, streets, rules);
@@ -77,6 +85,12 @@ describe('a tile of the plain town', () => {
     expect(at).toBe(buildings.position!.array.length / 3);
     expect(roads.length).toBeGreaterThan(0);
     expect(trees.matrices.length / 16).toBe(trees.colours.length / 3);
+  });
+  it('stands where there is no building, as at sea', () => {
+    const sea = plainTile({ ...houses, features: [] }, streets, rules);
+    expect(sea.stretches).toHaveLength(0);
+    expect(geometryOf(sea.buildings).getAttribute('position').count).toBe(0);
+    expect(sea.ground.position!.array.length).toBeGreaterThan(0);
   });
 });
 

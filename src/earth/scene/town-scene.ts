@@ -1,7 +1,7 @@
 /** The app's own scene (src/render3d) over the preview's map: a canvas that shows a piece, and the town
  * round it in the same look, from where the map's camera is. The map stays what the visitor moves. */
 import type { Map as GlMap } from 'maplibre-gl';
-import { createGeoReference, lonLatToLocal, type GeoReference } from '../../geo/projection';
+import { createGeoReference, type GeoReference } from '../../geo/projection';
 import { labelLayersOf } from '../../render/labels';
 import { firstVisual, type VisualSettings } from '../../render/lighting';
 import { paintedCity } from '../../render/road-paint';
@@ -13,6 +13,7 @@ import type { View } from '../page/address';
 import type { BuiltPiece } from './wire';
 import { Around } from './around';
 import { sourceOf } from './meshes';
+import { extentOf } from './piece';
 import { sceneView } from './view';
 
 /** Daylight in the Model city look: the hour stands still. */
@@ -142,6 +143,7 @@ export class TownScene {
     this.full = true;
     this.light(geo);
     this.look();
+    scene.standsWithin = extentOf(city);
     const source = { ...sourceOf(city, rules), made: piece.made };
     const painted = paintedCity(compiled);
     const { links } = painted.walk;
@@ -186,11 +188,7 @@ export class TownScene {
     scene.setBoundary(false);
     scene.setPlaces(false);
     scene.setPedestrians(false);
-    const [west, south, east, north] = geo.bbox;
-    this.around.setGround(geo, {
-      min: lonLatToLocal(geo, { lon: west, lat: north }),
-      max: lonLatToLocal(geo, { lon: east, lat: south }),
-    });
+    this.around.setGround(geo, extentOf(city));
     const buildMs = performance.now() - start;
     end();
     part = 'style';

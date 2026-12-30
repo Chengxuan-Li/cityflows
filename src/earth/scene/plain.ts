@@ -20,7 +20,9 @@ import { buildContext, type SourceRange } from '../../render3d/context';
 import { FLOOD_ATTRIBUTE } from '../../render3d/church-lights';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import { roofRegion } from '../../render3d/roof-finish';
+import { triangulate } from '../../render3d/terrain';
 import { buildVegetation } from '../../render3d/vegetation';
+import { waterBodies } from '../../render3d/water';
 import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import type { Rules, TileFeatures, TileId } from '../contract';
 import { ruledBuildings } from '../rules/apply';
@@ -34,6 +36,8 @@ export interface PlainTile {
   tile: TileId;
   /** The areas of land, water and the lines of rails, coloured by corner. */
   ground: Arrays;
+  /** The water over it as loose triangles, and at each corner how far the wind blows over it, metres. */
+  water: { corners: Float32Array; fetch: Float32Array };
   /** What the app paves in its two tones: footways with the pavements beside streets, and streets. */
   walks: Float32Array;
   roads: Float32Array;
@@ -150,7 +154,8 @@ export function plainTile(tile: TileFeatures, osm: OsmData, rules: Rules): Plain
     lookOf(rules),
   );
   const houses = context.detailedBuildings;
-  smoothFacadeNormals(houses);
+  // At sea there is none, and the mesh has no directions.
+  if (houses.getAttribute('normal')) smoothFacadeNormals(houses);
   // What lights churches at night.
   houses.deleteAttribute(FLOOD_ATTRIBUTE);
 
@@ -197,6 +202,7 @@ export function plainTile(tile: TileFeatures, osm: OsmData, rules: Rules): Plain
   const made = {
     tile: tile.tile,
     ground: packed(arraysOf(context.ground)),
+    water: waterOf(features),
     walks: walks.done(),
     roads: roads.done(),
     buildings: packed(arraysOf(houses)),
@@ -210,6 +216,21 @@ export function plainTile(tile: TileFeatures, osm: OsmData, rules: Rules): Plain
     ),
   };
   return { ...made, bytes: buffersOf(made).reduce((sum, { byteLength }) => sum + byteLength, 0) };
+}
+
+/** The water, piers and beaches cut out, and the wind's way over it as the app takes it. */
+function waterOf(features: readonly ContextFeature[]): PlainTile['water'] {
+  const corners: number[] = [],
+    fetch: number[] = [];
+  for (const { outer, holes, widthM } of waterBodies(features))
+    for (const [a, b, c] of triangulate([outer, ...holes])) {
+      const up = (b!.x - a!.x) * (c!.y - a!.y) < (b!.y - a!.y) * (c!.x - a!.x);
+      for (const p of up ? [a!, b!, c!] : [a!, c!, b!]) {
+        corners.push(p.x, 0, p.y);
+        fetch.push(2 * widthM);
+      }
+    }
+  return { corners: new Float32Array(corners), fetch: new Float32Array(fetch) };
 }
 
 /** The areas the app plants by its own code, and the woods, for whose many trees that takes seconds.
@@ -314,9 +335,15 @@ function crownsOf(trees: readonly Tree[], at: { lon: number; lat: number }): Pla
 export const buffersOf = (tile: Omit<PlainTile, 'bytes'>) => [
   ...buffersIn(tile.ground),
   ...buffersIn(tile.buildings),
-  ...[tile.walks, tile.roads, tile.stretches, tile.trees.matrices, tile.trees.colours].map(
-    ({ buffer }) => buffer as ArrayBuffer,
-  ),
+  ...[
+    tile.water.corners,
+    tile.water.fetch,
+    tile.walks,
+    tile.roads,
+    tile.stretches,
+    tile.trees.matrices,
+    tile.trees.colours,
+  ].map(({ buffer }) => buffer as ArrayBuffer),
   ...(tile.built ? [tile.built.bytes.buffer as ArrayBuffer] : []),
 ];
 

@@ -1284,6 +1284,34 @@ export function shoreDistance(rings: readonly (readonly Vec2[])[], cellM = 2) {
 
 export type Water = ReturnType<typeof buildWater>;
 
+/** Takes away the banks that lie wholly outside a box; the surface stays. */
+export function banksWithin(water: Water, { min, max }: { min: Vec2; max: Vec2 }) {
+  for (const { geometry } of [water.body, water.surface.children[0] as Mesh]) {
+    const position = geometry.getAttribute('position');
+    const at = position.array as Float32Array;
+    const end = geometry === water.body.geometry ? water.wallVertices * 3 : at.length;
+    for (let i = 0; i < end; i += 9) {
+      const [x1, x2, x3, y1, y2, y3] = [0, 3, 6, 2, 5, 8].map((k) => at[i + k]!) as [
+        number,
+        number,
+        number,
+        number,
+        number,
+        number,
+      ];
+      if (
+        Math.max(x1, x2, x3) < min.x ||
+        Math.min(x1, x2, x3) > max.x ||
+        Math.max(y1, y2, y3) < min.y ||
+        Math.min(y1, y2, y3) > max.y
+      )
+        // A triangle without an area draws nothing.
+        at.fill(0, i, i + 9);
+    }
+    position.needsUpdate = true;
+  }
+}
+
 /** A water body's level and its outer ring's extent (x east, y south). */
 export interface WaterLevel {
   minX: number;
