@@ -60,7 +60,8 @@ interface Standing {
 export class Handover {
   /** Blocks of houses whose buildings stand: nobody needs them any more. */
   spent: CoarseId[] = [];
-  private near = false;
+  /** The view is so near that buildings are drawn everywhere, not only where a flight ends. */
+  near = false;
   private finer = false;
   /** Of each coarse tile, how much of each quarter is there, 0 to 1. */
   private readonly parents = new Map<string, number[]>();

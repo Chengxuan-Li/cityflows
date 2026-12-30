@@ -173,7 +173,11 @@ describe('the hand-over between blocks and buildings', () => {
     expect([...up.values()]).toEqual([false, false]);
     step(13.05, new Set(['here']));
     expect([up.get('here'), up.get('beside')]).toEqual([true, false]);
+    // They are the only ones: what would show their edges, the trees, waits (town-layer.ts `woods`).
+    expect(handover.near).toBe(false);
     step(13.05);
     expect(up.get('here')).toBe(false);
+    step(14.2);
+    expect(handover.near).toBe(true);
   });
 });

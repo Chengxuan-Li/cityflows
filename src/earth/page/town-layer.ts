@@ -127,6 +127,9 @@ interface Shown {
   /** How far it has risen, 0 to 1, and whether it is to stand or to sink. */
   risen: number;
   up: boolean;
+  /** Its trees, and how far they have grown, 0 to 1. */
+  trees?: Mesh;
+  grown: number;
 }
 
 interface TownOptions {
@@ -142,8 +145,11 @@ interface TownOptions {
   reachOf?: (eyeM: number) => number;
 }
 
-/** The meshes of a built tile that are drawn by the walls' shader. */
+/** The meshes of a built tile that are drawn by the walls' shader, and the one of its trees. */
 const FACADES = 'facades';
+const TREES = 'trees';
+/** The height of what rises, as a part of its own: fast at first. */
+const heightAt = (risen: number) => Math.max(0.01, 1 - (1 - risen) ** 3);
 
 export class TownLayer implements CustomLayerInterface {
   readonly id: string;
@@ -176,6 +182,9 @@ export class TownLayer implements CustomLayerInterface {
   private clip: readonly [number, number] = [0, 1];
   /** Tiles came since the last frame that was drawn. */
   private fresh = false;
+  /** Whether trees stand with the buildings. While only the tiles where a flight ends stand they do not:
+   * the wood goes on beside them, flat. */
+  woods = true;
   /** The chosen building, tinted, and its tile's meshes that are drawn once more for it. */
   private chosen?: BuildingAt;
   private readonly mark = new Group();
@@ -330,7 +339,13 @@ export class TownLayer implements CustomLayerInterface {
     const before = this.tiles.get(key);
     if (before) this.free(before);
     const group = new Group();
-    for (const mesh of built.meshes) if (mesh.index.length) group.add(this.meshOf(mesh));
+    let trees: Mesh | undefined;
+    for (const one of built.meshes) {
+      if (!one.index.length) continue;
+      const mesh = this.meshOf(one);
+      group.add(mesh);
+      if (one.material === TREES) trees = mesh;
+    }
     this.origin ??= built.tile;
     this.place(group, built.tile);
     this.scene.add(group);
@@ -338,7 +353,9 @@ export class TownLayer implements CustomLayerInterface {
     // Nor does the town as it was, beside the one that stands.
     const risen = before?.risen ?? (this.beside ? 1 : 0);
     const { tile, ids, bytes } = built;
-    this.tiles.set(key, { tile, ids, group, bytes, risen, up: before?.up ?? true });
+    const grown = before?.grown ?? risen;
+    const up = before?.up ?? true;
+    this.tiles.set(key, { tile, ids, group, bytes, risen, up, trees, grown });
     if (this.chosen && tileKey(this.chosen.tile) === key) this.markChosen();
     if (!before) this.news.push(key);
     this.fresh = true;
@@ -528,16 +545,23 @@ export class TownLayer implements CustomLayerInterface {
     const step = Math.min(50, now - this.last) / RISE_MS;
     this.last = now;
     let moving = false;
+    const towards = (is: number, up: boolean) =>
+      up ? Math.min(1, is + step) : Math.max(0, is - SINK * step);
     for (const shown of this.tiles.values()) {
-      const { group, risen, up } = shown;
-      const end = up ? 1 : 0;
-      shown.risen = up ? Math.min(1, risen + step) : Math.max(0, risen - SINK * step);
+      const { group, risen, up, trees, grown } = shown;
+      shown.risen = towards(risen, up);
       group.visible = shown.risen > 0;
-      group.scale.y = group.scale.x * Math.max(0.01, 1 - (1 - shown.risen) ** 3);
-      if (risen === end) continue;
+      group.scale.y = group.scale.x * heightAt(shown.risen);
+      if (trees) {
+        shown.grown = towards(grown, up && this.woods);
+        trees.visible = shown.grown > 0;
+        trees.scale.y = heightAt(shown.grown);
+      }
+      if (shown.risen === risen && shown.grown === grown) continue;
       // One frame more when it is there: its blocks give way then (handover.ts).
       moving = true;
-      if (shown.risen === end) this.stale = true;
+      const still = (is: number) => is === 0 || is === 1;
+      if (still(shown.risen) && still(shown.grown)) this.stale = true;
     }
     if (moving && now - this.shadedAt > SHADE_MS) this.stale = true;
     return moving;

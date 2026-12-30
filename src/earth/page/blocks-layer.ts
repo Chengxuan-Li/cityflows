@@ -314,6 +314,7 @@ export class BlocksLayer implements CustomLayerInterface {
     const zoom = map.getZoom();
     const setUp = (key: string, up: boolean) => town.setUp(key, up);
     const changes = this.handover.step(zoom, ms, town.standing(), setUp, this.landing);
+    town.woods = this.handover.near;
     if (changes) map.triggerRepaint();
     for (const tile of this.handover.spent) this.onSpent?.(tile);
     if (this.compiled !== 'yes') return;
