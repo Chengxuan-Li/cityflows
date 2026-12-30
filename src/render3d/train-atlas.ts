@@ -1,4 +1,4 @@
-﻿import { CanvasTexture, SRGBColorSpace } from 'three';
+import { CanvasTexture, SRGBColorSpace } from 'three';
 
 /** Four columns of 256 px. The first four 64 px rows hold printed markings,
  * the rest hold 32 px LED displays. Slot zero is the unlettered display. */
@@ -39,7 +39,7 @@ export class TrainAtlas {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     this.paintMarks();
-    // Canvas retains the fallback glyphs even after the bundled face becomes available.
+    // Request both Latin subsets. Canvas retains the fallback glyphs until repainted.
     void document.fonts.load('bold 54px Arimo', 'DB Ł').then(() => {
       this.paintMarks();
       this.labels.forEach((label, slot) => this.paintDisplay(slot, label));
