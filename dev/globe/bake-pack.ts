@@ -140,6 +140,19 @@ export async function bakePack(
   if (!summary || lacks.length)
     return { lacks, warnings, ms: { build, whole: performance.now() - started } };
 
+  // Read as a page reads it, which holds it to the limits for a stranger's (near-limits.ts). The job that made it
+  // did not, and has noted all that is past one: a page builds such a tile itself.
+  const told = await summaryFile(summary);
+  const refusal = await caught<{ error?: string }>(async () => {
+    await readSummaryFile(told);
+    return {};
+  }, failed);
+  if (refusal.error !== undefined)
+    return {
+      lacks: (stats.past ?? [refusal.error]).map((why) => `summary: ${why}`),
+      ...{ warnings, ms: { build, whole: performance.now() - started } },
+    };
+
   const files = new Map<string, Uint8Array<ArrayBuffer>>();
   const record = async (
     name: PackFileName,
@@ -164,8 +177,6 @@ export async function bakePack(
     await readLayer(bytes);
     return record(name, bytes, pictures);
   };
-  const told = await summaryFile(summary);
-  await readSummaryFile(told);
   const layers = {
     streets: await recordOf('streets'),
     ground: await recordOf('ground'),

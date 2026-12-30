@@ -20,6 +20,7 @@ import {
 import { packTile } from '../../dev/globe/cache';
 import { detailLayers } from '../../dev/globe/detail';
 import type { KeptPart } from '../../dev/globe/job-detail';
+import { limits } from '../../dev/globe/near-limits';
 import { summaryBytes, type Summary } from '../../dev/globe/near-summary';
 import { EXTENT, tileKey, type TileId, type Unit } from '../../dev/globe/overture';
 import { checkFile, readLayer, readSummaryFile } from '../../dev/globe/pack-file';
@@ -334,6 +335,26 @@ describe('no pack', () => {
     fails.summary = false;
     expect(written).toEqual([]);
     expect(news[0]!.why).toEqual(['core: what the local half needs: it cannot be cut, in <path>']);
+  });
+
+  it('is written of a tile whose summary a page would refuse, and the run says by what limit', async () => {
+    const { roads } = limits;
+    limits.roads = { ...roads!, all: 1, one: 1 };
+    const { written, news, manifest, run } = folder();
+    try {
+      expect(await run(here)).toEqual(none);
+      expect(written).toEqual([]);
+      expect(news).toMatchObject([{ state: 'incomplete', tile: '14/8549/5695' }]);
+      expect(news[0]!.why).toEqual([
+        expect.stringMatching(/^summary: its roads of \d+, of 1 at most$/),
+        expect.stringMatching(/^summary: its roads: \d+, of 1 at most$/),
+      ]);
+    } finally {
+      limits.roads = roads!;
+    }
+    // It is tried again, and has one once the limit allows it.
+    expect(await run(here)).toEqual(all);
+    expect(manifest(here)!.layers.summary).toBeTruthy();
   });
 
   it('is written of a tile whose facts do not come, and the run goes on', async () => {
