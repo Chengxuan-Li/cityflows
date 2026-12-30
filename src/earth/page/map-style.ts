@@ -238,7 +238,11 @@ export function townTints(towns: boolean, tone?: number, block?: number) {
       ...['interpolate', ['linear'], ['zoom'], minzoom, seeThrough(from), minzoom + 0.8, from],
       ...[maxzoom, from, maxzoom + 0.5, to, FAR_FROM, to, FAR_WHOLE, seeThrough(to)],
     ] as ExpressionSpecification,
-    [TOWNS_GROUND[1]]: block === undefined ? near.town : css(block),
+    // Their own tone once the map round them has its own.
+    [TOWNS_GROUND[1]]: [
+      ...['interpolate', ['linear'], ['zoom'], maxzoom, from],
+      ...[FAR_FROM, block === undefined ? near.town : css(block)],
+    ] as ExpressionSpecification,
   };
 }
 const seeThrough = (colour: string) =>
@@ -277,7 +281,7 @@ const COVERS: [name: keyof typeof near, classes: string[], subclasses?: string[]
 ];
 
 function townsLayers(): FillLayerSpecification[] {
-  const tints = townTints(true) as Record<string, string | ExpressionSpecification>;
+  const tints = townTints(true) as Record<string, ExpressionSpecification>;
   const its = { source: TOWNS.protocol, minzoom: TOWNS.minzoom };
   const [ground, blocks] = TOWNS_GROUND;
   const seen = fill(ground, COARSE.town, tints[ground]!, undefined, townsOpacity);

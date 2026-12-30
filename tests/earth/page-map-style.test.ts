@@ -98,7 +98,10 @@ describe('with an archive of towns', () => {
     const ground = tints[TOWNS_GROUND[0] as keyof typeof tints] as unknown[];
     expect(ground.slice(-2)).toEqual([only[0]!.maxzoom, 'rgba(18,52,86, 0)']);
     expect(ground).toContain('#123456');
-    expect(tints[TOWNS_GROUND[1] as keyof typeof tints]).toBe('#654321');
+    const flat = tints[TOWNS_GROUND[1] as keyof typeof tints] as unknown[];
+    expect(flat.at(-1)).toBe('#654321');
+    // They come in the tone of the ground they come over.
+    expect(flat.slice(3, 5)).toEqual([11, ground[8]]);
   });
   it('has its areas, which lie in each other, together as strong as they are to be', () => {
     const opacity = (only[0]!.paint as { 'fill-opacity': unknown[] })['fill-opacity'];
