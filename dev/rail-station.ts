@@ -140,7 +140,9 @@ for (const p of [...furniture.platforms, ...furniture.entrances]) p.brand = bran
 for (const stop of stops) stop.brand = brand === 'generic' ? 'generic' : 'vgf';
 const timetable = trainTimetable(graph);
 for (const p of furniture.platforms)
-  p.stops = ['Flughafen', 'Stadtwald', 'Westpark', 'Messe', 'Hauptbahnhof'];
+ { p.stops = ['Flughafen', 'Stadtwald', 'Westpark', 'Messe', 'Hauptbahnhof'];
+ for(const row of p.timetable??[])row.destination=row.destination==='E'?'Hauptbahnhof':'Flughafen';
+ }
 const stations = new Stations3D(
   furniture,
   graph,
@@ -175,6 +177,12 @@ const poses: Record<string, number[]> = {
   tram: [12, 3.5, 18, 0, 1.4, 28],
   shelter: [8, 3, 6, 0, 2.7, 0],
 };
+const amenities=furniture.platforms[0]!.amenities!;
+for(const [key,b] of Object.entries({...amenities,wind:amenities.windscreens[0],bench:furniture.platforms[0]!.benches[4]})){
+ if(!b||Array.isArray(b))continue;
+ const y=key==='clock'?4.35:2.57;
+ poses[key]=[b.x+1.6,y+0.32,b.y+4.8,b.x,y,b.y];
+}
 const view = params.get('view') ?? 'quarter';
 const pose = view.includes(',') ? view.split(',').map(Number) : (poses[view] ?? poses.quarter!);
 camera.position.fromArray(pose);

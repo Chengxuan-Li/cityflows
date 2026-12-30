@@ -50,6 +50,7 @@ interface StationIdentity {
 export interface PlatformFurniture extends StationIdentity {
   amenities?: StationAmenities;
   stops?: string[];
+  timetable?: {timeS:number;destination:string}[];
   heightM?: number;
   platform: string;
   station: string;
@@ -387,6 +388,12 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
     // Keep a continuous walking lane on either side of the equipment. Reserve the
     // centre in metres along the spine; small islands get only what fits.
     const occupied = boards.concat(benches, bins, display ? [display] : []);
+    // The folded roof stands on two central columns, unlike the mapped bays.
+    for(const [i,shelter] of shelters.entries()){
+      if(shelter.mapped)continue;
+      const [lo,hi]=spans[i]!;
+      for(const a of [lo+1.35,hi-1.35])occupied.push(box(a,0,0.34,0.36));
+    }
     const slot = (at: number, l: number, w: number, reach = 6, outdoor = false) => {
       for (let d = 0; d <= reach; d += 0.5)
         for (const a of [at + d, at - d]) {
@@ -411,12 +418,12 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
     amenities.help = slot(mid + 5, 0.45, 0.35, 14);
     amenities.poster = slot(mid + 12, 1.7, 0.4, 12);
     for (const a of [mid - 23, mid + 23]) {
-      const b = slot(a, 4, 1.1, 9);
+      const b = slot(a, 4.15, 1.45, 9,true);
       if (b) amenities.windscreens.push(b);
     }
     const n = Math.min(5, Math.floor(length / 20));
     for (let i = 0; i < n; i++) {
-      const b = slot((length * (i + 0.5)) / n, 0.65, 0.65, 10);
+      const b = slot((length * (i + 0.5)) / n, 1.08, 0.75, 14);
       if (b) amenities.sections.push(b);
     }
     for (let a = 10; a < length - 4; a += 22) {
@@ -433,6 +440,11 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
       metro,
       heightM: tram ? 0.3 : sbahn && !mainline && !metro ? 0.96 : 0.76,
       stops: route?.stops.map((s) => s.name).filter(Boolean),
+      timetable: amenities.poster ? platformDepartures(rail,trainTimetable(rail),platform.id,7*3600,14).map(d=>{
+        const r=trainTimetable(rail).routes[d.route]!;
+        const last=r.stops.at(-1);
+        return {timeS:d.departureS,destination:last&&last.platform!==platform.id?last.name:compass[(Math.round(Math.atan2(Math.cos(d.heading),-Math.sin(d.heading))/(Math.PI/4))+8)%8]!};
+      }):undefined,
       amenities,
       platform: platform.id,
       station: platform.station,

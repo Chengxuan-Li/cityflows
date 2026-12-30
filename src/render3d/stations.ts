@@ -6,6 +6,7 @@ import { departureDisplay,furnitureCounts,type DisplaySource,type FurnitureBox,t
 import type { cityHeights } from './heights';
 import { Platforms3D, platformLevel } from './platforms';
 import { canopy,Parts,Signs,canvasTexture,documentCanvas,faces,hex,shift,type CreateCanvas,type Pose } from './station-parts';
+import { Equipment, type PlatformClocks } from './station-amenities';
 import { nameBoard,rect,screen,text,wayfinding } from './station-signs';
 
 export {canvasTexture,documentCanvas,hex,type CreateCanvas} from './station-parts';
@@ -18,6 +19,7 @@ export class Stations3D{
  readonly displays:StationDisplay[]=[];
  readonly furnitureCounts:ReturnType<typeof furnitureCounts>;
  drawCount=0;
+ private readonly clocks:PlatformClocks;
  private bucket=0;
  private source:DisplaySource;
  constructor(furniture:StationFurniture,private readonly rail:RailGraph,private readonly table:TrainTimetable, heights:ReturnType<typeof cityHeights>,create:CreateCanvas=documentCanvas){
@@ -25,6 +27,8 @@ export class Stations3D{
  this.platforms=new Platforms3D(furniture.slabs??[],heights.terrain.groundAt);
  this.group.add(this.platforms.group);
  const parts=new Parts(),lights=new Parts(), signs=new Signs();
+ const equipment=new Equipment(parts,lights,signs);
+ this.clocks=equipment.clocks;
  const screens=furniture.platforms.filter(p=>p.display);
  const n=4;
  let sheet:CanvasTexture;
@@ -80,13 +84,18 @@ export class Stations3D{
  canopy(parts,lights,b,box.length,box.width,metal,mapped?Math.max(0.2,roofHeight):undefined,shared);
  previous=mapped?shift(b,box.length/2,0):undefined;
  }
- for(const box of p.benches){
- const b=base(p,box);
- parts.box(b,0,0.45,0,box.length,0.07,box.width,0xb59a76);
- parts.box(b,0,0.7,-0.21,box.length,0.45,0.06,0xb59a76);
- for(const s of [-1,1])parts.box(b,s*0.65,0.21,0,0.08,0.42,0.4,metal);
+ for(const box of p.benches)equipment.bench(base(p,box),brand);
+ for(const box of p.bins)equipment.bin(base(p,box));
+ if(a){
+ for(const box of a.lamps)equipment.lamp(base(p,box));
+ for(const box of a.windscreens)equipment.windscreen(base(p,box),brand);
+ if(a.clock)equipment.clock(base(p,a.clock));
+ if(a.poster)equipment.case(base(p,a.poster),p);
+ for(const kind of ['machine','validator','help'] as const){
+ const box=a[kind];
+ if(box)equipment.point(base(p,box),brand,kind);
  }
- for(const box of p.bins)parts.box(base(p,box),0,0.45,0,0.48,0.9,0.48,metal);
+ }
  if(!p.display)continue;
  const b=base(p,p.display);
  const width=p.display.length, centre=2.98, height=1.72;
@@ -112,6 +121,7 @@ export class Stations3D{
  parts.box(b,0,1.5,0,0.16,3,0.16,0x54626b);
  signs.add('entrance'+e.name,shift(b,0,3),3,0.62,0.18,1024,176,g=>nameBoard(g,e.brand??'generic',e.name));
  }
+ equipment.build(this.group,create);
  parts.build(this.group);
  lights.build(this.group,'light');
  this.panels=signs.build(this.group,create);
@@ -126,6 +136,7 @@ export class Stations3D{
  }
  update(timeS:number,source?:DisplaySource){
  if(Array.isArray(source)!==Array.isArray(this.source))for(const display of this.displays)display.stale();
+ this.clocks.update(timeS);
  this.source=source;
  this.bucket=Math.floor(timeS/displayRefreshS);
  }
