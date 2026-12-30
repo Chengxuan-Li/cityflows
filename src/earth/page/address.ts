@@ -24,6 +24,8 @@ export interface Place {
 export interface Address {
   view: View;
   place?: Place;
+  /** The rules where they are not the place's own, as `encodeRules` writes them; not yet checked. */
+  rules?: string;
 }
 
 export const MAX_PITCH = 82;
@@ -48,21 +50,22 @@ export function readAddress(hash: string): Address | undefined {
   const [lat, lon, zoom, bearing, pitch] = at as [number, number, number, number, number];
   const view = { lat, lon, zoom, bearing, pitch };
   const line = (key: string) => fields.get(key)?.replace(/\s+/g, ' ').trim().slice(0, 80);
+  const rules = fields.get('r') || undefined;
   const name = line('name');
-  if (!name) return { view };
+  if (!name) return { view, rules };
   const place: Place = { name };
   const code = /^([A-Z]{2})(-[A-Z0-9]{1,3})?$/.exec(fields.get('in') ?? '');
   if (code) place.country = code[1];
   if (code?.[2]) place.subdivision = code[0];
   const region = line('region');
   if (region) place.region = region;
-  return { view, place };
+  return { view, place, rules };
 }
 
 /** Degrees as the address holds them: -180 to 180, however often the map was turned round. */
 const turned = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 
-export function writeAddress({ view, place }: Address): string {
+export function writeAddress({ view, place, rules }: Address): string {
   const at = [
     view.lat.toFixed(5),
     turned(view.lon).toFixed(5),
@@ -79,5 +82,6 @@ export function writeAddress({ view, place }: Address): string {
     add('in', place.subdivision ?? place.country);
     add('region', place.region);
   }
+  add('r', rules);
   return text;
 }

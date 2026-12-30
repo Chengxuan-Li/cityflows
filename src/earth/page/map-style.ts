@@ -133,7 +133,9 @@ export function mapStyle(): StyleSpecification {
         type: 'raster',
         tiles: [`${HOST}/natural_earth/ne2sr/{z}/{x}/{y}.png`],
         tileSize: 256,
-        maxzoom: 6,
+        // Finer ones are a hundred requests in a flight, most of them given up again, for which the
+        // server closes the connection on a slow link.
+        maxzoom: 3,
       },
     },
     layers: [

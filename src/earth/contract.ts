@@ -21,7 +21,7 @@
  */
 import type { ContextFeature } from '../schema/city';
 
-export const CONTRACT = 4;
+export const CONTRACT = 5;
 
 /** The only zoom of tiles. */
 export const TILE_Z = 14;
@@ -295,6 +295,12 @@ export interface Stream {
 /** What the page gives the loader to work with. */
 export interface StreamOptions {
   fetchTile: FetchTile;
+  /** A quick first answer for a tile (contract 5): `TileFeatures.partial` set, from the tile's own
+   * data alone. Where given, the loader may ask both at once, show the first answer as soon as it
+   * comes (under `added`, at any level it likes) and replace it with the full one (under `rebuilt`,
+   * adding nothing to `buildingsChanged`); a full answer that brings nothing more need not be
+   * built again. */
+  fetchTileFirst?: FetchTile;
   /** A new build worker (`build.worker.ts`); the loader decides how many and ends them. */
   newWorker: () => Worker;
   rules: Rules;
