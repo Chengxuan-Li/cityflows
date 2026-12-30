@@ -1,17 +1,22 @@
 /* The town in the app's own scene. Only with the switch (index.ts), under [data-scene='app']. */
-#scene {
+#scenes {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  /* The map underneath takes the pointer: it is what moves. */
+  pointer-events: none;
+}
+.scene {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   opacity: 0;
-  /* The map underneath takes the pointer: it is what moves. */
-  pointer-events: none;
-  transition: opacity 0.5s ease-in;
+  transition: opacity 0.4s ease-in;
 }
-#scene[data-shown] {
+.scene[data-shown] {
   opacity: 1;
-  transition: opacity 1.4s ease-in-out;
+  transition: opacity 0.6s ease-in-out;
 }
 
 .tools,

@@ -1,7 +1,7 @@
 /** A tile of the town round the full piece, plain: the app's own ground and buildings, its streets as
  * flat bands and its trees, without a network, markings or kerbs. No DOM, no network: it runs in a worker
  * (plain.worker.ts). In the tile's frame: x east, y up, z south, metres from its middle. */
-import type { BufferGeometry, InstancedMesh } from 'three';
+import type { InstancedMesh } from 'three';
 import { distance } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import { createGeoReference, lonLatToLocal } from '../../geo/projection';
@@ -24,12 +24,7 @@ import { buildVegetation } from '../../render3d/vegetation';
 import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import type { Rules, TileFeatures, TileId } from '../contract';
 import { ruledBuildings } from '../rules/apply';
-
-/** A mesh as plain arrays, by its attributes' names. */
-export type Arrays = Record<
-  string,
-  { array: Float32Array | Int8Array | Uint16Array; itemSize: number; normalized?: boolean }
->;
+import { arraysOf, buffersIn, packed, type Arrays } from './arrays';
 
 /** Whose the corners of the buildings' mesh are: for each stretch its first corner, how many, and the
  * middle of the building. */
@@ -115,29 +110,6 @@ const round = (p: Vec2, r: number, i: number) => [
   p.y + r * Math.sin((i * Math.PI) / 4),
 ];
 
-/** The attributes of a mesh, those that need no more in fewer bytes: directions in 8 bits, colours in
- * 16. What lights churches at night is left out. */
-function arraysOf(geometry: BufferGeometry): Arrays {
-  const out: Arrays = {};
-  for (const [name, { array, itemSize }] of Object.entries(geometry.attributes)) {
-    if (name === FLOOD_ATTRIBUTE) continue;
-    const from = array as Float32Array;
-    const full = name === 'color' ? 65535 : /normal/i.test(name) ? 127 : 0;
-    if (!full) {
-      out[name] = { array: from, itemSize };
-      continue;
-    }
-    const count = from.length / 3;
-    const to = full === 127 ? new Int8Array(count * 4) : new Uint16Array(count * 4);
-    for (let i = 0; i < count; i++) {
-      for (let k = 0; k < 3; k++) to[4 * i + k] = Math.round(from[3 * i + k]! * full);
-      if (full !== 127) to[4 * i + 3] = full;
-    }
-    out[name] = { array: to, itemSize: 4, normalized: true };
-  }
-  return out;
-}
-
 /** The app asks for a network where it places trees: here there is none. */
 const nowhere = {
   roads: [],
@@ -177,7 +149,10 @@ export function plainTile(tile: TileFeatures, osm: OsmData, rules: Rules): Plain
     false,
     lookOf(rules),
   );
-  smoothFacadeNormals(context.detailedBuildings);
+  const houses = context.detailedBuildings;
+  smoothFacadeNormals(houses);
+  // What lights churches at night.
+  houses.deleteAttribute(FLOOD_ATTRIBUTE);
 
   const walks = new Bands(),
     roads = new Bands();
@@ -221,10 +196,10 @@ export function plainTile(tile: TileFeatures, osm: OsmData, rules: Rules): Plain
   const clear = clearOf(obstacles, half);
   const made = {
     tile: tile.tile,
-    ground: arraysOf(context.ground),
+    ground: packed(arraysOf(context.ground)),
     walks: walks.done(),
     roads: roads.done(),
-    buildings: arraysOf(context.detailedBuildings),
+    buildings: packed(arraysOf(houses)),
     ...(density && { built: { bytes: data as Uint8Array, width, height, rect: density.rect } }),
     stretches: stretchesOf(context.sources.detailed, buildings),
     trees: crownsOf(
@@ -336,12 +311,14 @@ function crownsOf(trees: readonly Tree[], at: { lon: number; lat: number }): Pla
 }
 
 /** The arrays of a tile, to transfer. */
-export const buffersOf = (tile: Omit<PlainTile, 'bytes'>) =>
-  [
-    ...[tile.ground, tile.buildings].flatMap((mesh) => Object.values(mesh).map((a) => a.array)),
-    ...[tile.walks, tile.roads, tile.stretches, tile.trees.matrices, tile.trees.colours],
-    ...(tile.built ? [tile.built.bytes] : []),
-  ].map(({ buffer }) => buffer as ArrayBuffer);
+export const buffersOf = (tile: Omit<PlainTile, 'bytes'>) => [
+  ...buffersIn(tile.ground),
+  ...buffersIn(tile.buildings),
+  ...[tile.walks, tile.roads, tile.stretches, tile.trees.matrices, tile.trees.colours].map(
+    ({ buffer }) => buffer as ArrayBuffer,
+  ),
+  ...(tile.built ? [tile.built.bytes.buffer as ArrayBuffer] : []),
+];
 
 /** Whether a plant stands clear of the streets. */
 function clearOf(obstacles: readonly { line: Vec2[]; halfM: number }[], half: number) {

@@ -109,7 +109,7 @@ import { groundTier, setGroundTier } from './ground-depth';
 import { buildWalkParts } from './walk';
 import { buildFootbridges } from './footbridges';
 import { buildMonorail } from './monorail';
-import { buildRail, pickRail3D } from './rail';
+import { pickRail3D, railParts, type buildRail } from './rail';
 import { buildTunnels, markTrench, skipTrench } from './tunnels';
 import { fadePaint, TrackDetail3D } from './track-detail';
 import { trackRise } from './track-rise';
@@ -323,6 +323,9 @@ export class Scene3D {
   statefulTrains = false;
   /** Off, the rails carry no trains: the town of src/earth/scene has no timetable to keep. */
   trainsRun = true;
+  /** Off, the style's extras (roof props, groves and the like) stay where they were built when the view
+   * moves on: a town of src/earth/scene is small enough to have them all. */
+  extrasFollow = true;
   private selectedTrain: string | null = null;
   private railSelection: string | undefined;
   private source: CityGeometry | undefined;
@@ -641,7 +644,7 @@ export class Scene3D {
     yield cityParts[1]!;
     const terrain = geometry.heights.terrain;
     const platformPools: LightPoint[] = [];
-    this.rail = buildRail(city, renderedSource, geometry.heights);
+    this.rail = yield* railParts(city, renderedSource, geometry.heights);
     // On terrain the ground made below (and its tiles) leaves the rail cuttings open.
     openGround(terrain, this.rail.openedGround);
     this.earthworks = undefined;
@@ -1334,6 +1337,16 @@ export class Scene3D {
     this.invalidate();
   }
 
+  /** Compiles what the scene holds now in the background, before it is drawn for the first time. */
+  async compileAhead() {
+    await this.styles.compileAsync(this.scene, this.styleParts());
+  }
+
+  /** The programs compiled so far stay when their materials go, for a scene that is built again. */
+  keepPrograms() {
+    for (const program of this.renderer.info.programs ?? []) program.usedTimes++;
+  }
+
   /** How built up the ground is, city and `outside`, in place of the city's own grid (its corner in x and
    * z, and one over its width and depth): the globe preview's. */
   setBuiltDensity(...grid: Parameters<StylePass['setDensity']>) {
@@ -1473,7 +1486,8 @@ export class Scene3D {
       extras.season !== season ||
       extras.style !== this.styles.selected ||
       extras.treeLook !== this.treeLook ||
-      Math.hypot(centre.x - extras.centre.x, centre.y - extras.centre.y) > 500
+      (this.extrasFollow &&
+        Math.hypot(centre.x - extras.centre.x, centre.y - extras.centre.y) > 500)
     ) {
       this.disposeStyleExtras();
       const terrain = this.geometry.heights.terrain;
@@ -1496,6 +1510,7 @@ export class Scene3D {
               this.roofSun(),
             )
           : undefined;
+      yield;
       const roofs = rooftopProps(
         withoutStructureOutlines(guessed?.kept ?? works, features),
         (rings) => (terrain.grid ? buildingBase(rings, terrain) : 0),
@@ -1510,6 +1525,7 @@ export class Scene3D {
             }
           : undefined,
       );
+      yield;
       const clear = this.vegetationClear();
       // The model city's shrubs take its seasonal colours and gather where the groves' noise
       // puts thickets (ground-cover.ts).
@@ -1565,6 +1581,7 @@ export class Scene3D {
             )
           : undefined;
       if (themeParts) group.add(themeParts.group);
+      yield;
       let groves: NonNullable<typeof this.styleExtras>['groves'];
       if (extras?.groves && this.trees) {
         const look = this.currentTreeLook();
@@ -1582,6 +1599,7 @@ export class Scene3D {
         group.add(vegetation.group);
         groves = { vegetation, crowns, count: trees.length };
       }
+      yield;
       // The model city's water plants: lily pads, reeds and willows along the banks.
       const waterPlants =
         extras?.groves && this.water
@@ -1603,6 +1621,7 @@ export class Scene3D {
             )
           : undefined;
       if (waterPlants) group.add(waterPlants.group);
+      yield;
       const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
       if (pitches) group.add(pitches.group);
       // The guessed roofs, groves, props and plants show in the drawn styles' water.
@@ -2406,6 +2425,11 @@ export class Scene3D {
     if (!this.labels.setLayers(layers)) return;
     this.invalidate();
     this.updateLabelDataset();
+  }
+  /** Boxes of the page over the view that no name goes under (the globe preview's; none in the app). */
+  setCovered(boxes: number[][]) {
+    this.labels.setCovered(boxes);
+    this.invalidate();
   }
   private updateLabelDataset() {
     if (import.meta.env.MODE === 'test')
@@ -3770,6 +3794,20 @@ export class Scene3D {
     this.plumes = undefined;
     delete this.canvas.dataset.plumesDrawn;
     this.styles.plumes = null;
+  }
+
+  /** Leaves the scene without a city, as before its first: only `outside` is drawn. The names go by
+   * `setLabels`. */
+  clearCity() {
+    this.disposeContent();
+    this.city = this.source = this.geometry = undefined;
+    this.buildings = this.surroundings = this.ground = this.boundary = undefined;
+    this.trees = this.vegetation = this.crowns = this.water = undefined;
+    this.rail = this.earthworks = this.tunnels = this.trackDetail = undefined;
+    this.treeLook = '';
+    this.furniture = [];
+    this.shadowView = '';
+    this.invalidate();
   }
 
   private disposeContent() {

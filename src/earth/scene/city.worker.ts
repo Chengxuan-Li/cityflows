@@ -2,20 +2,23 @@
 import { TILE_Z } from '../contract';
 import { rulesFor } from '../rules/regional';
 import { createTiles } from '../tiles';
+import { meshesOf } from './meshes';
 import { groundOf, pieceOf, tilesOn } from './piece';
+import { plainTile } from './plain';
+import { SPECIMEN_AT, SPECIMEN_M, specimenHouses, specimenStreets } from './specimen';
 import { osmOf } from './streets/osm';
 import { readFacts, warmStreets } from './streets/read';
-import { sendCompiled, type PieceReply, type PieceRequest } from './wire';
+import { sendPiece, type BuiltPiece, type PieceReply, type PieceRequest } from './wire';
 
 const scope = self as unknown as {
   onmessage: ((event: MessageEvent<PieceRequest>) => void) | null;
-  postMessage: (reply: PieceReply) => void;
+  postMessage: (reply: PieceReply, transfer?: ArrayBuffer[]) => void;
 };
 // The land of the streets' tiles has the woods.
 const tiles = createTiles({ woods: false });
 void warmStreets();
 
-async function build({ id, lon, lat, rules: given }: PieceRequest): Promise<PieceReply> {
+async function build({ id, lon, lat, sideM, rules: given }: PieceRequest) {
   const ms: Record<string, number> = {};
   let at = performance.now();
   const lap = (step: string) => {
@@ -23,10 +26,19 @@ async function build({ id, lon, lat, rules: given }: PieceRequest): Promise<Piec
     ms[step] = Math.round(now - at);
     at = now;
   };
-  const { box, mPerUnit } = groundOf({ lon, lat });
+  const { box, mPerUnit } = groundOf({ lon, lat }, sideM);
+  const timed = async <T>(step: string, work: Promise<T>) => {
+    const start = performance.now();
+    const got = await work;
+    ms[step] = Math.round(performance.now() - start);
+    return got;
+  };
   const [facts, buildings] = await Promise.all([
-    readFacts(box),
-    Promise.all(tilesOn(box).map(({ x, y }) => tiles.fetchTile(TILE_Z, x, y))),
+    timed('read streets', readFacts(box)),
+    timed(
+      'read buildings',
+      Promise.all(tilesOn(box).map(({ x, y }) => tiles.fetchTile(TILE_Z, x, y))),
+    ),
   ]);
   lap('read');
   const where = buildings.find(({ country }) => country);
@@ -34,14 +46,34 @@ async function build({ id, lon, lat, rules: given }: PieceRequest): Promise<Piec
   const streets = osmOf(facts, box, mPerUnit);
   lap('streets');
   const { city, compiled, without } = pieceOf({ box, streets, tiles: buildings, rules }, lap);
-  return { type: 'built', id, city, compiled: sendCompiled(compiled), rules, without, ms };
+  const meshes = meshesOf(city, compiled, rules);
+  lap('meshes');
+  reply(id, { city, compiled, rules, ...meshes, without, ms });
+}
+
+/** The made-up piece, and the same as a tile of the surroundings. */
+function specimen(id: number) {
+  const { box, mPerUnit } = groundOf(SPECIMEN_AT, SPECIMEN_M);
+  const houses = specimenHouses();
+  const streets = specimenStreets(box, mPerUnit);
+  const rules = rulesFor('DE');
+  const { city, compiled, without } = pieceOf({ box, streets, tiles: [houses], rules });
+  reply(id, {
+    ...{ city, compiled, rules, without, ms: {} },
+    ...meshesOf(city, compiled, rules),
+    plain: { made: plainTile(houses, streets, rules), frame: houses.frame },
+  });
+}
+
+function reply(id: number, piece: BuiltPiece) {
+  const [sent, transfer] = sendPiece(piece);
+  scope.postMessage({ type: 'built', id, ...sent }, transfer);
 }
 
 scope.onmessage = ({ data }) => {
-  void build(data)
-    .catch((error: unknown): PieceReply => {
-      const text = error instanceof Error ? (error.stack ?? error.message) : String(error);
-      return { type: 'failed', id: data.id, error: text };
-    })
-    .then((reply) => scope.postMessage(reply));
+  const work = data.specimen ? Promise.resolve(data.id).then(specimen) : build(data);
+  work.catch((error: unknown) => {
+    const text = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    scope.postMessage({ type: 'failed', id: data.id, error: text });
+  });
 };

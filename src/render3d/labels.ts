@@ -1499,6 +1499,14 @@ export class Labels3D {
     this.uniforms.halo.value.copy(rgb(label.halo));
   }
 
+  /** What the page lays over the view, in its pixels (left, top, right, bottom): no name goes under it. */
+  setCovered(boxes: number[][]) {
+    if (String(boxes) === String(this.covered)) return;
+    this.covered = boxes;
+    this.placedCurrent = false;
+  }
+  private covered: number[][] = [];
+
   /** The label layers shown; true when that changes what is drawn. The next settled frame places
    * the labels of the shown layers again. */
   setLayers(layers: LabelLayers) {
@@ -1568,6 +1576,7 @@ export class Labels3D {
     const hidden = this.buildingsShown ? [this.buildings, this.decks] : [this.decks];
     // Icons first: the names keep clear of them.
     const occupied = new Occupancy();
+    for (const box of this.covered) occupied.add(box);
     const previous = new Map(this.placedCallouts.map((c) => [c.key, c.slot]));
     this.placedCallouts = this.calloutsShown
       ? placeCallouts(

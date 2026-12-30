@@ -216,7 +216,10 @@ const cameraOf = (view: View): Camera => ({
   heightPx: map.getContainer().clientHeight,
   minZoom: MIN_ZOOM,
 });
+/** The app's scene draws the town: this page's own buildings are not loaded. */
+let appDraws = inApp;
 const look = () => {
+  if (appDraws) return;
   const camera = cameraOf(bound ?? viewOf());
   stream.setView(camera);
   compare.setView(camera);
@@ -343,9 +346,14 @@ if (inApp)
       rules: () => (rules.inAddress() ? rules.shown() : undefined),
       placeName: () => place?.name ?? coordinates(bound ?? viewOf()),
       toGlobe: () => goTo({ ...START, ...middleOf(viewOf()), zoom: firstZoom() }),
+      giveUp: () => {
+        appDraws = false;
+        look();
+      },
     });
     if (bound) app.goingTo(bound);
     else if (start && times.arrived) app.rested(true);
+    if (!start && !bound) app.warm();
   });
 
 /** The globe's own slow turn, before the visitor does anything. */

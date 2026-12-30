@@ -13,7 +13,15 @@ export interface PlainRequest {
   rules?: Rules;
 }
 export type PlainReply =
-  | { type: 'built'; made: PlainTile; frame: { lon: number; lat: number }; ms: number }
+  | {
+      type: 'built';
+      made: PlainTile;
+      frame: { lon: number; lat: number };
+      /** What the reading and the building took, ms. */
+      ms: [read: number, build: number];
+      /** The rules' it was asked with; empty, the region's own. */
+      version: string;
+    }
   | { type: 'failed'; tile: TileId; error: string };
 
 const scope = self as unknown as {
@@ -32,6 +40,7 @@ async function build({ tile, rules }: PlainRequest) {
     maxX: (x + 1) * EXTENT,
     maxY: (y + 1) * EXTENT,
   };
+  const asked = performance.now();
   const [facts, features] = await Promise.all([readFacts(box), tiles.fetchTile(TILE_Z, x, y)]);
   const start = performance.now();
   const { lon, lat } = features.frame;
@@ -42,7 +51,13 @@ async function build({ tile, rules }: PlainRequest) {
     rules ?? rulesFor(features.country, features.subdivision, undefined, { lon, lat }),
   );
   scope.postMessage(
-    { type: 'built', made, frame: { lon, lat }, ms: Math.round(performance.now() - start) },
+    {
+      type: 'built',
+      made,
+      frame: { lon, lat },
+      ms: [Math.round(start - asked), Math.round(performance.now() - start)],
+      version: rules?.version ?? '',
+    },
     buffersOf(made),
   );
 }

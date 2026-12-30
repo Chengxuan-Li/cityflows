@@ -1,9 +1,6 @@
 /** The preview map's camera as the app's scene takes it. No DOM. */
-import { lonLatToLocal } from '../../geo/projection';
-import type { City } from '../../schema/city';
+import { lonLatToLocal, type GeoReference } from '../../geo/projection';
 import type { View } from '../page/address';
-
-type Geo = NonNullable<City['geo']>;
 
 /** The scene's camera opens this far, degrees; the map's by itself less. */
 export const SCENE_FOV = 45;
@@ -17,7 +14,7 @@ export function fovAt(zoom: number) {
 
 /** The same view for `Scene3D.setView`: the centre in the city's metres, pixels to a metre, the
  * height of the camera over the horizon and its bearing the other way round. */
-export function sceneView(geo: Geo, view: View) {
+export function sceneView(geo: GeoReference, view: View) {
   const centre = lonLatToLocal(geo, view);
   const step = 0.01;
   const metres = lonLatToLocal(geo, { ...view, lon: view.lon + step }).x - centre.x;

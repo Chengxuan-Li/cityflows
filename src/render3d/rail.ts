@@ -1464,7 +1464,16 @@ function upNormals(count: number) {
   return normals;
 }
 
-export function buildRail(
+export function buildRail(...of: Parameters<typeof railParts>) {
+  const parts = railParts(...of);
+  for (;;) {
+    const { done, value } = parts.next();
+    if (done) return value;
+  }
+}
+
+/** `buildRail` in parts, for a scene that is built in slices. */
+export function* railParts(
   city: CompiledCity,
   source: CityGeometry,
   heights: ReturnType<typeof cityHeights>,
@@ -1482,6 +1491,7 @@ export function buildRail(
     base && passages
       ? samples(city.rail!, base, (t, h) => base.grades[t.idx] === 'ground' && h > 0.2)
       : [];
+  yield;
   if (rail && bridge && passages) {
     const sharedRoadDecks = new Set(
       city
@@ -1496,6 +1506,7 @@ export function buildRail(
       passages.atPavement,
     );
   }
+  yield;
   // Tracks above ground in one batch; tunnel track in another shown with "See below ground";
   // tram grass beds above ground in a third, lit, that a style can recolor on its own.
   // TASK-523: typed arrays, outside the JS heap (`Floats`).
@@ -1616,6 +1627,7 @@ export function buildRail(
   const below = meshes[1]!;
   below.name = 'rail-below';
   below.visible = false;
+  yield;
   const structures =
     rail &&
     bridge &&

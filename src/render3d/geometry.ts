@@ -289,7 +289,7 @@ export function* buildGeometryParts(
     uv.setXY(i, positions.getX(i) / 2.56, positions.getZ(i) / 2.56);
   surfaceGeometry.setAttribute('uv', uv);
   yield;
-  const markings = buildMarkings(city, asMapped(source), heights);
+  const markings = source.made?.markings ?? buildMarkings(city, asMapped(source), heights);
   yield;
   return {
     context,
@@ -387,6 +387,7 @@ export function buildMapContext(
   omitContextGround: boolean,
   palette: MapPalette,
 ) {
+  if (source.made) return source.made.context;
   const context = buildContext(
     withAllotmentAreas(
       liftCanopies(city, source, heights, source.context?.features ?? []).filter(
