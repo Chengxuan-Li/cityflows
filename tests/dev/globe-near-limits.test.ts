@@ -290,6 +290,14 @@ describe('a summary is none that says too much', () => {
     expect(() => read(bytes)).toThrow(/^not a summary of a near detail: its airside$/);
   });
 
+  it('and a taxiway of no width is none for either', () => {
+    const bytes = bytesWith(({ airside }) => {
+      delete (airside!.edges[0] as { widthM?: number }).widthM;
+    });
+    for (const read of [readSummary, readOwnSummary])
+      expect(() => read(bytes)).toThrow(/^not a summary of a near detail: its airport, ground of/);
+  });
+
   it.each<[string, (edge: NonNullable<Summary['airside']>['edges'][number]) => void]>([
     ['its length', (edge) => (edge.lengthM += 1000)],
     ['no length', (edge) => (edge.lengthM = null as unknown as number)],

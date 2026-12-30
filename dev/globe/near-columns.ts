@@ -24,13 +24,15 @@ const pastLimit = (what: string, n: number, most: number, unit: string) =>
   `${what} ${Math.ceil(n)}${unit}, of ${most}${unit} at most`;
 /** For the bytes of a host: what is past a limit is no summary. */
 export const refused: Within = (what, n, most, unit = '') => {
-  if (n > most) must(false, pastLimit(what, n, most, unit));
+  must(n <= most, n > most ? pastLimit(what, n, most, unit) : what);
 };
 /** For those that this very job made: `past` says what is past which limit, each once, by the most of it. */
 export function noted() {
   const found = new Map<string, { n: number; say: (n: number) => string }>();
   const within: Within = (what, n, most, unit = '') => {
     if (n <= most) return;
+    // What is no number is a fault of the form, whoever made it.
+    must(n > most, what);
     const key = `${what} ${most}${unit}`;
     const before = found.get(key)?.n ?? 0;
     if (n > before) found.set(key, { n, say: (n) => pastLimit(what, n, most, unit) });
