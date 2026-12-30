@@ -49,7 +49,9 @@ const ring = (a: number, b: number, c: number, d: number) => [
   { x: a, y: c },
 ];
 const roof = ring(-30, 12, -20.6, -15.4);
-city.context = { features: [{ kind: 'area', class: 'building', sub: 'roof', rings: [roof] }] };
+city.context = {
+  features: [{ kind: 'area', class: 'building', sub: 'roof', minHeightM: 5.2, rings: [roof] }],
+};
 const bend = (x: number) => -18 - Math.min(100, Math.abs(x)) ** 2 / 1700;
 const xs = Array.from({ length: 41 }, (_, i) => i * 5 - 100);
 for (const [i, y] of [-6.1, 6.1, -6.1, 6.1, 24].entries()) {
@@ -125,6 +127,9 @@ scene.add(rail.group, detail.group, detail.samples);
 await Promise.all([document.fonts.load('700 32px Arimo'), document.fonts.load('400 32px Arimo')]);
 const furniture = placeStationFurniture(cc, city);
 const stops = placeTramStops(cc, city);
+if (brand !== 'db' && brand !== 'vgf' && brand !== 'generic') throw Error('Unknown station brand');
+for (const p of [...furniture.platforms, ...furniture.entrances]) p.brand = brand;
+for (const stop of stops) stop.brand = brand === 'generic' ? 'generic' : 'vgf';
 const stations = new Stations3D(furniture, graph, trainTimetable(graph), heights);
 const tram = new TramStops3D(stops, heights);
 stations.update(seconds);

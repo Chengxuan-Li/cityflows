@@ -10,6 +10,7 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import { platformRing, spine, type FurnitureBox } from './station-furniture';
+import { railBrand, type RailBrand } from './rail-brands';
 import type { CityGeometry } from './types';
 
 /** TASK-137: tram stop furniture, in metres. Everything stays `clearM` inside the island's edge. */
@@ -32,6 +33,7 @@ export interface TramMark extends FurnitureBox {
   embedded: boolean;
 }
 export interface TramStopPlacement {
+  brand?: RailBrand;
   stop: string;
   name: string;
   lines: string[];
@@ -81,6 +83,7 @@ export function placeTramStops(city: CompiledCity, source: CityGeometry): TramSt
         ? (platformRing(platforms.get(stop.platform.platform)!.shape) ?? [])
         : (stop.platform?.ring ?? []);
     const placement: TramStopPlacement = {
+      brand: railBrand(source, 'tram'),
       stop: stop.id,
       name: stop.name,
       lines: stop.lines,

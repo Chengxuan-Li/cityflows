@@ -14,11 +14,13 @@ import type { RailGraph } from '../network/rail';
 import type { RailPlatform } from '../schema/rail';
 import {
   platformDepartures,
+  trainTimetable,
   statefulRailTimetable,
   type TrainStatus,
   type TrainTimetable,
 } from '../network/trains';
 import { railTimetable } from '../network/trams';
+import { platformServices, railBrand, type RailBrand } from './rail-brands';
 import type { CityGeometry } from './types';
 
 /** An oriented rectangle: `length` runs along `heading`, `width` across it. Metres, local frame. */
@@ -29,7 +31,26 @@ export interface FurnitureBox {
   length: number;
   width: number;
 }
-export interface PlatformFurniture {
+export interface StationAmenities {
+  sections: FurnitureBox[];
+  lamps: FurnitureBox[];
+  windscreens: FurnitureBox[];
+  machine?: FurnitureBox;
+  validator?: FurnitureBox;
+  clock?: FurnitureBox;
+  help?: FurnitureBox;
+  poster?: FurnitureBox;
+  wayfinding?: FurnitureBox;
+}
+interface StationIdentity {
+  brand?: RailBrand;
+  sbahn?: boolean;
+  metro?: boolean;
+}
+export interface PlatformFurniture extends StationIdentity {
+  amenities?: StationAmenities;
+  stops?: string[];
+  heightM?: number;
   platform: string;
   station: string;
   name: string;
@@ -43,7 +64,7 @@ export interface PlatformFurniture {
   bins: FurnitureBox[];
   display: FurnitureBox | null;
 }
-export interface EntranceSign {
+export interface EntranceSign extends StationIdentity {
   station: string;
   name: string;
   x: number;
@@ -143,6 +164,7 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
   const result: StationFurniture = { platforms: [], entrances: [] };
   const rail = city.rail;
   if (!rail) return result;
+  const calls = platformServices(rail);
   const roofs = (source.context?.features ?? []).flatMap((f) =>
     f.kind === 'area' && f.class === 'building' && (f.sub === 'roof' || f.sub === 'train_station')
       ? [f.rings]
@@ -157,12 +179,22 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
     if (!station) continue;
     const name = source.places[place.id]!.name;
     stations.set(place.id, name);
+    const services = station.platforms.map((id) => calls.get(id));
+    const sbahn = services.some((s) => s?.sbahn),
+      metro = services.some((s) => s?.metro);
+    const brand = railBrand(
+      source,
+      metro && !sbahn && !services.some((s) => s?.mainline) ? 'metro' : 'rail',
+    );
     for (const id of station.entrances) {
       const node = city.walk.nodes[city.walk.sourceNodes.get(id) ?? -1];
       if (!node) continue;
       result.entrances.push({
         station: place.id,
         name,
+        brand,
+        sbahn,
+        metro,
         x: node.pos.x,
         y: node.pos.y,
         layer: node.layer,
@@ -335,7 +367,56 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
           ),
         );
     }
+    // Keep a continuous walking lane on either side of the equipment. Reserve the
+    // centre in metres along the spine; small islands get only what fits.
+    const occupied = boards.concat(benches, bins, display ? [display] : []);
+    const slot = (at: number, l: number, w: number, reach = 6, outdoor = false) => {
+      for (let d = 0; d <= reach; d += 0.5)
+        for (const a of [at + d, at - d]) {
+          if (a < 3 + l / 2 || a > length - 3 - l / 2 || halfAt(a) < 1.6 + w / 2) continue;
+          if (outdoor && spans.some(([lo, hi]) => a >= lo - l / 2 && a <= hi + l / 2)) continue;
+          const b = box(a, 0, l, w);
+          if (
+            !fits(b) ||
+            occupied.some((o) => Math.hypot(o.x - b.x, o.y - b.y) < (o.length + l) / 2 + 0.45)
+          )
+            continue;
+          occupied.push(b);
+          return b;
+        }
+    };
+    const amenities: StationAmenities = { sections: [], lamps: [], windscreens: [] };
+    const mid = length / 2;
+    amenities.clock = slot(displayA ? displayA + 4 : mid, 0.9, 0.55, 10, true);
+    amenities.wayfinding = slot(mid - 8, 3.5, 0.35, 14);
+    amenities.machine = slot(mid - 3, 1, 0.7, 12);
+    amenities.validator = slot(mid - 1, 0.35, 0.35, 10);
+    amenities.help = slot(mid + 5, 0.45, 0.35, 14);
+    amenities.poster = slot(mid + 12, 1.7, 0.4, 12);
+    for (const a of [mid - 23, mid + 23]) {
+      const b = slot(a, 4, 1.1, 9);
+      if (b) amenities.windscreens.push(b);
+    }
+    const n = Math.min(5, Math.floor(length / 20));
+    for (let i = 0; i < n; i++) {
+      const b = slot((length * (i + 0.5)) / n, 0.65, 0.65, 10);
+      if (b) amenities.sections.push(b);
+    }
+    for (let a = 10; a < length - 4; a += 22) {
+      const lamp = slot(a, 0.4, 0.4, 6, true);
+      if (lamp) amenities.lamps.push(lamp);
+    }
+    const { sbahn, metro, mainline, tram } = calls.get(platform.id)!;
+    const route = trainTimetable(rail).routes.find((r) =>
+      r.stops.some((s) => s.platform === platform.id),
+    );
     result.platforms.push({
+      brand: railBrand(source, metro && !mainline && !sbahn ? 'metro' : 'rail'),
+      sbahn,
+      metro,
+      heightM: tram ? 0.3 : sbahn && !mainline && !metro ? 0.96 : 0.76,
+      stops: route?.stops.map((s) => s.name).filter(Boolean),
+      amenities,
       platform: platform.id,
       station: platform.station,
       name: stations.get(platform.station)!,
