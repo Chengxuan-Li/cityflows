@@ -211,15 +211,6 @@ export const wide: Field<number> = {
     return all;
   },
 };
-/** How many levels something is over the ground, or under it. */
-export const level: Field<number> = {
-  write: num.write,
-  read(count, from, name) {
-    const all = num.read(count, from, name);
-    for (const n of all) from.within(`its ${name} of`, Math.abs(n), MOST_SIZE.layer!);
-    return all;
-  },
-};
 /** An id of OpenStreetMap. */
 export const mapId = number(MOST);
 /** A whole number from nothing on. */

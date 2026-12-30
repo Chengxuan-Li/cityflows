@@ -47,9 +47,10 @@ export const MOST_SIZE: Record<string, number> = {
   ...{ widthM: MOST_WIDTH_M, depthM: MOST_WIDTH_M, diameterM: MOST_WIDTH_M, crownM: MOST_WIDTH_M },
   ...{ heightM: 1000, layer: 20 },
 };
-/** The longest that a text may be that is said of the land: OpenStreetMap has none that is longer. What holds
- * a tower's wires is made arm by arm as it reads there. */
+/** The longest that a text may be that is said of the land: OpenStreetMap has none that is longer. And of how many
+ * parts, with a `;` between: a tower for wires gets its arms by them, and those that are met have two. */
 export const MOST_LETTERS = 255;
+export const MOST_PARTS = 6;
 /** The most bytes of what goes as JSON: some 8 times the plots of Stuttgart's 7 sites, and 12 times the
  * airport of Frankfurt. */
 export const MOST_JSON = { plots: 4e6, airport: 2e6 };
@@ -137,14 +138,22 @@ export const MOST_MET = { one: 4 * 11, pairs: TIMES * 37_584 };
 export const MOST_OF_CLASS: Record<string, number> = {
   ...{ weir: 100, dam: 100, lock_gate: 100 },
   ...{ elevator: 500, substation: 100 },
+  // Each may be of a design and a height of its own, and is then made on its own.
+  power_tower: 1_000,
   // Each is a block of its own, however short.
   ...{ city_wall: 5_000, city_gate: 100 },
 };
 /** Corners of all that is no point: each tree that is tried in a wood is held against all of its. */
 export const MOST_LAND_CORNERS = TIMES * 9_621;
 /** And of those of a class: up to a hundred wires hang between two of a power line, and what grows by the water
- * is held against all of its. */
-export const MOST_CORNERS_OF_CLASS: Record<string, number> = { power_line: 5_000, water: 20_000 };
+ * is held against all of its. The banks of a stream or a river are held against those of each other one: 256
+ * corners were met. */
+export const MOST_CORNERS_OF_CLASS: Record<string, number> = {
+  ...{ power_line: 5_000, water: 20_000, waterway: 1_500 },
+};
+/** Metres of all lines of a class, or of a kind of one: a cliff is a face of rock, made metre by metre from its
+ * foot to its top, and plants are set along the banks of a stream, of which 7.9 km were met. */
+export const MOST_METRES_OF: Record<string, number> = { cliff: 400_000, waterway: 40_000 };
 /** The boxes round the areas of the land, square metres: woods and fields are planted by their size. */
 export const MOST_LAND_M2 = TIMES * 8.9e6;
 /** What is in JSON goes by the schema of an airport (src/schema/airport.ts) and by the plots of a site. Things

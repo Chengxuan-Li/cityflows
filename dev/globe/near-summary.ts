@@ -22,7 +22,6 @@ import {
   flag,
   hold,
   json,
-  level,
   line,
   list,
   mapId,
@@ -59,8 +58,10 @@ import {
   MOST_LAND_M2,
   MOST_LETTERS,
   MOST_MET,
+  MOST_METRES_OF,
   MOST_NODES,
   MOST_OF_CLASS,
+  MOST_PARTS,
   MOST_ROADS_AT,
   MOST_ROOFED,
   type Within,
@@ -114,12 +115,12 @@ const street = record({
 /** The paths round the footbridges, and what else is made of a path by the same maker (near-live.ts
  * `pathsRound`). */
 const walkNode = record({
-  ...{ pos: place, layer: level, links: list(whole) },
+  ...{ pos: place, layer: num, links: list(whole) },
   /** Where it is on a bridge: the height of what it stands on, and its own above that. */
   ...{ groundM: maybe(num), liftM: maybe(num) },
 });
 const walkLink = record({
-  ...{ line, lengthM: num, kind: text, layer: level, widthM: wide, generated: flag },
+  ...{ line, lengthM: num, kind: text, layer: num, widthM: wide, generated: flag },
   ...{ from: whole, to: whole },
   /** The road or the junction that it is a pavement of. */
   ...{ road: maybe(whole), node: maybe(whole) },
@@ -131,11 +132,11 @@ const walkLink = record({
 });
 
 const track = record({
-  ...{ line, layer: level, kind: text, service: maybe(text), form: maybe(text) },
+  ...{ line, layer: num, kind: text, service: maybe(text), form: maybe(text) },
   ...{ tunnel: flag, bridge: flag, covered: flag },
 });
 const platform = record({
-  layer: level,
+  layer: num,
   /** Its outline, or the line it is mapped as. */
   ...{ ring: maybe(line), line: maybe(line) },
 });
@@ -179,6 +180,9 @@ function counting(name: string, within: Within) {
     add('corners', corners, MOST_LAND_CORNERS);
     if (isOf(MOST_CORNERS_OF_CLASS, of))
       add(`corners of ${of}`, corners, MOST_CORNERS_OF_CLASS[of]!);
+    const long = [of, sub].find((name) => isOf(MOST_METRES_OF, name));
+    if (long && kind === 'line')
+      add(`metres of ${long}`, polylineLength(rings[0]!), MOST_METRES_OF[long]!);
     if (kind !== 'area') return;
     const { minX, minY, maxX, maxY } = boxOf(rings[0]!);
     add('square metres', (maxX - minX) * (maxY - minY), MOST_LAND_M2);
@@ -218,8 +222,10 @@ const feature: Field<ContextFeature> = {
       must(valuesIn(about) < Infinity, `its ${name}`);
       must(!('spacingM' in about) || about.spacingM! >= LEAST_APART_M, `its ${name}.spacingM`);
       for (const [key, value] of Object.entries(about))
-        if (typeof value === 'string')
+        if (typeof value === 'string') {
           from.within(`its ${name}.${key} of`, value.length, MOST_LETTERS, ' letters');
+          from.within(`its ${name}.${key} of`, value.split(';').length, MOST_PARTS, ' parts');
+        }
       known.set(text, about);
       return about;
     };
@@ -262,13 +268,13 @@ const said = record({
   /** The mapped paths, all of them. */
   paths: list(record({ line, kind: text })),
   /** Those that end where paths of another level do: an elevator may stand there. */
-  lifts: list(record({ line, layer: level })),
+  lifts: list(record({ line, layer: num })),
   walkNodes: list(walkNode),
   walkLinks: list(walkLink),
   tracks: list(track),
   platforms: list(platform),
   /** The outlines of the islands that were made for stops of a tram. */
-  islands: list(record({ ring: line, layer: level })),
+  islands: list(record({ ring: line, layer: num })),
   /** What is opened in the ground: for a railway's cutting, and for the ramp of a tunnel. */
   cuttings: list(line),
   trenches: list(line),

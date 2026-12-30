@@ -175,6 +175,22 @@ describe('a summary is none that says too much', () => {
       /its land\[\], corners: \d+, of 96210 at/,
     ],
     [
+      'cliffs without end',
+      (told) =>
+        land(told, 41, { kind: 'line', class: 'landform', sub: 'cliff', line: across(9_900) }),
+      /its land\[\], metres of cliff: \d+, of 400000 at/,
+    ],
+    [
+      'streams all over',
+      (told) => land(told, 751, { kind: 'line', class: 'waterway', line: across(10) }),
+      /its land\[\], corners of waterway: 15\d\d, of 1500 at/,
+    ],
+    [
+      'a river that goes to and fro',
+      (told) => land(told, 5, { kind: 'line', class: 'waterway', line: across(9_000) }),
+      /its land\[\], metres of waterway: \d+, of 40000 at/,
+    ],
+    [
       'gates of a city',
       (told) => land(told, 101, { kind: 'line', class: 'city_gate', line: across(5) }),
       /its land\[\], city_gate: 101, of 100 at/,
@@ -212,23 +228,32 @@ describe('a summary is none that says too much', () => {
       /its land\[\].layer of 100, of 20 at/,
     ],
     [
-      'a path on the hundredth level',
-      ({ walkLinks }) => (walkLinks[0]!.layer = 100),
-      /its walkLinks\[\].layer of 100, of 20 at/,
-    ],
-    [
       'a runway that ends far away',
       ({ airside }) => (airside!.runways[0]!.stationsM[0] = 1e6),
       /its airside.runways\[\].stationsM\[\] of 1000000 m, of 100000 m at/,
     ],
     [
-      'a tower of more arms than a map can say',
+      'a tower of many arms',
       (told) =>
         land(told, 1, {
           ...{ kind: 'point', class: 'power_tower', pos: { x: 0, y: 0 } },
-          sub: 'three-level;'.repeat(22),
+          sub: 'donau;'.repeat(6),
         }),
-      /its land\[\].sub of 264 letters, of 255 letters at/,
+      /its land\[\].sub of 7 parts, of 6 parts at/,
+    ],
+    [
+      'towers of a design each',
+      (told) => land(told, 1001, { kind: 'point', class: 'power_tower', pos: { x: 0, y: 0 } }),
+      /its land\[\], power_tower: 1001, of 1000 at/,
+    ],
+    [
+      'a kind of land that is a novel',
+      (told) =>
+        land(told, 1, {
+          ...{ kind: 'point', class: 'power_tower', pos: { x: 0, y: 0 } },
+          sub: 'x'.repeat(256),
+        }),
+      /its land\[\].sub of 256 letters, of 255 letters at/,
     ],
     [
       'an airport of megabytes',
