@@ -51,24 +51,25 @@ import {
   limits,
   MOST_AIRSIDE_M2,
   MOST_BENT,
+  MOST_CLIPPED,
   MOST_CELLS_A_KM,
   MOST_DECKS,
   MOST_HEADER,
   MOST_JSON,
   MOST_LAND_CORNERS,
   MOST_LAND_M2,
-  MOST_LAND_TRIES,
   MOST_LETTERS,
   MOST_MET,
   MOST_NODES,
   MOST_PARTS,
   MOST_ROADS_AT,
   MOST_ROOFED,
+  MOST_TRIED,
   type OfAreas,
   type Within,
 } from './near-limits';
 import { isAbout, isAirport, isAirside, isLayout, type InJson, type Is } from './near-shapes';
-import { triesOf } from './near-tries';
+import { clippedOf, triedOf } from './near-work';
 import { boxOf, type Box, type Region } from './units';
 
 // --- What it says ---------------------------------------------------------------------------------
@@ -199,8 +200,6 @@ function counting(name: string, within: Within) {
     if (isPoint) return;
     add('corners', has.corners, MOST_LAND_CORNERS);
     add('square metres', has.m2, MOST_LAND_M2);
-    if (kind === 'area' && (of === 'green' || of === 'landuse'))
-      add('corners by trees', triesOf({ class: of, sub, rings: [...rings] }), MOST_LAND_TRIES);
   };
 }
 /** A feature of the land: what is said of it, and its place. */
@@ -696,5 +695,7 @@ function summaryOfBytes(bytes: Uint8Array, within: Within): Summary {
   linked(told, within);
   laidOut(told);
   airborne(told, within);
+  within('its paths, corners that are cut out of them:', clippedOf(told), MOST_CLIPPED);
+  within('its trees, corners that they are held against:', triedOf(told), MOST_TRIED);
   return { ...told, terrain };
 }

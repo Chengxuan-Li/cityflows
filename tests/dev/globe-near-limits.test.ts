@@ -10,7 +10,7 @@ import {
   summaryBytes,
   type Summary,
 } from '../../dev/globe/near-summary';
-import { MOST_TREES } from '../../dev/globe/near-tries';
+import { MOST_TREES } from '../../dev/globe/near-work';
 import { readSummaryFile, summaryFile } from '../../dev/globe/pack-file';
 import type { Vec2 } from '../../src/geo/vec2';
 import { treeCap } from '../../src/render/vegetation';
@@ -204,7 +204,33 @@ describe('a summary is none that says too much', () => {
             }),
           ],
         }),
-      /its land\[\], corners by trees: \d+, of 2400000000 at/,
+      /its trees, corners that they are held against: \d+, of 4000000000 at/,
+    ],
+    [
+      // Each of its trees is held against all corners of a road whose box it lies in.
+      'a wood among roads of many corners',
+      (told) => {
+        land(told, 1, {
+          ...{ kind: 'area', class: 'green', sub: 'wood', rings: [[...box(1600), box(1600)[0]!]] },
+        });
+        const surface = times(4900, (i) => {
+          const angle = (i / 4900) * 2 * Math.PI;
+          return { x: 800 + 800 * Math.cos(angle), y: 800 + 800 * Math.sin(angle) };
+        });
+        told.roads.push(...times(5, () => ({ ...told.roads[0]!, surface })));
+      },
+      /its trees, corners that they are held against: \d+, of 4000000000 at/,
+    ],
+    [
+      'paths that many corners are cut out of',
+      (told) => {
+        const line = across(5);
+        const link = told.walkLinks.find((one) => one.kind === 'footway' && !one.layer)!;
+        told.walkLinks.push(...times(5000, () => ({ ...link, line, lengthM: 5 })));
+        const surface = times(4900, (i) => ({ x: i % 2 ? 4 : -4, y: i / 4900 }));
+        told.roads.push(...times(6, () => ({ ...told.roads[0]!, surface })));
+      },
+      /its paths, corners that are cut out of them: \d+, of 120000000 at/,
     ],
     [
       'weirs of many corners',

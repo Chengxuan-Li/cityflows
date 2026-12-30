@@ -118,8 +118,9 @@ const columns: Limits<InColumns> = {
   nodes: pairs(2_865),
   'nodes[].outline': met(246_514, 484, 192, 110_972),
   roads: pairs(5_041),
-  'roads[].surface': met(279_956, 818, 4_345, 646_960),
-  'roads[].lane': met(123_715, 409, 2_169, 284_447),
+  // Four times those of a neighbour of central Tokyo, together: 358,520 corners and 778 km, and half as much.
+  'roads[].surface': most(1_440_000, 8_180, 43_450, 3_200_000),
+  'roads[].lane': most(680_000, 4_090, 21_690, 1_450_000),
   'roads[].height.along': met(24_610, 387, 2_178, 86_108),
   'roads[].height.lift': most(90_000, 10_000),
   streets: pairs(5_041),
@@ -147,7 +148,8 @@ const columns: Limits<InColumns> = {
   walkNodes: met(7_489),
   'walkNodes[].links': pairs(34_192, 166),
   walkLinks: met(17_096),
-  'walkLinks[].line': met(53_158, 156, 499, 105_047),
+  // Four times what was met together: a path's sides are cut where they meet.
+  'walkLinks[].line': most(212_632, 1_560, 4_990, 420_188),
   'walkLinks[].handrail': met(17_096, 2),
   'walkLinks[].lift': met(6_012, 438),
   'walkLinks[].spans': met(6_012, 438),
@@ -216,7 +218,7 @@ export const landLimits: {
   point: Record<ContextPoint, OfPoints>;
 } = {
   area: {
-    water: areas(2_000, 20_000, 500_000, 8.9e7), // 36, 1,245, 54,558, 1.2e7
+    water: areas(1_000, 20_000, 500_000, 8.9e7), // 36, 1,245, 54,558, 1.2e7
     green: areas(10_000, 75_000, 1_860_000, 8.9e7), // 485, 7,278, 255,567, 1.8e7
     landuse: areas(5_000, 66_000, 1_060_000, 8.9e7), // 425, 6,628, 106,582, 9.9e6
     parking: areas(1_000, 5_000, 100_000, 5e6), // 38, 230, 6,722, 1.3e5
@@ -276,10 +278,14 @@ export const landKinds: { name: string; of: ReadonlySet<string>; most: OfAreas }
 export const MOST_LAND_CORNERS = TIMES * 9_621;
 /** The boxes round the areas of the land, square metres: woods and fields are planted by their size. */
 export const MOST_LAND_M2 = TIMES * 8.9e6;
-/** And the corners that all trees are held against that may be tried on it (near-tries.ts), 25 to 30 of them in
- * a microsecond. That is twice what was met, 1.2e9 in the woods south of Phoenix: more is not
- * allowed, for woods that lie over one another do try so often for each tree, and take a minute. */
-export const MOST_LAND_TRIES = 2.4e9;
+/** The corners that all trees which may be tried are held against (near-work.ts), some 45 of them in a
+ * microsecond. It is not twice what was met, 2.2e9 in wooded hills by Tokyo, so there is little to take away: those
+ * have their trees after a quarter of the tries at the most, but woods that lie over one another need them all, and
+ * take one and a half minutes, with a pause after every 500. */
+export const MOST_TRIED = 4e9;
+/** The corners of the roads and junctions that are cut out of all paths (near-work.ts): four times those of
+ * central Tokyo. They are cut in one stage, some ten in a microsecond. */
+export const MOST_CLIPPED = 1.2e8;
 /** Allotments of 100 ha on one site are to be read: others have some 30, and those of one tile of Stuttgart 2,429
  * plots together. These are the most that the app lays out on so much ground, whether that is a square, a strip, a
  * triangle or a star, and so many times that is allowed. */
