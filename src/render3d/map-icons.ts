@@ -522,6 +522,11 @@ export class MapIcons {
     this.placedIcons = [];
     this.fill();
   }
+  /** Without a city, as before the first. */
+  clearCity() {
+    this.candidates = this.shown = [];
+    this.clear();
+  }
 
   get placed(): readonly PlacedIcon[] {
     return this.placedIcons;

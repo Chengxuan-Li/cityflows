@@ -148,6 +148,13 @@ export function buildGeometry(...args: Parameters<typeof buildGeometryParts>) {
   }
 }
 
+/** What a worker built ahead of a city's geometry (src/earth), in the palette and at the heights it is
+ * then built with. */
+export interface BuiltAhead {
+  context: ReturnType<typeof buildContext>;
+  markings: BufferGeometry;
+}
+
 /** TASK-529: `buildGeometry`, yielding every 30 roads and junctions and between its layers
  * (`Scene3D.buildCity`). */
 export function* buildGeometryParts(
@@ -155,6 +162,7 @@ export function* buildGeometryParts(
   source: CityGeometry,
   omitContextGround = false,
   palette: MapPalette = mapPalettes.light,
+  ahead?: BuiltAhead,
 ) {
   city = paintedCity(city);
   const heights = yield* heightParts(city, source);
@@ -281,7 +289,8 @@ export function* buildGeometryParts(
     return indexTerrain(result);
   };
   yield;
-  const context = buildMapContext(city, source, heights, omitContextGround, palette);
+  const context =
+    ahead?.context ?? buildMapContext(city, source, heights, omitContextGround, palette);
   yield;
   const surfaceGeometry = terrainBuffer(surfaces, landSurfaces, true, flatAreas);
   const positions = surfaceGeometry.getAttribute('position');
@@ -290,7 +299,7 @@ export function* buildGeometryParts(
     uv.setXY(i, positions.getX(i) / 2.56, positions.getZ(i) / 2.56);
   surfaceGeometry.setAttribute('uv', uv);
   yield;
-  const markings = source.made?.markings ?? buildMarkings(city, asMapped(source), heights);
+  const markings = ahead?.markings ?? buildMarkings(city, asMapped(source), heights);
   yield;
   return {
     context,
@@ -388,7 +397,6 @@ export function buildMapContext(
   omitContextGround: boolean,
   palette: MapPalette,
 ) {
-  if (source.made) return source.made.context;
   const context = buildContext(
     withAllotmentAreas(
       liftCanopies(city, source, heights, source.context?.features ?? []).filter(

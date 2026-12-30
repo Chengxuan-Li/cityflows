@@ -143,7 +143,8 @@ export class TownScene {
       }
     } finally {
       this.instead = undefined;
-      this.scene.keepPrograms();
+      this.scene.shelveCity();
+      this.full = false;
     }
   }
 
@@ -189,7 +190,7 @@ export class TownScene {
     this.light(geo);
     this.look();
     scene.standsWithin = extentOf(city);
-    const source = { ...sourceOf(city, rules), made: piece.made };
+    const source = sourceOf(city, rules);
     const painted = paintedCity(compiled);
     const { links } = painted.walk;
     keepWalkGeometry(
@@ -214,7 +215,7 @@ export class TownScene {
       if (took > LONG_MS) long.push([part, Math.round(took)]);
       return done;
     };
-    const parts = scene.buildCity(compiled, source, false, true);
+    const parts = scene.buildCity(compiled, source, false, true, piece.made);
     for (let done = false; !done;) {
       const until = performance.now() + SLICE_MS;
       do {
@@ -256,7 +257,6 @@ export class TownScene {
       await nextFrame();
     }
     end();
-    scene.keepPrograms();
     return current() ? { buildMs, long, parts: spent } : undefined;
   }
 

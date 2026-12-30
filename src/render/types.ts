@@ -1,4 +1,3 @@
-import type { BufferGeometry } from 'three';
 import type { CompiledCity } from '../network';
 import type { City } from '../schema';
 import type { Camera } from './camera';
@@ -8,7 +7,6 @@ import type { TrainPose, TrainStatus } from '../network/trains';
 import type { AircraftVisualPose } from '../sim/aircraft-motion';
 import type { GroundVehiclePose } from '../sim/ground-vehicles';
 import type { BuildingLook } from '../render3d/building-look';
-import type { buildContext } from '../render3d/context';
 
 export interface RoadDifference {
   id: string;
@@ -284,6 +282,4 @@ export type CityGeometry = {
   walk?: City['walk'];
   /** What a place's rules say of buildings the map says nothing of (src/earth); no project has it. */
   look?: BuildingLook;
-  /** Its map context and road paint as built ahead in a worker (src/earth), in place of building them. */
-  made?: { context: ReturnType<typeof buildContext>; markings: BufferGeometry };
 };

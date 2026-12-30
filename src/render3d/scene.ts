@@ -56,7 +56,13 @@ import {
 } from '../render/types';
 import type { PresentationSnapshot } from '../render/vehicle-pose';
 import { Basemap3D } from './basemap';
-import { buildGeometry, buildGeometryParts, buildMapContext, buildPlaces } from './geometry';
+import {
+  buildGeometry,
+  buildGeometryParts,
+  buildMapContext,
+  buildPlaces,
+  type BuiltAhead,
+} from './geometry';
 import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
 import { buildBeacons, paintUniforms, thinPaint } from './markings';
@@ -222,6 +228,23 @@ export const cityParts = [
   'the ground',
   'labels',
 ];
+
+/** Frees the meshes under an object, their materials with them; TASK-548: lines too (the overhead wires):
+ * their geometry and material outlived every build. */
+function disposeMeshes(root: Object3D) {
+  root.traverse((object) => {
+    if (object instanceof Mesh || object instanceof Line) {
+      object.geometry.dispose();
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (material instanceof MeshLambertMaterial || material instanceof MeshBasicMaterial)
+          material.map?.dispose();
+        material.dispose();
+      }
+      if (object instanceof InstancedMesh) object.dispose();
+    }
+  });
+}
 
 export class Scene3D {
   private readonly scene = new Scene();
@@ -607,12 +630,14 @@ export class Scene3D {
    * part begins, and nothing (`undefined`) within a long part; the city is drawn once it is done,
    * so the caller can spread the build over frames and the page stays responsive. Nothing else
    * may be asked of the view between its yields. `precompile`: it ends once the GPU has compiled
-   * the new programs, in parallel (`compileAsync`), and the first frame does not wait for them. */
+   * the new programs, in parallel (`compileAsync`), and the first frame does not wait for them.
+   * `ahead`: what of it a worker built already. */
   *buildCity(
     city: CompiledCity,
     source: CityGeometry,
     terrainEnabled = this.terrainEnabled,
     precompile = false,
+    ahead?: BuiltAhead,
   ): Generator<string | undefined> {
     city = paintedCity(city);
     // TASK-555: garages the map leaves unlabelled are drawn as garages (garage-doors.ts).
@@ -645,6 +670,7 @@ export class Scene3D {
       renderedSource,
       Boolean(renderedSource.terrain),
       this.palette,
+      ahead,
     ));
     yield cityParts[1]!;
     const terrain = geometry.heights.terrain;
@@ -1395,11 +1421,6 @@ export class Scene3D {
     } finally {
       while (hidden.length) back();
     }
-  }
-
-  /** The programs compiled so far stay when their materials go, for a scene that is built again. */
-  keepPrograms() {
-    for (const program of this.renderer.info.programs ?? []) program.usedTimes++;
   }
 
   /** How built up the ground is, city and `outside`, in place of the city's own grid (its corner in x and
@@ -3853,17 +3874,74 @@ export class Scene3D {
     this.styles.plumes = null;
   }
 
-  /** Leaves the scene without a city, as before its first: only `outside` is drawn. The names go by
-   * `setLabels`. */
+  /** Leaves the scene without a city, as before its first: only `outside` is drawn. How it is drawn (light,
+   * palette, layers, style) stays as it was set. */
   clearCity() {
     this.disposeContent();
+    this.forgetCity();
+  }
+
+  /** As `clearCity`, but the city is kept, unseen: three.js drops a compiled program with the last
+   * material that has it, so those of this city stay compiled for the cities that come. */
+  shelveCity() {
+    this.shelf.push(...this.content.children);
+    for (const kept of [this.styleExtras, this.crops, this.solar?.field])
+      if (kept && kept.group.parent !== this.content) this.shelf.push(kept.group);
+    for (const object of this.shelf) object.removeFromParent();
+    this.styleExtras = this.crops = this.cropBuild = undefined;
+    this.disposePlumes();
+    this.forgetCity();
+  }
+  private readonly shelf: Object3D[] = [];
+
+  private forgetCity() {
     this.city = this.source = this.geometry = undefined;
+    this.renderedTerrain = true;
     this.buildings = this.surroundings = this.ground = this.boundary = undefined;
-    this.trees = this.vegetation = this.crowns = this.water = undefined;
-    this.rail = this.earthworks = this.tunnels = this.trackDetail = undefined;
+    this.lotSurface = this.stripSurface = this.parkingStalls = undefined;
+    this.terrainGround = undefined;
+    this.trees = this.vegetation = this.crowns = this.treeCounts = undefined;
     this.treeLook = '';
+    this.allotments = this.solar = this.structures = this.landforms = this.turbines = undefined;
+    this.plumeEmitters = [];
+    this.water = this.shore = undefined;
+    this.rail = this.earthworks = this.tunnels = this.trackDetail = undefined;
+    this.catenary = this.power = this.levelCrossings = undefined;
+    this.crossingStates = undefined;
+    this.trains = this.stations = this.tramStops = this.busStops = undefined;
+    this.trainTimeS = NaN;
+    this.selectedTrain = null;
+    this.railSelection = undefined;
+    this.aircraft = this.groundVehicles = this.airfieldLights = this.apron = undefined;
+    this.followed = this.followFrom = null;
+    this.walk = this.walkSignals = this.footbridges = this.monorail = undefined;
+    this.bankCuts = false;
+    this.inBankCut = undefined;
+    this.street = this.streetCounts = this.night = this.lamps = undefined;
     this.furniture = [];
-    this.shadowView = '';
+    this.paint = [];
+    this.parking = this.parkedCars = undefined;
+    this.parkingSpots = [];
+    this.parkedSnapshot = this.parkingCounts = null;
+    this.selectedId = this.selectedParking = this.selectedSpace = null;
+    this.selection.visible = false;
+    this.signalCity = this.signalIndex = null;
+    this.signalStates = undefined;
+    this.signalCount = 0;
+    this.drainFrom = undefined;
+    this.snowBanks = this.roofSnow = undefined;
+    this.clearance = this.density = this.lightGrid = this.debugHeightsOf = undefined;
+    this.vehicles.clear();
+    this.walkers.snapshot = undefined;
+    this.walkers.mesh.count = 0;
+    this.overlays.clearCity();
+    this.labels.clearCity();
+    this.basemap?.destroy();
+    this.basemap = undefined;
+    // Three.js holds what the last frame drew until it draws another.
+    this.renderer.renderLists.dispose();
+    this.shadowView = this.lightKey = '';
+    this.compilePending = false;
     this.invalidate();
   }
 
@@ -3900,19 +3978,7 @@ export class Scene3D {
     this.disposePlumes();
     this.plumeEmitters = [];
     this.landforms = undefined;
-    // TASK-548: lines too (the overhead wires): their geometry and material outlived every build.
-    this.content.traverse((object) => {
-      if (object instanceof Mesh || object instanceof Line) {
-        object.geometry.dispose();
-        const materials = Array.isArray(object.material) ? object.material : [object.material];
-        for (const material of materials) {
-          if (material instanceof MeshLambertMaterial || material instanceof MeshBasicMaterial)
-            material.map?.dispose();
-          material.dispose();
-        }
-        if (object instanceof InstancedMesh) object.dispose();
-      }
-    });
+    disposeMeshes(this.content);
     this.content.clear();
   }
   /** The GPU the browser draws with, as WebGL names it; null where it does not say. */
@@ -3928,6 +3994,7 @@ export class Scene3D {
     this.controls.dispose();
     this.basemap?.destroy();
     this.disposeContent();
+    for (const object of this.shelf) disposeMeshes(object);
     this.vehicles.destroy();
     this.walkers.destroy();
     this.labels.destroy();

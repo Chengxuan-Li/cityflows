@@ -1498,6 +1498,23 @@ export class Labels3D {
     this.fill();
   }
 
+  /** Without a city, as before the first. */
+  clearCity() {
+    this.city = this.source = undefined;
+    this.candidates = this.shown = this.subjects = [];
+    this.lines = new Map();
+    this.areas = new Map();
+    this.pointHeight = () => 0;
+    this.buildings = new Occluders([]);
+    this.decks = new Occluders([]);
+    this.placed = [];
+    this.icons.clearCity();
+    this.placedCallouts = [];
+    this.calloutVersion++;
+    this.placedCurrent = false;
+    this.fill();
+  }
+
   /** Whether the buildings are drawn, and so hide labels; the next settled frame places again. */
   setBuildings(shown: boolean) {
     if (shown === this.buildingsShown) return;

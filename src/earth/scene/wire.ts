@@ -2,9 +2,9 @@
 import Flatbush from 'flatbush';
 import type { CompiledCity } from '../../network';
 import { nodeExtras, restoreNodeExtras, type NodeExtras } from '../../network/junctions';
-import type { CityGeometry } from '../../render/types';
 import type { WalkShape } from '../../render/walk-geometry';
 import type { buildContext } from '../../render3d/context';
+import type { BuiltAhead } from '../../render3d/geometry';
 import type { City } from '../../schema/city';
 import type { Rules } from '../contract';
 import { arraysOf, buffersIn, geometryOf, type Arrays } from './arrays';
@@ -45,7 +45,7 @@ export interface BuiltPiece {
   rules: Rules;
   /** Its land, buildings and road paint as meshes, and its footways as shapes: the longest steps of the
    * scene. */
-  made: NonNullable<CityGeometry['made']>;
+  made: BuiltAhead;
   /** Each shape with its link's place in the network. */
   walks: (Omit<WalkShape, 'link'> & { link: number })[];
   /** What had to be left out, with the reason. */
