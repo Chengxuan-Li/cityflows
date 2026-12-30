@@ -44,7 +44,7 @@ export interface Livery {
 }
 
 /** One kind of car of a variant: a cab car, a middle car, a locomotive. All car types of a
- * variant share its profile, nose, bogie and pantograph designs (one body geometry per variant
+ * variant share its profile, bogie and pantograph designs (one body geometry per variant
  * keeps the near level at two draw calls); they differ in length, cabs, running gear, doors,
  * windows and livery. */
 export interface CarType {
@@ -102,6 +102,11 @@ export interface Nose {
   rakeFromM: number;
   /** Radius of the front corners in plan. */
   cornerM: number;
+  /** Independent plan and elevation stations [distance along nose, half-width, keel, crown].
+   * Without stations the cab uses the raked face and round corners above. */
+  loft?: readonly (readonly [number, number, number, number])[];
+  /** Forward bulge of the centre of the windscreen. */
+  bowM?: number;
   /** The windscreen (or a plain end's large window) on the front face. */
   glass: { bottomM: number; topM: number; halfWidthM: number };
   /** Head lamps, white, either side of the centre at `zM`; tail lamps, red, just inside them. */
@@ -139,7 +144,11 @@ export interface TrainVariant {
   floorM: number;
   profile: Profile;
   nose: Nose;
+  cabStyle?: 'express' | 'commuter' | 'regional' | 'ic' | 'street' | 'metro';
+  /** Same anchor length as the driving trailer, different contour and glazing. */
+  locoNose?: Nose;
   windows: {
+    upper?: { sillM: number; headM: number };
     sillM: number;
     headM: number;
     /** Pane pitch along the car, and the pillar between panes. */
@@ -718,13 +727,13 @@ const nyc: TrainVariant = {
 const iceLivery: Livery = {
   body: 0xf2f2f0,
   band: 0xd7141f,
-  bandTopM: 0.95,
-  skirt: 0xd9dadb,
-  skirtTopM: 0.72,
+  bandTopM: 1.52,
+  skirt: 0xe7e8e7,
+  skirtTopM: 1.24,
   door: 0xf2f2f0,
-  roof: 0xc9cbcd,
+  roof: 0xdfdfde,
   front: 0xf2f2f0,
-  windowBand: 0x2a2e33,
+  windowBand: 0x12191c,
   gangway: 0x2b2c2d,
 };
 const iceCar: CarType = {
@@ -745,6 +754,7 @@ const iceCar: CarType = {
 };
 const ice: TrainVariant = {
   id: 'ice',
+  cabStyle: 'express',
   reference: 'ICE 3-like EMU: eight 24.3 m cars, 2.95 m wide, roof 3.89 m, floor 1.26 m',
   widthM: 2.95,
   heightM: 3.89,
@@ -758,25 +768,53 @@ const ice: TrainVariant = {
     roofSquareness: 2.6,
   },
   nose: {
-    lengthM: 4.2,
+    lengthM: 7.6,
+    loft: [
+      [0, 1.475, 0.55, 3.89],
+      [0.6, 1.474, 0.55, 3.88],
+      [1.2, 1.467, 0.55, 3.83],
+      [1.9, 1.45, 0.55, 3.7],
+      [2.6, 1.426, 0.55, 3.48],
+      [3.25, 1.393, 0.55, 3.19],
+      [3.85, 1.346, 0.55, 2.86],
+      [4.5, 1.302, 0.55, 2.51],
+      [5.15, 1.25, 0.55, 2.22],
+      [5.8, 1.185, 0.55, 2.02],
+      [6.4, 1.107, 0.57, 1.91],
+      [6.85, 0.99, 0.6, 1.84],
+      [7.1, 0.89, 0.66, 1.78],
+      [7.32, 0.737, 0.75, 1.7],
+      [7.47, 0.57, 0.855, 1.6],
+      [7.56, 0.34, 1.025, 1.46],
+      [7.6, 0, 1.24, 1.24],
+    ],
     rakeM: 2.9,
     rakeFromM: 1.2,
     cornerM: 1.1,
     glass: { bottomM: 2.1, topM: 3.15, halfWidthM: 0.95 },
-    lamps: { yM: 1.15, zM: 0.95, radiusM: 0.12 },
+    lamps: { yM: 1.426, zM: 0.94, radiusM: 0.089 },
     couplerM: 0.8,
     display: null,
   },
-  windows: { sillM: 1.85, headM: 2.85, paneM: 2.0, pillarM: 0.32, endMarginM: 0.9 },
+  windows: { sillM: 1.88, headM: 2.92, paneM: 2.04, pillarM: 0.19, endMarginM: 0.39 },
   doorTopM: 3.15,
   bogie: { wheelbaseM: 2.5, wheelDiameterM: 0.92, shoes: false },
   pantograph: { baseWidthM: 1.3 },
-  roofBox: { lengthM: 4.0, widthM: 1.8, heightM: 0.28 },
+  roofBox: { lengthM: 4.0, widthM: 1.8, heightM: 0.13 },
   bellows: true,
   jacobs: false,
   formation: { unitCars: 0, first: 'cab', middle: ['car', 'powered', 'car'], last: 'cab' },
   carTypes: {
-    cab: { ...iceCar, cabs: 'front', doors: [[-1, 1.9, 0.9]] },
+    cab: {
+      ...iceCar,
+      roofBoxes: [],
+      bogies: [
+        [1, -4.8],
+        [-1, 2.6],
+      ],
+      cabs: 'front',
+      doors: [[-1, 1.9, 0.9]],
+    },
     car: iceCar,
     powered: { ...iceCar, pantographs: [[0, 0]], roofBoxes: [] },
   },
