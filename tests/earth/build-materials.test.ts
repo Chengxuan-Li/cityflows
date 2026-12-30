@@ -1,9 +1,10 @@
 import { ShaderLib, UniformsUtils, type Material } from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildTile } from '../../src/earth/build';
+import { toneOf } from '../../src/earth/build/colour';
 import { materialFor } from '../../src/earth/build/materials';
 import { current } from '../../src/earth/rules';
-import { street, tile } from './made-up';
+import { building, street, tile } from './made-up';
 
 const compiled = (material: Material) => {
   const { vertexShader, fragmentShader, uniforms } = ShaderLib.lambert;
@@ -37,9 +38,38 @@ describe("a built tile's materials", () => {
     const main = fragmentShader.slice(fragmentShader.indexOf('void main() {'));
     const used = new Set([...main.matchAll(/\bstyle[A-Z]\w*/g)].map(([name]) => name));
     for (const name of used) expect(uniforms, name).toHaveProperty(name);
+    // No window is lit by day, and a building's own tones come from no sine (below).
+    expect(fragmentShader).not.toContain('totalEmissiveRadiance +=');
+    expect(fragmentShader).not.toMatch(/sin\(vDioramaSeed/);
+    expect(fragmentShader.split('cfShare(').length - 1).toBe(3);
     // Its two halves are in balance.
     const depth = (open: string, close: string) =>
       fragmentShader.split(open).length - fragmentShader.split(close).length;
     expect([depth('{', '}'), depth('(', ')')]).toEqual([0, 0]);
+  });
+
+  it('draws at `light` in the colours that the shader finds from the same numbers', () => {
+    const churches = Array.from({ length: 12 }, (_, i) =>
+      building(`church${i}`, i * 60, 0, 20, 40, {
+        sub: 'church',
+        heightM: 15,
+        roof: { shape: 'gabled', heightM: 6 },
+      }),
+    );
+    const at = (detail: 'light' | 'town') => buildTile(tile(churches), current, { detail });
+    const [light, town] = [at('light'), at('town')];
+    const { attributes, index, owner } = town.meshes.find((m) => m.material === 'facades')!;
+    const roofs = light.meshes.find((m) => m.material === 'roofs')!;
+    const seen = new Set<string>();
+    for (let church = 0; church < churches.length; church++) {
+      // What the shader hashes at `town` says which of its two colours the roof has: green or slate.
+      const x = attributes!.facade!.array[index[owner!.indexOf(church) * 3]! * 4]!;
+      const corner = roofs.index[roofs.owner!.indexOf(church) * 3]! * 3;
+      const [red, green] = roofs.colours!.subarray(corner, corner + 2) as unknown as number[];
+      const copper = green! > red! + 20;
+      expect(copper).toBe(toneOf(x) < 0.55);
+      seen.add(String(copper));
+    }
+    expect(seen.size).toBe(2);
   });
 });
