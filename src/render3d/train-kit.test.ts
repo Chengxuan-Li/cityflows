@@ -35,6 +35,7 @@ describe.for(variants)('TASK-332 $id model', (v) => {
     gear = gearGeometry(v);
 
   test('has every body part and gear slot, within the triangle budget', () => {
+    expect(farGeometry(v).index!.count / 3).toBe(12);
     const parts = new Set(body.getAttribute('aPart').array);
     const count = v.nose.buffers ? 11 : 9;
     expect([...parts].sort((a, b) => a - b)).toEqual(Object.values(bodyParts).slice(0, count));
@@ -73,6 +74,8 @@ describe.for(variants)('TASK-332 $id model', (v) => {
         maxZ = 0,
         maxY = 0;
       for (let i = 0; i < position.count; i++) {
+        const design = body.getAttribute('aDesign')?.getX(i);
+        if (design && design !== (type.windows ? 1 : 2)) continue;
         const x = placedX(
           position.getX(i),
           anchor.getX(i),
