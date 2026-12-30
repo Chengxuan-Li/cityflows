@@ -15,7 +15,11 @@ export type TrainVariantId =
   | 'intercity'
   | 'ice'
   | 'doubledeck'
-  | 'stadtbahn';
+  | 'stadtbahn'
+  | 'nightjet'
+  | 'flixtrain'
+  | 'hlb'
+  | 'vias';
 
 /** Positions along a car are `[anchor, offsetM]`: x = anchor × drawn length / 2 + offset, so a
  * part keeps its distance from the end it belongs to (-1 the car's rear end, 0 its middle, 1 its
@@ -144,6 +148,16 @@ export interface TrainVariant {
   floorM: number;
   profile: Profile;
   nose: Nose;
+  product?:
+    | 'ice'
+    | 'sbahn'
+    | 'doubledeck'
+    | 'intercity'
+    | 'vgf'
+    | 'nightjet'
+    | 'flixtrain'
+    | 'hlb'
+    | 'vias';
   cabStyle?: 'express' | 'commuter' | 'regional' | 'ic' | 'street' | 'metro';
   /** Same anchor length as the driving trailer, different contour and glazing. */
   locoNose?: Nose;
@@ -197,6 +211,7 @@ const vgfLivery: Livery = {
 };
 const tram: TrainVariant = {
   id: 'tram',
+  product: 'vgf',
   cabStyle: 'street',
   reference: 'VGF S-Wagen: 30.04 ? 2.40 ? 3.49 m over equipment, four 9 m simulation modules',
   widthM: 2.4,
@@ -279,6 +294,7 @@ const etLivery: Livery = {
 };
 const sbahn: TrainVariant = {
   id: 'sbahn',
+  product: 'sbahn',
   cabStyle: 'commuter',
   reference: 'ET 423-like EMU: 67.4 m four-car unit, 3.02 m wide, roof 4.0 m, floor 1.0 m',
   widthM: 3.02,
@@ -515,6 +531,7 @@ const intercityCoach: CarType = {
 /** Push-pull Intercity set: a BR 101-like electric locomotive, coaches and a control car. */
 const intercity: TrainVariant = {
   id: 'intercity',
+  product: 'intercity',
   cabStyle: 'ic',
   reference:
     'BR 101 (19.1 m, drawn 19 m), 26.4 m IC coaches drawn 24.8 m on 25 m pitch, 2.93 m wide',
@@ -771,6 +788,7 @@ const iceCar: CarType = {
 };
 const ice: TrainVariant = {
   id: 'ice',
+  product: 'ice',
   cabStyle: 'express',
   reference: 'ICE 3-like EMU: eight 24.3 m cars, 2.95 m wide, roof 3.89 m, floor 1.26 m',
   widthM: 2.95,
@@ -870,6 +888,7 @@ const doubledeckCoach: CarType = {
 };
 const doubledeck: TrainVariant = {
   id: 'doubledeck',
+  product: 'doubledeck',
   cabStyle: 'regional',
   reference:
     'DB double-deck regional coaches: 26.8 m with BR 146-like 18.9 m locomotive, 2.78 m wide, roof 4.63 m, floor 0.6 m',
@@ -963,6 +982,7 @@ const stadtbahn: TrainVariant = {
   doorTopM: 2.91,
   roofBox: { lengthM: 4.53, widthM: 1.8, heightM: 0.24 },
   id: 'stadtbahn',
+  product: 'vgf',
   reference: 'VGF U5-25: 25 ? 2.65 ? 3.6 m, floor 0.87 m, articulated over a centre truck',
   heightM: 3.4,
   floorM: 0.87,
@@ -996,6 +1016,111 @@ const stadtbahn: TrainVariant = {
   },
 };
 
+/** Long-distance services share the IC set's pose and buffer geometry. */
+function longDistance(id: 'nightjet' | 'flixtrain', livery: Livery): TrainVariant {
+  return {
+    ...intercity,
+    id,
+    product: id,
+    reference: id + ' livery on ' + intercity.reference,
+    windows:
+      id === 'nightjet' ? { ...intercity.windows, paneM: 1.85, pillarM: 0.77 } : intercity.windows,
+    carTypes: {
+      loco: {
+        ...intercity.carTypes.loco!,
+        livery: { ...livery, skirt: 0x353b41, skirtTopM: 1.18, bandTopM: 1.18, roof: 0x4d545c },
+      },
+      coach: { ...intercityCoach, livery },
+      control: { ...intercity.carTypes.control!, livery },
+    },
+  };
+}
+const nightjet = longDistance('nightjet', {
+  ...intercityLivery,
+  body: 0x182850,
+  front: 0x182850,
+  skirt: 0x172347,
+  roof: 0xa3a9b1,
+  door: 0x878d98,
+  band: 0xdd233a,
+  bandTopM: 1.88,
+  skirtTopM: 1.755,
+});
+const flixtrain = longDistance('flixtrain', {
+  ...intercityLivery,
+  body: 0x7bcf21,
+  front: 0x7bcf21,
+  skirt: 0x383d40,
+  skirtTopM: 1.01,
+  band: 0x7bcf21,
+  bandTopM: 1.2,
+  door: 0x82cb19,
+  windowBand: 0x343941,
+  roof: 0xc7cacb,
+});
+
+/** FLIRT proportions on the release's unchanged regional car pitches. */
+function regionalUnit(id: 'hlb' | 'vias'): TrainVariant {
+  const livery: Livery = {
+    ...etLivery,
+    body: id === 'hlb' ? 0xd2d3d5 : 0xf4f4ee,
+    door: 0xe23228,
+    skirt: 0x6b7075,
+    skirtTopM: 0.79,
+    bandTopM: 0.79,
+    front: 0xe53525,
+    roof: 0x656b72,
+  };
+  const trailer: CarType = {
+    ...sbahn.carTypes.middle!,
+    livery,
+    doors: [
+      [1, -5.45, 1.45],
+      [-1, 5.45, 1.45],
+    ],
+    pantographs: [],
+    roofBoxes: [[0, 0]],
+  };
+  return {
+    ...sbahn,
+    id,
+    product: id,
+    reference: id + ' FLIRT-like unit: 2.88 m wide, 4.0 m roof, 0.6 m entrances, 26 m pitch',
+    widthM: 2.88,
+    floorM: 0.6,
+    doorTopM: 2.72,
+    nose: { ...sbahn.nose, lengthM: 3.31, rakeM: 1.17, cornerM: 0.61, rakeFromM: 1.3 },
+    windows: { sillM: 1.32, headM: 2.81, paneM: 1.74, pillarM: 0.17, endMarginM: 0.47 },
+    formation: { unitCars: 0, first: 'cab', middle: ['powered', 'car', 'car'], last: 'cab' },
+    carTypes: {
+      cab: { ...trailer, cabs: 'front', bogies: [[1, -3.54]] },
+      car: trailer,
+      powered: { ...trailer, pantographs: [[0, 4.8]] },
+    },
+  };
+}
+
+/** Only published assignments on the Rhine-Main network. Unrecognised routes
+ * retain their category's model. */
+export function regionalVariant(line: string | null): 'vias' | 'hlb' | 'doubledeck' {
+  switch (line?.replace(/ /g, '')) {
+    // VIAS, RheingauLinie and Rheingau-Loreley-Express (vias-online.de).
+    case 'RB10':
+    case 'RE19':
+      return 'vias';
+    // HLB, Mittelhessen-Express and Main-Sieg / Main-Weser (hlb-online.de).
+    case 'RB37':
+    case 'RB40':
+    case 'RB41':
+    case 'RB49':
+    case 'RE98':
+    case 'RE99':
+      return 'hlb';
+    default:
+      return 'doubledeck';
+  }
+}
+
 /** Every variant, by id. */
 export const trainVariants: Partial<Record<TrainVariantId, TrainVariant>> = {
   tram,
@@ -1008,6 +1133,10 @@ export const trainVariants: Partial<Record<TrainVariantId, TrainVariant>> = {
   ice,
   doubledeck,
   stadtbahn,
+  nightjet,
+  flixtrain,
+  hlb: regionalUnit('hlb'),
+  vias: regionalUnit('vias'),
 };
 
 /** The variant a route is drawn with, by its kind, the rail kind covering most of its length and

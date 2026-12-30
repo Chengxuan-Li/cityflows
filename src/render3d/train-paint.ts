@@ -1,6 +1,7 @@
 ﻿/** Metre-space enamel, gaskets, shaded bevels and reflective glass. The same
  * coordinates work on a curved loft and across the facets of an angular cab. */
 export const trainFinish = /* glsl */ `
+uniform int uProduct;
 uniform vec2 uUpper;
 uniform vec3 uLocoGlass;
 uniform vec3 uLocoLamps;
@@ -39,6 +40,16 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
   #ifdef TRAIN_METRO
     if(x>0.) left=.42; else right=-.42;
   #endif
+  if(uProduct>=8 && !selected) {
+    if(y>3.24) c=uColours[t*8+3];
+    if(uProduct==9 && y>2.99 && y<3.07) c=vec3(.006,.13,.31);
+    if(uProduct==8 && (((f&1)!=0 && p.x>front-1.23) || ((f&2)!=0 && p.x<rear+1.23)) && y>.79 && y<3.24) c=vec3(1.,.62,.014);
+  }
+  if(uProduct==6 && y>3.23 && !loco) {
+    vec2 cell=vec2(x*3.,y*5.);
+    float star=fract(dot(floor(cell),vec2(.618,.39)));
+    if(length(fract(cell)-vec2(.23+star*.6, .15+star*.64))<.046 && star>.5) c=vec3(.91);
+  }
   if (loco) {
     if(y<.79) discard;
     if(y<1.22 && abs(y-1.08)<.016) c*=.35;
@@ -87,7 +98,7 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
     }
   }
   #ifdef TRAIN_COMMUTER
-    if(!selected && y>3.09 && y<3.205) c=vec3(.78);
+    if(!selected && uProduct==2 && y>3.09 && y<3.205) c=vec3(.78);
   #endif
   #if defined(TRAIN_STREET) || defined(TRAIN_METRO)
     if(abs(y-uCar.x-.033)<.013 || abs(y-uWindows.y-.23)<.012) c*=.48;
@@ -134,8 +145,9 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
   vec2 uv=vec2(z,y);
   #ifdef TRAIN_EXPRESS
     if (!selected) {
-      float band=1.39-.395*(1.-smoothstep(.38,3.95,back));
-      c=abs(y-band)<.127 ? uColours[t*8+1] : uColours[t*8];
+      float band=1.38-.385*(1.-smoothstep(.38,3.95,back));
+      c=y<band-.14 ? uColours[t*8+2] : uColours[t*8];
+      if(abs(y-band)<.14 && abs(back-6.61)>.72) c=uColours[t*8+1];
     }
     // Swept black visor seen from above, narrowing towards the hatch.
     float a=(back-4.45)/1.62;
@@ -169,6 +181,10 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
         if(d<0.) { c=pane(d,h,back);return; }
       }
     #else
+    if(uProduct>=8 && !selected) {
+      if(y>.79) c=uProduct==8?vec3(1.,.62,.014):uColours[t*8];
+      if(y>3.24 || (y>1.13 && az<.45+.39*(y-1.) && face>.45)) c=uColours[t*8+3];
+    }
     if(y>glass.x-.14 && y<glass.y+.16 && back>uCar.w-.98 && az>uWidth*.79) {
       float a=back-uCar.w+.57+.14*h;
       float d=frame(vec2(a,h-.5),vec2(.455,.492),.095);
@@ -209,7 +225,7 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
     #ifdef TRAIN_IC
       if (!loco && y>1.94 && y<3.64 && az<1.16-.08*(y-2.)) c=rubber;
     #endif
-    if(loco && y>1.78 && y<2.08 && az<1.19) c=vec3(.82);
+    if(loco && (uProduct==4 || uProduct==3) && y>1.78 && y<2.08 && az<1.19) c=vec3(.82);
     if(abs(y-lamp.x+.37)<.018) c*=.4;
     #ifdef TRAIN_METRO
       if(y<.89 && az<.78) c=rubber;
@@ -253,5 +269,89 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
       if(tail)glow=vec3(1.8,.06,.025);
     }
   }
+}
+uniform sampler2D uAtlas;
+void decal(inout vec3 c,vec2 p,vec2 size,int mark) {
+  vec2 uv=p/size+.5;
+  if(any(greaterThan(abs(uv-.5),vec2(.5)))) return;
+  vec2 cell=vec2(mark%4,mark/4);
+  vec4 ink=texture2D(uAtlas,vec2(0.,1.)+(cell+uv)*vec2(.25,-.03125));
+  c=mix(c,ink.rgb,ink.a);
+}
+void led(inout vec3 c,inout vec3 glow,vec2 p,vec2 size) {
+  vec2 uv=p/size+.5;
+  if(any(greaterThan(abs(uv-.5),vec2(.5)))) return;
+  vec2 cell=vec2(mod(vSign,4.),floor(vSign*.25));
+  vec4 ink=texture2D(uAtlas,vec2(0.,.875)+(cell+uv)*vec2(.25,-.015625));
+  c=mix(vec3(.003,.007,.009),ink.rgb,ink.a);
+  glow=ink.rgb*ink.a*1.55;
+}
+void cabMarks(inout vec3 c,inout vec3 glow,int t,bool front) {
+  vec3 p=vCar;
+  float x=front?-p.z:p.z, back=vHalf-(front?p.x:-p.x);
+  bool loco=uLivery[t].w<.5;
+  #ifdef TRAIN_EXPRESS
+    if(back<.38) decal(c,vec2(x,1.424-p.y),vec2(1.12,.238),0);
+    if(back>5.1 && abs(p.z)>1.1) decal(c,vec2((6.61-back)*sign(-x),1.436-p.y),vec2(2.35,.566),uProduct);
+    return;
+  #endif
+  if(abs(vCarNormal.x)<.45) return;
+  if(loco) {
+    decal(c,vec2(x,1.93-p.y),vec2(1.32,.286),uProduct==4||uProduct==3?0:uProduct);
+    if(vSign>.5) led(c,glow,vec2(x,3.666-p.y),vec2(1.48,.208));
+    return;
+  }
+  if(uDisplay.w>.5) led(c,glow,vec2(x,.5*(uDisplay.x+uDisplay.y)-p.y),vec2(2.*uDisplay.z,uDisplay.y-uDisplay.x));
+  #if defined(TRAIN_STREET) || defined(TRAIN_METRO)
+    decal(c,vec2(x+.39,uLamps.x+.095-p.y),vec2(.65,.158),uProduct);
+  #elif defined(TRAIN_COMMUTER)
+    decal(c,vec2(x,1.394-p.y),vec2(1.13,.265),uProduct==2?0:uProduct);
+  #else
+    decal(c,vec2(x,1.411-p.y),vec2(1.16,.241),uProduct==3||uProduct==4?0:uProduct);
+  #endif
+}
+void sideMarks(inout vec3 c,inout vec3 glow,int t,int f) {
+  vec3 p=vCar;
+  float x=p.x*sign(p.z);
+  bool loco=uLivery[t].w<.5;
+  if(loco) {
+    if(uProduct==6 || uProduct==7) decal(c,vec2(x,2.275-p.y),vec2(8.51,1.85),uProduct);
+    else decal(c,vec2(x,2.17-p.y),vec2(2.34,.56),0);
+    if(vSign>.5) led(c,glow,vec2(x-5.11,3.06-p.y),vec2(1.58,.21));
+    return;
+  }
+  // Name below the glazing, LED board in the cant rail or the inter-deck panel.
+  #if defined(TRAIN_STREET) || defined(TRAIN_METRO)
+    #ifdef TRAIN_METRO
+      float signX=5.1;
+    #else
+      float signX=(f&1)!=0?vHalf-4.9:2.1;
+    #endif
+    led(c,glow,vec2(x-signX*sign(p.z),uWindows.y+.159-p.y),vec2(1.61,.215));
+    decal(c,vec2(x-signX*sign(p.z),uWindows.x-.239-p.y),vec2(1.08,.279),uProduct);
+  #elif defined(TRAIN_COMMUTER)
+    led(c,glow,vec2(x-3.32,(uProduct==2?2.76:2.61)-p.y),vec2(1.73,.238));
+    decal(c,vec2(x+3.76,uProduct==2?1.36-p.y:1.037-p.y),vec2(1.31,.372),uProduct);
+    if(uProduct==2) decal(c,vec2(x-3.28,1.36-p.y),vec2(1.14,.272),0);
+  #elif defined(TRAIN_REGIONAL)
+    led(c,glow,vec2(x-4.36,2.55-p.y),vec2(1.76,.24));
+    decal(c,vec2(x+.27,2.55-p.y),vec2(1.89,.43),uProduct);
+    decal(c,vec2(x+1.69,2.55-p.y),vec2(1.3,.32),0);
+  #else
+    led(c,glow,vec2(x-3.17,1.717-p.y),vec2(1.91,.244));
+    if(uProduct==1 || uProduct==4) decal(c,vec2(x+2.91,1.36-p.y),vec2(1.33,.34),0);
+    if(uProduct==6 || uProduct==7) decal(c,vec2(x,1.356-p.y),vec2(4.26,.733),uProduct);
+    else if(uProduct!=1 || (f&3)==0) decal(c,vec2(x,1.075-p.y),vec2(2.46,.469),uProduct);
+  #endif
+  #if !defined(TRAIN_STREET) && !defined(TRAIN_METRO)
+    vec3 entrance=uDoors[t*6];
+    float door=entrance.x*vHalf+entrance.y+(entrance.z>1.2?.35:0.);
+    float classY=uCar.y-.253;
+    if(entrance.z>0. && abs(p.x-door)<.142 && abs(p.y-classY)<.164) {
+      c=rubber;
+      glow=vec3(0.);
+      decal(c,vec2(x-door*sign(p.z),classY-p.y),vec2(1.1,.339),10);
+    }
+  #endif
 }
 `;

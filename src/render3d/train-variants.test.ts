@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import type { RailGraph } from '../network/rail';
 import type { TrainRoute } from '../network/trains';
 import type { RailKind } from '../schema/rail';
-import { builtVariant, trainVariantFor } from './train-variants';
+import { builtVariant, regionalVariant, trainVariantFor } from './train-variants';
 
 /** A route over tracks of the given kinds and lengths. */
 function route(kind: TrainRoute['kind'], tracks: [RailKind, number][]) {
@@ -84,4 +84,23 @@ test('TASK-332 the variant rule gives each of the seven variants', () => {
   expect(builtVariant('tram').id).toBe('tram');
   for (const id of ['dlr', 'elizabeth', 'intercity', 'sbahn', 'tube', 'nyc'] as const)
     expect(builtVariant(id).id).toBe(id);
+});
+
+test('TASK-740 only named regional assignments replace the DB set', () => {
+  for (const [line, operator] of [
+    ['RE 99', 'hlb'],
+    ['RB41', 'hlb'],
+    ['RB 10', 'vias'],
+    ['RE19', 'vias'],
+    ['RE50', 'doubledeck'],
+    ['RB100', 'doubledeck'],
+    [null, 'doubledeck'],
+  ] as const) {
+    const variant = builtVariant(regionalVariant(line));
+    expect(variant.product).toBe(operator);
+    if (operator !== 'doubledeck') {
+      expect(variant.carTypes.cab!.windows).toBe(true);
+      expect(variant.formation.last).toBe('cab');
+    }
+  }
 });

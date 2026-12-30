@@ -10,6 +10,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { catenaryRule } from '../network/catenary';
+import { marks, type TrainAtlas } from './train-atlas';
 import { trainFinish } from './train-paint';
 import { style } from '../render/style';
 import type { CarPosition, TrainVariant, Nose } from './train-variants';
@@ -640,7 +641,7 @@ export function gearGeometry(v: TrainVariant) {
 
 /** Body shader (TASK-332 detail, TASK-163 night lights): see the file comment. The far box uses
  * the same material, so both levels run one program. */
-export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
+export function bodyMaterial(v: TrainVariant, lights: { value: number }, atlas?: TrainAtlas) {
   const material = new MeshLambertMaterial();
   const types = Object.values(v.carTypes);
   const colours: Color[] = [],
@@ -677,6 +678,8 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
   if (paintFeatures) material.customProgramCacheKey = () => paintFeatures;
   const uniforms = {
     cabinLights: lights,
+    uAtlas: { value: atlas?.texture ?? null },
+    uProduct: { value: v.product ? marks[v.product] : -1 },
     uWidth: { value: v.widthM * 0.5 },
     uUpper: { value: [v.windows.upper?.sillM ?? 0, v.windows.upper?.headM ?? 0] },
     uLocoGlass: {
@@ -715,7 +718,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
       `${locoNose ? 'attribute float aDesign; uniform vec4 uLivery[4];' : ''}
       attribute vec4 aCar; attribute float aAnchor; attribute float aPart; uniform vec4 uCar; uniform float uBufferReachM;
       varying vec3 vCar; varying vec3 vCarNormal;
-      flat varying float vPart; flat varying float vType; flat varying float vFlags; flat varying float vHalf;\n` +
+      flat varying float vSign; flat varying float vPart; flat varying float vType; flat varying float vFlags; flat varying float vHalf;\n` +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -737,7 +740,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
           ${
             locoNose
               ? `
-          bool loco = uLivery[int(aCar.y + 0.5)].w < 0.5;
+          bool loco = uLivery[int(mod(aCar.y,4.0)+0.5)].w < 0.5;
           if(aDesign > 0.5 && loco != (aDesign > 1.5)) shown=false;
           ${v.windows.upper ? 'if(loco) transformed.y = 1.2 + (position.y-1.2)*0.86;' : ''}
           `
@@ -751,7 +754,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
           }
           if (!shown) transformed = vec3(0.0);
           vCar = transformed; vCarNormal = objectNormal;
-          vPart = aPart; vType = aCar.y; vFlags = aCar.z; vHalf = aCar.x;
+          vPart = aPart; vType = mod(aCar.y,4.0); vSign=floor(aCar.y/4.0); vFlags = aCar.z; vHalf = aCar.x;
         }`,
       );
     shader.fragmentShader =
@@ -761,7 +764,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
       uniform vec4 uWindows; uniform vec4 uCar; uniform vec4 uGlass; uniform vec4 uLamps;
       uniform vec4 uDisplay; uniform vec3 uSelection;
       varying vec3 vCar; varying vec3 vCarNormal;
-      flat varying float vPart; flat varying float vType; flat varying float vFlags; flat varying float vHalf;
+      flat varying float vSign; flat varying float vPart; flat varying float vType; flat varying float vFlags; flat varying float vHalf;
       const vec3 glassDay = vec3(0.1, 0.13, 0.17);
       const vec3 cabinGlow = vec3(0.95, 0.87, 0.68);
       ${cabStyle ? trainFinish : ''}
@@ -871,6 +874,7 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
         if(part==5 || part==6) {
           if(p.y>uGlass.w && n.y>.62) c=uColours[t*8+4];
           cabFinish(c,glow,t,f,selected,part==5);
+          if(!selected) cabMarks(c,glow,t,part==5);
           return c;
         }
         if(part==0) {
@@ -879,7 +883,10 @@ export function bodyMaterial(v: TrainVariant, lights: { value: number }) {
           #endif
           if(n.y<-.65 && p.y<.8 && (uLivery[t].w<.5 || (uUpper.x>0. && abs(p.x)>7.45))) discard;
           if(n.y>.62 && p.y>uGlass.w) return uColours[t*8+4];
-          if(abs(n.z)>.3) sideFinish(c,glow,t,f,selected);
+          if(abs(n.z)>.3) {
+            sideFinish(c,glow,t,f,selected);
+            if(!selected) sideMarks(c,glow,t,f);
+          }
           return c;
         }`
             : ''

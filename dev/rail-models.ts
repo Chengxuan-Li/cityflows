@@ -26,10 +26,11 @@ import {
   gearMaterial,
   gearSlots,
 } from '../src/render3d/train-kit';
+import { TrainAtlas } from '../src/render3d/train-atlas';
 import { trainVariants, type TrainVariantId } from '../src/render3d/train-variants';
 
 /** The rail models by themselves (TASK-740), for judging and screenshots:
- * `?variant=ice&cars=8&pitch=25&view=front|side|top|rear|quarter|close|medium|distant|platform&night=1&far=1`. The camera
+ * `?variant=ice&cars=8&pitch=25&view=front|side|top|rear|quarter|close|medium|distant|platform&night=1&far=1&line=S8&to=Wiesbaden`. The camera
  * orbits. `window.railModelsReady` is set after the first frame. */
 const query = new URLSearchParams(location.search);
 const id = (query.get('variant') ?? 'sbahn') as TrainVariantId;
@@ -59,7 +60,9 @@ for (const z of [-0.75, 0.75]) box(length, 0.16, 0.07, -0.08, z, 0x6b6460);
 scene.add(track);
 
 const formation = formationOf(variant);
-const material = bodyMaterial(variant, { value: night ? 1 : 0 });
+const atlas = new TrainAtlas();
+const display = atlas.display(query.get('line') ?? 'S8', query.get('to') ?? 'Wiesbaden Hbf');
+const material = bodyMaterial(variant, { value: night ? 1 : 0 }, atlas);
 if (night) material.defines = { CABIN_LIGHTS: '' };
 const body = new InstancedMesh(
   query.has('far') ? farGeometry(variant) : bodyGeometry(variant),
@@ -73,6 +76,7 @@ const car = new Float32Array(cars * 4),
   gear1 = new Float32Array(cars * 4);
 for (let j = 0; j < cars; j++) {
   const turn = carState(formation, cars, j, pitch - 0.7, false, false, car, j * 4, gears, 0);
+  if (!query.has('far')) car[4 * j + 1]! += 4 * display;
   if (query.has('far')) car[4 * j + 2] = car[4 * j + 2]! & ~(carFlags.cabFront | carFlags.cabRear);
   gear0.set(gears.subarray(0, 4), j * 4);
   gear1.set(gears.subarray(4, 8), j * 4);
@@ -92,7 +96,7 @@ const canvas = document.querySelector('canvas')!;
 const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
 const camera = new PerspectiveCamera(view === 'close' ? 52 : 32, 1, 0.1, 2000);
 const total = cars * pitch;
-const tip = id === 'intercity' ? -4.9 : -0.35;
+const tip = variant.formation.first === 'loco' ? -4.9 : -0.35;
 const poses: Record<string, [Vector3, Vector3]> = {
   close: [new Vector3(tip + 3.65, 2.25, 3.4), new Vector3(tip - 1.15, 2.08, 0)],
   platform: [new Vector3(tip - 7, 1.8, 6.45), new Vector3(tip - 6, 1.94, 0)],
