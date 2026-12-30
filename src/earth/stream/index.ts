@@ -392,6 +392,9 @@ export function createStream(options: StreamOptions & StreamTuning): LoaderStrea
     prepare(next) {
       if (disposed) return;
       destination = next ? { ...next } : null;
+      // Ending a flight changes nothing until the view says where it is: the camera may still be
+      // up high, and what was loaded for the destination is about to be in view.
+      if (!next) return;
       dirty = true;
       pump();
     },

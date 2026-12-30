@@ -35,7 +35,8 @@
     "capacity-check": "node --experimental-strip-types --import ./bench/register.ts ./bench/capacity-check.ts",
     "day-run": "node --experimental-strip-types --import ./bench/register.ts ./bench/day-run.ts",
     "gc-gates": "node --experimental-strip-types --import ./bench/register.ts ./bench/gc-gates.ts",
-    "judge": "node --experimental-strip-types --import ./bench/register.ts ./bench/judge.ts"
+    "judge": "node --experimental-strip-types --import ./bench/register.ts ./bench/judge.ts",
+    "earth-stream": "node --experimental-transform-types --no-warnings --import ./bench/register.ts ./bench/earth-stream.ts"
   },
   "dependencies": {
     "@fontsource/arimo": "5.3.0",

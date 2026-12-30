@@ -269,12 +269,22 @@ describe('createStream', () => {
   });
 
   it('loads a destination during the flight, before the view gets there', async () => {
-    const { stream, changes } = setup();
+    const { stream, changes, f } = setup();
     stream.setView({ ...FREIBURG, zoom: 5, minZoom: 14 });
     stream.prepare(FREIBURG);
     await until(() => changes.flatMap((c) => c.added).length >= 4);
     const there = new Set(tilesAround(FREIBURG).map((w) => w.key));
     expect(changes.flatMap((c) => c.added).every((b) => there.has(tileKey(b.tile)))).toBe(true);
+    // The flight ends: what was loaded stays, and nothing is fetched again.
+    const asked = f.asked.length;
+    stream.prepare(null);
+    stream.setView(FREIBURG);
+    await until(() => stream.stats().pending === 0);
+    expect(changes.flatMap((c) => c.dropped)).toEqual([]);
+    const inView = tilesForView(FREIBURG)
+      .filter((w) => w.inView)
+      .map((w) => w.key);
+    expect(f.asked.slice(asked).filter((k) => inView.includes(k))).toEqual([]);
     stream.dispose();
   });
 });
