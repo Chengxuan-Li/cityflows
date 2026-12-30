@@ -1,0 +1,80 @@
+/** The page's address: the view and the place it shows, after the `#`, so that a reload or a link
+ * opens the same view: `#at=47.99590,7.85220,15.60,-20,60&name=Freiburg&in=DE&region=...`. */
+
+/** Where the map looks: degrees, the map's zoom, bearing and pitch. */
+export interface View {
+  lat: number;
+  lon: number;
+  zoom: number;
+  bearing: number;
+  pitch: number;
+}
+
+/** The place the visitor chose. */
+export interface Place {
+  name: string;
+  /** ISO 3166-1 alpha-2, upper case. */
+  country?: string;
+  /** The country's subdivision, by name: the search service gives no ISO 3166-2 code. */
+  region?: string;
+}
+
+export interface Address {
+  view: View;
+  place?: Place;
+}
+
+export const MAX_PITCH = 80;
+export const MAX_ZOOM = 20;
+
+const limits = [
+  [-85.0511, 85.0511],
+  [-180, 180],
+  [0, MAX_ZOOM],
+  [-180, 180],
+  [0, MAX_PITCH],
+] as const;
+
+/** Reads the part of an address after `#`; undefined when it holds no view that can be shown. What
+ * it holds was typed or sent by anyone: numbers are checked and texts cut to a line. */
+export function readAddress(hash: string): Address | undefined {
+  const fields = new URLSearchParams(hash.replace(/^#/, ''));
+  const text = fields.get('at')?.split(',') ?? [];
+  const at = text.map((part) => (part.trim() === '' ? NaN : Number(part)));
+  if (at.length !== limits.length) return;
+  if (!limits.every(([least, most], i) => at[i]! >= least && at[i]! <= most)) return;
+  const [lat, lon, zoom, bearing, pitch] = at as [number, number, number, number, number];
+  const view = { lat, lon, zoom, bearing, pitch };
+  const line = (key: string) => fields.get(key)?.replace(/\s+/g, ' ').trim().slice(0, 80);
+  const name = line('name');
+  if (!name) return { view };
+  const place: Place = { name };
+  const country = fields.get('in');
+  if (country && /^[A-Z]{2}$/.test(country)) place.country = country;
+  const region = line('region');
+  if (region) place.region = region;
+  return { view, place };
+}
+
+/** Degrees as the address holds them: -180 to 180, however often the map was turned round. */
+const turned = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
+
+export function writeAddress({ view, place }: Address): string {
+  const at = [
+    view.lat.toFixed(5),
+    turned(view.lon).toFixed(5),
+    view.zoom.toFixed(2),
+    turned(view.bearing).toFixed(0),
+    view.pitch.toFixed(0),
+  ];
+  let text = `#at=${at.join(',')}`;
+  const add = (key: string, value?: string) => {
+    if (value) text += `&${key}=${encodeURIComponent(value)}`;
+  };
+  add('name', place?.name);
+  if (place) {
+    add('in', place.country);
+    add('region', place.region);
+  }
+  return text;
+}

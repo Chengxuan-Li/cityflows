@@ -1,0 +1,276 @@
+/** The preview's page (earth.html): a globe, a search box, the flight down, and the town. */
+import { Map as GlMap, setWorkerUrl } from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import type { Camera, FetchTile, Rules } from '../contract';
+import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
+import { arrivalAt, flightMs, townNear, type TownAt } from './arrival';
+import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
+import { createStream } from './ring-stream';
+import { PlaceSearch, bindSearch, type Found } from './search';
+import { fetchTile } from './stand-in-tiles';
+import { TownLayer } from './town-layer';
+
+setWorkerUrl(mapWorkerUrl);
+
+const rules: Rules = {
+  version: 'stand-in',
+  name: 'stand-in',
+  defaultHeightM: 7,
+  roofShape: 'flat',
+  roofPitchDeg: 0,
+  roofColours: ['#b5705a', '#a8624f', '#c08066', '#9d6a5c', '#8f8a86'],
+  wallColours: ['#efe7d8', '#e6dccb', '#f3eee4', '#ddd3c4', '#e9dfd3'],
+};
+
+/** Below this zoom the town is a flat map. */
+const MIN_ZOOM = 13.5;
+/** Above this one a click no longer chooses a place. */
+const CHOOSING_ZOOM = 12.5;
+/** The whole globe. */
+const START: View = { lon: 12, lat: 28, zoom: 1.9, bearing: 0, pitch: 0 };
+
+/** What the tiles may hold, bytes, by what the browser says of the device's memory. */
+function roomFor() {
+  const gigabytes = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
+  const phone = matchMedia('(pointer: coarse)').matches;
+  return (phone || gigabytes < 4 ? 200 : gigabytes < 8 ? 500 : 900) * 2 ** 20;
+}
+
+const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const said = element('said');
+const others = element('others');
+
+const start = readAddress(location.hash);
+let place = start?.place;
+const opening = start?.view ?? START;
+
+const map = new GlMap({
+  container: 'map',
+  style: mapStyle(),
+  center: [opening.lon, opening.lat],
+  zoom: opening.zoom,
+  bearing: opening.bearing,
+  pitch: opening.pitch,
+  maxPitch: MAX_PITCH,
+  maxZoom: MAX_ZOOM,
+  // The page's footer names all the sources.
+  attributionControl: false,
+  canvasContextAttributes: { antialias: true },
+});
+map.on('error', ({ error }) => console.warn('map', error.message));
+
+const town = new TownLayer();
+map.on('load', () => map.addLayer(town, FIRST_NAMES));
+
+// ---------------------------------------------------------------------------------------------
+// The tiles round the view.
+
+/** The country chooses the regional rules; where a tile does not say its own, the place does. */
+const fetchWithCountry: FetchTile = async (z, x, y, signal) => {
+  const features = await fetchTile(z, x, y, signal);
+  return features.country || !place?.country ? features : { ...features, country: place.country };
+};
+const stream = createStream({
+  fetchTile: fetchWithCountry,
+  newWorker: () =>
+    new Worker(new URL('./stand-in-build.worker.ts', import.meta.url), { type: 'module' }),
+  rules,
+  maxBytes: roomFor(),
+});
+
+/** What the pictures and the timings read (bench/earth-shots.mjs); ms since the page opened. */
+const times: { chosen?: number; arrived?: number; first?: number; full?: number } = {};
+let pending = 0;
+let failures: string[] = [];
+/** The view a flight ends at: its tiles are loaded on the way. */
+let bound: View | undefined;
+
+const viewOf = (): View => {
+  const { lng, lat } = map.getCenter();
+  return { lon: lng, lat, zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+};
+const cameraOf = (view: View): Camera => ({
+  lon: view.lon,
+  lat: view.lat,
+  zoom: view.zoom,
+  bearingDeg: view.bearing,
+  pitchDeg: view.pitch,
+  widthPx: map.getContainer().clientWidth,
+  heightPx: map.getContainer().clientHeight,
+  minZoom: MIN_ZOOM,
+});
+const look = () => stream.setView(cameraOf(bound ?? viewOf()));
+
+let again: ReturnType<typeof setTimeout> | undefined;
+stream.onChange = (change) => {
+  for (const tile of change.dropped) town.remove(tile);
+  for (const built of [...change.added, ...change.rebuilt]) town.add(built);
+  pending = change.pending;
+  failures = change.failed.map(({ error }) => error);
+  if (failures.length) {
+    console.warn('tiles', failures);
+    clearTimeout(again);
+    again = setTimeout(look, 5000);
+  }
+  if (!pending && town.report().tiles) times.full ??= performance.now();
+  tell();
+};
+town.onShown = () => (times.first ??= performance.now());
+
+// ---------------------------------------------------------------------------------------------
+// What the page says.
+
+const label = ({ name, region, country }: Place) => {
+  const land = country && new Intl.DisplayNames('en', { type: 'region' }).of(country);
+  return [name, region === name ? undefined : region, land].filter(Boolean).join(', ');
+};
+
+function tell() {
+  const near = map.getZoom() >= CHOOSING_ZOOM || bound !== undefined;
+  document.body.dataset.at = near ? 'town' : 'globe';
+  element('place').hidden = !near;
+  element('place-name').textContent = place?.name ?? 'This place';
+  element('place-state').textContent = failures.length
+    ? 'Some buildings could not be loaded. Trying again.'
+    : bound
+      ? 'On the way'
+      : pending
+        ? 'Buildings are going up'
+        : '';
+}
+
+function keepAddress() {
+  if (bound) return;
+  const text = writeAddress({ view: viewOf(), place });
+  if (text !== location.hash) history.replaceState(null, '', text);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Going to a place.
+
+function goTo(view: View, chosen?: Place) {
+  place = chosen;
+  bound = view;
+  Object.assign(times, {
+    chosen: performance.now(),
+    arrived: undefined,
+    first: undefined,
+    full: undefined,
+  });
+  map.flyTo({
+    center: [view.lon, view.lat],
+    zoom: view.zoom,
+    bearing: view.bearing,
+    pitch: view.pitch,
+    duration: flightMs(viewOf(), view),
+    essential: !matchMedia('(prefers-reduced-motion: reduce)').matches,
+  });
+  if (view.zoom >= MIN_ZOOM) look();
+  tell();
+}
+
+// A flight ends where it was bound for, or where the visitor took the camera out of it.
+map.on('moveend', () => {
+  if (bound && !map.isMoving()) {
+    bound = undefined;
+    times.arrived = performance.now();
+  }
+  look();
+  keepAddress();
+  tell();
+});
+let looked = 0;
+map.on('move', () => {
+  if (bound || performance.now() - looked < 120) return;
+  looked = performance.now();
+  look();
+});
+map.on('resize', look);
+map.once('load', () => {
+  if (start) times.arrived = performance.now();
+  look();
+  tell();
+});
+window.addEventListener('hashchange', () => {
+  const address = readAddress(location.hash);
+  if (address) goTo(address.view, address.place);
+});
+
+const choose = (found: Found) => {
+  others.replaceChildren();
+  goTo(arrivalAt(found), { name: found.name, country: found.country, region: found.region });
+};
+
+bindSearch(
+  element<HTMLFormElement>('search'),
+  () => element<HTMLInputElement>('words').value,
+  new PlaceSearch(),
+  {
+    asking: () => {
+      others.replaceChildren();
+      said.textContent = 'Looking for it';
+    },
+    found: (places) => {
+      const [first, ...rest] = places;
+      if (!first) {
+        said.textContent = 'No place of that name. Check the spelling, or add the country.';
+        return;
+      }
+      said.textContent = '';
+      element('words').blur();
+      choose(first);
+      others.replaceChildren(
+        ...rest.map((found) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = label(found);
+          button.addEventListener('click', () => choose(found));
+          const item = document.createElement('li');
+          item.append(button);
+          return item;
+        }),
+      );
+    },
+    failed: () => {
+      said.textContent = 'The place search does not answer. Try again, or click the globe.';
+    },
+  },
+);
+
+// A click on the globe chooses the town it means, or goes closer where there is none.
+map.on('click', ({ point, lngLat }) => {
+  if (map.getZoom() >= CHOOSING_ZOOM) return;
+  others.replaceChildren();
+  const towns = map
+    .querySourceFeatures(MAP_SOURCE, {
+      sourceLayer: 'place',
+      filter: ['in', ['get', 'class'], ['literal', ['city', 'town', 'village']]],
+    })
+    .flatMap(({ geometry, properties }): TownAt[] => {
+      if (geometry.type !== 'Point') return [];
+      const [lon, lat] = geometry.coordinates as [number, number];
+      const { x, y } = map.project([lon, lat]);
+      const name = String(
+        properties['name:en'] ?? properties['name:latin'] ?? properties.name ?? '',
+      );
+      return [{ name, lon, lat, rank: Number(properties.rank ?? 20), x, y }];
+    });
+  const meant = townNear(towns, point.x, point.y);
+  if (meant) return choose(meant);
+  const zoom = map.getZoom() + 3;
+  const here = { lon: lngLat.lng, lat: lngLat.lat };
+  if (zoom >= CHOOSING_ZOOM) goTo(arrivalAt(here));
+  else map.flyTo({ center: lngLat, zoom });
+});
+
+declare global {
+  interface Window {
+    earth: unknown;
+  }
+}
+window.earth = {
+  map,
+  times,
+  report: () => ({ ...town.report(), pending, failures, times: { ...times } }),
+};

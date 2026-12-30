@@ -1,0 +1,335 @@
+/** The buildings: a three.js scene drawn inside the map, in the map's own GL context. So they
+ * hide each other and stand on the map exactly, whatever the camera does, the names stay above
+ * them, and one canvas is smoothed and sent to the screen.
+ *
+ * The scene is in metres from the centre of one tile near the view, x east, y up, z south; each
+ * tile's group is placed by its frame. The map's camera comes as one matrix in 64-bit numbers;
+ * `follow` takes the camera's place out of it, so that what the GPU gets stays small. */
+import type { CustomLayerInterface, CustomRenderMethodInput, Map as GlMap } from 'maplibre-gl';
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DirectionalLight,
+  Group,
+  HemisphereLight,
+  Matrix4,
+  Mesh,
+  MeshLambertMaterial,
+  PCFShadowMap,
+  PerspectiveCamera,
+  PlaneGeometry,
+  Scene,
+  ShadowMaterial,
+  Vector3,
+  Vector4,
+  WebGLRenderer,
+  type Material,
+} from 'three';
+import {
+  TILE_Z,
+  frameOf,
+  tileAt,
+  tileKey,
+  type TileBuilt,
+  type TileId,
+  type TileMesh,
+} from '../contract';
+import { metresPerPixel } from './footprint';
+
+const SIDE = 2 ** TILE_Z;
+/** The scene moves to a tile near the view when its own is this many tiles away. */
+const FAR_TILES = 6;
+/** How long a new tile's buildings take to rise, ms. */
+const RISE_MS = 700;
+/** Where the sun stands: from the south-west, x east, y up, z south. */
+const SUN = new Vector3(-0.5, 0.85, 0.8).normalize();
+const SHADOW_PX = 4096;
+
+/** `b - a` round the grid, the short way. */
+const across = (a: number, b: number) => ((b - a + SIDE * 1.5) % SIDE) - SIDE / 2;
+
+/** Where a tile's group stands in a scene about another tile, metres, and its scale: a metre is
+ * another length on the map at another latitude. */
+export function placeOf(tile: TileId, origin: TileId) {
+  const { sideM } = frameOf(origin);
+  return {
+    x: across(origin.x, tile.x) * sideM,
+    z: (tile.y - origin.y) * sideM,
+    scale: sideM / frameOf(tile).sideM,
+  };
+}
+
+/** Takes a map's matrix, from the scene to the screen, apart: the camera's place, and what is left
+ * when the scene is told from there, turned to look at `target`. */
+export function cameraOf(whole: Matrix4, target: Vector3) {
+  // The camera is the one point the matrix sends to no place on the screen.
+  const eye = new Vector4(0, 0, 1, 0).applyMatrix4(whole.clone().invert());
+  const position = new Vector3(eye.x / eye.w, eye.y / eye.w, eye.z / eye.w);
+  const world = new Matrix4();
+  const ahead = target.clone().sub(position);
+  // Straight down, any level direction does for up.
+  const up =
+    Math.hypot(ahead.x, ahead.z) < 1e-3 * ahead.length()
+      ? new Vector3(0, 0, -1)
+      : new Vector3(0, 1, 0);
+  world.lookAt(position, target, up).setPosition(position);
+  return { world, projection: whole.clone().multiply(world) };
+}
+
+interface Shown {
+  tile: TileId;
+  group: Group;
+  bytes: number;
+  risen: number;
+}
+
+export class TownLayer implements CustomLayerInterface {
+  readonly id = 'town-buildings';
+  readonly type = 'custom' as const;
+  readonly renderingMode = '3d' as const;
+
+  private map?: GlMap;
+  private renderer?: WebGLRenderer;
+  private readonly scene = new Scene();
+  private readonly camera = new PerspectiveCamera();
+  private readonly sun = new DirectionalLight('#fff1da', 2.2);
+  private readonly ground: Mesh;
+  private readonly materials: Record<string, Material>;
+  private readonly tiles = new Map<string, Shown>();
+  private origin?: TileId;
+  /** What the shadows were last drawn for. */
+  private shaded = { x: NaN, z: NaN, reach: 0 };
+  private stale = true;
+  /** Called after a frame that shows tiles which the one before did not. */
+  onShown: ((keys: string[]) => void) | null = null;
+  private news: string[] = [];
+
+  constructor() {
+    const lambert = (colour = '#ffffff') => {
+      const material = new MeshLambertMaterial({ color: colour, vertexColors: true });
+      // The colours come as they are written (`#rrggbb`); light is reckoned in linear ones.
+      material.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <color_vertex>',
+          '#include <color_vertex>\n#ifdef USE_COLOR\n vColor.rgb = pow( vColor.rgb, vec3( 2.2 ) );\n#endif',
+        );
+      };
+      return material;
+    };
+    this.materials = {
+      painted: lambert(),
+      walls: new MeshLambertMaterial({ color: '#e6dfd2' }),
+      roofs: new MeshLambertMaterial({ color: '#b98a72' }),
+      glass: new MeshLambertMaterial({ color: '#7f97a6' }),
+      trees: new MeshLambertMaterial({ color: '#7f9c66' }),
+    };
+    this.scene.add(new HemisphereLight('#e9f1fb', '#c9bfae', 2.1), this.sun, this.sun.target);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
+    const shade = new ShadowMaterial({
+      color: new Color('#26344a'),
+      opacity: 0.3,
+      depthWrite: false,
+    });
+    this.ground = new Mesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shade);
+    this.ground.position.y = 0.05;
+    this.ground.receiveShadow = true;
+    this.scene.add(this.ground);
+    this.camera.matrixAutoUpdate = false;
+  }
+
+  onAdd(map: GlMap, gl: WebGL2RenderingContext) {
+    this.map = map;
+    this.renderer = new WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
+    this.renderer.autoClear = false;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+  }
+
+  onRemove() {
+    for (const { tile } of [...this.tiles.values()]) this.remove(tile);
+    this.renderer?.dispose();
+    this.renderer = undefined;
+  }
+
+  /** Shows a tile, in the place of the same tile as it was. */
+  add(built: TileBuilt) {
+    const key = tileKey(built.tile);
+    const before = this.tiles.get(key);
+    if (before) this.free(before);
+    const group = new Group();
+    for (const mesh of built.meshes) if (mesh.index.length) group.add(this.meshOf(mesh));
+    this.origin ??= built.tile;
+    this.place(group, built.tile);
+    this.scene.add(group);
+    // A tile built again does not rise again.
+    const risen = before ? 1 : 0;
+    this.tiles.set(key, { tile: built.tile, group, bytes: built.bytes, risen });
+    if (!before) this.news.push(key);
+    this.repaint();
+  }
+
+  remove(tile: TileId) {
+    const key = tileKey(tile);
+    const shown = this.tiles.get(key);
+    if (!shown) return;
+    this.free(shown);
+    this.tiles.delete(key);
+    this.repaint();
+  }
+
+  /** What is on the GPU, for the page's own numbers. */
+  report() {
+    let triangles = 0;
+    let bytes = 0;
+    for (const shown of this.tiles.values()) {
+      bytes += shown.bytes;
+      for (const mesh of shown.group.children as Mesh[])
+        triangles += mesh.geometry.index!.count / 3;
+    }
+    return { tiles: this.tiles.size, triangles, bytes };
+  }
+
+  private repaint() {
+    this.stale = true;
+    this.map?.triggerRepaint();
+  }
+
+  private free({ group }: Shown) {
+    this.scene.remove(group);
+    for (const mesh of group.children as Mesh[]) mesh.geometry.dispose();
+  }
+
+  private place(group: Group, tile: TileId) {
+    const { x, z, scale } = placeOf(tile, this.origin!);
+    group.position.set(x, 0, z);
+    group.scale.set(scale, scale, scale);
+  }
+
+  private meshOf({ material, positions, normals, colours, index }: TileMesh) {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new BufferAttribute(normals, 3));
+    if (colours) geometry.setAttribute('color', new BufferAttribute(colours, 3, true));
+    geometry.setIndex(new BufferAttribute(index, 1));
+    geometry.computeBoundingSphere();
+    // Once on the GPU the page needs no second copy.
+    const drop = function (this: BufferAttribute) {
+      this.array = new (this.array.constructor as Uint32ArrayConstructor)(0);
+    };
+    for (const attribute of Object.values(geometry.attributes))
+      (attribute as BufferAttribute).onUpload(drop);
+    geometry.index!.onUpload(drop);
+    const plain = this.materials[material] ?? this.materials.walls!;
+    const mesh = new Mesh(geometry, colours ? this.materials.painted : plain);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  render(
+    _gl: WebGL2RenderingContext | WebGLRenderingContext,
+    { defaultProjectionData }: CustomRenderMethodInput,
+  ) {
+    const { map, renderer } = this;
+    // On the globe itself, far out, no building is drawn.
+    if (!map || !renderer || !this.tiles.size || defaultProjectionData.projectionTransition > 0)
+      return;
+    const centre = map.getCenter();
+    this.moveOrigin(tileAt(centre.lng, centre.lat));
+    const moving = this.rise();
+    const target = this.follow(defaultProjectionData.mainMatrix as unknown as number[], centre);
+    this.shade(target);
+    const canvas = map.getCanvas();
+    renderer.resetState();
+    renderer.setViewport(0, 0, canvas.width, canvas.height);
+    renderer.render(this.scene, this.camera);
+    renderer.resetState();
+    if (moving) this.repaint();
+    if (this.news.length) {
+      const { news } = this;
+      this.news = [];
+      this.onShown?.(news);
+    }
+  }
+
+  private moveOrigin(here: TileId) {
+    const { x, y } = this.origin!;
+    if (Math.abs(across(x, here.x)) <= FAR_TILES && Math.abs(here.y - y) <= FAR_TILES) return;
+    this.origin = here;
+    for (const { group, tile } of this.tiles.values()) this.place(group, tile);
+    this.stale = true;
+  }
+
+  private last = 0;
+  /** Lets new tiles rise from the ground; gives whether any still does. */
+  private rise() {
+    const now = performance.now();
+    const step = Math.min(50, now - this.last) / RISE_MS;
+    this.last = now;
+    let moving = false;
+    for (const shown of this.tiles.values()) {
+      if (shown.risen >= 1) {
+        shown.group.scale.y = shown.group.scale.x;
+        continue;
+      }
+      shown.risen = Math.min(1, shown.risen + step);
+      shown.group.scale.y = shown.group.scale.x * Math.max(0.01, 1 - (1 - shown.risen) ** 3);
+      moving = true;
+    }
+    return moving;
+  }
+
+  /** Sets the camera to the map's; gives the ground in the middle of the view. */
+  private follow(map: number[], centre: { lng: number; lat: number }) {
+    const origin = this.origin!;
+    const { sideM, lon, lat } = frameOf(origin);
+    // The map repeats round the world: the scene stands in the copy the view is in.
+    const turns = Math.round((centre.lng - lon) / 360);
+    const unit = 1 / (SIDE * sideM);
+    const [x, y] = [(origin.x + 0.5) / SIDE + turns, (origin.y + 0.5) / SIDE];
+    // The map: x east, y south, z up, the world 1 across. The scene: x east, y up, z south.
+    const toMap = new Matrix4().set(unit, 0, 0, x, 0, 0, unit, y, 0, unit, 0, 0, 0, 0, 0, 1);
+    const whole = new Matrix4().fromArray(map).multiply(toMap);
+    const mercator = (deg: number) => Math.log(Math.tan(Math.PI / 4 + (deg * Math.PI) / 360));
+    const target = new Vector3(
+      ((centre.lng - turns * 360 - lon) / 360) * SIDE * sideM,
+      0,
+      ((mercator(lat) - mercator(centre.lat)) / (2 * Math.PI)) * SIDE * sideM,
+    );
+    const { world, projection } = cameraOf(whole, target);
+    const { camera } = this;
+    camera.matrix.copy(world);
+    camera.matrixWorldNeedsUpdate = true;
+    camera.projectionMatrix.copy(projection);
+    camera.projectionMatrixInverse.copy(projection).invert();
+    return target;
+  }
+
+  /** Points the sun's shadows at what is in view, and draws them anew only when they must be. */
+  private shade(target: Vector3) {
+    const map = this.map!;
+    const canvas = map.getCanvas();
+    const pixel = metresPerPixel({ lat: map.getCenter().lat, zoom: map.getZoom() });
+    const wide = Math.max(canvas.clientWidth, canvas.clientHeight) * pixel * 1.1;
+    // In steps, so that zooming does not draw them anew each frame.
+    const reach = Math.min(3000, Math.max(250, 2 ** (Math.ceil(Math.log2(wide) * 2) / 2)));
+    const { shaded, sun, ground } = this;
+    const moved = Math.hypot(target.x - shaded.x, target.z - shaded.z);
+    if (!this.stale && reach === shaded.reach && moved < reach * 0.12) return;
+    this.stale = false;
+    this.shaded = { x: target.x, z: target.z, reach };
+    sun.target.position.copy(target);
+    sun.position.copy(target).addScaledVector(SUN, 2 * reach + 600);
+    const { camera, normalBias } = sun.shadow;
+    Object.assign(camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1 });
+    camera.far = 4 * reach + 1200;
+    camera.updateProjectionMatrix();
+    if (normalBias !== reach / 2000) sun.shadow.normalBias = reach / 2000;
+    ground.position.x = target.x;
+    ground.position.z = target.z;
+    ground.scale.setScalar(2 * reach);
+    this.renderer!.shadowMap.needsUpdate = true;
+  }
+}
