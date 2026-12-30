@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decodeRules, encodeRules, plain, validateRules } from '../../src/earth/rules';
 import { packTerms } from '../../src/earth/rules/credit';
+import versions from '../../src/earth/rules/pack-versions.json';
 import packs from '../../src/earth/rules/packs.json';
 import { middles, nations, regions } from '../../src/earth/rules/places';
 import { rulesFor } from '../../src/earth/rules/regional';
@@ -56,10 +57,13 @@ describe('rulesFor', () => {
 });
 
 it('every pack is a valid set of rules, credited, and goes through an address', () => {
+  expect(Object.keys(versions).length).toBe(Object.keys(packs).length);
   for (const [name, text] of Object.values(packs) as [string, string][]) {
-    const rules = { ...decodeRules(`${text}~-`)!, name };
+    // As a set's own link is written.
+    const rules = decodeRules(`p~${text}~${encodeURIComponent(name)}`)!;
+    expect(rules, name).toMatchObject({ name, version: versions[name as keyof typeof versions] });
     expect(rules, name).toMatchObject(packTerms);
-    expect(validateRules(rules), name).toEqual({ ok: true, rules });
+    expect(validateRules(rules).ok, name).toBe(true);
     expect(decodeRules(encodeRules(rules)), name).toEqual(rules);
     expect(Object.values(rules.roofShapes).length, name).toBeGreaterThan(0);
   }

@@ -25,7 +25,7 @@ import {
   type TileBuilt,
 } from '../src/earth/contract';
 import { changedBetween, type TileFeatures } from '../src/earth/contract';
-import { materialOf } from '../src/earth/page/materials';
+import { materialFor } from '../src/earth/build/materials';
 import { current, decodeRules } from '../src/earth/rules';
 import { mountRulesPanel } from '../src/earth/rules/panel';
 import { rulesFor } from '../src/earth/rules/regional';
@@ -92,7 +92,7 @@ function show(built: TileBuilt) {
     for (const [name, a] of Object.entries(attributes))
       geometry.setAttribute(name, new BufferAttribute(a.array, a.itemSize, a.normalized));
     geometry.setIndex(new BufferAttribute(index, 1));
-    town.add(new Mesh(geometry, materialOf(material, !!colours)));
+    town.add(new Mesh(geometry, materialFor(material)));
   }
   paint();
 }

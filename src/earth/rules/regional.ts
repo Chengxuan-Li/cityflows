@@ -1,6 +1,8 @@
 import type { Rules } from '../contract';
 import { plain } from './index';
-import { decodeRules } from './link';
+import { decodeValues } from './link';
+import { asRegional } from './origin';
+import { readRules } from './validate';
 import packs from './packs.json';
 import { middles, nations, regions } from './places';
 
@@ -72,7 +74,9 @@ function rulesOf(pack: string): Rules {
   let rules = read.get(pack);
   if (!rules) {
     const [name, text] = texts[pack]!;
-    rules = { ...decodeRules(`${text}~-`)!, name };
+    const given = readRules({ ...decodeValues(text.split('~')), name });
+    if (!given.ok) throw new Error(`${pack}: ${given.errors.join(' ')}`);
+    rules = asRegional(given.rules);
     read.set(pack, rules);
   }
   return rules;

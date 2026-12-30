@@ -1,18 +1,18 @@
-/** Makes the regional rules of the preview (src/earth/rules/packs.json) from the building packs of
+/** Makes the regional rules of the preview (src/earth/rules/packs.json, pack-versions.json) from the building packs of
  * 3DGeo-Tiles: `node --experimental-strip-types --import ./bench/register.ts bench/earth-packs.ts
  * <folder of packs/*.json>`, then Prettier. It reads the pack files alone (CC BY 4.0, "3DGeo-Tiles building style
  * library"); of a look that a pack takes from its shared files, only what the pack itself says of
  * it. What finds no place in the rules is counted and printed.
  *
  * A pack describes nine classes of building; the rules know homes and blocks. Houses weigh 0.45,
- * row houses 0.3 and blocks of flats 0.25 in the roofs and colours of all; the houses' and the
- * blocks' mean heights are kept apart. */
+ * row houses 0.3 and blocks of flats 0.25 in the colours and the pitch of all; the mean heights and
+ * the roof shapes of houses (3 to 2) and of blocks are kept apart. */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RuleColour, RuleRoof, Rules } from '../src/earth/contract';
 import { named, plain } from '../src/earth/rules';
 import { packTerms } from '../src/earth/rules/credit';
-import { encodeRules } from '../src/earth/rules/link';
+import { encodeValues } from '../src/earth/rules/link';
 
 type Shares = Record<string, number>;
 interface Palette {
@@ -73,20 +73,24 @@ function commonest(tally: Map<string, number>): RuleColour[] {
 
 function convert(pack: Pack): Rules {
   const { id, no_lidar: guess, looks } = pack;
-  const roofShapes: Rules['roofShapes'] = {};
-  for (const name of names) {
-    const shares = guess[name]!.roof_forms;
-    for (const [form, w] of Object.entries(shares)) {
-      const shape = forms[form];
-      if (!shape) miss(`roof form ${form}`, id);
-      else roofShapes[shape] = (roofShapes[shape] ?? 0) + (w / sum(shares)) * classes[name];
+  const mixOf = (of: typeof names) => {
+    const mix: Rules['roofShapes'] = {};
+    const total = of.reduce((s, name) => s + classes[name], 0);
+    for (const name of of) {
+      const shares = guess[name]!.roof_forms;
+      for (const [form, w] of Object.entries(shares)) {
+        const shape = forms[form];
+        if (!shape) miss(`roof form ${form}`, id);
+        else mix[shape] = (mix[shape] ?? 0) + (w / sum(shares)) * (classes[name] / total);
+      }
     }
-  }
-  for (const shape of Object.keys(roofShapes) as RuleRoof[]) {
-    const share = round(roofShapes[shape]!, 0.01);
-    if (share) roofShapes[shape] = share;
-    else delete roofShapes[shape];
-  }
+    for (const shape of Object.keys(mix) as RuleRoof[]) {
+      const share = round(mix[shape]!, 0.01);
+      if (share) mix[shape] = share;
+      else delete mix[shape];
+    }
+    return mix;
+  };
   const pitches = names.flatMap((name) => {
     const range = guess[name]!.pitch_deg;
     return range ? [[(range[0] + range[1]) / 2, classes[name]] as [number, number]] : [];
@@ -140,7 +144,8 @@ function convert(pack: Pack): Rules {
       0.1,
     ),
     apartmentHeightM: round(heightOf(guess.apartment_block!), 0.1),
-    roofShapes,
+    roofShapes: mixOf(['detached_house', 'attached_house']),
+    apartmentRoofShapes: mixOf(['apartment_block']),
     roofPitchDeg: pitches.length ? Math.round(mean(pitches)) : 0,
     roofColours,
     flatRoofColours: flatRoofColours.length ? flatRoofColours : plain.flatRoofColours!,
@@ -153,11 +158,17 @@ const packs = readdirSync(folder)
   .filter((file) => file.endsWith('.json'))
   .sort()
   .map((file) => JSON.parse(readFileSync(join(folder, file), 'utf8')) as Pack);
-const lines = packs.map((pack) => {
-  // The name stands beside the text, readable; `rulesFor` puts it back.
-  const text = encodeRules({ ...convert(pack), name: '-' }).replace(/~-$/, '');
-  return `  ${JSON.stringify(pack.id)}: ${JSON.stringify([pack.name, text])}`;
-});
-writeFileSync('src/earth/rules/packs.json', `{\n${lines.join(',\n')}\n}\n`);
+const sets = packs.map((pack) => [pack.id, convert(pack)] as const);
+const write = (file: string, entries: (readonly [string, unknown])[]) =>
+  writeFileSync(`src/earth/rules/${file}`, JSON.stringify(Object.fromEntries(entries)));
+write(
+  'packs.json',
+  sets.map(([id, rules]) => [id, [rules.name, encodeValues(rules)]]),
+);
+// By name, for origin.ts.
+write(
+  'pack-versions.json',
+  sets.map(([, rules]) => [rules.name, rules.version]),
+);
 console.log(packs.length, 'packs');
 for (const [what, ids] of missing) console.log(`${ids.length} × ${what}: ${ids.join(' ')}`);

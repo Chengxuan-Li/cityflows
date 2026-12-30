@@ -42,6 +42,39 @@
   accent-color: var(--accent, #125dae);
   cursor: pointer;
 }
+.rules-panel .rule-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 4px 0;
+  border: 1px solid var(--field-edge, #768599);
+}
+.rules-panel .rule-switch label {
+  position: relative;
+  min-height: 32px;
+  cursor: pointer;
+}
+.rules-panel .rule-switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.rules-panel .rule-switch span {
+  display: grid;
+  place-items: center;
+  height: 100%;
+}
+.rules-panel .rule-switch input:checked + span {
+  color: #ffffff;
+  background: var(--accent, #125dae);
+}
+.rules-panel .rule-switch input:focus-visible + span {
+  outline: 2px solid var(--accent, #125dae);
+  outline-offset: 2px;
+}
 .rules-panel summary {
   padding: 6px 0;
   color: var(--accent, #125dae);

@@ -28,21 +28,37 @@ export function flightMs(from: Pick<View, 'lon' | 'lat' | 'zoom'>, to: View) {
   return Math.round(Math.min(6500, 1200 + Math.abs(to.zoom - from.zoom) * 260 + climb));
 }
 
-/** The map's tiles the way down goes through, coarse to fine: at each second zoom the four round
- * the place. Fetched as the flight begins, they are there when the camera is. */
+/** At this zoom the first buildings are seen, a little under the map's tile below it. */
+const LANDING_Z = 12;
+
+interface MapTile {
+  z: number;
+  x: number;
+  y: number;
+}
+
+/** The map's tiles the way down goes through, in the order they are needed on a slow link: those
+ * under the first buildings, those round them, and those of the way, coarse to fine: at each
+ * second zoom the four round the place. */
 export function tilesOnTheWay(to: { lon: number; lat: number }, from: number) {
   const { x, y } = middleOf(to);
-  const found: { z: number; x: number; y: number }[] = [];
+  const under: MapTile[] = [];
+  const round: MapTile[] = [];
+  const above: MapTile[] = [];
   for (let z = Math.max(4, Math.ceil(from) + 1); z <= TILE_Z; z += z < 10 ? 2 : 1) {
     const side = 2 ** z;
-    const at = (n: number) => Math.round((n * side) / 2 ** TILE_Z);
+    const at = (n: number) => (n * side) / 2 ** TILE_Z;
     for (const dy of [-1, 0])
       for (const dx of [-1, 0]) {
-        const row = at(y) + dy;
-        if (row >= 0 && row < side) found.push({ z, x: (at(x) + dx + side) % side, y: row });
+        const column = Math.round(at(x)) + dx;
+        const row = Math.round(at(y)) + dy;
+        if (row < 0 || row >= side) continue;
+        const its = column === Math.floor(at(x)) && row === Math.floor(at(y));
+        const list = z < LANDING_Z ? above : its ? under : round;
+        list.push({ z, x: (column + side) % side, y: row });
       }
   }
-  return found;
+  return { under, round, above };
 }
 
 /** A town on the map: a place of the map's tiles and where it is on the screen. */

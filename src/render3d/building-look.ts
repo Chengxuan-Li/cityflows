@@ -6,7 +6,12 @@ import type { RuleColour, RuleRoof, Rules } from '../earth/contract';
  * keep their own look. Heights are filled in before (building-height.ts `withRuleHeights`). */
 export type BuildingLook = Pick<
   Rules,
-  'roofShapes' | 'roofPitchDeg' | 'roofColours' | 'flatRoofColours' | 'wallColours'
+  | 'roofShapes'
+  | 'apartmentRoofShapes'
+  | 'roofPitchDeg'
+  | 'roofColours'
+  | 'flatRoofColours'
+  | 'wallColours'
 >;
 
 /** The order in which the shares lie on 0 to 1. It never changes: so a share that moves redraws
@@ -21,21 +26,29 @@ const roll = stream('rules');
 
 /** The look of `rules`, or undefined where they leave all to the generators. */
 export function lookOf(rules: Rules): BuildingLook | undefined {
-  const { roofShapes, roofPitchDeg, roofColours, flatRoofColours, wallColours } = rules;
-  return hasShapes(rules) ||
+  const { roofShapes, apartmentRoofShapes, roofPitchDeg } = rules;
+  const { roofColours, flatRoofColours, wallColours } = rules;
+  return hasShapes(rules, false) ||
+    hasShapes(rules, true) ||
     roofPitchDeg > 0 ||
     roofColours.length ||
     flatRoofColours?.length ||
     wallColours.length
     ? {
         ...{ roofShapes, roofPitchDeg, roofColours, wallColours },
+        ...(apartmentRoofShapes && { apartmentRoofShapes }),
         ...(flatRoofColours && { flatRoofColours }),
       }
     : undefined;
 }
 
-export const hasShapes = (look: Pick<Rules, 'roofShapes'> | undefined) =>
-  !!look && roofOrder.some((shape) => (look.roofShapes[shape] ?? 0) > 0);
+/** The shares of the roof shapes for a block (building-height.ts `isBlock`) or a house. */
+const sharesOf = (look: Pick<Rules, 'roofShapes' | 'apartmentRoofShapes'>, block: boolean) =>
+  (block ? look.apartmentRoofShapes : undefined) ?? look.roofShapes;
+export const hasShapes = (
+  look: Pick<Rules, 'roofShapes' | 'apartmentRoofShapes'> | undefined,
+  block: boolean,
+) => !!look && roofOrder.some((shape) => (sharesOf(look, block)[shape] ?? 0) > 0);
 
 /** Kinds the rules leave to the generators: halls, works, civic buildings, churches, shops and
  * offices, and what is no house. Homes, blocks of flats and untagged buildings follow the rules. */
@@ -57,10 +70,10 @@ function pick<T>(entries: readonly (readonly [T, number])[], u: number): T | und
 }
 
 /** The roof shape that the building with `seed` takes from the shares. */
-export const ruledShape = (look: BuildingLook, seed: number) =>
+export const ruledShape = (look: BuildingLook, seed: number, block: boolean) =>
   pick(
     roofOrder.flatMap((shape) => {
-      const share = look.roofShapes[shape] ?? 0;
+      const share = sharesOf(look, block)[shape] ?? 0;
       return share > 0 ? [[shape, share] as const] : [];
     }),
     roll(seed, 1),

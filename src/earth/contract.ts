@@ -21,7 +21,7 @@
  */
 import type { ContextFeature } from '../schema/city';
 
-export const CONTRACT = 5;
+export const CONTRACT = 6;
 
 /** The only zoom of tiles. */
 export const TILE_Z = 14;
@@ -149,6 +149,8 @@ export interface Rules {
   apartmentHeightM?: number;
   /** Shares of the roof shapes where none is mapped; empty keeps the generator's own. */
   roofShapes: Partial<Record<RuleRoof, number>>;
+  /** The same for blocks of flats and other large buildings; absent, `roofShapes`. */
+  apartmentRoofShapes?: Partial<Record<RuleRoof, number>>;
   /** Degrees; 0 keeps the generator's own. */
   roofPitchDeg: number;
   /** An empty list keeps the generator's own colours. */
