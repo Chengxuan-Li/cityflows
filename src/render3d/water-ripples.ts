@@ -120,11 +120,15 @@ function bakeRipples() {
   return bytes;
 }
 
-let baked: Uint8Array | null = null;
+let baked: Uint8Array<ArrayBuffer> | null = null;
 /** The baked texels, RGBA bytes (once). */
 export function rippleBytes() {
   baked ??= bakeRipples();
   return baked;
+}
+/** Takes the bytes that `rippleBytes` gave in a worker, to spare this thread the baking. */
+export function keepRippleBytes(bytes: Uint8Array<ArrayBuffer>) {
+  baked ??= bytes;
 }
 
 /** The ripples' texture: tiling, mipmapped, so far water averages its ripples to a mirror. */

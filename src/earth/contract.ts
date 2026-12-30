@@ -21,7 +21,7 @@
  */
 import type { ContextFeature } from '../schema/city';
 
-export const CONTRACT = 7;
+export const CONTRACT = 8;
 
 /** The only zoom of tiles. */
 export const TILE_Z = 14;
@@ -111,6 +111,22 @@ export interface TileFeatures {
    * buildings that lie wholly inside the tile, read from the tile's own data. The full answer
    * replaces it. Absent on a full answer. */
   partial?: boolean;
+  /** The features as bytes, for the way from one worker to another (contract 8): with them,
+   * `features` is empty, and who builds unpacks them (tiles/packed.ts). */
+  packed?: ArrayBuffer;
+  /** How many features the bytes hold (contract 8): so that two answers can be compared unread. */
+  count?: number;
+  /** Where the buildings among them are (contract 8): so that the page counts them unread. */
+  buildings?: Buildings;
+}
+
+/** The buildings of a tile, as far as the page's counts need them. */
+export interface Buildings {
+  refs: string[];
+  /** The middle of each: east and south in the tile's frame, metres. */
+  middles: Float32Array;
+  /** Whether its roof's shape is mapped. */
+  mapped: Uint8Array;
 }
 
 /** The tile's features. Rejects when the tile cannot be read; a tile without buildings resolves
@@ -287,8 +303,10 @@ export interface StreamChange {
 }
 
 export interface Stream {
-  /** Decides what loads, in what order, and what is dropped. May be called every frame. */
-  setView(camera: Camera): void;
+  /** Decides what loads, in what order, and what is dropped. May be called every frame. `soon` is
+   * where the camera will be in a moment, where the page can tell (contract 8): what will have
+   * left the view by then need not be loaded. */
+  setView(camera: Camera, soon?: Camera): void;
   /** Rebuilds the loaded tiles from the camera outwards, without fetching them again; tiles
    * loaded later are built with these rules. */
   setRules(rules: Rules): void;

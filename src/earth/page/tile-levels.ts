@@ -14,6 +14,8 @@ const SLOW_FROM = 9.6;
 /** From here on the visitor sees streets, and every zoom has its own tiles. On a slow link the tile
  * under the first buildings is there before (`readAhead` in main.ts), and is shown sooner. */
 const STREETS_Z = 12;
+/** Of the distance from the eye to the middle, on the ground. */
+const NEAR = 0.35;
 
 /** The level of the map's tiles for a zoom in a flight; 0, of which the source has none, for no
  * tiles yet. */
@@ -21,6 +23,18 @@ export function levelInFlight(zoom: number, slow = false) {
   if (zoom >= STREETS_Z) return zoom;
   if (slow) return zoom >= STREETS_Z - 1 ? STREETS_Z : zoom >= SLOW_FROM ? 10 : 0;
   return LEVELS.findLast(({ from }) => zoom >= from)?.level ?? 0;
+}
+
+/** Has a source in a flight ask only for the tiles round the middle of the view. */
+export function nearOnly(map: GlMap, id: string, flight: () => boolean) {
+  map.setSourceTileLodParams(9.314, 3, id);
+  const source = map.getSource<Source>(id);
+  const usual = source?.calculateTileZoom;
+  if (!source || !usual) return;
+  source.calculateTileZoom = (...view) => {
+    const [, aside, , away] = view;
+    return flight() && aside > NEAR * away ? 0 : usual(...view);
+  };
 }
 
 /** Has a source keep to those levels while `flight` says that there is one. */

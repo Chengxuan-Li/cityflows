@@ -20,6 +20,7 @@ import {
   PlaneGeometry,
   Scene,
   ShadowMaterial,
+  Sphere,
   Vector3,
   Vector4,
   WebGLRenderer,
@@ -43,9 +44,14 @@ const SIDE = 2 ** TILE_Z;
 const FAR_TILES = 6;
 /** How long a new tile's buildings take to rise, ms. */
 const RISE_MS = 700;
+/** They sink so many times faster. */
+const SINK = 1.7;
 /** How far the edge of a shadow is soft, metres. */
 const SOFT_M = 0.5;
 const SHADOW_PX = 4096;
+
+/** While buildings rise their shadows are drawn anew this often, ms. */
+const SHADE_MS = 200;
 
 /** `b - a` round the grid, the short way. */
 const across = (a: number, b: number) => ((b - a + SIDE * 1.5) % SIDE) - SIDE / 2;
@@ -78,6 +84,50 @@ export function cameraOf(whole: Matrix4, target: Vector3) {
   return { world, projection: whole.clone().multiply(world) };
 }
 
+/** The map's view for a scene about the tile `origin`: the camera, and the ground in the middle. */
+export function viewFrom(map: number[], centre: { lng: number; lat: number }, origin: TileId) {
+  const { sideM, lon, lat } = frameOf(origin);
+  // The map repeats round the world: the scene stands in the copy the view is in.
+  const turns = Math.round((centre.lng - lon) / 360);
+  const unit = 1 / (SIDE * sideM);
+  const [x, y] = [(origin.x + 0.5) / SIDE + turns, (origin.y + 0.5) / SIDE];
+  // The map: x east, y south, z up, the world 1 across. The scene: x east, y up, z south.
+  const toMap = new Matrix4().set(unit, 0, 0, x, 0, 0, unit, y, 0, unit, 0, 0, 0, 0, 0, 1);
+  const whole = new Matrix4().fromArray(map).multiply(toMap);
+  const mercator = (deg: number) => Math.log(Math.tan(Math.PI / 4 + (deg * Math.PI) / 360));
+  const target = new Vector3(
+    ((centre.lng - turns * 360 - lon) / 360) * SIDE * sideM,
+    0,
+    ((mercator(lat) - mercator(centre.lat)) / (2 * Math.PI)) * SIDE * sideM,
+  );
+  return { ...cameraOf(whole, target), target };
+}
+/** Has a scene drawn from there. */
+export function lookFrom(
+  camera: PerspectiveCamera,
+  { world, projection }: ReturnType<typeof cameraOf>,
+) {
+  camera.matrix.copy(world);
+  camera.matrixWorldNeedsUpdate = true;
+  camera.projectionMatrix.copy(projection);
+  camera.projectionMatrixInverse.copy(projection).invert();
+  return new Vector3().setFromMatrixPosition(world);
+}
+
+/** How far the furthest corner lies from the tile's middle, metres. A tile has a million numbers, and
+ * three's own way of asking them was most of the time that a new tile took on the page's thread. */
+export function reachOfAll(positions: Float32Array) {
+  let most = 0;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i]!,
+      y = positions[i + 1]!,
+      z = positions[i + 2]!;
+    const far = x * x + y * y + z * z;
+    if (far > most) most = far;
+  }
+  return Math.sqrt(most);
+}
+
 /** A building by its tile and its id there. */
 export interface BuildingAt {
   tile: TileId;
@@ -89,7 +139,12 @@ interface Shown {
   ids: string[];
   group: Group;
   bytes: number;
+  /** How far it has risen, 0 to 1, and whether it is to stand or to sink. */
   risen: number;
+  up: boolean;
+  /** Its trees, and how far they have grown, 0 to 1. */
+  trees?: Mesh;
+  grown: number;
 }
 
 interface TownOptions {
@@ -101,10 +156,15 @@ interface TownOptions {
   shadowPx?: number;
   /** Whether it has shadows now; once it has none it gets no more. */
   shadows?: () => boolean;
+  /** Where the haze is full: how far the ground is drawn for an eye so high, metres. */
+  reachOf?: (eyeM: number) => number;
 }
 
-/** The meshes of a built tile that are drawn by the walls' shader. */
+/** The meshes of a built tile that are drawn by the walls' shader, and the one of its trees. */
 const FACADES = 'facades';
+const TREES = 'trees';
+/** The height of what rises, as a part of its own: fast at first. */
+const heightAt = (risen: number) => Math.max(0.01, 1 - (1 - risen) ** 3);
 
 export class TownLayer implements CustomLayerInterface {
   readonly id: string;
@@ -124,15 +184,22 @@ export class TownLayer implements CustomLayerInterface {
   /** What the shadows were last drawn for. */
   private shaded = { x: NaN, z: NaN, reach: 0 };
   private stale = true;
+  private shadedAt = 0;
+  /** How often the shadows were drawn. */
+  private shades = 0;
   /** Called after a frame that shows tiles which the one before did not. */
   onShown: ((keys: string[]) => void) | null = null;
   private news: string[] = [];
   private readonly beside?: TownLayer;
   private readonly shadows: () => boolean;
+  private readonly reachOf?: (eyeM: number) => number;
   /** The part of the view's width that is drawn, 0 to 1. */
   private clip: readonly [number, number] = [0, 1];
   /** Tiles came since the last frame that was drawn. */
   private fresh = false;
+  /** Whether trees stand with the buildings. While only the tiles where a flight ends stand they do not:
+   * the wood goes on beside them, flat. */
+  woods = true;
   /** The chosen building, tinted, and its tile's meshes that are drawn once more for it. */
   private chosen?: BuildingAt;
   private readonly mark = new Group();
@@ -144,7 +211,9 @@ export class TownLayer implements CustomLayerInterface {
     beside,
     shadowPx = SHADOW_PX,
     shadows = () => true,
+    reachOf,
   }: TownOptions = {}) {
+    this.reachOf = reachOf;
     this.id = id;
     this.shadows = shadows;
     this.beside = beside;
@@ -285,14 +354,23 @@ export class TownLayer implements CustomLayerInterface {
     const before = this.tiles.get(key);
     if (before) this.free(before);
     const group = new Group();
-    for (const mesh of built.meshes) if (mesh.index.length) group.add(this.meshOf(mesh));
+    let trees: Mesh | undefined;
+    for (const one of built.meshes) {
+      if (!one.index.length) continue;
+      const mesh = this.meshOf(one);
+      group.add(mesh);
+      if (one.material === TREES) trees = mesh;
+    }
     this.origin ??= built.tile;
     this.place(group, built.tile);
     this.scene.add(group);
     // A tile built again does not rise again.
     // Nor does the town as it was, beside the one that stands.
-    const risen = before || this.beside ? 1 : 0;
-    this.tiles.set(key, { tile: built.tile, ids: built.ids, group, bytes: built.bytes, risen });
+    const risen = before?.risen ?? (this.beside ? 1 : 0);
+    const { tile, ids, bytes } = built;
+    const grown = before?.grown ?? risen;
+    const up = before?.up ?? true;
+    this.tiles.set(key, { tile, ids, group, bytes, risen, up, trees, grown });
     if (this.chosen && tileKey(this.chosen.tile) === key) this.markChosen();
     if (!before) this.news.push(key);
     this.fresh = true;
@@ -306,21 +384,51 @@ export class TownLayer implements CustomLayerInterface {
     if (!shown) return;
     this.free(shown);
     this.tiles.delete(key);
+    if (!shown.group.visible) return;
     if (this.chosen && tileKey(this.chosen.tile) === key) this.markChosen();
     this.repaint();
   }
 
+  /** Has a tile's buildings stand or sink into the ground, where they are not seen. */
+  setUp(key: string, up: boolean) {
+    const shown = this.tiles.get(key);
+    if (!shown || shown.up === up) return;
+    shown.up = up;
+    this.map?.triggerRepaint();
+  }
+
+  /** The tiles there are, and how far each has risen, 0 to 1. */
+  *standing() {
+    for (const [key, { tile, risen }] of this.tiles) yield { key, tile, risen };
+  }
+
+  /** Whether a tile's buildings stand in their full height. */
+  hasRisen(tile: TileId) {
+    return this.tiles.get(tileKey(tile))?.risen === 1;
+  }
+
+  /** Whether any of it is seen. */
+  get isSeen() {
+    return [...this.tiles.values()].some(({ risen, up }) => risen > 0 || up);
+  }
+
+  /** What another layer of this map draws with, once it is there. */
+  get drawsWith() {
+    return this.renderer;
+  }
+
   /** What is on the GPU, for the page's own numbers. */
   report() {
-    let triangles = 0;
-    let bytes = 0;
+    let [triangles, bytes, seen] = [0, 0, 0];
     for (const shown of this.tiles.values()) {
+      if (shown.risen > 0) seen++;
       bytes += shown.bytes;
       for (const mesh of shown.group.children as Mesh[])
         triangles += mesh.geometry.index!.count / 3;
     }
     const geometries = this.renderer?.info.memory.geometries ?? 0;
-    return { tiles: this.tiles.size, geometries, triangles, bytes };
+    const { shades } = this;
+    return { tiles: this.tiles.size, seen, geometries, triangles, bytes, shades };
   }
 
   private repaint() {
@@ -350,7 +458,7 @@ export class TownLayer implements CustomLayerInterface {
     const buildings = buildingOfVertices(built);
     if (buildings) geometry.setAttribute(BUILDING, new BufferAttribute(buildings, 1));
     geometry.setIndex(new BufferAttribute(index, 1));
-    geometry.computeBoundingSphere();
+    geometry.boundingSphere = new Sphere(new Vector3(), reachOfAll(positions));
     // Once on the GPU the page needs no second copy.
     const drop = function (this: BufferAttribute) {
       this.array = new (this.array.constructor as Uint32ArrayConstructor)(0);
@@ -376,7 +484,7 @@ export class TownLayer implements CustomLayerInterface {
     const { map, renderer } = this;
     if (renderer && this.compiled === 'no') this.compile(renderer);
     // On the globe itself, far out, no building is drawn.
-    if (!map || !renderer || !this.tiles.size || defaultProjectionData.projectionTransition > 0)
+    if (!map || !renderer || !this.isSeen || defaultProjectionData.projectionTransition > 0)
       return this.answer();
     // Of a town that is clipped away only new tiles are drawn, so that the graphics card has them;
     // without shadows, whose map it then needs not hold.
@@ -405,7 +513,7 @@ export class TownLayer implements CustomLayerInterface {
     renderer.setScissorTest(false);
     if (this.question) this.answer(this.under(renderer, this.question, canvas));
     renderer.resetState();
-    if (moving) this.repaint();
+    if (moving) map.triggerRepaint();
     if (this.news.length) {
       const { news } = this;
       this.news = [];
@@ -446,49 +554,40 @@ export class TownLayer implements CustomLayerInterface {
   }
 
   private last = 0;
-  /** Lets new tiles rise from the ground; gives whether any still does. */
+  /** Lets tiles rise from the ground, and sink; gives whether any still does. */
   private rise() {
     const now = performance.now();
     const step = Math.min(50, now - this.last) / RISE_MS;
     this.last = now;
     let moving = false;
+    const towards = (is: number, up: boolean) =>
+      up ? Math.min(1, is + step) : Math.max(0, is - SINK * step);
     for (const shown of this.tiles.values()) {
-      if (shown.risen >= 1) {
-        shown.group.scale.y = shown.group.scale.x;
-        continue;
+      const { group, risen, up, trees, grown } = shown;
+      shown.risen = towards(risen, up);
+      group.visible = shown.risen > 0;
+      group.scale.y = group.scale.x * heightAt(shown.risen);
+      if (trees) {
+        shown.grown = towards(grown, up && this.woods);
+        trees.visible = shown.grown > 0;
+        trees.scale.y = heightAt(shown.grown);
       }
-      shown.risen = Math.min(1, shown.risen + step);
-      shown.group.scale.y = shown.group.scale.x * Math.max(0.01, 1 - (1 - shown.risen) ** 3);
+      if (shown.risen === risen && shown.grown === grown) continue;
+      // One frame more when it is there: its blocks give way then (handover.ts).
       moving = true;
+      const still = (is: number) => is === 0 || is === 1;
+      if (still(shown.risen) && still(shown.grown)) this.stale = true;
     }
+    if (moving && now - this.shadedAt > SHADE_MS) this.stale = true;
     return moving;
   }
 
   /** Sets the camera to the map's; gives the ground in the middle of the view. */
   private follow(map: number[], centre: { lng: number; lat: number }) {
-    const origin = this.origin!;
-    const { sideM, lon, lat } = frameOf(origin);
-    // The map repeats round the world: the scene stands in the copy the view is in.
-    const turns = Math.round((centre.lng - lon) / 360);
-    const unit = 1 / (SIDE * sideM);
-    const [x, y] = [(origin.x + 0.5) / SIDE + turns, (origin.y + 0.5) / SIDE];
-    // The map: x east, y south, z up, the world 1 across. The scene: x east, y up, z south.
-    const toMap = new Matrix4().set(unit, 0, 0, x, 0, 0, unit, y, 0, unit, 0, 0, 0, 0, 0, 1);
-    const whole = new Matrix4().fromArray(map).multiply(toMap);
-    const mercator = (deg: number) => Math.log(Math.tan(Math.PI / 4 + (deg * Math.PI) / 360));
-    const target = new Vector3(
-      ((centre.lng - turns * 360 - lon) / 360) * SIDE * sideM,
-      0,
-      ((mercator(lat) - mercator(centre.lat)) / (2 * Math.PI)) * SIDE * sideM,
-    );
-    const { world, projection } = cameraOf(whole, target);
-    const { camera } = this;
-    camera.matrix.copy(world);
-    camera.matrixWorldNeedsUpdate = true;
-    camera.projectionMatrix.copy(projection);
-    camera.projectionMatrixInverse.copy(projection).invert();
-    const eye = new Vector3().setFromMatrixPosition(world);
-    Object.assign(this.fog, hazeOf(eye.y, eye.distanceTo(target)));
+    const view = viewFrom(map, centre, this.origin!);
+    const { target } = view;
+    const eye = lookFrom(this.camera, view);
+    Object.assign(this.fog, hazeOf(eye.y, eye.distanceTo(target), this.reachOf));
     this.haze.position.set(target.x, 0, target.z);
     return target;
   }
@@ -521,6 +620,8 @@ export class TownLayer implements CustomLayerInterface {
     const moved = Math.hypot(target.x - shaded.x, target.z - shaded.z);
     if (!this.stale && reach === shaded.reach && moved < reach * 0.12) return;
     this.stale = false;
+    this.shadedAt = performance.now();
+    this.shades++;
     this.shaded = { x: target.x, z: target.z, reach };
     sun.target.position.copy(target);
     sun.position.copy(target).addScaledVector(SUN, 2 * reach + 600);

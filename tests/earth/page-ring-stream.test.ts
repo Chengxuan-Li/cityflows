@@ -74,7 +74,9 @@ function setUp({
   hold,
   heedsDetail = true,
   late,
+  stays,
 }: {
+  stays?: boolean;
   /** With quick first answers, that lack so many of a tile's three buildings. */
   late?: number;
   maxBytes?: number;
@@ -91,7 +93,7 @@ function setUp({
     dead.add(one);
     one.onerror?.({ message: 'no script' });
   };
-  const waiting: { reply: (answer: BuildReply) => void; request: BuildRequest }[] = [];
+  const waiting: { by: object; reply: (answer: BuildReply) => void; request: BuildRequest }[] = [];
   let ended = 0;
   const fetchTile = vi.fn((z: 14, x: number, y: number): Promise<TileFeatures> =>
     Promise.resolve(featuresAt({ z, x, y }, 3)),
@@ -110,7 +112,7 @@ function setUp({
             if (dead.has(worker)) return;
             asked.push(request);
             if (request.type === 'build')
-              waiting.push({ request, reply: (data) => worker.onmessage?.({ data }) });
+              waiting.push({ by: worker, request, reply: (data) => worker.onmessage?.({ data }) });
           },
           terminate: () => void ended++,
         };
@@ -121,6 +123,7 @@ function setUp({
       maxBytes,
       detailOf,
       hold,
+      stays,
       ...(late !== undefined && { fetchTileFirst }),
     },
     workers,
@@ -475,6 +478,105 @@ describe('the ring stream', () => {
     expect(changes.flatMap(({ failed }) => failed)).toHaveLength(1);
     expect(stream.failing).toEqual({ givenUp: 0, nextMs: undefined });
     expect(changes.at(-1)!.pending).toBe(0);
+  });
+
+  it('builds only what will still be in view, and that ahead of time', async () => {
+    const { stream, all, builds, fetchTile } = setUp();
+    const [now, soon] = [camera({ zoom: 13.2 }), camera({ zoom: 15 })];
+    const near = tilesInView(soon).map(tileKey);
+    expect(tilesInView(camera({ zoom: 13.6 })).length).toBeGreaterThan(near.length);
+    stream.setView(now, soon);
+    await all();
+    expect(builds()).toEqual(near);
+    // Out again: nothing of the way is asked for.
+    stream.setView(camera({ zoom: 14 }), camera({ zoom: 12.5 }));
+    await all();
+    expect(fetchTile).toHaveBeenCalledTimes(near.length);
+  });
+
+  it('finishes what it builds for a camera that stops short of the town, once', async () => {
+    const { stream, all, builds, asked } = setUp({ stays: true });
+    stream.setView(camera({ zoom: 13 }), camera());
+    await turn();
+    const [first] = builds();
+    stream.setView(camera({ zoom: 13.2 }));
+    expect(asked.filter(({ type }) => type === 'cancel')).toHaveLength(0);
+    await all();
+    expect(builds()).toEqual([first]);
+    stream.setView(camera());
+    await all();
+    expect(builds().filter((key) => key === first)).toHaveLength(1);
+  });
+
+  it('starts on a fast way in with the two tiles where it goes, and with the rest when it slows', async () => {
+    const { stream, all, builds } = setUp();
+    const near = tilesInView(camera()).map(tileKey);
+    expect(near.length).toBeGreaterThan(2);
+    stream.setView(camera({ zoom: 13.2 }), camera());
+    await all();
+    expect(builds()).toEqual(near.slice(0, 2));
+    stream.setView(camera());
+    await all();
+    expect(builds()).toEqual(near);
+  });
+
+  it('builds no tile a second time for a camera that is on its way', async () => {
+    const { stream, all, asked } = setUp({ detailOf: () => 'town' });
+    stream.setView(camera({ zoom: 14.4 }), camera({ zoom: 15.4 }));
+    await all();
+    expect(new Set(levels(asked).map(([, detail]) => detail))).toEqual(new Set(['light']));
+    stream.setView(camera({ zoom: 15.4 }));
+    await all();
+    expect(levels(asked).at(-1)![1]).toBe('town');
+  });
+
+  it('shows what was being built when its tile is in view for the last moment', async () => {
+    const { stream, answer, asked, list } = setUp();
+    stream.setView(camera());
+    await turn();
+    const [first] = tilesInView(camera());
+    const away = camera({ lon: 9 });
+    stream.setView(camera(), away);
+    expect(asked.filter(({ type }) => type === 'cancel')).toHaveLength(0);
+    await answer();
+    expect(list('added')).toEqual([tileKey(first!)]);
+  });
+
+  it('gives the next tile to a worker that has nothing to do, not to one that is late', async () => {
+    const { stream, waiting } = setUp({ workers: 2 });
+    stream.setView(camera());
+    await turn();
+    const [late] = waiting;
+    stream.setView(camera({ lon: 9 }));
+    await turn();
+    await turn();
+    const next = waiting.find(({ request }) => request !== late!.request)!;
+    expect(next.by).not.toBe(late!.by);
+  });
+
+  it('keeps the town of a camera that goes out, for when it comes back, but not for ever', async () => {
+    const { stream, all, builds, dropped } = setUp({ stays: true });
+    stream.setView(camera());
+    await all();
+    const count = builds().length;
+    for (const zoom of [13.4, 12, 11.2, 13, 14.4]) {
+      stream.setView(camera({ zoom }));
+      await all();
+    }
+    expect(builds()).toHaveLength(count);
+    expect(dropped()).toEqual([]);
+    stream.setView(camera({ zoom: 10.5 }));
+    await turn();
+    expect(dropped()).toHaveLength(count);
+  });
+
+  it('keeps no more out of view than its part of the limit', async () => {
+    const { stream, all } = setUp({ stays: true, maxBytes: 700 });
+    stream.setView(camera());
+    await all();
+    expect(stream.bytes).toBe(600);
+    stream.setView(camera({ zoom: 13 }));
+    expect(stream.bytes).toBe(400);
   });
 
   it('says nothing after it was ended', async () => {

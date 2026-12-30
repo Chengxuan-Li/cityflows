@@ -33,8 +33,10 @@ const light: Kind = {
 /** The radius of the widest crown, in steps. */
 const WIDEST = 0.75;
 const TIP_LIGHT = 1.15;
-const greens = [0x6f8f4e, 0x7c9a55, 0x648548, 0x87a05c];
-const needleGreens = [0x4c6b4a, 0x557550, 0x456246];
+/** Their mean, in this light, is the tone of the map's woods (../page/map-style.ts `near.wood`), which
+ * stand for them from afar: where only some tiles are built the wood is one. */
+const greens = [0x648036, 0x70893b, 0x5a7732, 0x7a8f3f];
+const needleGreens = [0x455f33, 0x4d6837, 0x3e5730];
 
 /** Crowns in the wooded areas among `areas`, clear of `buildings`; undefined where there is no wood.
  * A crown depends on its place on the grid and on the areas alone. */

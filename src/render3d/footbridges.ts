@@ -29,6 +29,7 @@ import { buildingHeights } from './roofs';
 import { walkHeight } from './walk';
 import { Floats } from './buffers';
 import { groundFootprint } from './water';
+import { finish } from './steps';
 
 type Heights = ReturnType<typeof cityHeights>;
 
@@ -333,8 +334,13 @@ export interface FootbridgeCounts {
 
 /** Decks with depth and fascias, railings along open edges, piers and canopy posts; TASK-275:
  * railings by the mapped `handrail`, and a light canopy over covered ways with nothing over them. */
-export function buildFootbridges(city: CompiledCity, source: CityGeometry, heights: Heights) {
+export const buildFootbridges = (city: CompiledCity, source: CityGeometry, heights: Heights) =>
+  finish(footbridgeParts(city, source, heights));
+
+/** `buildFootbridges`, a little at a time (steps.ts). */
+export function* footbridgeParts(city: CompiledCity, source: CityGeometry, heights: Heights) {
   const m = model(city, source, heights);
+  yield;
   const size = footbridgeSize;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
   /** TASK-518: what a deck's edge drops to, the drawn water surface where it is below the ground. */
@@ -570,6 +576,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     }
   };
   for (const way of m.bridges) {
+    yield;
     const { shape, z, handrail } = way;
     // Over the drawn water a deck at the bank's level still stands above it (owner 2026-12-19).
     const raised = (p: Vec2) => z(p) - below(p);
@@ -634,6 +641,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   }
   // TASK-275: stair flights off the decks carry their mapped handrails on the sides it names.
   for (const way of m.flights) {
+    yield;
     const { shape, z, handrail } = way;
     counts.handrailLinks++;
     let run = false;
@@ -657,6 +665,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // paving is cut square to the link where open runs begin and end.
   const top = size.canopyM + size.lightCanopyDepthM;
   for (const way of [...m.bridges.filter((w) => w.covered), ...m.coveredGround]) {
+    yield;
     const { shape, z } = way;
     const l = shape.link;
     counts.coveredLinks++;
@@ -772,6 +781,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // the river wall seldom leave, and a dip of at most 1.4 m reads as a wall.
   const open: number[] = [];
   for (const { shape, z } of m.cuts) {
+    yield;
     // The ground opens only over paving below it (within 2 cm), split to 0.5 m so the opening
     // follows the dip: where the paving is still above the ground the ground stays, so no gap shows
     // under the paving's edge at the cut's ends.
@@ -844,6 +854,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     railToM = 0.5;
   const pointKey = (p: Vec2) => `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`;
   for (const { shape, z } of m.ramps) {
+    yield;
     const pieces: WallPiece[] = [];
     boundary(
       shape,
@@ -1006,6 +1017,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     end: boolean;
   }[] = [];
   for (const { shape, z } of m.bridges) {
+    yield;
     const l = shape.link;
     if (l.kind === 'steps') continue;
     const at = (s: number) => pointOn(l, s);
@@ -1035,6 +1047,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   }
   candidates.sort((a, b) => Number(b.end) - Number(a.end));
   for (const c of candidates) {
+    yield;
     for (let offset = 0; offset <= size.pierSlideM; offset += 0.5) {
       const options = offset ? [c.s - offset, c.s + offset] : [c.s];
       const s = options.find((s) => {
