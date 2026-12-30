@@ -66,7 +66,13 @@ const lib: GoldenLib = {
   pmtiles,
   packOpen,
 };
-const gzip = (b: Uint8Array) => new Uint8Array(gzipSync(b, { level: 9 }));
+/** Byte 9 of a gzip header names the system that wrote it (10 on Windows, 3 on Linux): kept at the
+ * pins' 10, so the bytes do not depend on where the test runs. */
+const gzip = (b: Uint8Array) => {
+  const packed = new Uint8Array(gzipSync(b, { level: 9 }));
+  packed[9] = 10;
+  return packed;
+};
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 
 afterEach(() => vi.unstubAllGlobals());
