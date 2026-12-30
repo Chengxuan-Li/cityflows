@@ -51,9 +51,9 @@ export const MOST_SIZE: Record<string, number> = {
  * parts, with a `;` between: a tower for wires gets its arms by them, and those that are met have two. */
 export const MOST_LETTERS = 255;
 export const MOST_PARTS = 6;
-/** The most bytes of what goes as JSON: some 8 times the plots of Stuttgart's 7 sites, and 12 times the
- * airport of Frankfurt. */
-export const MOST_JSON = { plots: 4e6, airport: 2e6 };
+/** The most bytes of what goes as JSON: 1.5 times the plots of a site of 100 ha, or some 20 times those of
+ * Stuttgart's 7 sites; and 12 times the airport of Frankfurt. */
+export const MOST_JSON = { plots: 1.1e7, airport: 2e6 };
 /** The bytes that a header may have: 6.5 times those of the largest that was met. */
 export const MOST_HEADER = 2 ** 20;
 /** The most nodes that a grid may have: five times those of central Tokyo. */
@@ -156,25 +156,30 @@ export const MOST_CORNERS_OF_CLASS: Record<string, number> = {
 export const MOST_METRES_OF: Record<string, number> = { cliff: 400_000, waterway: 40_000 };
 /** The boxes round the areas of the land, square metres: woods and fields are planted by their size. */
 export const MOST_LAND_M2 = TIMES * 8.9e6;
+/** Allotments of 100 ha on one site are to be read: the largest that was met has 3.5 ha, and others some 30. These
+ * are the most that the app lays out on so much ground, whether that is a square, a strip, a triangle or a star,
+ * and 1.5 times that is allowed. */
+const hectares = (all: number, one: number, longM = Infinity, allM = Infinity) =>
+  most(1.5 * all, 1.5 * one, 1.5 * longM, 1.5 * allM);
 /** What is in JSON goes by the schema of an airport (src/schema/airport.ts) and by the plots of a site. Things
  * under names of their own have a `{}`. */
 const plots: Record<string, Most> = {
-  plots: met(206, 101),
-  fences: met(180, 74, 123, 4_302),
+  plots: hectares(3_444, 3_444),
+  fences: hectares(2_188, 2_188, 2_450, 38_892),
   hedges: met(689, 252, 5, 2_525),
   shrubs: most(10_000),
   trees: most(10_000),
-  'plots[].ring': met(1_166, 32, 83, 13_606),
-  'plots[].fences': met(54, 2, 11, 293),
-  'plots[].hedges': met(135, 2, 12, 721),
-  'plots[].raised': met(520, 21),
-  'plots[].raised[]': met(2_613, 7, 15, 4_977),
-  'plots[].props': met(433, 6),
-  'plots[].sheds': met(194, 2),
-  'plots[].sheds[].openings': met(426, 6),
+  'plots[].ring': hectares(17_216, 200, 500, 238_665),
+  'plots[].fences': hectares(1_540, 12, 70, 7_610),
+  'plots[].hedges': hectares(4_014, 12, 80, 18_528),
+  'plots[].raised': hectares(12_032, 140),
+  'plots[].raised[]': hectares(60_160, 40, 100, 124_198),
+  'plots[].props': hectares(8_646, 40),
+  'plots[].sheds': hectares(3_646, 12),
+  'plots[].sheds[].openings': hectares(8_238, 40),
   'plots[].bushes': most(20_000),
   'plots[].shrubs': most(10_000),
-  'plots[].trees': most(10_000),
+  'plots[].trees': hectares(8_186, 6_000),
 };
 const airport: Record<string, Most> = {
   boundary: most(100),

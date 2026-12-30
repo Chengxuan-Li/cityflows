@@ -10,7 +10,9 @@ import {
   summaryBytes,
   type Summary,
 } from '../../dev/globe/near-summary';
+import { readSummaryFile, summaryFile } from '../../dev/globe/pack-file';
 import type { Vec2 } from '../../src/geo/vec2';
+import { allotmentLayouts, type AllotmentLayout } from '../../src/render/allotments';
 
 const { summary } = full(west);
 /** The bytes of the summary of the town, changed. */
@@ -75,9 +77,13 @@ const land = (told: Summary, count: number, feature: object) =>
 describe('a summary is none that says too much', () => {
   it.each<[string, (told: Summary) => void, RegExp]>([
     // The three that were read, and took 4 GB and more to build by.
-    ['picket fences of 5 km', (told) => fenced(told, 800, 5000), /fences of 800, of 740 at most/],
-    ['a few such fences', (told) => fenced(told, 20, 5000), /fences of 5000 m, of 1230 m at/],
-    ['many short fences', (told) => fenced(told, 700, 100), /fences: \d+ m, of 43020 m at most/],
+    [
+      'picket fences of 5 km',
+      (told) => fenced(told, 3300, 5000),
+      /fences of 3300, of 3282 at most/,
+    ],
+    ['a few such fences', (told) => fenced(told, 20, 5000), /fences of 5000 m, of 3675 m at/],
+    ['many short fences', (told) => fenced(told, 700, 100), /fences: \d+ m, of 58338 m at most/],
     ['taxiways of 100 km', (told) => taxiways(told, 1000, 1e5), /edges\[\].line of 100000 m/],
     ['too many taxiways', (told) => taxiways(told, 3000, 10), /edges of 3000, of 1720 at/],
     ['many taxiways of 5 km', (told) => taxiways(told, 200, 5000), /line: \d+ m, of 482310 m/],
@@ -353,6 +359,58 @@ describe('a summary is none that says too much', () => {
     expect(plots[0]!.layout.fences).toHaveLength(340);
     expect(airside!.edges).toHaveLength(90);
     expect(walkLinks.length).toBeGreaterThan(30);
+  });
+});
+
+describe('allotments', () => {
+  /** One site, as the app lays it out on open ground. */
+  const siteOf = (told: Summary, ring: Vec2[]) => {
+    const site = { kind: 'area', class: 'green', sub: 'allotments', rings: [ring] } as const;
+    const features = [site] as unknown as Summary['land'];
+    const [layout] = allotmentLayouts({ context: { features } }).values();
+    // What the ground alone draws stays behind (near-live.ts).
+    const kept = JSON.stringify(layout, (name, value: unknown) =>
+      ['paths', 'beds', 'crops', 'terraces'].includes(name) ? undefined : value,
+    );
+    told.plots = [{ site: told.land.length, layout: JSON.parse(kept) as AllotmentLayout }];
+    told.land.push(...features);
+  };
+
+  it.each<[string, Vec2[]]>([
+    ['in a square', box(1000)],
+    [
+      'in a strip',
+      [
+        ...[
+          { x: 0, y: 0 },
+          { x: 2450, y: 0 },
+        ],
+        ...[
+          { x: 2450, y: 408 },
+          { x: 0, y: 408 },
+        ],
+      ],
+    ],
+  ])('of 100 ha are read, %s, and as a file', async (_, ring) => {
+    const bytes = bytesWith((told) => siteOf(told, [...ring, ring[0]!]));
+    const [{ layout }] = readSummary(bytes).plots as [Summary['plots'][number]];
+    expect(layout.plots.length).toBeGreaterThan(2500);
+    expect(readOwnSummary(bytes).past).toEqual([]);
+    const file = await summaryFile(readSummary(bytes));
+    expect((await readSummaryFile(file)).plots[0]!.layout).toEqual(layout);
+  });
+
+  it('but no two such in a tile', () => {
+    const bytes = bytesWith((told) => {
+      siteOf(told, [...box(1000), box(1000)[0]!]);
+      told.plots.push(told.plots[0]!);
+    });
+    expect(() => readSummary(bytes)).toThrow(
+      /its plots\[\].layout of \d+ bytes, of 11000000 bytes/,
+    );
+    expect(readOwnSummary(bytes).past).toContain(
+      `its plots[].layout.plots: ${2 * 3443}, of 5166 at most`,
+    );
   });
 });
 
