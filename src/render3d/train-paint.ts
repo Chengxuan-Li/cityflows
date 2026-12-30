@@ -38,6 +38,7 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
   #endif
   if (loco) {
     if(y<.79) discard;
+    if(y<1.22 && abs(y-1.08)<.016) c*=.35;
     float ax = abs(x);
     if(y > 3.41) {
       c = uColours[t*8+4];
@@ -77,6 +78,7 @@ void sideFinish(inout vec3 c, inout vec3 glow, int t, int f, bool selected) {
           if(twin && abs(length(vec2(dx-.099,y-base-.96))-.049)<.017) c=vec3(.42,.78,.12);
         }
       }
+      if(loco && abs(dx-w+.05)<.017 && y<2.52 && y>1.35) c=vec3(.58);
       if(y<base-.03 && dx<w) c=vec3(.14);
       return;
     }
@@ -183,6 +185,9 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
       if(y>1.71 && y<1.96 && az<.99) c=vec3(.08,.094,.111);
     #endif
     if(loco && y<.79) discard;
+    #ifdef TRAIN_IC
+      if (!loco && y>1.94 && y<3.64 && az<1.16-.08*(y-2.)) c=rubber;
+    #endif
     if(loco && y>1.78 && y<2.08 && az<1.19) c=vec3(.82);
     if(abs(y-lamp.x+.37)<.018) c*=.4;
     if(y<1.14 && az<.39 && y>.5) c=rubber;
@@ -196,9 +201,9 @@ void cabFinish(inout vec3 c,inout vec3 glow,int t,int f,bool selected,bool front
   #ifdef TRAIN_EXPRESS
     lens.x-=.83*lens.y; lens.y*=.81;
   #endif
-  float surround=frame(lens+vec2(.99*r,0.),vec2(2.38*r,1.38*r),r*.83);
+  float surround=frame(lens+vec2(.99*r,0.),vec2(2.38*r,1.38*r),loco?.024:r*.83);
   if(surround<.022) {
-    c=surround>0.?vec3(.27):rubber;
+    c=surround>0.?vec3(.27):loco?vec3(.06):rubber;
     float main=length(lens)/r, red=length(lens+vec2(1.99*r,0.))/r;
     if(main<1.) {
       c=main>.82?vec3(.26):vec3(.91,.92,.84);
