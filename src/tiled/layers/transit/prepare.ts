@@ -67,7 +67,7 @@ function build(ctx: LayerBuildContext) {
           departureDisplay(city.rail!, table, p.platform, BOARD_TIME_S, undefined, true),
         ]),
     );
-    tramStops = placeTramStops(city, source);
+    tramStops = placeTramStops(city, source, stations.slabs);
     if (frankfurt) for (const stop of tramStops) stop.brand = 'vgf';
     // The crossings at rest (aspect 0: open, lamps dark): the tiled view runs no trains.
     const levelCrossings = new LevelCrossings3D(city.rail.facilities ?? [], heights, city.rail);

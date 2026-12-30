@@ -1642,7 +1642,7 @@ export class Scene3D {
       this.stations = new Stations3D(furniture, city.rail, table, geometry.heights);
       this.content.add(this.stations.group);
       yield 'stations';
-      const tramStops = placeTramStops(city, renderedSource);
+      const tramStops = placeTramStops(city, renderedSource, furniture.slabs);
       this.tramStops = new TramStops3D(tramStops, geometry.heights);
       this.content.add(this.tramStops.group);
       // Illuminated name boards and screens stay lit after dark; other unlit faces are shaded.
@@ -5216,15 +5216,15 @@ export class Scene3D {
       this.walkers.setSnapshot(snapshot.walkers, this.geometry.heights);
       const platforms = this.stations?.platforms;
       const people = snapshot.walkers;
-      if (people && platforms?.slabs.length) {
+      if (people && platforms) {
         // Walker picking reads this same instance matrix.
         const matrices = this.walkers.mesh.instanceMatrix.array;
         for (let i = 0; i < people.count; i++) {
           const p = { x: people.x[i]!, y: people.y[i]! };
           const slab = platforms.at(p, people.layer[i]);
-          if (slab)
-            matrices[16 * i + 13] =
-              this.geometry.heights.terrain.groundAt(p.x, p.y) + platformLevel(slab, p);
+          const z = slab ? platformLevel(slab, p) : this.tramStops?.islandLevel(p, people.layer[i]);
+          if (z !== undefined)
+            matrices[16 * i + 13] = this.geometry.heights.terrain.groundAt(p.x, p.y) + z;
         }
       }
     }
@@ -5241,7 +5241,12 @@ export class Scene3D {
     labels.pointHeight = (p) => {
       const s = platforms.at(p);
       // MapIcons adds the layer itself on platform reference chips.
-      return ground(p) + (s ? platformLevel(s, p) - (stations.has(p) ? 0 : s.layer * 5) : 0);
+      return (
+        ground(p) +
+        (s
+          ? platformLevel(s, p) - (stations.has(p) ? 0 : s.layer * 5)
+          : (this.tramStops?.islandLevel(p) ?? 0))
+      );
     };
   }
   /** TASK-111: the Pedestrians layer. */

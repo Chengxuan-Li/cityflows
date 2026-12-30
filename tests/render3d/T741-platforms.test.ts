@@ -14,6 +14,8 @@ import {
 import { buildCity } from '../../src/fixtures/build-city';
 import { trackRise } from '../../src/render3d/track-rise';
 import { buildRail, pickRail3D } from '../../src/render3d/rail';
+import { placeTramStops } from '../../src/render/tram-stops';
+import { TramStops3D } from '../../src/render3d/tram-stops';
 import { railBrand } from '../../src/render/rail-brands';
 import type { CityGeometry } from '../../src/render/types';
 import { createGeoReference } from '../../src/geo/projection';
@@ -257,6 +259,19 @@ test.each(['bridge', 'tunnel', 'tram'] as const)('T741 a 2 m line follows its %s
       },
     },
   };
+  if (kind === 'tram')
+    city.rail.tramStops = {
+      stop: {
+        id: 'stop',
+        name: 'Stop',
+        lines: ['11'],
+        layer,
+        tracks: ['t'],
+        halts: [{ track: 't', pos: { x: 100, y: 0 } }],
+        platform: { kind: 'mapped', platform: 'p' },
+        osmIds: [],
+      },
+    };
   const result = compile(city);
   if (!result.ok) throw Error('compile');
   const cc = result.compiled,
@@ -264,6 +279,14 @@ test.each(['bridge', 'tunnel', 'tram'] as const)('T741 a 2 m line follows its %s
     rise = trackRise(cc, h),
     graph = cc.rail!;
   const [s] = platformSlabs(graph, h, rise);
+  if (kind === 'tram') {
+    const stops = placeTramStops(cc, city, [s!]);
+    expect(stops[0]!.shared).toBe(s);
+    const tram = new TramStops3D(stops, cityHeights(cc, city), canvas);
+    expect(tram.islandLevel({ x: 100, y: 4 })).toBeUndefined();
+    const standalone = new TramStops3D(placeTramStops(cc, city), cityHeights(cc, city), canvas);
+    expect(standalone.islandLevel({ x: 100, y: 4 })).toBeCloseTo(0.25);
+  }
   const ys = s!.rings[0]!.map((v) => v.y);
   expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(2);
   expect(s!.tunnel).toBe(kind === 'tunnel');

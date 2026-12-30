@@ -135,7 +135,7 @@ fadePaint(rail.paint.material, detail.radius);
 scene.add(rail.group, detail.group, detail.samples);
 await Promise.all([document.fonts.load('700 32px Arimo'), document.fonts.load('400 32px Arimo')]);
 const furniture = placeStationFurniture(cc, city, platformSlabs(graph, rail.heights!, rise));
-const stops = placeTramStops(cc, city);
+const stops = placeTramStops(cc, city, furniture.slabs);
 if (brand !== 'db' && brand !== 'vgf' && brand !== 'generic') throw Error('Unknown station brand');
 for (const p of [...furniture.platforms, ...furniture.entrances]) p.brand = brand;
 for (const stop of stops) stop.brand = brand === 'generic' ? 'generic' : 'vgf';

@@ -116,17 +116,21 @@ export function platformSlabs(
     const { sbahn, mainline, metro, tram } = calls.get(p.id)!;
     const height = tram ? 0.3 : sbahn && !mainline && !metro ? 0.96 : 0.76;
     const n = Math.max(1, Math.ceil(length / 3));
+    let bed = 0;
     const profile = Array.from({ length: n + 1 }, (_, k) => {
       const v = s?.[Math.round((k * (s.length - 1)) / n)] ?? first;
       let z = p.layer * 5 + railTopM.rail,
         best = Infinity;
+      let top = railTopM.rail;
       for (const t of near) {
         const q = nearestOnPolyline(t.line, v);
         if (q.away < best) {
           best = q.away;
-          z = railHeightAt(heights, t, q.along) + rise(t.idx, q.along);
+          top = rise(t.idx, q.along);
+          z = railHeightAt(heights, t, q.along) + top;
         }
       }
+      bed = Math.max(bed, top);
       return z + height;
     });
     slabs.push({
@@ -139,7 +143,7 @@ export function platformSlabs(
       length,
       tunnel: near.length > 0 && near.every((t) => heights.grades[t.idx] === 'tunnel'),
       rise: profile.every((z) => z === profile[0]) ? [profile[0]!] : profile,
-      depth: height + (tram ? railTopM.tramBed : railTopM.rail),
+      depth: height + bed,
       trackSide: cut(outlines, buffer(5)),
       ramp: length > 32 ? 2.5 : 0,
     });

@@ -4,12 +4,13 @@ import {
   headingAtDistance,
   nearestOnPolyline,
   pointAtDistance,
+  pointInPolygon,
   polylineLength,
   vertexNormals,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
-import { platformRing, spine, type FurnitureBox } from './station-furniture';
+import { platformRing, spine, type FurnitureBox, type PlatformSlab } from './station-furniture';
 import { railBrand, type RailBrand } from './rail-brands';
 import type { CityGeometry } from './types';
 
@@ -35,6 +36,8 @@ export interface TramMark extends FurnitureBox {
 export interface TramStopPlacement {
   brand?: RailBrand;
   bench?: boolean;
+  /** A rail platform used by a tram too. Its clipped deck replaces the separate island. */
+  shared?: PlatformSlab;
   stop: string;
   name: string;
   lines: string[];
@@ -70,11 +73,16 @@ export function tramStopCounts(placements: readonly TramStopPlacement[]) {
 }
 
 /** Placement is a pure function of the stops, their islands and the tram tracks they serve. */
-export function placeTramStops(city: CompiledCity, source: CityGeometry): TramStopPlacement[] {
+export function placeTramStops(
+  city: CompiledCity,
+  source: CityGeometry,
+  slabs?: PlatformSlab[],
+): TramStopPlacement[] {
   const stops = Object.values(source.rail?.tramStops ?? {}).sort((a, b) =>
     a.id.localeCompare(b.id),
   );
   if (!city.rail || !stops.length) return [];
+  const decks = new Map(slabs?.map((s) => [s.platform, s]));
   const tracks = new Map(city.rail.tracks.map((t) => [t.id, t]));
   const platforms = new Map(city.rail.platforms.map((p) => [p.id, p]));
   const { clearM } = tramStopSize;
@@ -83,7 +91,9 @@ export function placeTramStops(city: CompiledCity, source: CityGeometry): TramSt
       stop.platform?.kind === 'mapped'
         ? (platformRing(platforms.get(stop.platform.platform)!.shape) ?? [])
         : (stop.platform?.ring ?? []);
+    const shared = stop.platform?.kind === 'mapped' ? decks.get(stop.platform.platform) : undefined;
     const placement: TramStopPlacement = {
+      ...(shared && { shared }),
       brand: railBrand(source, 'tram'),
       bench: stop.bench !== false,
       stop: stop.id,
@@ -153,7 +163,11 @@ export function placeTramStops(city: CompiledCity, source: CityGeometry): TramSt
       ].every(([i, j]) => {
         const dx = (i! * b.length) / 2,
           dy = (j! * b.width) / 2;
-        return deepInside({ x: b.x + dx * c - dy * sn, y: b.y + dx * sn + dy * c }, ring, clearM);
+        const pos = { x: b.x + dx * c - dy * sn, y: b.y + dx * sn + dy * c };
+        return (
+          deepInside(pos, ring, clearM) &&
+          (!shared || shared.rings.reduce((inside, r) => pointInPolygon(pos, r) !== inside, false))
+        );
       });
     };
     // The side of the island facing the tracks it serves; everything else stands at the back.

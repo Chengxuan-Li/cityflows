@@ -15,7 +15,10 @@ import { tramStopColors } from '../render/layers/tram-stops';
 import type { FurnitureBox } from '../render/station-furniture';
 import { tramStopCounts, tramStopSize, type TramStopPlacement } from '../render/tram-stops';
 import type { cityHeights } from './heights';
-import { paving } from './platforms';
+import Flatbush from 'flatbush';
+import { boxOf, preparePolygon } from '../geo/polyline';
+import type { Vec2 } from '../geo/vec2';
+import { paving, platformLevel } from './platforms';
 import { liveries } from '../render/rail-brands';
 import { lineBadge } from '../render/line-badges';
 import { Equipment } from './station-amenities';
@@ -40,6 +43,7 @@ export class TramStops3D {
   readonly counts: ReturnType<typeof tramStopCounts>;
   /** The text of every board and display, for tests. */
   readonly texts: string[] = [];
+  readonly islandLevel: (p: Vec2, layer?: number) => number | undefined;
 
   constructor(
     placements: readonly TramStopPlacement[],
@@ -64,6 +68,21 @@ export class TramStops3D {
       tri([pts[0]!, pts[2]!, pts[3]!], hex, shade);
     };
     const { islandM } = tramStopSize;
+    const islands = placements.filter((p) => p.ring.length && !p.shared);
+    const index = islands.length ? new Flatbush(islands.length) : null;
+    const contains = islands.map((p) => {
+      const b = boxOf(p.ring);
+      index!.add(b.minX, b.minY, b.maxX, b.maxY);
+      return preparePolygon(p.ring);
+    });
+    index?.finish();
+    this.islandLevel = (p, layer) => {
+      for (const i of index?.search(p.x, p.y, p.x, p.y) ?? []) {
+        const stop = islands[i]!;
+        if ((layer === undefined || stop.layer === layer) && contains[i]!(p))
+          return stop.layer * 5 + islandM;
+      }
+    };
 
     const parts = new Parts(),
       lights = new Parts(),
@@ -73,7 +92,7 @@ export class TramStops3D {
       trim = new Signs();
     const equipment = new Equipment(parts, lights, trim);
     for (const p of placements) {
-      if (p.ring.length) {
+      if (p.ring.length && !p.shared) {
         const ring = p.ring.slice(0, -1);
         const top = (v: { x: number; y: number }, lift = 0): [number, number, number] => [
           v.x,
@@ -141,7 +160,12 @@ export class TramStops3D {
       }
       const brand = p.brand ?? 'generic',
         { metal, plate } = liveries[brand];
-      const pose = (b: FurnitureBox) => ({ ...b, z: grade(b.x, b.y, p.layer) + islandM });
+      const pose = (b: FurnitureBox) => ({
+        ...b,
+        z: p.shared
+          ? heights.terrain.groundAt(b.x, b.y) + platformLevel(p.shared, b)
+          : grade(b.x, b.y, p.layer) + islandM,
+      });
       for (const box of p.boards) {
         const b = pose(box);
         const w = box.length;
