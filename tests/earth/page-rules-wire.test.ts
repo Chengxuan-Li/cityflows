@@ -93,7 +93,7 @@ it('applies rules from elsewhere as a change in the panel', async () => {
     rebuild();
     expect(wire.counted()).toEqual({ changed, counting: false });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(decodeRules(addresses.at(-1)!)).toEqual(next);
+    expect(decodeRules(addresses.at(-1)!)).toEqual({ ...next, credit: undefined });
     seen.push([element.querySelector('.side-count').textContent, addresses.at(-1)]);
     // The panel knows its own change already.
     expect(panel.given.at(-1)).toEqual(how === 'panel' ? own : next);
@@ -135,43 +135,49 @@ const copied = () => {
   if (!read.ok) throw new Error(read.errors.join());
   return read.rules;
 };
-const claim = `says: by ${packTerms.author}`;
+const given = `source given: ${packTerms.source}, ${packTerms.licence}`;
+const claim = `says: by ${packTerms.author}; ${given}`;
+const theirs = `${own.name} (a visitor’s)`;
+const regional = `Regional style: ${own.name}`;
 
 it('titles rules by where they came from, whatever they claim', async () => {
   const { wire, element } = await setUp();
   const said = () =>
     ['.side-name', '.side-credit'].map((n) => element.querySelector(n).textContent);
-  const regional = `Regional style: ${own.name}`;
   expect(said()).toEqual([regional, packTerms.credit]);
   panel.change!(named({ ...own, name: `${own.name} (changed)`, roofPitchDeg: 60 }));
   expect(said()).toEqual([`${regional} (changed)`, packTerms.credit]);
 
   wire.apply(copied());
+  expect(said()).toEqual([`Pasted rules: ${theirs}`, claim]);
+  // For the building's card.
+  expect(wire.told()!.whose.name).toBe(`${own.name} (a visitor’s rules)`);
+  expect(wire.told(true)!.whose.name).toBe(own.name);
+  // Even if a file got through with the library's credit and the set's very name.
+  wire.apply({ ...copied(), ...packTerms, name: own.name, roofPitchDeg: 50 });
   expect(said()).toEqual([`Pasted rules: ${own.name}`, claim]);
-  expect(wire.told()!.whose).not.toHaveProperty('credit');
   // A slider moved in them makes them no more ours.
-  panel.change!(named({ ...copied(), name: `${own.name} (changed)`, roofPitchDeg: 60 }));
-  expect(said()).toEqual([`Pasted rules: ${own.name} (changed)`, claim]);
+  panel.change!(
+    named({ ...copied(), ...packTerms, name: `${theirs} (changed)`, roofPitchDeg: 60 }),
+  );
+  expect(said()).toEqual([`Pasted rules: ${theirs} (changed)`, claim]);
 
   element.querySelector('.side-own').dispatchEvent(new Event('click'));
   expect(said()).toEqual([regional, packTerms.credit]);
 });
 
 it('does so for the rules of a link, by their values', async () => {
-  const said = async (link: string) => {
-    const { wire } = await setUp(link);
-    return wire.told()!.whose;
+  const said = async (rules: Rules) => {
+    const { wire } = await setUp(encodeRules(rules));
+    const { title, line } = wire.told()!.whose;
+    return [title, line];
   };
   const moved = named({ ...own, name: `${own.name} (changed)`, defaultHeightM: 20 });
-  expect(await said(encodeRules(moved))).toEqual({
-    title: `Regional style: ${own.name} (changed)`,
-    name: `${own.name} (changed)`,
-    credit: packTerms.credit,
-  });
-  const title = `Rules from a visitor: ${own.name}`;
-  expect(await said(encodeRules(copied()))).toEqual({ title, name: title, claim });
-  // Its name is not taken from the link either where the values are the place's.
-  expect((await said(encodeRules({ ...moved, name: 'Official' }))).title).toBe(
-    `Regional style: ${own.name} (changed)`,
-  );
+  // The source is told, as its licence asks.
+  expect(await said(moved)).toEqual([`${regional} (changed)`, given]);
+  // The place's name is not taken from the link.
+  expect(await said({ ...moved, name: 'Official' })).toEqual([`${regional} (changed)`, given]);
+  expect(await said(copied())).toEqual([`Rules from a visitor: ${theirs}`, claim]);
+  const other = rulesFor('FR', 'FR-BRE');
+  expect(await said(other)).toEqual([`Regional style: ${other.name}`, packTerms.credit]);
 });

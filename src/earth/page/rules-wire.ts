@@ -81,9 +81,9 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
       // An `r` that could not be read, or is the place's own, goes out of the address.
       keepAddress();
     }
-    const { title, credit, claim } = whose(now, rules.origin, own);
+    const { title, line = '' } = whose(now, rules.origin, own);
     part('name').textContent = title;
-    part('credit').textContent = credit ?? claim ?? '';
+    part('credit').textContent = line;
     // Rules that came with the address are what the panel goes back to: this goes to the place's.
     part('own').hidden = given.version === own.version;
   }
@@ -196,7 +196,7 @@ export function wireRules({ element, map, camera, setRules, keepAddress, link, o
       const { own, changed, origin } = rules;
       if (!own) return undefined;
       const now = before ? own : (changed ?? own);
-      return { rules: now, whose: whose(now, before ? 'place' : origin, own) };
+      return { rules: now, whose: whose(now, now === own ? 'place' : origin, own) };
     },
     apply,
     /** What the last change did to the buildings in view; none before the first one here. */

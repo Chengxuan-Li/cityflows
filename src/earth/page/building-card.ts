@@ -209,9 +209,8 @@ export function wireCard({ map, town, compare, features, told, panel, minZoom }:
     notes.push(list);
     if (building.parts?.length)
       notes.push(make('p', '', `Mapped in ${building.parts.length} parts; this is the largest.`));
-    const whose = now.whose.credit ?? now.whose.claim;
-    if (whose && lines.some(({ from }) => from.startsWith('rule')))
-      notes.push(make('p', '', whose));
+    const { line } = now.whose;
+    if (line && lines.some(({ from }) => from.startsWith('rule'))) notes.push(make('p', '', line));
     const { overture, osm, dataset } = sourceOf(building);
     if (osm) {
       const link = make('a', '', osm.name);

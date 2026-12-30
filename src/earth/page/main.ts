@@ -11,6 +11,7 @@ import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View }
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { wireCard } from './building-card';
 import { wireCompare } from './compare';
+import { retryMap } from './map-retry';
 import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
 import { createStream, RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
@@ -58,6 +59,7 @@ const map = new GlMap({
   canvasContextAttributes: { antialias: true },
 });
 map.on('error', ({ error }) => console.warn('map', error.message));
+retryMap(map);
 
 const town = new TownLayer();
 map.on('load', () => map.addLayer(town, FIRST_NAMES));
@@ -248,20 +250,38 @@ function keepAddress() {
 
 const tilesUrl = () => map.getSource<VectorTileSource>(MAP_SOURCE)?.tiles?.[0];
 
-/** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. They
- * are some megabytes, so on a slow link the first buildings' data goes before them. */
+/** A link that takes longer for the first tiles (about 0.7 MB) has none to spare. */
+const SLOW_LINK_MS = 600;
+
+/** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. On a
+ * slow link the order counts: the streets under the first buildings go with those buildings' data,
+ * then come the streets round them, and what is left of the way last. */
 async function readAhead(view: View) {
-  if (view.zoom >= MIN_ZOOM) {
-    const { z, x, y } = tileAt(view.lon, view.lat);
-    const buildings = fetchTileFirst(z, x, y).catch(() => {});
-    await Promise.race([buildings, new Promise((resolve) => setTimeout(resolve, 2000))]);
-  }
   const url = tilesUrl();
-  if (!url || bound !== view) return;
-  for (const { z, x, y } of tilesOnTheWay(view, map.getZoom()))
-    fetch(url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`), {
-      priority: 'low',
-    }).catch(() => {});
+  if (!url) return;
+  const read = (tiles: { z: number; x: number; y: number }[], priority: RequestPriority) =>
+    Promise.allSettled(
+      tiles.map(async ({ z, x, y }) => {
+        const answer = await fetch(
+          url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`),
+          { priority },
+        );
+        await answer.arrayBuffer();
+      }),
+    );
+  const { under, round, above } = tilesOnTheWay(view, map.getZoom());
+  const { z, x, y } = tileAt(view.lon, view.lat);
+  const buildings = view.zoom >= MIN_ZOOM ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
+  const asked = performance.now();
+  await Promise.all([read(under, 'high'), buildings]);
+  if (bound !== view) return;
+  const rest = read(round, 'low');
+  if (performance.now() - asked > SLOW_LINK_MS) await rest;
+  if (bound === view)
+    void read(
+      above.filter((tile) => tile.z > map.getZoom()),
+      'low',
+    );
 }
 
 /** The codes that choose the regional rules, by the borders of the building data. */

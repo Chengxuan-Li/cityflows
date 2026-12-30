@@ -147,8 +147,9 @@ describe('the rules in the address', () => {
     const next = higher(brittany);
     rules.change(next);
     const again = await opened(rules.inAddress);
-    expect(again.atOnce).toEqual(next);
-    expect(again.rules.changed).toEqual(next);
+    // All but the credit line, which no link can give itself (rules/origin.ts).
+    expect(again.atOnce).toEqual({ ...next, credit: undefined });
+    expect(again.rules.changed).toEqual({ ...next, credit: undefined });
     expect(again.rules.own).toBe(brittany);
     expect(again.names()).toEqual([next.name]);
   });

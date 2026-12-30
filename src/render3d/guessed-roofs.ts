@@ -3,6 +3,7 @@ import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Materi
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City, RoofShape } from '../schema';
+import { isBlock, outlineM2 } from '../render/building-height';
 import { hasShapes, ruledKind, ruledShape, ruledSlope, type BuildingLook } from './building-look';
 import { addRange, type RoofSource, type SourceRange } from './context';
 import {
@@ -122,8 +123,11 @@ export function guessRoof(
   if (mappedRoofShape(piece.roof) || verdict?.roof === 'flat' || verdict?.roof === 'mapped') return;
   const sub = piece.sub ?? '';
   // The rules' shares, where they give any and the building is of a kind that follows them.
+  const block = !!look && isBlock(piece.sub, outlineM2(piece.rings));
   const ruled =
-    look && hasShapes(look) && ruledKind(sub) ? ruledShape(look, buildingSeed(piece)) : undefined;
+    look && hasShapes(look, block) && ruledKind(sub)
+      ? ruledShape(look, buildingSeed(piece), block)
+      : undefined;
   if (ruled === 'flat') return;
   const heightM = tagTopM(piece);
   if (piece.rings.length !== 1)

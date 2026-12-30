@@ -92,8 +92,8 @@ export class PlaceRules {
       if (!codes) return;
       this.own = rules;
       if (this.changed?.version === rules.version) this.changed = undefined;
-      if (!this.changed || (this.origin === 'link' && isChangeOf(this.changed, rules)))
-        this.origin = 'place';
+      if (!this.changed) this.origin = 'place';
+      else if (this.origin === 'link' && isChangeOf(this.changed, rules)) this.origin = 'moved';
       onNews();
     };
     const codes = await Promise.race([found, late]);
