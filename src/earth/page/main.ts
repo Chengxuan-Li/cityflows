@@ -9,8 +9,9 @@ import { countryAt, fetchTile, fetchTileFirst, onSourceChange, stats, warm } fro
 import { MAX_PITCH, MAX_ZOOM, readAddress, writeAddress, type Place, type View } from './address';
 import { arrivalAt, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { retryMap } from './map-retry';
+import { wireCompare } from './compare';
 import { FIRST_NAMES, MAP_SOURCE, mapStyle } from './map-style';
-import { createStream } from './ring-stream';
+import { createStream, RingStream } from './ring-stream';
 import { search, searchCredits, type Found } from './place-service';
 import { wireRules } from './rules-wire';
 import { bindSearch, remembering } from './search';
@@ -107,14 +108,38 @@ const rules = wireRules({
   setRules: (next) => stream.setRules(next),
   keepAddress,
   link: () => new URL(addressOf(bound ?? viewOf()), location.href).href,
+  onRules: (own, changed) => compare.setRules(own, changed),
 });
+const detailOf = (distanceM: number) =>
+  small || distanceM > TOWN_REACH_M ? ('light' as const) : ('town' as const);
 const stream = createStream({
   fetchTile: rules.first(withCountry(fetchTile)),
   fetchTileFirst: rules.first(withCountry(fetchTileFirst)),
   newWorker,
   rules: plain,
   maxBytes: room,
-  detailOf: (distanceM) => (small || distanceM > TOWN_REACH_M ? 'light' : 'town'),
+  detailOf,
+});
+/** The town under the place's own rules beside it, while the visitor compares. */
+const compare = wireCompare({
+  map,
+  town,
+  panel: element('rules'),
+  camera: () => cameraOf(bound ?? viewOf()),
+  // The large one is 128 MB on the graphics card, the small one 32.
+  shadowPx: small || gigabytes < 8 ? 2048 : 4096,
+  // Tiles are read once for both: this one asks for the full answers, which are kept.
+  stream: (own) =>
+    new RingStream(
+      {
+        fetchTile: withCountry(fetchTile),
+        newWorker,
+        rules: own,
+        maxBytes: Math.max(room / 3, room - town.report().bytes),
+        detailOf,
+      },
+      small ? 1 : 3,
+    ),
 });
 
 let pending = 0;
@@ -136,13 +161,18 @@ const cameraOf = (view: View): Camera => ({
   heightPx: map.getContainer().clientHeight,
   minZoom: MIN_ZOOM,
 });
-const look = () => stream.setView(cameraOf(bound ?? viewOf()));
+const look = () => {
+  const camera = cameraOf(bound ?? viewOf());
+  stream.setView(camera);
+  compare.setView(camera);
+};
 
 let again: ReturnType<typeof setTimeout> | undefined;
 stream.onChange = (change) => {
   for (const tile of change.dropped) town.remove(tile);
   for (const built of [...change.added, ...change.rebuilt]) town.add(built);
   rules.heard(change);
+  compare.heard(change);
   pending = change.pending;
   failures = change.failed.map(({ error }) => error);
   if (failures.length) {
@@ -208,18 +238,21 @@ function keepAddress() {
 
 const tilesUrl = () => map.getSource<VectorTileSource>(MAP_SOURCE)?.tiles?.[0];
 
+/** A link that takes longer for the first tiles (about 0.7 MB) has none to spare. */
+const SLOW_LINK_MS = 600;
+
 /** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. On a
  * slow link the order counts: the streets under the first buildings go with those buildings' data,
  * then come the streets round them, and what is left of the way last. */
 async function readAhead(view: View) {
   const url = tilesUrl();
   if (!url) return;
-  const read = (tiles: { z: number; x: number; y: number }[]) =>
+  const read = (tiles: { z: number; x: number; y: number }[], priority: RequestPriority) =>
     Promise.allSettled(
       tiles.map(async ({ z, x, y }) => {
         const answer = await fetch(
           url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`),
-          { priority: 'low' },
+          { priority },
         );
         await answer.arrayBuffer();
       }),
@@ -227,10 +260,16 @@ async function readAhead(view: View) {
   const { under, round, above } = tilesOnTheWay(view, map.getZoom());
   const { z, x, y } = tileAt(view.lon, view.lat);
   const buildings = view.zoom >= MIN_ZOOM ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
-  await Promise.all([read(under), buildings]);
+  const asked = performance.now();
+  await Promise.all([read(under, 'high'), buildings]);
   if (bound !== view) return;
-  await read(round);
-  if (bound === view) void read(above.filter((tile) => tile.z > map.getZoom()));
+  const rest = read(round, 'low');
+  if (performance.now() - asked > SLOW_LINK_MS) await rest;
+  if (bound === view)
+    void read(
+      above.filter((tile) => tile.z > map.getZoom()),
+      'low',
+    );
 }
 
 /** The codes that choose the regional rules, by the borders of the building data. */
@@ -390,6 +429,7 @@ window.earth = {
   times,
   report: () => ({
     ...town.report(),
+    before: compare.report(),
     room,
     pending,
     failures,
