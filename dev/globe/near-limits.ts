@@ -278,10 +278,10 @@ export const landKinds: { name: string; of: ReadonlySet<string>; most: OfAreas }
 export const MOST_LAND_CORNERS = TIMES * 9_621;
 /** The boxes round the areas of the land, square metres: woods and fields are planted by their size. */
 export const MOST_LAND_M2 = TIMES * 8.9e6;
-/** The corners that all trees which may be tried are held against (near-work.ts), some 45 of them in a
- * microsecond. It is not twice what was met, 2.2e9 in wooded hills by Tokyo, so there is little to take away: those
- * have their trees after a quarter of the tries at the most, but woods that lie over one another need them all, and
- * take one and a half minutes, with a pause after every 500. */
+/** What all trees that may be tried are held against (near-work.ts), some 60 corners in a microsecond. It is 1.7
+ * times what was met, 2.3e9 in wooded hills west of Tokyo, and cannot be much less: those have their trees after a
+ * few of the tries, but woods that lie over one another need them all, and take a minute, with a pause after every
+ * 500. */
 export const MOST_TRIED = 4e9;
 /** The corners of the roads and junctions that are cut out of all paths (near-work.ts): four times those of
  * central Tokyo. They are cut in one stage, some ten in a microsecond. */

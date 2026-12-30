@@ -18,10 +18,12 @@ import { boxOf, type Limits } from './units';
 /** Its `treeCap`, and how often it tries for each tree that there is to be. */
 export const MOST_TREES = 60_000,
   A_TREE = 40;
-/** What a try takes that is held against nothing, in corners of its own wood. */
+/** What a try takes that is held against nothing, in units of some 20 ns. */
 const A_TRY = 200;
-/** How many corners of what no tree may stand on take as long as one of its own wood. */
-const OF_OTHERS = 10;
+/** A corner of its own wood: whether it is within, and how near it is to the edge. */
+const OF_OWN = 2;
+/** And of what no tree may stand on, of which most is passed by its box. */
+const OF_OTHERS = 0.1;
 /** The least that street trees stand apart, metres, and shrubs in a hedge. */
 const STREET_M = 12,
   HEDGE_M = 1;
@@ -52,7 +54,7 @@ function planted(feature: ContextFeature & { kind: 'area' }) {
   } else if (cover) tries = Math.min(MOST_TREES, areaOf(outer) / cover.m2) * A_TREE;
   // On either side of the margin, and first a place on it: its outline is gone through three times.
   const margin = edge ? (2 * polylineLength(outer)) / edge.spacingM : 0;
-  return { tries: tries + margin, work: tries * corners + margin * 3 * corners };
+  return { tries: tries + margin, work: (tries + 3 * margin) * corners * OF_OWN };
 }
 
 /** Cells over the ground of a block, and past it those at its edge: what lies in one box lies in one cell. */
@@ -143,7 +145,7 @@ export function triedOf(told: Omit<Told, 'geo' | 'region' | 'ground' | 'rail'>) 
   const sums = others.sums();
   for (const { box, tries: n } of tries) {
     const { sum, cells } = sums(box);
-    work += n * (A_TRY + sum / cells / OF_OTHERS);
+    work += n * (A_TRY + (sum / cells) * OF_OTHERS);
   }
   return work;
 }
