@@ -62,6 +62,15 @@ export const styleBits = {
   terminal: 8388608,
 } as const;
 
+/** TASK-735: whether a building geometry's `uv` (2 a vertex, the style in `y`) has a themed wall,
+ * for its material's `CF_THEMES` (context.ts `buildingMaterial`). */
+export function hasThemedWalls(uv: ArrayLike<number> | undefined) {
+  if (uv)
+    for (let i = 1; i < uv.length; i += 2)
+      if (Math.floor(uv[i]! / styleBits.themed) % 2) return true;
+  return false;
+}
+
 /** The street storey: none (as the storeys above), shopfronts under a fascia, or a darker stone
  * base with the doors. */
 export const grounds = { none: 0, shop: 1, base: 2 } as const;

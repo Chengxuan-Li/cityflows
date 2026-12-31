@@ -30,7 +30,7 @@ import {
   type WeatherPreset,
 } from '../render/lighting';
 import { cloudBodyGlsl, cloudColors, sharedNoise } from '../render3d/clouds';
-import type { CloudLayer, Weather } from '../render3d/effects';
+import { passReady, type CloudLayer, type Weather } from '../render3d/effects';
 import { weatherBalance } from '../render3d/weather';
 import type { StylePass } from '../render3d/style-pass';
 import { looks } from '../render3d/style-looks';
@@ -729,6 +729,7 @@ export function createTiledClouds(
     }),
   );
   bake.frustumCulled = false;
+  const bakeScene = new Scene().add(bake);
 
   let layer: TiledCloudLayer | null = null;
   let on = false;
@@ -751,11 +752,13 @@ export function createTiledClouds(
     const previous = renderer.getRenderTarget();
     try {
       renderer.setRenderTarget(field);
-      renderer.render(bake, camera);
+      // TASK-735: once its program is linked (it starts here; the first frames go without).
+      if (!passReady(renderer, bakeScene, camera, bake.material)) return;
+      renderer.render(bakeScene, camera);
+      baked = true;
     } finally {
       renderer.setRenderTarget(previous);
     }
-    baked = true;
   }
 
   /** Whether any ray of the view can meet the layer: none from under it with the whole view below

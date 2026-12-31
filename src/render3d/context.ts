@@ -508,16 +508,20 @@ export function fadeToFocus(
  * seed, by the pattern of `windowLit` in `render/lighting.ts`. TASK-713: each vertex's colour is
  * its entry in `palette` (building-palette.ts), or its own where its index is 0. TASK-722: or a
  * palette uniform the app shares and points at a tile's texture as it draws; without a palette
- * the material reads its vertices' own colours (`CF_PALETTE`). */
+ * the material reads its vertices' own colours (`CF_PALETTE`). TASK-735: `themed` where a
+ * design theme may draw its walls (facade-style.ts `hasThemedWalls`): the model city's code for
+ * them is compiled in only then (`CF_THEMES`, style-looks.ts). */
 export function buildingMaterial(
   windowColour = style.buildings.window as number,
   palette?: BuildingPalette | PaletteUniform,
+  themed = false,
 ) {
   const material = new MeshLambertMaterial({ vertexColors: true });
   // Not in userData, which a copy (style-pass.ts) clones through JSON.
   const entries: PaletteUniform =
     palette && 'owners' in palette ? { value: palette.texture } : (palette ?? { value: undefined });
   if (palette) material.defines = { ...material.defines, CF_PALETTE: '' };
+  if (themed) material.defines = { ...material.defines, CF_THEMES: '' };
   material.userData.lights = {
     windowShare: { value: 0 },
     windowGlow: { value: 0 },

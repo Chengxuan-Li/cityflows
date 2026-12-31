@@ -47,6 +47,7 @@ import {
   filmicGrain,
   filmicLook,
   FrameEffects,
+  passReady,
   skyGlsl,
   skyUniforms,
   type EffectsFrame,
@@ -714,6 +715,10 @@ export class StylePass {
   private wanted: DrawnMapStyle = 'standard';
   private shown: DrawnMapStyle = 'standard';
   private ready: Promise<void> = Promise.resolve();
+  /** TASK-735: whether the variants carry the surfaces' cover code (`surfaceCover`), as drawn
+   * and as wanted (`setCover`). */
+  private coverShown = false;
+  private coverWanted = false;
   private readonly uniforms = {
     styleSun: { value: 1 },
     styleNight: { value: 0 },
@@ -770,7 +775,7 @@ export class StylePass {
   /** The sun's direction in the world, for `styleSunView` in another camera's view. */
   private readonly sunWorld = new Vector3(0, 1, 0);
   /** Per material, its variant in each style (the material itself where it has none). */
-  private readonly copies = new Map<Material, Map<DrawnStyle, Material>>();
+  private readonly copies = new Map<Material, Map<string, Material>>();
   private readonly blends = new Map<Material, Blend | null>();
   private frame?: {
     target: WebGLRenderTarget;
@@ -826,7 +831,7 @@ export class StylePass {
       this.shown = style;
       return (this.ready = Promise.resolve());
     }
-    const compiling = this.compileStyled(scene, scene, style, parts, true)!;
+    const compiling = this.compileStyled(scene, scene, style, parts, true, this.coverWanted)!;
     return (this.ready = compiling.then(() => {
       if (this.wanted === style) this.shown = style;
     }));
@@ -835,6 +840,27 @@ export class StylePass {
   /** Resolves once the selected style draws. */
   whenReady() {
     return this.ready;
+  }
+
+  /**
+   * TASK-735: whether the drawn variants take the surfaces' cover code (TASK-581 `surfaceCover`:
+   * snow, wet paving, puddles and what they mirror). It is some 40 % of each lit program's
+   * compile under ANGLE's Direct3D 11 (the street's reflection, TASK-716, most of it) and the
+   * weather is mostly dry, so it is compiled in only once the weather lays water or snow: the
+   * scene's variants with it compile in the background and draw once ready (and without it again
+   * once all is dry, those programs kept).
+   */
+  setCover(on: boolean, scene: Scene, parts: StyleParts) {
+    if (on === this.coverWanted) return;
+    this.coverWanted = on;
+    if (!this.surfaceCover || this.wanted === 'standard') {
+      this.coverShown = on;
+      return;
+    }
+    const done = () => {
+      if (this.coverWanted === on) this.coverShown = on;
+    };
+    this.compileStyled(scene, scene, this.wanted, parts, true, on)!.then(done, done);
   }
 
   /** Compiles `scene`'s programs for Standard's draw into the focal blur's target (TASK-510). */
@@ -864,7 +890,7 @@ export class StylePass {
     const style = this.wanted;
     if (style === 'standard') return plain;
     const frame = this.fitFrame();
-    const swapped = this.swap(scene, style, parts);
+    const swapped = this.swap(scene, style, parts, false, this.coverWanted);
     let styled: Promise<unknown> = Promise.resolve();
     scene.add(frame.sky);
     try {
@@ -880,7 +906,10 @@ export class StylePass {
    * (the crop plants, crops.ts): resolves once the GPU has them. */
   prepare(object: Object3D, scene: Scene, style: DrawnMapStyle, parts: StyleParts) {
     if (style === 'standard') return this.renderer.compileAsync(object, this.camera, scene);
-    return this.compileStyled(object, scene, style, parts, true)!;
+    const wanted = this.compileStyled(object, scene, style, parts, true, this.coverWanted)!;
+    // (TASK-735: and as drawn meanwhile, while the cover's variants compile.)
+    if (this.coverShown === this.coverWanted) return wanted;
+    return Promise.all([wanted, this.compileStyled(object, scene, style, parts, true)]);
   }
 
   /** Compiles the shown style's variants, after the scene was rebuilt. */
@@ -898,8 +927,9 @@ export class StylePass {
     style: DrawnStyle,
     parts: StyleParts,
     background: boolean,
+    cover = this.coverShown,
   ) {
-    const swapped = this.swap(object, style, parts, true);
+    const swapped = this.swap(object, style, parts, true, cover);
     try {
       let compiling: Promise<unknown> | undefined;
       this.into(this.fitFrame().target, () => {
@@ -912,7 +942,7 @@ export class StylePass {
     }
   }
 
-  private make(o: Mesh, source: Material, style: DrawnStyle, parts: StyleParts) {
+  private make(o: Mesh, source: Material, style: DrawnStyle, parts: StyleParts, covered: boolean) {
     const e = elementOf(o, style, parts);
     const lambert = source.type === 'MeshLambertMaterial';
     if (!lambert && source.type !== 'MeshBasicMaterial') return source;
@@ -926,7 +956,7 @@ export class StylePass {
       tinted: tintedBy(o, parts),
       cloudShade: lambert && !!this.cloudShade,
     };
-    const cover = lambert && !part.overlay ? this.surfaceCover : null;
+    const cover = lambert && !part.overlay && covered ? this.surfaceCover : null;
     const coverCode = cover?.code(e);
     if (coverCode) part.surfaceCover = coverCode;
     const shade = this.cloudShade;
@@ -1054,14 +1084,15 @@ export class StylePass {
   }
 
   /** The variant `o` draws with in `style`, kept in step with its source. */
-  private variant(o: Mesh, source: Material, style: DrawnStyle, parts: StyleParts) {
+  private variant(o: Mesh, source: Material, style: DrawnStyle, parts: StyleParts, cover: boolean) {
     let copies = this.copies.get(source);
     if (!copies) {
       this.copies.set(source, (copies = new Map()));
       source.addEventListener('dispose', this.forget);
     }
-    let copy = copies.get(style);
-    if (!copy) copies.set(style, (copy = this.make(o, source, style, parts)));
+    const key = cover && this.surfaceCover ? `${style}+cover` : style;
+    let copy = copies.get(key);
+    if (!copy) copies.set(key, (copy = this.make(o, source, style, parts, cover)));
     if (copy === source) return source;
     // The scene changes its materials (appearance, night, lights on and off); the copies follow.
     const from = source as Synced,
@@ -1098,7 +1129,13 @@ export class StylePass {
 
   /** Puts every drawn mesh's variant in place (with `hidden`, the hidden ones' too); returns what
    * to put back. */
-  private swap(scene: Object3D, style: DrawnStyle, parts: StyleParts, hidden = false) {
+  private swap(
+    scene: Object3D,
+    style: DrawnStyle,
+    parts: StyleParts,
+    hidden = false,
+    cover = this.coverShown,
+  ) {
     const swapped: [Mesh, Material][] = [];
     const blended: [Material, Blend][] = [];
     // A mesh on none of the layers drawn in colour (the camera's, the reflections') is not drawn
@@ -1120,7 +1157,7 @@ export class StylePass {
         Object.assign(source, blend);
         return;
       }
-      const copy = this.variant(mesh, source, style, parts);
+      const copy = this.variant(mesh, source, style, parts, cover);
       if (copy === source) return;
       swapped.push([mesh, source]);
       mesh.material = copy;
@@ -1451,8 +1488,25 @@ export class StylePass {
         false,
       );
     };
+    // TASK-735: not until the frame's own passes are linked (they start compiling here).
+    this.finish(look, frame, filmic);
+    if (!this.passesReady(frame, blur?.effects)) return;
     if (blur) this.withOverlay(blur.overlay, drawFrame);
     else drawFrame();
+  }
+
+  /** TASK-735: whether the frame pass's and the focal blur's programs are linked, each as `draw`
+   * draws it (effects.ts `passReady`). */
+  private passesReady(frame: NonNullable<StylePass['frame']>, blur: EffectsFrame | undefined) {
+    const { renderer } = this;
+    if (!blur) return passReady(renderer, frame.scene, frame.screen, frame.material);
+    const styled = (this.styled ??= new WebGLRenderTarget(1, 1, { type: HalfFloatType }));
+    let ready = true;
+    this.into(
+      styled,
+      () => (ready = passReady(renderer, frame.scene, frame.screen, frame.material)),
+    );
+    return this.effects.ready(renderer, blur.toneMapped) && ready;
   }
 
   /** The scene in `style`'s variants, into the frame target. */
@@ -1466,6 +1520,7 @@ export class StylePass {
     reflect?: () => void,
   ) {
     const swapped = this.swap(scene, style, parts);
+    const held = this.holdUnready(swapped.swapped, scene, frame.target);
     const autoUpdate = scene.matrixWorldAutoUpdate;
     try {
       // The water's reflection, in the style's variants (`reflected`), before the frame samples it.
@@ -1482,9 +1537,36 @@ export class StylePass {
     } finally {
       scene.matrixWorldAutoUpdate = autoUpdate;
       scene.remove(frame.sky);
+      for (const mesh of held) mesh.visible = true;
       this.restore(swapped);
       sun.shadow.radius = radius;
     }
+  }
+
+  /**
+   * TASK-735: hides, this frame, each drawn mesh whose variant's program is not linked yet, and
+   * starts the program of one not compiled at all (without waiting: the driver links it on its own
+   * threads, KHR_parallel_shader_compile). three would wait for the link at the first draw: the
+   * main thread stood still up to 1.7 s at a time as the view loaded (the ground, water, trees,
+   * trains and aircraft that join without `prepare`, or whose compile outlasts its cap). They show
+   * once their program is ready. Returns the meshes hidden.
+   */
+  private holdUnready(
+    swapped: readonly [Mesh, Material][],
+    scene: Scene,
+    target: WebGLRenderTarget,
+  ) {
+    const held: Mesh[] = [];
+    const { renderer, camera } = this;
+    const programOf = (m: Material) =>
+      (renderer.properties.get(m) as { currentProgram?: { isReady(): boolean } }).currentProgram;
+    for (const [mesh] of swapped) {
+      const material = mesh.material as Material;
+      if (!programOf(material)) this.into(target, () => renderer.compile(mesh, camera, scene));
+      if (programOf(material)?.isReady() === false) held.push(mesh);
+    }
+    for (const mesh of held) mesh.visible = false;
+    return held;
   }
 
   /** Draws `scene` from `camera` (the water's mirrored camera, reflection.ts) in the variants that

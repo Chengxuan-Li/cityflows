@@ -707,8 +707,14 @@ const modelStoreys = `
     float blind = 0.0;
     // Its age (facade-style.ts ages): 1 older, 2 post-war, 3 new.
     float age0 = styled && fk < 0.5 && !g ? mod(floor(sCode / 16.0), 4.0) : 0.0;
-    // TASK-570: a design theme draws the walls (themes/index.ts); its row in the table.
+    // TASK-570: a design theme draws the walls (themes/index.ts); its row in the table. TASK-735:
+    // only where a themed wall may draw (context.ts CF_THEMES): without it the themes' code
+    // compiles out, which halves the program's compile under ANGLE's Direct3D 11.
+    #ifdef CF_THEMES
     bool themed = styled && fk < 0.5 && mod(floor(sCode / 4194304.0), 2.0) > 0.5;
+    #else
+    const bool themed = false;
+    #endif
     float tr = themed ? mod(floor(sCode / 16384.0), 64.0) : 0.0;
     vec4 t0 = themed ? cfTheme(tr, 0) : vec4(0.0);
     if (styled && fk < 3.5) {
