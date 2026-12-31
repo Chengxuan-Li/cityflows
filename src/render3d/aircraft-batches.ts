@@ -12,7 +12,9 @@ import {
 // TASK-359: aircraft parts that share a geometry are drawn together, one instanced draw per
 // geometry and material instead of one draw per aircraft and part. Each part stays in its
 // aircraft's tree, where it is placed, shown or hidden and picked as before, on a layer the
-// cameras do not draw. Instances are not culled to the view: the batches are drawn whole.
+// cameras do not draw. Instances are not culled to the view: a batch is drawn whole, or not at
+// all where its instances' bounds are out of the camera's view (TASK-738: the airport's 70 draws
+// went on at the far end of the region).
 
 /** The layer of the parts the batches draw: raycasts enable it, cameras and lights do not (layer 1
  * is `vehicleShadowLayer`, which the sun draws). */
@@ -95,7 +97,6 @@ export class AircraftBatches {
       const capacity = Math.max(4, 2 ** Math.ceil(Math.log2(count)));
       meshes = batch.meshes = batch.materials.map((material) => {
         const mesh = new InstancedMesh(batch.geometry, material, capacity);
-        mesh.frustumCulled = false;
         mesh.matrixAutoUpdate = false;
         mesh.castShadow = this.casting;
         this.group.add(mesh);
@@ -117,6 +118,11 @@ export class AircraftBatches {
       moved = write(matrices.array as Float32Array, i * 16, matrix.elements) || moved;
     });
     if (moved) matrices.needsUpdate = true;
+    if (moved || meshes[0]!.count !== count || !meshes[0]!.boundingSphere) {
+      meshes[0]!.count = count;
+      meshes[0]!.computeBoundingSphere();
+      for (const mesh of meshes) mesh.boundingSphere = meshes[0]!.boundingSphere;
+    }
     for (const name in batch.parts[0]?.values) {
       const attribute = batch.geometry.getAttribute(name) as InstancedBufferAttribute;
       let changed = false;

@@ -61,7 +61,6 @@ export class ReplayBridges3D {
     );
     for (const mesh of [this.boxes, this.rounds]) {
       mesh.name = mesh === this.boxes ? 'bridge-boxes' : 'bridge-rounds';
-      mesh.frustumCulled = false;
       mesh.matrixAutoUpdate = false;
       this.group.add(mesh);
     }
@@ -96,6 +95,8 @@ export class ReplayBridges3D {
     });
     this.rounds.instanceMatrix.needsUpdate = true;
     if (this.rounds.instanceColor) this.rounds.instanceColor.needsUpdate = true;
+    // (Their bounds with them: not drawn out of the view, TASK-738.)
+    this.rounds.computeBoundingSphere();
     this.drawn.fill(null);
   }
 
@@ -132,6 +133,7 @@ export class ReplayBridges3D {
     if (moved) {
       this.boxes.instanceMatrix.needsUpdate = true;
       if (this.boxes.instanceColor) this.boxes.instanceColor.needsUpdate = true;
+      this.boxes.computeBoundingSphere();
     }
     return moved;
   }

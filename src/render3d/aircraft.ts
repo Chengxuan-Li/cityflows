@@ -367,7 +367,6 @@ export class Aircraft3D {
       new LineBasicMaterial({ color: 0x1b2430, transparent: true, opacity: 0.35 }),
     );
     drop.material.userData.lit = true;
-    drop.frustumCulled = false;
     this.group.add(mesh.root, shadow, drop);
     if (this.casting) castShadows(mesh.root, true);
     return {
@@ -489,6 +488,8 @@ export class Aircraft3D {
         line.setXYZ(0, x, this.elevationM + 0.15, y);
         line.setXYZ(1, x, root.position.y, y);
         line.needsUpdate = true;
+        // (Its bounds with it: not drawn out of the view, TASK-738.)
+        model.drop.geometry.computeBoundingSphere();
       }
       // Spinning parts follow the engines, spooling up and down over a couple of seconds.
       model.spin += ((pose.enginesRunning ? 1 : 0) - model.spin) * Math.min(1, dtS / 1.5);

@@ -130,7 +130,6 @@ export class GroundVehicles3D {
       );
       mesh.name = `ground-${kind}`;
       mesh.count = 0;
-      mesh.frustumCulled = false;
       mesh.matrixAutoUpdate = false;
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       this.meshes.set(kind, mesh);
@@ -190,6 +189,8 @@ export class GroundVehicles3D {
     for (const [key, mesh] of this.meshes) {
       mesh.count = counts.get(key) ?? 0;
       if (mesh.count) mesh.instanceMatrix.needsUpdate = true;
+      // (Its bounds with them: not drawn out of the view, TASK-738.)
+      mesh.computeBoundingSphere();
     }
     geometry.instanceCount = beacon;
     if (beacon) centres.needsUpdate = tints.needsUpdate = true;
