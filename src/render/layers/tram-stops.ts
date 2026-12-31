@@ -1,4 +1,5 @@
 import { Container, Graphics, Text } from 'pixi.js';
+import { liveries } from '../rail-brands';
 import type { FurnitureBox } from '../station-furniture';
 import { tramStopCounts, type TramStopPlacement } from '../tram-stops';
 import { boxCorners, type ViewBounds } from './stations';
@@ -110,7 +111,10 @@ export function drawTramStops(placements: readonly TramStopPlacement[]) {
           .stroke({ color: tramStopColors.roof, width: 0.06, alpha: 0.55 });
       }
     }
-    for (const b of p.boards) detail.poly(boxCorners(b)).fill(tramStopColors.plate);
+    for (const b of p.boards)
+      detail
+        .poly(boxCorners(b))
+        .fill(p.brand === 'vgf' ? liveries.vgf.plate : tramStopColors.plate);
     if (p.display)
       detail
         .poly(boxCorners(p.display))

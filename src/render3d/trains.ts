@@ -37,7 +37,13 @@ import {
   gearSlots,
   type FormationOf,
 } from './train-kit';
-import { builtVariant, trainVariantFor, type TrainVariant } from './train-variants';
+import { TrainAtlas } from './train-atlas';
+import {
+  builtVariant,
+  trainVariantFor,
+  type TrainBrands,
+  type TrainVariant,
+} from './train-variants';
 
 /** TASK-332: a car is drawn as its full model from `enter` pixels along its length and back as
  * the far box below `leave`; the gap keeps a car from flickering between them. */
@@ -78,6 +84,8 @@ export class Trains3D {
   pickMesh: InstancedMesh;
   readonly variants: VariantMeshes[] = [];
   private readonly routeVariant: number[];
+  private readonly atlas = typeof document === 'undefined' ? undefined : new TrainAtlas();
+  private readonly destinations: { out: string | null; back: string | null }[];
   private readonly lights = { value: 0 };
   private readonly matrix = new Matrix4();
   private readonly scale = new Vector3();
@@ -109,12 +117,25 @@ export class Trains3D {
     drivingSide: DrivingSide,
     /** The rail top the wheels stand on above the rail height (`track-rise.ts`); none, 0. */
     private readonly rise?: TrackRise,
+    brands?: TrainBrands,
   ) {
     const used = new Map<TrainVariant, number>();
     this.routeVariant = timetable.routes.map((route) => {
       const variant = builtVariant(trainVariantFor(route, rail, drivingSide));
       if (!used.has(variant)) used.set(variant, used.size);
       return used.get(variant)!;
+    });
+    // The timetable carries stop names, but no plan line names. Use the
+    // last halt on each leg, as the train labels do, never the route ID.
+    this.destinations = timetable.routes.map(({ stops, turnaroundS }) => {
+      const last = stops.at(-1)?.name ?? null;
+      return {
+        out:
+          turnaroundS === undefined
+            ? last
+            : (stops.findLast((s) => s.arrivalS <= turnaroundS)?.name ?? null),
+        back: last,
+      };
     });
     const capacities = new Array<number>(used.size).fill(0);
     for (const d of timetable.departures) {
@@ -124,7 +145,7 @@ export class Trains3D {
         Math.ceil(trainDefaults[r.kind].lengthM / serviceCarLengthM(r.kind));
     }
     for (const [variant, i] of used) {
-      const material = bodyMaterial(variant, this.lights);
+      const material = bodyMaterial(variant, this.lights, this.atlas, brands);
       const meshes: VariantMeshes = {
         formation: formationOf(variant),
         material,
@@ -139,6 +160,7 @@ export class Trains3D {
       this.variants.push(meshes);
       this.grow(meshes, Math.max(1, capacities[i]!));
     }
+    this.variants[0]?.material.addEventListener('dispose', () => this.atlas?.texture.dispose());
     this.pickMesh = this.pickBoxes(
       Math.max(
         1,
@@ -201,6 +223,7 @@ export class Trains3D {
   }
 
   update(trains: TrainPose[], below: boolean, selected: string | null) {
+    this.atlas?.beginFrame();
     this.generation++;
     this.count = 0;
     this.picked.length = 0;
@@ -222,6 +245,10 @@ export class Trains3D {
         (lead.front.x - lead.rear.x) * Math.cos(lead.heading) +
           (lead.front.y - lead.rear.y) * Math.sin(lead.heading) <
         0;
+      const destination = this.destinations[train.route]!;
+      const display = meshes.formation.variant.product
+        ? (this.atlas?.display(null, reversed ? destination.back : destination.out) ?? 0)
+        : 0;
       // Cars clipped at the map's edge are missing from `cars`: find the first one shown, as
       // `trainPoseAt` decides it.
       let first = 0;
@@ -259,6 +286,7 @@ export class Trains3D {
           i * 8,
           fullPoseLengthM,
         );
+        this.cars[i * 4 + 1]! += display * 4;
         const y = this.elevation(car);
         const dx = car.front.x - car.rear.x,
           dy = car.front.y - car.rear.y;

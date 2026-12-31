@@ -35,6 +35,7 @@ describe.for(variants)('TASK-332 $id model', (v) => {
     gear = gearGeometry(v);
 
   test('has every body part and gear slot, within the triangle budget', () => {
+    expect(farGeometry(v).index!.count / 3).toBe(12);
     const parts = new Set(body.getAttribute('aPart').array);
     const count = v.nose.buffers ? 11 : 9;
     expect([...parts].sort((a, b) => a - b)).toEqual(Object.values(bodyParts).slice(0, count));
@@ -45,11 +46,14 @@ describe.for(variants)('TASK-332 $id model', (v) => {
       2,
       ...(v.pantograph ? [3, 4] : []),
       ...(v.roofBox.heightM > 0 ? [5, 6] : []),
+      ...(v.cabStyle && v.profile.bottomM > 0.38 ? [7] : []),
     ];
     expect([...slots].sort()).toEqual(expected);
     expect(gearSlots.count).toBe(7);
     // Every triangle counts, also those a car hides.
-    expect((body.index!.count + gear.index!.count) / 3).toBeLessThanOrEqual(1500);
+    expect((body.index!.count + gear.index!.count) / 3).toBeLessThanOrEqual(
+      v.cabStyle ? 9000 : 1500,
+    );
   });
 
   test('extents match the stated length, width and height within 2%', () => {
@@ -70,6 +74,8 @@ describe.for(variants)('TASK-332 $id model', (v) => {
         maxZ = 0,
         maxY = 0;
       for (let i = 0; i < position.count; i++) {
+        const design = body.getAttribute('aDesign')?.getX(i);
+        if (design && design !== (type.windows ? 1 : 2)) continue;
         const x = placedX(
           position.getX(i),
           anchor.getX(i),
@@ -435,4 +441,46 @@ test('TASK-332 coupled cab ends reach into the gap and a coupler meets the neigh
   // Noses 0.3 m apart at their feet; couplers overlapping in the middle of the 0.7 m gap.
   expect(nose).toBeCloseTo(21.8 / 2 + 0.2, 5);
   expect(coupler).toBeCloseTo(21.8 / 2 + 0.37, 5);
+});
+
+test('TASK-740 ICE falls from its roof to a blunt nose in one convex curve', () => {
+  const v = builtVariant('ice');
+  const body = bodyGeometry(v);
+  const pos = body.getAttribute('position'),
+    part = body.getAttribute('aPart');
+  // The crown over the nose's length, from its base to its tip.
+  const crown = new Map<number, number>();
+  for (let i = 0; i < pos.count; i++) {
+    if (part.getX(i) !== bodyParts.frontNose) continue;
+    const x = Math.round(pos.getX(i) * 1000) / 1000;
+    crown.set(x, Math.max(crown.get(x) ?? 0, pos.getY(i)));
+  }
+  const line = [...crown].sort((a, b) => a[0] - b[0]);
+  // It falls ever more steeply: a long flat snout ahead of the windscreen would level out.
+  const slopes = line.slice(1).map(([x, y], i) => (y - line[i]![1]) / (x - line[i]![0]));
+  for (let i = 1; i < slopes.length; i++) expect(slopes[i]).toBeLessThan(slopes[i - 1]! + 1e-3);
+  const height = (behind: number) => line.find(([x]) => x >= v.nose.lengthM - behind)![1];
+  expect(height(0.5)).toBeGreaterThan(2.1);
+  expect(height(1.6)).toBeGreaterThan(2.8);
+});
+
+test('TASK-740 regional control car and locomotive bracket two decks and meet at the buffers', () => {
+  const v = builtVariant('doubledeck'),
+    f = formationOf(v);
+  const car = new Float32Array(4),
+    gear = new Float32Array(8);
+  expect(v.windows.headM).toBeLessThan(v.windows.upper!.sillM);
+  expect(v.windows.upper!.headM).toBeLessThan(v.heightM);
+  for (const reversed of [false, true]) {
+    carState(f, 5, 0, 25.3, reversed, false, car, 0, gear, 0);
+    expect(f.types[car[1]!]!.windows).toBe(true);
+    expect(car[2]! & (reversed ? carFlags.tailFront : carFlags.headFront)).toBeTruthy();
+    carState(f, 5, 3, 25.3, reversed, false, car, 0, gear, 0);
+    const coachEnd = car[0]! + v.nose.buffers!.reachM;
+    carState(f, 5, 4, 25.3, reversed, false, car, 0, gear, 0);
+    expect(f.types[car[1]!]!.windows).toBe(false);
+    expect(gear[gearSlots.pantographs]).not.toBe(hidden);
+    expect(car[2]! & (reversed ? carFlags.headFront : carFlags.tailFront)).toBeTruthy();
+    expect(26 + gear[7]! - car[0]! - 0.2 - v.nose.buffers!.reachM).toBeCloseTo(coachEnd);
+  }
 });

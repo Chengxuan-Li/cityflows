@@ -305,6 +305,44 @@ it('keeps the walk detail until its move has compiled, then sends and takes it a
   expect(compiled.places).toBe(before.compiled.places);
 });
 
+it('makes every edit asked for while another runs, in order, and undoes the last (TASK-743)', async () => {
+  vi.stubGlobal('Worker', FakeWorker);
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+  const { useAppStore } = await import('./store');
+  useAppStore.setState({ viewMode: '2d' });
+  const result = await bundledProject('signalApproach');
+  if (!result.ok) throw new Error(result.error);
+  const state = useAppStore.getState;
+  await state().loadProject(result.project);
+  const roadId = Object.keys(result.project.city.roads)[0]!;
+  const speed = () => state().session!.project.city.roads[roadId]!.speedLimitMps;
+  const set = (speedLimitMps: number) =>
+    state().commit({ kind: 'setRoadAttributes', roadId, speedLimitMps });
+  const worker = FakeWorker.created.at(-1)!;
+
+  // The first edit holds the store until the engine has its patch; the others wait for it.
+  worker.hold = true;
+  const edits = [set(5), set(6), state().undo(), set(7)];
+  expect(state().busy).toBe(true);
+  worker.hold = false;
+  worker.release();
+  await Promise.all(edits);
+  expect(state().error).toBeNull();
+  expect(speed()).toBe(7);
+  expect(state().session!.undoStack).toHaveLength(2);
+  await state().undo();
+  expect(speed()).toBe(5);
+
+  // An edit still waiting when another city opens goes with its own.
+  worker.hold = true;
+  const last = [set(8), set(9)];
+  const opened = state().loadProject(result.project);
+  worker.hold = false;
+  worker.release();
+  await Promise.all([...last, opened]);
+  expect(state().busy).toBe(false);
+});
+
 it('makes the patch and the compile of an edit in its edit worker (Track 4)', async () => {
   vi.stubGlobal('Worker', FakeWorker);
   // Chrome's heap, with room for the worker's copy (`editWorkerFits`).

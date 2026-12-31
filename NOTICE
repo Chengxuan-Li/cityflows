@@ -106,3 +106,7 @@ E190 (e190, E-jet-family), E175 (e170, E-jet-family), CRJ900 (crj900, CRJ700-fam
 flat colours, simplified to two levels of detail (about 15,000 and 1,500 triangles), turned and
 scaled to the catalogue length and span, window panes and door panels added, by
 bench/aircraft-models.ts.
+
+Rail station and stop signs (TASK-741)
+The DB, VGF, S-Bahn, U-Bahn and stop marks belong to their respective owners. They are
+drawn in code and shown only to depict the real places. No affiliation or endorsement is implied.

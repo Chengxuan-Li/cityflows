@@ -202,7 +202,8 @@ test('add, edit with handles and inspector, run and remove a roundabout', async 
     inspector.getByRole('group', { name: 'Entry lanes, West' }).getByRole('button', { name: '1' }),
   ).toHaveAttribute('aria-pressed', 'true');
   await shot(page, info, '07-west-arm-one-lane');
-  await inspector.getByLabel('Crossing, North').uncheck();
+  // The box follows the city, which has the edit a moment later (`uncheck` wants it at once).
+  await inspector.getByLabel('Crossing, North').click();
   await expect(inspector.getByLabel('Crossing, North')).not.toBeChecked();
   await expect(inspector.getByLabel('Crossing, South')).toBeChecked();
   await shot(page, info, '08-north-crossing-off');
