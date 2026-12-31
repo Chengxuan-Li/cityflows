@@ -1115,8 +1115,6 @@ export class StylePass {
       to.defines = { ...defines };
       to.needsUpdate = true;
     }
-    if (looks[style].smoothFacades && o.geometry.getAttribute('windowInfo'))
-      smoothFacadeNormals(o.geometry);
     return copy;
   }
 
@@ -1144,21 +1142,31 @@ export class StylePass {
     const drawn = hidden
       ? ~0
       : this.camera.layers.mask | (1 << reflectionLayer) | (1 << styleReflectionLayer);
+    const smooth = looks[style].smoothFacades;
+    // TASK-738: each source once (its variant synced, its blend set), however many meshes share it:
+    // some 1,200 meshes drew from a few hundred materials at the street.
+    const met = new Map<Material, Material>();
     scene[hidden ? 'traverse' : 'traverseVisible']((o) => {
       const mesh = o as Mesh;
       if (!mesh.isMesh || !mesh.material || Array.isArray(mesh.material)) return;
       if (!(mesh.layers.mask & drawn)) return;
       const source = mesh.material;
-      const blend = this.blendOf(mesh, source, style, parts);
-      if (blend !== undefined) {
-        if (!blend) return;
-        const { blending, blendSrc, blendDst, blendSrcAlpha, blendDstAlpha } = source;
-        blended.push([source, { blending, blendSrc, blendDst, blendSrcAlpha, blendDstAlpha }]);
-        Object.assign(source, blend);
-        return;
+      let copy = met.get(source);
+      if (copy === undefined) {
+        const blend = this.blendOf(mesh, source, style, parts);
+        if (blend === undefined) copy = this.variant(mesh, source, style, parts, cover);
+        else {
+          copy = source;
+          if (blend) {
+            const { blending, blendSrc, blendDst, blendSrcAlpha, blendDstAlpha } = source;
+            blended.push([source, { blending, blendSrc, blendDst, blendSrcAlpha, blendDstAlpha }]);
+            Object.assign(source, blend);
+          }
+        }
+        met.set(source, copy);
       }
-      const copy = this.variant(mesh, source, style, parts, cover);
       if (copy === source) return;
+      if (smooth && mesh.geometry.getAttribute('windowInfo')) smoothFacadeNormals(mesh.geometry);
       swapped.push([mesh, source]);
       mesh.material = copy;
     });
@@ -1560,10 +1568,16 @@ export class StylePass {
     const { renderer, camera } = this;
     const programOf = (m: Material) =>
       (renderer.properties.get(m) as { currentProgram?: { isReady(): boolean } }).currentProgram;
+    // (Each variant's program once.)
+    const ready = new Map<Material, boolean>();
     for (const [mesh] of swapped) {
       const material = mesh.material as Material;
-      if (!programOf(material)) this.into(target, () => renderer.compile(mesh, camera, scene));
-      if (programOf(material)?.isReady() === false) held.push(mesh);
+      let on = ready.get(material);
+      if (on === undefined) {
+        if (!programOf(material)) this.into(target, () => renderer.compile(mesh, camera, scene));
+        ready.set(material, (on = programOf(material)?.isReady() !== false));
+      }
+      if (!on) held.push(mesh);
     }
     for (const mesh of held) mesh.visible = false;
     return held;
