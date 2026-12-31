@@ -33,6 +33,7 @@ import { Ahead } from './ahead';
 import {
   MAX_PITCH,
   MAX_ZOOM,
+  lightOf,
   readAddress,
   wantsScene,
   wantsTerrain,
@@ -120,6 +121,8 @@ const start = withOwn(location.hash, readAddress(location.hash));
 let place = start?.place;
 /** The switch of the address: the town opens in the app's own scene (../scene). */
 const inApp = wantsScene(location.hash);
+/** The light the address came with, for that scene. */
+const startLight = lightOf(location.hash);
 /** The other one: the ground has its heights. The app's scene stands on level ground still. */
 const wantsHeights = wantsTerrain(location.hash);
 /** The town in the app's scene, or this page's own. */
@@ -483,7 +486,7 @@ const addressOf = (view: View) =>
     view,
     place: rules.isAway(view) ? undefined : place,
     rules: rules.inAddress(),
-    ...(inApp && { scene: 'app' }),
+    ...(inApp && { scene: 'app', light: draws.app ? draws.app.light() : startLight }),
     ...(wantsHeights && { terrain: true }),
   });
 /** What the globe turns to the front. */
@@ -511,6 +514,8 @@ if (inApp) {
       look: { shadowPx, shadows: () => guard.load.shadows },
       place: () => (rules.isAway(bound ?? viewOf()) ? undefined : place),
       onNews: tell,
+      ...(startLight && { light: startLight }),
+      onLight: keepAddress,
       onCover: coverBlocks,
       toGlobe: () => goTo({ ...START, ...middleOf(viewOf()), zoom: firstZoom() }),
       giveUp: () => draws.own(),
@@ -706,7 +711,9 @@ window.addEventListener('hashchange', () => {
   // The switches are read once, as the page opens.
   const switched =
     wantsScene(location.hash) !== inApp || wantsTerrain(location.hash) !== wantsHeights;
-  if (switched) return location.reload();
+  const lit =
+    JSON.stringify(lightOf(location.hash)) !== JSON.stringify(lightOf(addressOf(viewOf())));
+  if (switched || (inApp && lit)) return location.reload();
   const address = readAddress(location.hash);
   if (address) goTo(address.view, address.place, address.rules);
 });

@@ -1,4 +1,5 @@
 /** Reads and builds the plain tiles round the piece, one after another (outskirts.ts asks). */
+import type { VisualSettings } from '../../render/lighting';
 import { TILE_Z, type Rules, type TileId } from '../contract';
 import { rulesFor } from '../rules/regional';
 import { createTiles } from '../tiles';
@@ -9,10 +10,14 @@ import { readFacts, warmStreets } from './streets/read';
 
 export interface PlainRequest {
   tile: TileId;
+  /** Of the rules and the look: the answer names it. */
+  version: string;
   /** Absent: those of the place's region. */
   rules?: Rules;
   /** Where the visitor's place is, for a tile that does not say it. */
   place?: { country?: string; subdivision?: string; region?: string };
+  /** What the trees are planted and coloured by. Absent: a new visitor's. */
+  look?: VisualSettings;
 }
 export type PlainReply =
   | {
@@ -21,7 +26,7 @@ export type PlainReply =
       frame: { lon: number; lat: number };
       /** What the reading and the building took, ms. */
       ms: [read: number, build: number];
-      /** The rules' it was asked with; empty, the region's own. */
+      /** As it was asked with. */
       version: string;
     }
   | { type: 'failed'; tile: TileId; error: string };
@@ -39,7 +44,7 @@ const regionOf = ({ country, subdivision }: NonNullable<PlainRequest['place']> =
   ...(subdivision && { subdivision }),
 });
 
-async function build({ tile, rules, place }: PlainRequest) {
+async function build({ tile, version, rules, place, look }: PlainRequest) {
   const { x, y } = tile;
   const box = {
     minX: x * EXTENT,
@@ -65,6 +70,7 @@ async function build({ tile, rules, place }: PlainRequest) {
         features.country === place?.country ? place?.region : undefined,
         { lon, lat },
       ),
+    look,
   );
   scope.postMessage(
     {
@@ -72,7 +78,7 @@ async function build({ tile, rules, place }: PlainRequest) {
       made,
       frame: { lon, lat },
       ms: [Math.round(start - asked), Math.round(performance.now() - start)],
-      version: rules?.version ?? '',
+      version,
     },
     buffersOf(made),
   );

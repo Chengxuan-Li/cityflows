@@ -7,13 +7,15 @@
 import './scene.css';
 import type { Map as GlMap } from 'maplibre-gl';
 import { tileKey, type Rules, type TileId } from '../contract';
-import type { View } from '../page/address';
+import type { SharedLight, View } from '../page/address';
+import { useVisual } from '../../ui/lighting-store';
 import { distanceTo, tilesInView } from '../page/footprint';
 import { wireBar, type BarParts } from './bar';
 import type { Outskirts } from './outskirts';
 import { PIECE_M, PIECE_SIDES_M } from './piece-size';
 import { SPECIMEN_AT } from './specimen';
-import type { SceneLimits, SceneTimes, TownScene } from './town-scene';
+import { sharedLight, takeLight, type SceneLimits } from './light';
+import type { SceneTimes, TownScene } from './town-scene';
 import { fovAt } from './view';
 import { pieceReceiver, type BuiltPiece, type PieceReply, type PieceRequest } from './wire';
 
@@ -45,7 +47,7 @@ const FADE_MS = 700;
 /** What a frame may spend on reading a piece from its worker, ms. */
 const READ_MS = 8;
 
-interface Parts extends BarParts {
+interface Parts extends Omit<BarParts, 'at'> {
   map: GlMap;
   viewOf(): View;
   /** The rules of the address or of the visitor; none while they are the place's own. */
@@ -56,7 +58,11 @@ interface Parts extends BarParts {
   roomy: boolean;
   /** What the page allows on this device: bytes for the tiles, the shadows' picture and whether there are any. */
   room(): number;
-  look: SceneLimits;
+  look: Omit<SceneLimits, 'fine'>;
+  /** What the address says of the light. */
+  light?: SharedLight;
+  /** Told as `light` changes. */
+  onLight(): void;
   /** Where the visitor's place is, as far as the search or the address said it. */
   place(): PieceRequest['place'];
   /** The app's scene cannot be had, and is gone: the page's own drawing of the town is to stand in. */
@@ -97,7 +103,8 @@ export function openAppView(parts: Parts) {
   holder.id = 'scenes';
   holder.setAttribute('aria-hidden', 'true');
   document.getElementById('map')!.after(holder);
-  const bar = wireBar(parts);
+  if (parts.light) takeLight(parts.light);
+  const bar = wireBar({ ...parts, at: () => at ?? viewOf() });
 
   let outskirts: Outskirts | undefined;
   /** The one shown, or about to be, and the one a piece is built in, if there is to be one. */
@@ -139,6 +146,11 @@ export function openAppView(parts: Parts) {
     showing();
   };
   map.on('move', moved);
+  const unwatch = useVisual.subscribe(() => {
+    parts.onLight();
+    // The scene takes the light at its next frame; the plain town's trees are planted anew.
+    if (at) surround();
+  });
 
   /** Ends the app's scene for good and frees what it holds. */
   function close() {
@@ -149,6 +161,7 @@ export function openAppView(parts: Parts) {
     covers = false;
     building = false;
     map.off('move', moved);
+    unwatch();
     map.setMaxPitch(lowest);
     widen(fovAt(0));
     endPiece();
@@ -202,7 +215,7 @@ export function openAppView(parts: Parts) {
       0.6,
     );
     near = wanted.filter((tile) => distanceTo(tile, view) < NEAR_M);
-    outskirts?.want(wanted, rules(), parts.place());
+    outskirts?.want(wanted, rules(), parts.place(), useVisual.getState().visual);
     settle();
   }
 
@@ -242,7 +255,8 @@ export function openAppView(parts: Parts) {
     if (over) return;
     outskirts = new Outskirts(Math.max(1, Math.min(4, spare)), parts.room);
     outskirts.onChange = settle;
-    const scene = () => new TownScene(holder, map, viewOf, parts.look, giveUp);
+    const limits = { ...parts.look, fine: parts.roomy && !weak() };
+    const scene = () => new TownScene(holder, map, viewOf, limits, giveUp);
     front = scene();
     if (!weak()) back = scene();
   })();
@@ -492,9 +506,10 @@ export function openAppView(parts: Parts) {
     },
     /** The page allows less than before. */
     lighter() {
-      for (const scene of [front, back]) scene?.relight();
       if (at) surround();
     },
+    /** The light as a link names it. */
+    light: sharedLight,
     /** What the tiles hold, bytes. */
     get bytes() {
       return outskirts?.bytes ?? 0;

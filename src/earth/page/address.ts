@@ -24,6 +24,13 @@ export interface Place {
   region?: string;
 }
 
+/** The light over a town in the app's scene, where it is not as a new visitor has it. */
+export interface SharedLight {
+  /** `evening`, `night`, `clock`, or an hour: `17:30`. */
+  time?: string;
+  weather?: string;
+}
+
 export interface Address {
   view: View;
   place?: Place;
@@ -31,6 +38,7 @@ export interface Address {
   rules?: string;
   /** The town opens in the app's own scene (src/earth/scene): a switch while that is tried. */
   scene?: 'app';
+  light?: SharedLight;
   /** The ground has its heights (terrain.ts): a switch while that is tried. */
   terrain?: true;
 }
@@ -38,6 +46,14 @@ export interface Address {
 /** Whether an address has that switch, also one that names no view: `#scene=app`. */
 export const wantsScene = (hash: string) =>
   new URLSearchParams(hash.replace(/^#/, '')).get('scene') === 'app';
+
+/** The light an address names, one word each; which words there are, the scene knows. */
+export function lightOf(hash: string): SharedLight | undefined {
+  const fields = new URLSearchParams(hash.replace(/^#/, ''));
+  const time = /^(?:[a-z]{3,8}|[0-2]\d:[0-5]\d)$/.exec(fields.get('time') ?? '')?.[0];
+  const weather = /^[a-zA-Z]{3,12}$/.exec(fields.get('weather') ?? '')?.[0];
+  if (time || weather) return { ...(time && { time }), ...(weather && { weather }) };
+}
 
 /** The same for `terrain=1`. */
 export const wantsTerrain = (hash: string) =>
@@ -79,7 +95,7 @@ export function readAddress(hash: string): Address | undefined {
 /** Degrees as the address holds them: -180 to 180, however often the map was turned round. */
 const turned = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 
-export function writeAddress({ view, place, rules, scene, terrain }: Address): string {
+export function writeAddress({ view, place, rules, scene, light, terrain }: Address): string {
   const at = [
     view.lat.toFixed(5),
     turned(view.lon).toFixed(5),
@@ -98,6 +114,8 @@ export function writeAddress({ view, place, rules, scene, terrain }: Address): s
   }
   add('r', rules);
   add('scene', scene);
+  add('time', light?.time);
+  add('weather', light?.weather);
   add('terrain', terrain && '1');
   return text;
 }

@@ -1,6 +1,8 @@
 /** The tiles of the plain town (plain.ts): asked of a few workers, the most wanted first, and kept for
  * the scenes that draw them (around.ts). */
+import type { VisualSettings } from '../../render/lighting';
 import { tileKey, type Rules, type TileId } from '../contract';
+import { treesKey } from './light';
 import type { PlainTile } from './plain';
 import type { PlainReply, PlainRequest } from './plain.worker';
 
@@ -39,6 +41,9 @@ export class Outskirts {
   private wanted: TileId[] = [];
   private rules: Rules | undefined;
   private place: PlainRequest['place'];
+  private look: VisualSettings | undefined;
+  /** The rules and the look of the trees the tiles are wanted with. */
+  private version = '';
   /** Workers that ended one after the other, with no answer between. */
   private ended = 0;
   /** The wanted tiles fill the room there is. */
@@ -54,10 +59,17 @@ export class Outskirts {
   }
 
   /** The tiles to have, the most wanted first, under the visitor's rules or else each under its
-   * region's. A tile built under other rules stands until the new one is there. */
-  want(tiles: TileId[], rules?: Rules, place?: PlainRequest['place']) {
+   * region's, their trees in the look of the settings. A tile built under other rules stands until the
+   * new one is there. */
+  want(
+    tiles: TileId[],
+    rules?: Rules,
+    place?: PlainRequest['place'],
+    look: VisualSettings | undefined = this.look,
+  ) {
     const keys = new Set(tiles.map(tileKey));
-    const other = rules?.version !== this.rules?.version;
+    const version = `${rules?.version ?? ''} ${look ? treesKey(look) : ''}`;
+    const other = version !== this.version;
     for (const key of this.tries.keys())
       if (other || !keys.has(key)) {
         this.tries.delete(key);
@@ -69,6 +81,8 @@ export class Outskirts {
     this.wanted = tiles;
     this.rules = rules;
     this.place = place;
+    this.look = look;
+    this.version = version;
     this.next();
   }
 
@@ -97,7 +111,7 @@ export class Outskirts {
   settled(tile: TileId) {
     return this.stands(tile) || this.failed.has(tileKey(tile));
   }
-  stands = (tile: TileId) => this.tiles.get(tileKey(tile))?.version === (this.rules?.version ?? '');
+  stands = (tile: TileId) => this.tiles.get(tileKey(tile))?.version === this.version;
 
   /** Draws the tiles there are and that come. */
   use(drawing: Drawing) {
@@ -141,8 +155,13 @@ export class Outskirts {
       const free = this.pool.find(({ busy }) => !busy);
       if (!free) return;
       free.busy = key;
-      const { rules, place } = this;
-      const request: PlainRequest = { tile, ...(rules && { rules }), ...(place && { place }) };
+      const { version, rules, place, look } = this;
+      const request: PlainRequest = {
+        ...{ tile, version },
+        ...(rules && { rules }),
+        ...(place && { place }),
+        ...(look && { look }),
+      };
       free.worker!.postMessage(request);
     }
   }
@@ -192,8 +211,8 @@ export class Outskirts {
 
   private show({ made, frame, version }: Extract<PlainReply, { type: 'built' }>) {
     const key = tileKey(made.tile);
-    // Built under rules that were changed meanwhile.
-    if (version !== (this.rules?.version ?? '')) return;
+    // Built under rules, or in a look, that were changed meanwhile.
+    if (version !== this.version) return;
     if (this.tiles.has(key)) this.drop(key);
     const standing = { made, frame, version };
     this.tiles.set(key, standing);

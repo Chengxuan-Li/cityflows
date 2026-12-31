@@ -118,9 +118,29 @@
     display: none;
   }
 }
+/* The small labels of the app's panel; a shadow root takes its fonts from the page. */
+@font-face {
+  font-family: 'Geist Mono';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../../site/fonts/geist-mono-latin.woff2') format('woff2');
+}
+/* Where the app's panel has its place (app.css): the map under the bar, or a phone's lower part. */
+.look {
+  position: fixed;
+  z-index: 1;
+  inset: 52px 0 0;
+  pointer-events: none;
+}
+body:not([data-at='town']) .look {
+  display: none;
+}
 /* In a narrow window the bar has three rows: the name, the search box, the buttons. What stands under
    the search box begins under the bar. */
 @media (max-width: 1000px) {
+  .look {
+    top: 144px;
+  }
   [data-scene='app'][data-at='town'] {
     --row: 40px;
     .over {
@@ -161,7 +181,7 @@
     }
   }
 }
-/* The dialog of the third button stands under the bar; in a narrower window it takes all (invite.css). */
+/* The dialog of the last button stands under the bar; in a narrower window it takes all (invite.css). */
 @media (min-width: 641px) and (max-width: 1000px) {
   [data-scene='app'][data-at='town'] .fix {
     inset: 156px 12px auto auto;

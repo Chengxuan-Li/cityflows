@@ -22,7 +22,6 @@ class FakeScene {
     return { buildMs: 1, long: [], parts: {} };
   }
   prepare = () => Promise.resolve();
-  relight() {}
   show() {
     this.shown = true;
   }
@@ -75,13 +74,13 @@ class FakeWorker {
       else if (pieces === 'build') this.onmessage?.({ data: { type: 'built', ms: {} } });
       return;
     }
-    const { tile } = request;
+    const { tile, version } = request;
     if (tiles === 'fail') this.heard.message!({ data: { type: 'failed', tile, error: 'offline' } });
     else if (tiles === 'die') this.heard.error!({ message: 'no script' });
     else {
       const made = { tile, bytes: 1e6 };
       const frame = { lon: 0, lat: 0 };
-      this.heard.message!({ data: { type: 'built', made, frame, ms: [0, 0], version: '' } });
+      this.heard.message!({ data: { type: 'built', made, frame, ms: [0, 0], version } });
     }
   }
 }
@@ -138,6 +137,7 @@ async function open(options: { weak?: boolean } = {}) {
     toGlobe() {},
     giveUp,
     onNews() {},
+    onLight() {},
     onCover,
   });
   opened.app = app;

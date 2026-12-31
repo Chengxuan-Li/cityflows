@@ -8,7 +8,7 @@ import { createGeoReference, lonLatToLocal } from '../../geo/projection';
 import { importContext } from '../../importers/osm/context';
 import type { OsmData } from '../../importers/osm/parse';
 import type { CompiledCity } from '../../network';
-import { firstVisual, foliageSeason, mixWeights } from '../../render/lighting';
+import { firstVisual, foliageSeason, mixWeights, type VisualSettings } from '../../render/lighting';
 import { landCoverOf } from '../../render/land-cover';
 import { placeTrees, plantAt, type Tree } from '../../render/vegetation';
 import { createRandom } from '../../geo/random';
@@ -131,7 +131,13 @@ const nowhere = {
   movements: [],
 } as unknown as CompiledCity;
 
-export function plainTile(tile: TileFeatures, osm: OsmData, rules: Rules): PlainTile {
+/** `look`: what the trees are planted and coloured by. */
+export function plainTile(
+  tile: TileFeatures,
+  osm: OsmData,
+  rules: Rules,
+  look = firstVisual,
+): PlainTile {
   const { sideM, lon, lat } = tile.frame;
   const geo = createGeoReference({ lon, lat });
   const positions = new Map(osm.node.map((node) => [node.id, lonLatToLocal(geo, node)]));
@@ -234,6 +240,7 @@ export function plainTile(tile: TileFeatures, osm: OsmData, rules: Rules): Plain
         density?.at,
       ),
       { lon, lat },
+      look,
     ),
   };
   return { ...made, bytes: buffersOf(made).reduce((sum, { byteLength }) => sum + byteLength, 0) };
@@ -337,15 +344,16 @@ function crownsOf(
   trees: readonly Tree[],
   banks: WaterPlantSpots,
   at: { lon: number; lat: number },
+  look: VisualSettings,
 ): PlainTile['trees'] {
-  const season = foliageSeason(firstVisual, at);
+  const season = foliageSeason(look, at);
   const { group } = buildVegetation(trees, undefined, {
-    weights: mixWeights(firstVisual, at),
+    weights: mixWeights(look, at),
     season,
-    colour: firstVisual.foliageColour,
-    variation: firstVisual.colourVariation,
+    colour: look.foliageColour,
+    variation: look.colourVariation,
     castShadow: false,
-    seasonal: firstVisual.seasonalTrees,
+    seasonal: look.seasonalTrees,
   });
   const kits = group.children.flatMap((part) => part.children[0]!.children as InstancedMesh[]);
   const conifer = ({ name }: InstancedMesh) => name === 'tree-cone' || name === 'tree-cypress';
