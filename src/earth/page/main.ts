@@ -193,7 +193,11 @@ const town = new TownLayer({
   reachOf: furthestBlocksM,
   ground,
 });
-const blocks = new BlocksLayer(town, () => draws.app);
+const blocks = new BlocksLayer(
+  town,
+  () => draws.app,
+  () => ({ pending, endZoom: bound?.zoom }),
+);
 map.on('load', () => {
   map.addLayer(town, FIRST_NAMES);
   map.addLayer(blocks, town.id);

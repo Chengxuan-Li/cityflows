@@ -30,6 +30,7 @@ import { blocksAt, Handover, HOUSES_Z, tintedAt } from './handover';
 import { HAZE, hazeOf, hazeOver, skyLight, sunLight } from './light';
 import type { Ground } from './ground';
 import { lookFrom, viewFrom, type TownLayer } from './town-layer';
+import { Woods, type Coming } from './woods';
 
 /** The most colours of roofs of one kind. */
 const TONES = 16;
@@ -200,6 +201,7 @@ export class BlocksLayer implements CustomLayerInterface {
 
   /** The tiles where a flight ends: their buildings stand before the camera is as near as others need. */
   landing: ReadonlySet<string> = new Set();
+  private readonly woods = new Woods();
   /** Told of the blocks that are not needed any more, the buildings of their tile being there. */
   onSpent?: (tile: CoarseId) => void;
 
@@ -208,6 +210,8 @@ export class BlocksLayer implements CustomLayerInterface {
     /** The app's scene, where it draws the town: what of it stands, and whether it hides the map whole.
      * Then the blocks are kept, but not drawn: who zooms out finds them there. */
     private readonly app: () => { town: Buildings; covers: boolean } | undefined = () => undefined,
+    /** For the trees of the woods. */
+    private readonly coming: () => Coming = () => ({ pending: 0 }),
   ) {
     this.material = blocksMaterial(this.own, undefined, undefined, town.terrain);
     this.scene.add(skyLight(), sunLight(), this.haze);
@@ -339,7 +343,10 @@ export class BlocksLayer implements CustomLayerInterface {
     const buildings = app?.town ?? town;
     const setUp = (key: string, up: boolean) => buildings.setUp(key, up);
     const changes = this.handover.step(zoom, ms, buildings.standing(), setUp, this.landing);
-    town.woods = this.handover.near;
+    const { near } = this.handover;
+    town.woods = this.woods.stand(now, near, zoom, this.coming());
+    // They wait for a time too, not for tiles alone.
+    if (near && !town.woods) map.triggerRepaint();
     if (changes) map.triggerRepaint();
     for (const tile of this.handover.spent) this.onSpent?.(tile);
     if (this.compiled !== 'yes' || app?.covers) return;
