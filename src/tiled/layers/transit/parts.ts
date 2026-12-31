@@ -79,7 +79,7 @@ export interface TransitExtra {
   /** Station furniture (render/station-furniture.ts), the boards' static text by platform. */
   stations?: {
     furniture: import('../../../render/station-furniture').StationFurniture;
-    boards: Record<string, { header: string; rows: string[] }>;
+    boards: Record<string, import('../../../render/station-furniture').DepartureDisplay>;
   };
   tramStops?: import('../../../render/tram-stops').TramStopPlacement[];
   /** The airfield's lights: the instance set `halos` (`cs`: x, y, z from the tile's corner and
