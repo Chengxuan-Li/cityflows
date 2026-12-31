@@ -1,13 +1,12 @@
 /** A tile of the town round the full piece, plain: the app's own ground and buildings, its streets as
  * flat bands and its trees, without a network, markings or kerbs. No DOM, no network: it runs in a worker
  * (plain.worker.ts). In the tile's frame: x east, y up, z south, metres from its middle. */
-import { Color, Matrix4, type InstancedMesh } from 'three';
+import { BufferAttribute, Color, Matrix4, type InstancedMesh, type Mesh } from 'three';
 import { distance } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import { createGeoReference, lonLatToLocal } from '../../geo/projection';
 import { importContext } from '../../importers/osm/context';
 import type { OsmData } from '../../importers/osm/parse';
-import type { CompiledCity } from '../../network';
 import {
   firstVisual,
   foliageSeason,
@@ -26,6 +25,7 @@ import { buildContext, type SourceRange } from '../../render3d/context';
 import { FLOOD_ATTRIBUTE } from '../../render3d/church-lights';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import { roofRegion } from '../../render3d/roof-finish';
+import { pitchMarkings } from '../../render3d/pitches';
 import { triangulate } from '../../render3d/terrain';
 import { buildVegetation } from '../../render3d/vegetation';
 import { modelShrub, valueNoise } from '../../render3d/ground-cover';
@@ -39,6 +39,7 @@ import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import type { Rules, TileFeatures, TileId } from '../contract';
 import { ruledBuildings } from '../rules/apply';
 import { arraysOf, buffersIn, packed, type Arrays } from './arrays';
+import { grovesOf, junctionsOf, nowhere } from './planting';
 import {
   joinedArrays,
   middlesOf,
@@ -58,6 +59,8 @@ export interface PlainTile {
   /** What the app paves in its two tones: footways with the pavements beside streets, and streets. */
   walks: Float32Array;
   roads: Float32Array;
+  /** The mown stripes and the lines of sports pitches. */
+  pitches?: Arrays;
   /** The buildings with their roofs. */
   buildings: Arrays;
   stretches: Stretches;
@@ -132,16 +135,6 @@ const round = (p: Vec2, r: number, i: number) => [
   0,
   p.y + r * Math.sin((i * Math.PI) / 4),
 ];
-
-/** The app asks for a network where it places trees: here there is none. */
-const nowhere = {
-  roads: [],
-  nodes: [],
-  lanes: [],
-  connectors: [],
-  parking: [],
-  movements: [],
-} as unknown as CompiledCity;
 
 /** `look`: what the trees are planted and coloured by. `fine`: with what stands on the roofs. */
 export function plainTile(
@@ -233,12 +226,21 @@ export function plainTile(
   const density = builtDensity(buildings, 8);
   const { width = 0, height = 0, data } = density?.texture.image ?? {};
   const clear = clearOf(obstacles, half);
+  const stand = [...trees, ...woodTrees(woods, tile.tile)].filter(({ pos, crownM }) =>
+    clear(pos, crownM / 4),
+  );
+  const junctions = junctionsOf(osm.way, positions, ({ tag }) => {
+    const kind = (tag.highway ?? '').replace(/_link$/, '');
+    return !!streets[kind] && kind !== 'service';
+  });
+  const groves = grovesOf(features, { geo, half }, { clear, junctions }, density?.at, stand);
   const made = {
     tile: tile.tile,
     ground: packed(arraysOf(context.ground)),
     water: waterOf(features),
     walks: walks.done(),
     roads: roads.done(),
+    ...pitchesOf(features, half),
     buildings: packed(roofs ? joinedArrays(walls, roofs.arrays) : walls),
     ...(density && { built: { bytes: data as Uint8Array, width, height, rect: density.rect } }),
     stretches: stretchesOf(
@@ -253,9 +255,7 @@ export function plainTile(
       blocks: details.blocks.map((block) => ({ ...block, arrays: packed(block.arrays) })),
     },
     trees: crownsOf(
-      [...trees, ...woodTrees(woods, tile.tile)].filter(({ pos, crownM }) =>
-        clear(pos, crownM / 4),
-      ),
+      [...stand, ...groves],
       // As the app plants the banks. A cut at the tile's edge is no bank.
       waterPlantSpots(
         waterLevels(features),
@@ -275,6 +275,21 @@ export function plainTile(
     ),
   };
   return { ...made, bytes: buffersOf(made).reduce((sum, { byteLength }) => sum + byteLength, 0) };
+}
+
+/** As the app paints them. One that the tile's edge cuts would have its lines in the wrong places. */
+function pitchesOf(features: ContextFeature[], half: number): Pick<PlainTile, 'pitches'> {
+  const whole = features.filter(
+    (f) =>
+      f.kind === 'area' &&
+      f.rings[0]?.every(({ x, y }) => Math.abs(x) < half - 1 && Math.abs(y) < half - 1),
+  );
+  const { group } = pitchMarkings(whole, () => 0, { x: 0, y: 0 }, Infinity);
+  const [stripes, lines] = (group.children as Mesh[]).map(({ geometry }) => geometry);
+  if (!stripes || !lines) return {};
+  const white = new Float32Array(lines.getAttribute('position').array.length).fill(1);
+  lines.setAttribute('color', new BufferAttribute(white, 3));
+  return { pitches: packed(joinedArrays(arraysOf(stripes), arraysOf(lines))) };
 }
 
 /** The water, piers and beaches cut out, and the wind's way over it as the app takes it. */
@@ -435,6 +450,7 @@ function crownsOf(
 export const buffersOf = (tile: Omit<PlainTile, 'bytes'>) => [
   ...buffersIn(tile.ground),
   ...buffersIn(tile.buildings),
+  ...buffersIn(tile.pitches ?? {}),
   ...roofBuffers(tile.roofs),
   ...[
     tile.water.corners,
