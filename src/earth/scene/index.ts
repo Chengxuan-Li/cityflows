@@ -17,6 +17,7 @@ import { wireBar, type BarParts } from './bar';
 import type { Outskirts } from './outskirts';
 import { PIECE_M, PIECE_SIDES_M } from './piece-size';
 import { SPECIMEN_AT } from './specimen';
+import { switching } from './switching';
 import { likeTheMap, sharedLight, takeLight, type SceneLimits } from './light';
 import { Rising } from './rising';
 import type { SceneTimes, TownScene } from './town-scene';
@@ -63,7 +64,7 @@ interface Parts extends Omit<BarParts, 'at'> {
   roomy: boolean;
   /** What the page allows on this device: bytes for the tiles, the shadows' picture and whether there are any. */
   room(): number;
-  look: Omit<SceneLimits, 'fine'>;
+  look: Omit<SceneLimits, 'fine' | 'visual'>;
   /** The ground has its heights. */
   terrain?: boolean;
   /** What the address says of the light. */
@@ -136,6 +137,10 @@ export function openAppView(parts: Parts) {
   /** The plain town can be drawn, or the full piece. */
   let standing = false;
   const rising = new Rising();
+  const look = switching({
+    ...{ shown: () => rising.seen, at: () => at ?? viewOf(), say: bar.prepare },
+    styled: () => front?.styled() ?? Promise.resolve(),
+  });
   let stood: () => void = () => {};
   let preparing: Promise<void> | undefined;
   /** The side of the full piece that stands, metres; 0, none. */
@@ -170,6 +175,7 @@ export function openAppView(parts: Parts) {
     map.off('move', moved);
     map.off('render', step);
     unwatch();
+    look.stop();
     map.setMaxPitch(lowest);
     widen(fovAt(0));
     endPiece();
@@ -300,7 +306,7 @@ export function openAppView(parts: Parts) {
       map.triggerRepaint();
     };
     outskirts.use(rising);
-    const limits = { ...parts.look, fine: parts.roomy && !weak() };
+    const limits = { ...parts.look, visual: look.visual, fine: parts.roomy && !weak() };
     const scene = () => new TownScene(holder, map, viewOf, limits, rising, !!parts.terrain, giveUp);
     front = scene();
     if (!weak()) back = scene();

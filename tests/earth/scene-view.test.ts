@@ -35,7 +35,7 @@ class FakeScene {
 const news: string[] = [];
 vi.mock('../../src/earth/scene/town-scene', () => ({ TownScene: FakeScene }));
 vi.mock('../../src/earth/scene/bar', () => ({
-  wireBar: () => ({ say: (text: string) => news.push(text), remove() {} }),
+  wireBar: () => ({ say: (text: string) => news.push(text), prepare() {}, remove() {} }),
 }));
 vi.mock('../../src/earth/scene/wire', () => ({
   pieceReceiver: () => (message: object) => message,

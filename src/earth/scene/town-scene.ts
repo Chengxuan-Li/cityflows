@@ -6,7 +6,6 @@ import type { Vec2 } from '../../geo/vec2';
 import { labelLayersOf } from '../../render/labels';
 import { paintedCity } from '../../render/road-paint';
 import { mapPalettes } from '../../render/style';
-import { defaultLayers } from '../../render/types';
 import { keepWalkGeometry } from '../../render/walk-geometry';
 import { Scene3D } from '../../render3d/scene';
 import { keepRippleBytes } from '../../render3d/water-ripples';
@@ -14,6 +13,7 @@ import type { View } from '../page/address';
 import type { BuiltPiece } from './wire';
 import { Around } from './around';
 import type { FarLand } from './land';
+import { useLayers, type Shows } from './layers';
 import type { Rising } from './rising';
 import { Veil } from './veil';
 import { clockS, lightWithin, type SceneLimits } from './light';
@@ -28,9 +28,11 @@ const SLICE_MS = 12;
 const LONG_MS = 100;
 /** A draw that leaves room for more in the next one, ms. */
 const LIGHT_MS = 25;
-/** The scene draws stops and stations as signs without a name, to be asked: nobody can ask here. */
-const LABELS = labelLayersOf({ ...defaultLayers, stopNames: false, stationNames: false });
-const NO_LABELS = { ...LABELS, roadNames: false, placeNames: false };
+const NO_LABELS = labelLayersOf({
+  ...useLayers.getInitialState().layers,
+  roadNames: false,
+  placeNames: false,
+});
 
 const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 
@@ -125,12 +127,14 @@ export class TownScene {
     if (this.gone) return;
     if (this.full) {
       this.scene.clearCity();
-      this.scene.setLabels(NO_LABELS);
       this.full = false;
     }
     this.light(createGeoReference(at));
     this.around.setGround(this.geo!);
   }
+
+  /** Ends when it draws in the style that was asked for last. */
+  styled = () => this.scene.whenStyled();
 
   /** Readies the plain town for its first frame, off the page's thread as far as the browser can. */
   prepare = () => this.scene.compileAhead();
@@ -163,16 +167,37 @@ export class TownScene {
     this.scene.setVisual(visual, clockS(visual, origin), origin);
     this.around.setWeather(this.scene.weather);
     this.around.setCasters(visual.casters);
+    this.scene.lightWalls(this.around.walls);
   }
 
   private light(geo: GeoReference) {
     this.geo = geo;
     this.scene.setMapPalette(mapPalettes.light);
     this.relight();
-    this.scene.setSurroundings(true, true);
+    this.showLayers(true);
     this.scene.setTiles(false);
     this.scene.setCallouts(false);
   }
+
+  /** What the visitor wants to see of the town. `anew`: the scene has other parts than before. */
+  private showLayers(anew = false) {
+    const shows = useLayers.getState();
+    if (shows === this.shows && !anew) return;
+    this.shows = shows;
+    const { scene } = this;
+    const { layers, buildings } = shows;
+    scene.setSurroundings(true, buildings);
+    scene.setBuildingDetails(layers.buildingDetails);
+    scene.setTrees(layers.trees, layers.streetTrees);
+    scene.setWalkLayers(layers.sidewalks, layers.footways);
+    scene.setRail(layers.rail);
+    scene.setOverheadLines(layers.overheadLines);
+    scene.setStreet(layers.streetLights, layers.signs, layers.curbs, layers.markings);
+    scene.setParkingStalls(layers.parkingStalls);
+    scene.setLabels(this.full ? labelLayersOf(layers) : NO_LABELS);
+    this.around.setLayers(shows);
+  }
+  private shows: Shows | undefined;
 
   /** Builds a piece in slices, and draws it once before it says that it is there. Ends early when
    * `current` no longer holds; a `patient` one rests while the visitor moves the map. */
@@ -241,7 +266,7 @@ export class TownScene {
       while (patient && this.map.isMoving() && current());
       if (!current()) return;
     }
-    scene.setLabels(LABELS);
+    this.showLayers(true);
     scene.setBoundary(false);
     scene.setPlaces(false);
     scene.setPedestrians(false);
@@ -305,6 +330,7 @@ export class TownScene {
   draw() {
     if (!this.geo) return;
     this.relight();
+    this.showLayers();
     this.look();
     if (this.risen !== this.rising.version) this.scene.invalidate();
     this.risen = this.rising.version;

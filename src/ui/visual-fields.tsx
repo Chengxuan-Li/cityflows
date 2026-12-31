@@ -191,3 +191,9 @@ export function useUpdate() {
   );
   return { update, confirm };
 }
+
+/** What Look › More holds, for its header while it is closed. */
+export const moreText = (view3d: boolean) =>
+  view3d
+    ? 'Light, lights in the city, colours and shading, trees, air and sky, camera, sun and place'
+    : 'Light, sun and place';
