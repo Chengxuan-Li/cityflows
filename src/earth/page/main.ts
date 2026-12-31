@@ -203,7 +203,7 @@ map.on('load', () => {
   map.addLayer(blocks, town.id);
 });
 map.once('load', () => {
-  sparing(map, MAP_SOURCE, () => bound && { slow: slowLink });
+  sparing(map, MAP_SOURCE, () => (bound ? { slow: slowLink } : wider ? { wider } : undefined));
   nearOnly(map, COVER.protocol, () => !!bound);
 });
 let compiledAhead = () => 0;
@@ -364,6 +364,9 @@ const cameraOf = (view: View): Camera => ({
   minZoom: MIN_ZOOM,
 });
 const ahead = new Ahead();
+/** By how many zooms the view of a visitor who zooms out fast is wider in a moment; else 0. */
+let wider = 0;
+const FAST_OUT = 1;
 /** Has the ground cover round a view read that begins to zoom out of a town: the map asks for it too
  * late, and piece by piece. */
 function coverRound(camera: Camera) {
@@ -374,6 +377,7 @@ const look = () => {
   const camera = cameraOf(bound ?? viewOf());
   if (bound || !map.isMoving()) ahead.rest();
   const soon = bound ? camera : ahead.of(camera, performance.now());
+  wider = camera.zoom - soon.zoom >= FAST_OUT ? camera.zoom - soon.zoom : 0;
   draws.see({ camera, soon });
   // In a flight they come after the first buildings (`readAhead`).
   if (!bound) {

@@ -25,6 +25,12 @@ export function levelInFlight(zoom: number, slow = false) {
   return LEVELS.findLast(({ from }) => zoom >= from)?.level ?? 0;
 }
 
+/** The level for a visitor who zooms out so fast that in a moment the view is `wider` by so many zooms:
+ * that of the way in whose tiles cover the view of then. Of the own zoom's most would come when the view is
+ * past them. Among the streets MapLibre does not ask: it has one level for the whole view there. */
+export const levelOnWayOut = (zoom: number, wider: number) =>
+  LEVELS.findLast(({ level }) => zoom - wider >= level)?.level ?? LEVELS[0].level;
+
 /** Has a source in a flight ask only for the tiles round the middle of the view. */
 export function nearOnly(map: GlMap, id: string, flight: () => boolean) {
   map.setSourceTileLodParams(9.314, 3, id);
@@ -41,11 +47,12 @@ export function nearOnly(map: GlMap, id: string, flight: () => boolean) {
 export const heightLevelInFlight = (zoom: number) =>
   zoom >= STREETS_Z ? zoom : zoom < 10 ? 8 : 10;
 
-/** Has a source keep to those levels while `flight` says that there is one. */
+/** Has a source keep to those levels while `flight` says that there is one, or how much wider the view of a
+ * visitor who zooms out fast is in a moment. */
 export function sparing(
   map: GlMap,
   id: string,
-  flight: () => { slow: boolean } | undefined,
+  flight: () => { slow: boolean } | { wider: number } | undefined,
   levelOf = levelInFlight,
 ) {
   // Maplibre's own numbers: this only has it hand out the function that is its default.
@@ -56,6 +63,7 @@ export function sparing(
   source.calculateTileZoom = (...view) => {
     const zoom = usual(...view);
     const now = flight();
-    return now ? levelOf(zoom, now.slow) : zoom;
+    if (!now) return zoom;
+    return 'wider' in now ? levelOnWayOut(zoom, now.wider) : levelOf(zoom, now.slow);
   };
 }
