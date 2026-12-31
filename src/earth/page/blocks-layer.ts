@@ -28,6 +28,7 @@ import { farLook, SIZES, type Tone } from './far-look';
 import { coarseKey, furthestBlocksM, type CoarseId } from './footprint';
 import { blocksAt, Handover, HOUSES_Z, tintedAt } from './handover';
 import { HAZE, hazeOf, hazeOver, skyLight, sunLight } from './light';
+import type { Ground } from './ground';
 import { lookFrom, viewFrom, type TownLayer } from './town-layer';
 
 /** The most colours of roofs of one kind. */
@@ -65,6 +66,7 @@ function blocksMaterial(
   own: ReturnType<typeof uniforms>,
   covers = new Vector4(),
   { z }: Pick<CoarseId, 'z'> = { z: HOUSES_Z - 1 },
+  ground?: Ground,
 ) {
   const material = new MeshLambertMaterial();
   material.onBeforeCompile = (shader) => {
@@ -170,7 +172,7 @@ function blocksMaterial(
         diffuseColor.rgb = mix(side_, roof, vBlock.w);`,
       );
   };
-  return material;
+  return ground?.stand(material, 'blocks') ?? material;
 }
 
 export class BlocksLayer implements CustomLayerInterface {
@@ -184,7 +186,7 @@ export class BlocksLayer implements CustomLayerInterface {
   private readonly fog = new Fog(HAZE);
   private readonly haze = hazeOver(this.fog);
   private readonly own = uniforms();
-  private readonly material = blocksMaterial(this.own);
+  private readonly material: Material;
   private readonly tiles = new Map<string, { tile: CoarseId; mesh: Mesh; covers: Vector4 }>();
   /** The tiles that are not on the graphics card yet: they do not count as there. */
   private readonly unsent = new Set<string>();
@@ -198,6 +200,7 @@ export class BlocksLayer implements CustomLayerInterface {
   onSpent?: (tile: CoarseId) => void;
 
   constructor(private readonly town: TownLayer) {
+    this.material = blocksMaterial(this.own, undefined, undefined, town.terrain);
     this.scene.add(skyLight(), sunLight(), this.haze);
     this.scene.fog = this.fog;
     this.camera.matrixAutoUpdate = false;
@@ -241,7 +244,7 @@ export class BlocksLayer implements CustomLayerInterface {
     for (const attribute of [...Object.values(geometry.attributes), geometry.index!])
       (attribute as BufferAttribute).onUpload(drop);
     const covers = new Vector4();
-    const mesh = new Mesh(geometry, blocksMaterial(this.own, covers, tile));
+    const mesh = new Mesh(geometry, blocksMaterial(this.own, covers, tile, this.town.terrain));
     const key = coarseKey(tile);
     this.scene.add(mesh);
     this.tiles.set(key, { tile, mesh, covers });
@@ -343,15 +346,24 @@ export class BlocksLayer implements CustomLayerInterface {
     });
     if (!most) return;
     // The buildings' layer draws the haze over the ground once it draws anything.
-    this.haze.visible = !town.isSeen;
+    this.haze.visible = !town.isSeen && !town.terrain;
     if (!seen.length && !this.haze.visible) return;
     (this.haze.material as ShaderMaterial).uniforms.whole!.value = most;
     const centre = map.getCenter();
     const origin = tileAt(centre.lng, centre.lat);
-    for (const [, { tile, mesh }] of seen) placeCoarse(mesh, tile, origin);
-    const view = viewFrom(defaultProjectionData.mainMatrix as unknown as number[], centre, origin);
+    for (const [, { tile, mesh }] of seen) placeCoarse(mesh, tile, origin, town.terrain);
+    town.terrain?.setFor(origin);
+    const view = viewFrom(
+      defaultProjectionData.mainMatrix as unknown as number[],
+      centre,
+      origin,
+      town.terrain?.middle(origin),
+    );
     const eye = lookFrom(this.camera, view);
-    Object.assign(this.fog, hazeOf(eye.y, eye.distanceTo(view.target), furthestBlocksM));
+    Object.assign(
+      this.fog,
+      hazeOf(eye.y - view.target.y, eye.distanceTo(view.target), furthestBlocksM),
+    );
     this.haze.position.set(view.target.x, 0, view.target.z);
     const canvas = map.getCanvas();
     renderer.resetState();
@@ -362,7 +374,7 @@ export class BlocksLayer implements CustomLayerInterface {
 }
 
 /** Stands a coarse tile's mesh, whose units are the tile's, in a scene about `origin`, in metres. */
-function placeCoarse(mesh: Mesh, { z, x, y }: CoarseId, origin: TileId) {
+function placeCoarse(mesh: Mesh, { z, x, y }: CoarseId, origin: TileId, ground?: Ground) {
   const { sideM } = frameOf(origin);
   const fine = 2 ** (14 - z);
   const round = 2 ** 14;
@@ -371,4 +383,12 @@ function placeCoarse(mesh: Mesh, { z, x, y }: CoarseId, origin: TileId) {
   mesh.position.set((east - round / 2) * sideM, 0, ((y + 0.5) * fine - 0.5 - origin.y) * sideM);
   // A metre is another length on the map at another latitude.
   mesh.scale.set(unit, unit / unitOf({ z, x, y }), unit);
+  // The sphere is in the units of the tile, and grows by the largest of the scales.
+  if (ground)
+    ground.lift(
+      mesh.geometry.boundingSphere!,
+      EXTENT * Math.SQRT1_2 + 20,
+      mesh.scale.y,
+      ground.rangeOf({ z, x, y }),
+    );
 }

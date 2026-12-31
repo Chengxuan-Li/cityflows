@@ -156,4 +156,6 @@ it('draws from no source that the page does not credit, in the words its owners 
   };
   expect(Object.keys(credits).sort()).toEqual(Object.keys(sources).sort());
   for (const credit of Object.values(credits).flat()) expect(says).toContain(credit);
+  // The heights of the ground come only with the address's switch, and so does their credit.
+  expect(footer).toMatch(/<a id="terrain-credit"[^>]* hidden>© Mapterhorn<\/a>/);
 });

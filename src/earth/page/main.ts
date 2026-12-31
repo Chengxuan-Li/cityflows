@@ -17,6 +17,7 @@ import { watchLoss } from '../fallback/trouble';
 import { wireDrop } from '../drop';
 import {
   countryAt,
+  elevationStats,
   fetchBlocks,
   fetchBuilding,
   fetchCover,
@@ -29,7 +30,14 @@ import {
 } from '../tiles/remote';
 import { TOWNS_ARCHIVE } from '../tiles/coarse';
 import { Ahead } from './ahead';
-import { MAX_PITCH, MAX_ZOOM, readAddress, wantsScene, writeAddress } from './address';
+import {
+  MAX_PITCH,
+  MAX_ZOOM,
+  readAddress,
+  wantsScene,
+  wantsTerrain,
+  writeAddress,
+} from './address';
 import type { Place, View } from './address';
 import { arrivalAt, flightEase, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { BlockStream } from './block-stream';
@@ -40,6 +48,7 @@ import { coarseInView, furthestBlocksM, tilesInView } from './footprint';
 import { BLOCKS_FROM, BLOCKS_Z, HOUSES_FROM, NEAR_ZOOM } from './handover';
 import { wireCompare } from './compare';
 import { discPx, globeBeside, hasGrown, movedFor, zoomFor } from './first-globe';
+import { Ground } from './ground';
 import { LoadGuard, rememberedStep, rememberStep } from './load-guard';
 import { retryMap } from './map-retry';
 import { LongWait } from './long-wait';
@@ -64,6 +73,7 @@ import { RULES_ZOOM, wireRules } from './rules-wire';
 import { turnGlobe, type Turning } from './idle-turn';
 import { bindSearch, remembering } from './search';
 import { LEVELS, nearOnly, sparing } from './tile-levels';
+import { wireTerrain } from './terrain';
 import { atItsCentre } from './town-centre';
 import { TownLayer } from './town-layer';
 import { warmPrograms } from './warm-programs';
@@ -110,6 +120,8 @@ const start = withOwn(location.hash, readAddress(location.hash));
 let place = start?.place;
 /** The switch of the address: the town opens in the app's own scene (../scene). */
 const inApp = wantsScene(location.hash);
+/** The other one: the ground has its heights. The app's scene stands on level ground still. */
+const wantsHeights = wantsTerrain(location.hash);
 /** The town in the app's scene, or this page's own. */
 const draws = new WhoDraws<AppView, { camera: Camera; soon?: Camera }>(
   inApp,
@@ -164,7 +176,14 @@ const guard = new LoadGuard(({ keep }) => {
 /** What the guard leaves for the tiles, bytes. */
 let spared = Infinity;
 
-const town = new TownLayer({ shadows: () => guard.load.shadows, reachOf: furthestBlocksM });
+const ground = wantsHeights && !inApp ? new Ground(map) : undefined;
+if (ground) wireTerrain(map, ground, () => bound && { slow: slowLink });
+element('terrain-credit').hidden = !ground;
+const town = new TownLayer({
+  shadows: () => guard.load.shadows,
+  reachOf: furthestBlocksM,
+  ground,
+});
 const blocks = new BlocksLayer(town);
 map.on('load', () => {
   map.addLayer(town, FIRST_NAMES);
@@ -176,7 +195,7 @@ map.once('load', () => {
   nearOnly(map, COVER.protocol, () => !!bound);
 });
 let compiledAhead = () => 0;
-map.once('load', () => (compiledAhead = warmPrograms(map)));
+map.once('load', () => (compiledAhead = warmPrograms(map, !!ground)));
 
 // ---------------------------------------------------------------------------------------------
 // The tiles round the view.
@@ -465,6 +484,7 @@ const addressOf = (view: View) =>
     place: rules.isAway(view) ? undefined : place,
     rules: rules.inAddress(),
     ...(inApp && { scene: 'app' }),
+    ...(wantsHeights && { terrain: true }),
   });
 /** What the globe turns to the front. */
 const middleOf = ({ lon }: View) => ({ lon });
@@ -683,8 +703,10 @@ map.once('load', () => {
   tell();
 });
 window.addEventListener('hashchange', () => {
-  // The switch is read once, as the page opens.
-  if (wantsScene(location.hash) !== inApp) return location.reload();
+  // The switches are read once, as the page opens.
+  const switched =
+    wantsScene(location.hash) !== inApp || wantsTerrain(location.hash) !== wantsHeights;
+  if (switched) return location.reload();
   const address = readAddress(location.hash);
   if (address) goTo(address.view, address.place, address.rules);
 });
@@ -798,6 +820,7 @@ window.earth = {
     place,
     times: { ...times },
     net: stats(),
+    ...(ground && { elevation: elevationStats() }),
     ...(draws.app && { app: draws.app.report() }),
   }),
 };

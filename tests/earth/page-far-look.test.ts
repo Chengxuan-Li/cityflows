@@ -162,6 +162,22 @@ describe('the map’s shaders', () => {
     vi.unstubAllGlobals();
   });
 
+  it('are compiled for terrain too where the page has it, also while the map moves', async () => {
+    vi.stubGlobal('window', {});
+    const compiled = programs();
+    const map = made(compiled);
+    moving = true;
+    const count = warmPrograms(map, true);
+    map.painter.programCache.getProgram({ ...ask, projectionShaderVariant: globe });
+    // The one asked for in both forms and the terrain's own five in both, and the flat map's.
+    await vi.waitFor(() => expect(count()).toBe(13), 3000);
+    const over = { ...ask, useTerrain: true, projectionShaderVariant: globe };
+    expect(compiled).toHaveBeenCalledWith(over);
+    expect(compiled).toHaveBeenCalledWith({ ...over, name: 'terrain' });
+    moving = false;
+    vi.unstubAllGlobals();
+  });
+
   it('are left alone where maplibre is not as expected', () => {
     const compiled = vi.fn();
     const map = made(compiled, {});
