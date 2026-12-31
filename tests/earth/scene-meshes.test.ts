@@ -177,8 +177,15 @@ describe('the map’s camera in the scene', () => {
     const pitch = (overTheGround(view, 900, 600, slope) * Math.PI) / 180;
     const away = 900 / (2 * Math.tan(Math.PI / 8) * 0.45);
     const over = away * Math.sin(pitch) - (away * Math.cos(pitch)) / 2;
-    expect(over).toBeGreaterThan(19.9);
-    expect(over).toBeLessThan(25);
+    // Nothing nearer than a tenth of the way is drawn: the ground under it is further off.
+    expect((over / Math.sin(pitch + Math.PI / 8)) * Math.cos(Math.PI / 8)).toBeGreaterThan(
+      away / 10,
+    );
+    expect(over).toBeLessThan(away / 5);
+    // Level ground changes no view of the map's, whose pitch goes to 82.
+    for (const zoom of [0.2, 1, 5, 40])
+      for (const pitch of [8, 30, 60, 90])
+        expect(overTheGround({ ...view, zoom, pitch }, 900, 600, () => 600)).toBe(pitch);
     expect(overTheGround({ ...view, bearing: 180 }, 900, 600, slope)).toBe(10);
   });
   it('opens as the scene’s over a town only', () => {

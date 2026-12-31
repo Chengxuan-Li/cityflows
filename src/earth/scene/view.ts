@@ -13,9 +13,11 @@ export function fovAt(zoom: number) {
   return MAP_FOV + (SCENE_FOV - MAP_FOV) * t * t * (3 - 2 * t);
 }
 
-/** How far the camera stands over the ground under it at least, metres; nearer the streets, half as high as
- * over what it looks at. */
+/** How far the camera stands over what it would cut off of the ground under it at least, metres; nearer the
+ * streets, half as high as over what it looks at. */
 const CLEAR_M = 20;
+/** The scene draws nothing nearer than this share of the way to what it looks at (Scene3D). */
+const CUT = 0.1;
 /** How far off the scene's camera stands from what it looks at, metres. */
 export const awayOf = (zoom: number, heightPx: number) =>
   heightPx / (2 * Math.tan((SCENE_FOV * Math.PI) / 360) * zoom);
@@ -33,7 +35,10 @@ export function overTheGround(
     const angle = (degrees * Math.PI) / 180;
     const [up, out] = [away * Math.sin(angle), away * Math.cos(angle)];
     const under = { x: centre.x + out * Math.sin(turn), y: centre.y + out * Math.cos(turn) };
-    return heightM + up - heightAt(under) >= Math.min(CLEAR_M, up / 2);
+    // The lowest it sees of the ground is so far under it where the picture begins.
+    const half = (SCENE_FOV * Math.PI) / 360;
+    const cut = (CUT * away * Math.sin(Math.min(angle + half, Math.PI / 2))) / Math.cos(half);
+    return heightM + up - heightAt(under) >= cut + Math.min(CLEAR_M, up / 2);
   };
   if (clear(pitch)) return pitch;
   let [low, high] = [pitch, pitch];
