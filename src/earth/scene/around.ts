@@ -21,6 +21,7 @@ import {
 } from 'three';
 import { lonLatToLocal, type GeoReference } from '../../geo/projection';
 import type { Vec2 } from '../../geo/vec2';
+import type { VisualSettings } from '../../render/lighting';
 import { mapPalettes, style } from '../../render/style';
 import { buildingMaterial, groundMaterial } from '../../render3d/context';
 import { groundTier, setGroundTier } from '../../render3d/ground-depth';
@@ -32,6 +33,7 @@ import { geometryOf } from './arrays';
 import { groundMesh, slopesAt } from './laid';
 import type { FarLand, Grid } from './land';
 import type { Drawing, Standing } from './outskirts';
+import { keepStretches, RoofParts, type Roofing } from './roof-details';
 import { Trees, type Stand } from './trees';
 
 /** The ground of a piece in its city's frame. */
@@ -61,6 +63,7 @@ interface Shown extends Standing {
   water?: Mesh;
   buildings: Mesh;
   trees: Stand;
+  roofs: Roofing;
   terrain?: Terrain;
 }
 /** The land far off as it is drawn: the corners of its mesh's index for each of its tiles. */
@@ -84,6 +87,7 @@ export class Around implements Drawing {
     Material
   >;
   private readonly trees: Trees;
+  private readonly roofs: RoofParts;
   private readonly plain: Mesh;
   private far: Far | undefined;
   /** The piece's own ground, before the app levels it for the streets. */
@@ -102,6 +106,7 @@ export class Around implements Drawing {
     private readonly onGrid: (grid: DataTexture, rect: [number, number, number, number]) => void,
   ) {
     this.trees = new Trees(into);
+    this.roofs = new RoofParts(into);
     const flat = (color: number, tier: number) => {
       const material = new MeshLambertMaterial({ color, side: DoubleSide });
       if (tier) setGroundTier(material, tier);
@@ -238,14 +243,19 @@ export class Around implements Drawing {
     return heights[point((y - at.y) / k) * side + point((x - at.x) / k)]!;
   }
 
-  /** What the camera looks at, in the scene's frame, and from how far: there the trees are the app's. */
+  /** What the camera looks at, in the scene's frame, and from how far: there the trees are the app's, and
+   * the roofs have on them what the app puts there. */
   focus({ x, y }: Vec2, awayM: number) {
     this.trees.focus(x, y, awayM);
+    this.roofs.focus(x, y, awayM);
   }
-  /** Whether the trees throw a shadow. */
-  set treesCast(cast: boolean) {
-    this.trees.casting = cast;
+  /** What throws a shadow, by the settings. */
+  setCasters({ trees, buildings }: VisualSettings['casters']) {
+    this.trees.casting = trees;
+    this.roofs.casting = this.housesCast = buildings;
+    for (const shown of this.tiles.values()) shown.buildings.castShadow = buildings;
   }
+  private housesCast = true;
   get detailedTrees() {
     return this.trees.detailed;
   }
@@ -293,11 +303,13 @@ export class Around implements Drawing {
     add(land ? geometryOf(land.walks) : flatOf(made.walks), walks, 'walk', HEIGHT.walks);
     add(land ? geometryOf(land.roads) : flatOf(made.roads), roads, 'road', HEIGHT.roads);
     const houses = add(geometryOf(made.buildings), buildings, 'building');
-    houses.castShadow = true;
+    houses.castShadow = this.housesCast;
+    const roofs = this.roofs.stand(made.roofs, buildings);
+    if (roofs.blocks.length) group.add(...roofs.blocks.map(({ mesh }) => mesh));
     const trees = this.trees.stand(made.trees);
     if (trees.meshes.length) group.add(...trees.meshes);
     const shown = {
-      ...{ made, frame, group, water: lake, buildings: houses, trees },
+      ...{ made, frame, group, water: lake, buildings: houses, trees, roofs },
       ...(land && { terrain: createTerrain(land.grid) }),
     };
     this.tiles.set(key, shown);
@@ -322,6 +334,7 @@ export class Around implements Drawing {
   destroy() {
     for (const key of [...this.tiles.keys()]) this.remove(key);
     this.trees.destroy();
+    this.roofs.destroy();
     this.into.clear();
     this.plain.geometry.dispose();
     this.far?.mesh.geometry.dispose();
@@ -334,9 +347,10 @@ export class Around implements Drawing {
     const shown = this.tiles.get(key);
     if (!shown) return;
     this.tiles.delete(key);
-    const { group, trees } = shown;
+    const { group, trees, roofs } = shown;
     group.removeFromParent();
     this.trees.remove(trees);
+    this.roofs.remove(roofs);
     for (const child of group.children)
       if (!trees.meshes.includes(child as InstancedMesh)) (child as Mesh).geometry.dispose();
     this.clearFar();
@@ -360,7 +374,7 @@ export class Around implements Drawing {
   }
 
   /** Puts a tile where it lies in the piece's frame, and leaves out what the piece has itself. */
-  private place({ frame, group, made, buildings, trees }: Shown) {
+  private place({ frame, group, made, buildings, trees, roofs }: Shown) {
     const { geo, ground } = this;
     if (!geo) return;
     const { at, k } = this.placeOf(frame);
@@ -370,21 +384,10 @@ export class Around implements Drawing {
       const [u, v] = [at.x + x * k, at.y + y * k];
       return u >= ground.min.x && u < ground.max.x && v >= ground.min.y && v < ground.max.y;
     };
-    const { stretches } = made;
-    const total = buildings.geometry.getAttribute('position').count;
-    const index = new Uint32Array(total);
-    let n = 0;
-    for (let i = 0; i < stretches.length; i += 4) {
-      if (inside(stretches[i + 2]!, stretches[i + 3]!)) continue;
-      const end = stretches[i]! + stretches[i + 1]!;
-      for (let j = stretches[i]!; j < end; j++) index[n++] = j;
-    }
-    // Three.js frees no index but the one a geometry has as it is disposed; the rest is loaded again.
-    if (buildings.geometry.index) buildings.geometry.dispose();
-    buildings.geometry.setIndex(
-      n === total ? null : new BufferAttribute(n ? index.slice(0, n) : new Uint32Array(3), 1),
-    );
-    this.trees.keep(trees, made.trees, { ...at, k }, (x, y) => !inside(x, y));
+    const stands = (x: number, y: number) => !inside(x, y);
+    keepStretches(buildings.geometry, made.stretches, stands);
+    this.roofs.keep(roofs, { ...at, k }, stands);
+    this.trees.keep(trees, made.trees, { ...at, k }, stands);
   }
 
   /** The tiles' grids of how built up the ground is, as one round the piece. */

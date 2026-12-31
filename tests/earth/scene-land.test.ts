@@ -140,7 +140,7 @@ describe('a tile of the plain town on ground with heights', () => {
     const terrain = createTerrain(grid);
     const flat = plainTile(houses, specimenStreets(box, mPerUnit), rulesFor('DE'));
     const made = plainTile(
-      ...([houses, specimenStreets(box, mPerUnit), rulesFor('DE'), undefined, grid] as const),
+      ...([houses, specimenStreets(box, mPerUnit), rulesFor('DE'), undefined, true, grid] as const),
     );
     expect(flat.land).toBeUndefined();
     for (const [mesh, offM] of [
@@ -171,6 +171,15 @@ describe('a tile of the plain town on ground with heights', () => {
       expect(array[i]).toBeGreaterThan(low - 1);
       expect(array[i]).toBeLessThan(high + 40);
     }
+    // What stands on a roof is higher by what its building is.
+    const props = made.roofs.props.flatMap(({ matrices, middles }, n) =>
+      Array.from({ length: middles.length / 2 }, (_, i) => ({
+        up: matrices[16 * i + 13]! - flat.roofs.props[n]!.matrices[16 * i + 13]!,
+        ground: terrain.groundAt(middles[2 * i]!, middles[2 * i + 1]!),
+      })),
+    );
+    expect(props.length).toBeGreaterThan(10);
+    for (const { up, ground } of props) expect(Math.abs(up - ground)).toBeLessThan(6);
     // The plinths are the buildings' too, and go with them where the piece stands.
     let corners = 0;
     for (let i = 1; i < made.stretches.length; i += 4) corners += made.stretches[i]!;

@@ -220,7 +220,8 @@ export function openAppView(parts: Parts) {
       0.6,
     );
     near = wanted.filter((tile) => distanceTo(tile, view) < NEAR_M);
-    outskirts?.want(wanted, rules(), parts.place(), useVisual.getState().visual);
+    const { visual } = useVisual.getState();
+    outskirts?.want(wanted, rules(), parts.place(), visual, weak() ? [] : near);
     settle();
   }
 

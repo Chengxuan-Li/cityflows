@@ -1,10 +1,13 @@
-import { BoxGeometry } from 'three';
+import { BoxGeometry, Group, type InstancedMesh, Material, type Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import { rulesFor } from '../../src/earth/rules/regional';
-import { arraysOf, geometryOf, packed } from '../../src/earth/scene/arrays';
+import { arraysOf, geometryOf, packed, type Arrays } from '../../src/earth/scene/arrays';
 import { meshesOf } from '../../src/earth/scene/meshes';
 import { groundOf, pieceOf } from '../../src/earth/scene/piece';
 import { plainTile } from '../../src/earth/scene/plain';
+import { RoofParts } from '../../src/earth/scene/roof-details';
+import { guessedRoofs } from '../../src/render3d/guessed-roofs';
+import { roofRegion } from '../../src/render3d/roof-finish';
 import {
   SPECIMEN_AT,
   SPECIMEN_M,
@@ -88,6 +91,65 @@ describe('a tile of the plain town', () => {
     expect(roads.length).toBeGreaterThan(0);
     for (const { matrices, colours } of trees)
       expect(matrices.length / 16).toBe(colours.length / 3);
+  });
+  it('has the roofs and what is on them that the piece has', () => {
+    const { city, compiled } = pieceOf({ box, streets, tiles: [houses], rules });
+    const { roofs } = meshesOf(city, compiled, rules).made.context;
+    const here = { x: 0, y: 0 };
+    const own = guessedRoofs(
+      ...([roofs, city.context!.features!, here, Infinity, new Material()] as const),
+      roofRegion('de', SPECIMEN_AT),
+      1,
+      Infinity,
+    );
+    const [mesh] = own.group.children as Mesh[];
+    const tile = plainTile(houses, streets, rules);
+    const flat = plainTile(houses, streets, rules, undefined, false);
+    const corners = (arrays: Arrays) => arrays.position!.array.length / 3;
+    const parts = tile.roofs.blocks.reduce((sum, { arrays }) => sum + corners(arrays), 0);
+    const walls = meshesOf(city, compiled, rules).made.context.detailedBuildings;
+    expect(own.count).toBeGreaterThan(0);
+    expect(parts).toBe(own.accessories * 3);
+    expect(corners(tile.buildings) + parts).toBe(
+      walls.getAttribute('position').count + mesh!.geometry.getAttribute('position').count,
+    );
+    expect(tile.roofs.props.length).toBeGreaterThan(0);
+    for (const { matrices, middles } of tile.roofs.props) {
+      expect(matrices.length / 16).toBe(middles.length / 2);
+      expect(Math.max(...middles)).toBeLessThan(2000);
+    }
+    expect(corners(flat.buildings)).toBe(corners(tile.buildings));
+    expect(flat.roofs).toEqual({ blocks: [], props: [] });
+  });
+  it('draws what stands on the roofs round what the camera looks at, less what the piece has', () => {
+    const { roofs } = plainTile(houses, streets, rules);
+    // The made-up houses have no chimneys.
+    const cube = arraysOf(new BoxGeometry(2, 3, 4).toNonIndexed());
+    roofs.blocks.push({ arrays: cube, stretches: new Float64Array([0, 36, 50, 60]) });
+    const into = new Group();
+    const parts = new RoofParts(into);
+    const roofing = parts.stand(roofs, new Material());
+    const instances = () =>
+      (into.children as InstancedMesh[]).reduce((sum, { count }) => sum + count, 0);
+    const all = roofs.props
+      .flatMap(({ middles }) =>
+        Array.from({ length: middles.length / 2 }, (_, i) =>
+          Math.hypot(middles[2 * i]!, middles[2 * i + 1]!),
+        ),
+      )
+      .filter((away) => away < 800).length;
+    expect(all).toBeGreaterThan(0);
+    parts.keep(roofing, { x: 0, y: 0, k: 1 }, () => true);
+    parts.focus(0, 0, 300);
+    expect(instances()).toBe(all);
+    expect(roofing.blocks.some(({ mesh }) => mesh.visible)).toBe(true);
+    parts.focus(5000, 0, 300);
+    expect(instances()).toBe(0);
+    expect(roofing.blocks.some(({ mesh }) => mesh.visible)).toBe(false);
+    parts.keep(roofing, { x: 0, y: 0, k: 1 }, () => false);
+    parts.focus(0, 0, 300);
+    expect(instances()).toBe(0);
+    expect(roofing.blocks.some(({ mesh }) => mesh.visible)).toBe(false);
   });
   it('stands where there is no building, as at sea', () => {
     const sea = plainTile({ ...houses, features: [] }, streets, rules);
