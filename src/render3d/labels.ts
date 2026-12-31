@@ -1371,7 +1371,8 @@ export class Labels3D {
   private source: CityGeometry | undefined;
   private candidates: readonly LabelCandidate[] = [];
   private lines: LabelLines = new Map();
-  private pointHeight: (p: Vec2) => number = () => 0;
+  /** The ground under a point label; the scene adds a platform's rise (TASK-741). */
+  pointHeight: (p: Vec2) => number = () => 0;
   private areas = new Map<LabelCandidate, readonly Vec2[]>();
   /** The label layers shown, and their candidates in placement order. */
   private layers: LabelLayers | undefined;

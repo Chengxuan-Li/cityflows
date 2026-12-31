@@ -1,4 +1,5 @@
 import { Container, Graphics, Text } from 'pixi.js';
+import { liveries } from '../rail-brands';
 import type { Vec2 } from '../../geo/vec2';
 import type { RailGraph } from '../../network/rail';
 import type { TrainTimetable } from '../../network/trains';
@@ -117,7 +118,7 @@ export function drawStations(furniture: StationFurniture, rail: RailGraph, table
       }
     }
     for (const b of p.boards) {
-      base.poly(boxCorners(b)).fill(stationColors.plate);
+      base.poly(boxCorners(b)).fill(liveries[p.brand ?? 'generic'].plate);
       labels.push({
         layer: p.layer,
         x: b.x,
@@ -150,11 +151,12 @@ export function drawStations(furniture: StationFurniture, rail: RailGraph, table
   }
   for (const e of furniture.entrances) {
     const { base } = at(e.layer);
-    base.roundRect(e.x - 1, e.y - 1, 2, 2, 0.35).fill(stationColors.plate);
+    const plate = liveries[e.brand ?? 'generic'].plate;
+    base.roundRect(e.x - 1, e.y - 1, 2, 2, 0.35).fill(plate);
     // A train seen from the front: body, two windows, two lamps, two rails.
     base.roundRect(e.x - 0.7, e.y - 0.85, 1.4, 1.3, 0.25).fill(stationColors.ink);
-    for (const x of [-0.6, 0.1]) base.rect(e.x + x, e.y - 0.6, 0.5, 0.4).fill(stationColors.plate);
-    for (const u of [-0.4, 0.4]) base.circle(e.x + u, e.y + 0.18, 0.11).fill(stationColors.plate);
+    for (const x of [-0.6, 0.1]) base.rect(e.x + x, e.y - 0.6, 0.5, 0.4).fill(plate);
+    for (const u of [-0.4, 0.4]) base.circle(e.x + u, e.y + 0.18, 0.11).fill(plate);
     for (const u of [-1, 1])
       base
         .moveTo(e.x + u * 0.45, e.y + 0.6)
