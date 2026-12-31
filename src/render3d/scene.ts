@@ -186,7 +186,7 @@ import {
   type EffectsFrame,
   type Weather,
 } from './effects';
-import { fallsAt, weatherLight, weatherOf } from './weather';
+import { cloudLayers, fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
@@ -3052,7 +3052,12 @@ export class Scene3D {
       !this.reducedMotion?.matches
     )
       this.invalidate();
-    if (weatherShown && this.visual.clouds && this.weather.clouds && timeS !== this.cloudTimeS)
+    if (
+      weatherShown &&
+      this.visual.clouds &&
+      cloudLayers(this.weather).length &&
+      timeS !== this.cloudTimeS
+    )
       this.invalidate();
     // TASK-524: water and snow build up and fade at up to 10 frames a second.
     if (this.surfacesMoving && now - this.surfaceMs >= 100) this.invalidate();

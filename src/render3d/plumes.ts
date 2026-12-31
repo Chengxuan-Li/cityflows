@@ -657,7 +657,7 @@ export class Plumes {
     minFilter: LinearFilter,
   });
   private readonly shared = {
-    plumeNoise: { value: sharedNoise().texture },
+    plumeNoise: { value: sharedNoise() },
     plumeDepth: { value: null as DepthTexture | null },
     plumeProjectionInverse: { value: new Matrix4() },
     plumeTarget: { value: new Vector2() },
