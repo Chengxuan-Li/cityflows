@@ -88,9 +88,12 @@ test('demo B, terminal access: the 08:05 arrival wave queues cars; a dedicated a
   await button(page, 'Add connector').click();
   await expect(page.getByText(/^Edit applied ·/)).toBeVisible();
   await page.getByLabel('Direction').nth(2).selectOption('in');
+  // An edit runs in a worker: the city has it a moment later.
+  await expect
+    .poll(async () => (await city(page)).places[place.id]!.connectors.map((c) => c.direction)[2])
+    .toBe('in');
   const connectors = (await city(page)).places[place.id]!.connectors;
   expect(connectors).toHaveLength(3);
-  expect(connectors[2]!.direction).toBe('in');
   await page.screenshot({ path: info.outputPath('arrival-connector.png') });
   await page.keyboard.press('Escape');
 

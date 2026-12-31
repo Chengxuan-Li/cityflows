@@ -30,6 +30,9 @@ export const TRAFFIC: Extension = {
   isPath: (p) => p === 'manifest.json' || p === 'core.bin.gz' || /^(map|cells|day)\//.test(p),
   // A place's folder has no release notices: its traffic manifest's.
   credits: 'manifest.json',
+  // TASK-726: the cars come once the view's own tiles are in (the core is the whole region's
+  // network, one file the worker needs whole: it waits whole).
+  afterView: true,
 };
 
 /** TASK-712: the buildings' facts and footprints (facts.ts; `16/<x>-<y>.facts.json.gz`,
@@ -38,11 +41,23 @@ export const TRAFFIC: Extension = {
 export const FACTS: Extension = { name: 'facts', mount: 'facts/' };
 
 /** The trains' tiles wait in the queue as the far layers' do (class 4), an hour of the airport as
- * the near tiles (class 2). */
+ * the streets (class 2); TASK-726: both once the view's own tiles are in, as the cars. */
 export const EXTENSIONS: readonly Extension[] = [
   TRAFFIC,
-  { name: 'trains', mount: 'trains/', priorityClass: 4, keepBytes: SIDE_FILE_BYTES / 2 },
-  { name: 'airport', mount: 'airport/', priorityClass: 2, keepBytes: SIDE_FILE_BYTES / 2 },
+  {
+    name: 'trains',
+    mount: 'trains/',
+    priorityClass: 4,
+    keepBytes: SIDE_FILE_BYTES / 2,
+    afterView: true,
+  },
+  {
+    name: 'airport',
+    mount: 'airport/',
+    priorityClass: 2,
+    keepBytes: SIDE_FILE_BYTES / 2,
+    afterView: true,
+  },
   FACTS,
 ];
 

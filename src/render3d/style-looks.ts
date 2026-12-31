@@ -1561,6 +1561,22 @@ const modelThemedWall = `
  * shades for most, buff brick, white render and grey concrete for the rest, by the building's
  * seed. Brick courses and tiles are drawn while they are a few pixels wide and fade to their
  * average beyond, so they never shimmer. Windows have white frames round dark glass. */
+/** The model city's plain walls by a building's hash `sh` (0 to 10, `modelBuilding`): the colour of
+ * those under each bound, brick reds and browns, render, stone grey and glass (TASK-728: the coarse
+ * levels' boxes take theirs from it too, tiled/coarse-view.ts). */
+export const MODEL_WALLS: readonly (readonly [number, number])[] = [
+  [1.3, 0x9c4a33],
+  [2.5, 0xa95a3d],
+  [3.4, 0x8b4231],
+  [4.3, 0xb76a4c],
+  [5.2, 0x7f4734],
+  [6.4, 0x5f3c2d],
+  [7.6, 0xc6a27a],
+  [8.7, 0xe8e1d2],
+  [9.55, 0xaba79f],
+  [10, 0x2f3742],
+];
+
 const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   ${
     windowed
@@ -1570,9 +1586,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   float sh2 = fract(sh * 7.31), sh3 = fract(sh * 3.17);
   float brick = 1.0 - step(7.6, sh);
   float glassy = step(9.55, sh);
-  base = sh < 1.3 ? ${vec(0x9c4a33)} : sh < 2.5 ? ${vec(0xa95a3d)} : sh < 3.4 ? ${vec(0x8b4231)}
-    : sh < 4.3 ? ${vec(0xb76a4c)} : sh < 5.2 ? ${vec(0x7f4734)} : sh < 6.4 ? ${vec(0x5f3c2d)}
-    : sh < 7.6 ? ${vec(0xc6a27a)} : sh < 8.7 ? ${vec(0xe8e1d2)} : sh < 9.55 ? ${vec(0xaba79f)} : ${vec(0x2f3742)};
+  base = ${MODEL_WALLS.map(([below, hex]) => (below < 10 ? `sh < ${below} ? ${vec(hex)} : ` : vec(hex))).join('')};
   ${windowed ? bareWall(0xaba79f) : ''}
   base *= 0.94 + 0.12 * sh3;
   // The facade kind (context.ts facadeKind): 0 the finishes above, 1 ribbon windows, 2 curtain

@@ -22,6 +22,7 @@ import {
 import { buildTunnels } from '../../../render3d/tunnels';
 import { buildWalk } from '../../../render3d/walk';
 import { railOf } from '../transit/prepare';
+import { GROUND_STEP_M } from '../../geometry3d';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { cutSquare, soup, type Soup } from './cut';
 
@@ -528,6 +529,9 @@ function groundLayer(): LayerBuilder {
   return {
     name: 'ground',
     grid: 'ground',
+    // TASK-728: stored by steps (2), a third less than the floats as they were (1).
+    format: 2,
+    stepM: GROUND_STEP_M,
     prepare(ctx) {
       if (!ctx.source.terrain) return flat.prepare!(ctx);
     },

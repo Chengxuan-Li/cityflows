@@ -145,6 +145,9 @@ export async function clockTimeS(page: Page) {
 }
 
 export const city = (page: Page) => page.evaluate(() => window.cityflows!.city!());
+/** Waits until the map takes a press: after an edit it takes none until the new city is drawn. */
+export const mapReady = (page: Page) =>
+  page.waitForFunction(() => window.cityflows!.mapTakesPress!());
 export const stateHash = (page: Page) => page.evaluate(() => window.cityflows!.hash());
 
 /** Collects uncaught page errors; assert the array is empty at the end of a scenario. */

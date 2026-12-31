@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { runAction, sidebarSection, toolbarAction } from './helpers';
+import { runAction, sidebarSection, toolbarAction, mapReady } from './helpers';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import type { City, Person, Scenario } from '../../src/schema';
@@ -16,6 +16,7 @@ async function mapPoint(page: Page, x: number, y: number) {
 async function stroke(page: Page, from: [number, number], to: [number, number], preview?: string) {
   const start = await mapPoint(page, ...from);
   const end = await mapPoint(page, ...to);
+  await mapReady(page);
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   await page.mouse.move(end.x, end.y, { steps: 8 });

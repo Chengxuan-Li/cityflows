@@ -1983,20 +1983,22 @@ export function MapView() {
         airside: createAirsideTool(view, () => getState().airsideOptions),
         transit: createTransitTool(view),
       };
+      const takesPress = () => {
+        const { session, busy } = getState();
+        return (
+          getState().viewMode === '2d' &&
+          !busy &&
+          session !== null &&
+          session.compiled === drawn?.compiled &&
+          !document.querySelector('dialog[open]')
+        );
+      };
+      if (window.cityflows) window.cityflows.mapTakesPress = takesPress;
       const pointer = bindPointer(
         canvas,
         view,
         signal,
-        () => {
-          const { session, busy } = getState();
-          return (
-            getState().viewMode === '2d' &&
-            !busy &&
-            session !== null &&
-            session.compiled === drawn?.compiled &&
-            !document.querySelector('dialog[open]')
-          );
-        },
+        takesPress,
         () => tools[getState().tool],
         (screen) => debug.overlayPick(screen, active3D),
         // TASK-710: a pan takes the map from the followed vehicle.

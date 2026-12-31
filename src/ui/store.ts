@@ -455,7 +455,17 @@ export const useAppStore = create<AppState>((set, get, store) => {
   }
   const cityEdit: EditEntry = { kind: 'city' };
 
-  function edit(
+  /** An edit asked for while another action runs waits for it, in the order asked: an edit takes a
+   * while where it runs in a worker, and the next one must not be lost. One whose city is gone
+   * by then goes with it. */
+  function queued(action: () => Promise<void>) {
+    const editor = get().session?.editor;
+    return perform(async () => {
+      if (editor && get().session?.editor === editor) await action();
+    }, true);
+  }
+
+  async function edit(
     apply: (
       editor: Editor,
       work: EditorWork | undefined,
@@ -463,142 +473,133 @@ export const useAppStore = create<AppState>((set, get, store) => {
     displayOnly = false,
     mode: 'commit' | 'undo' | 'redo' = 'commit',
   ) {
-    return perform(async () => {
-      const started = get();
-      if (!started.session || !started.run || (get().viewMode === '3d' && !displayOnly)) return;
-      const { editor } = started.session;
-      const before = editor.history.at(-1);
-      const editStarted = performance.now();
-      // Traffic cells, Track 4: in a large place the patch and the compile run in a worker; the
-      // page answers meanwhile (the run plays on, one edit at a time: `perform`).
-      const work = started.session.editWorker?.work;
-      if (work) set({ editInWorker: true });
-      let result: CommitResult | null;
-      try {
-        result = await Promise.resolve(apply(editor, work)).finally(
-          () => work && set({ editInWorker: false }),
-        );
-      } catch (error) {
-        // A city opened meanwhile closed the worker: the edit went with its session.
-        if (get().session?.editor !== editor) return;
-        throw error;
-      }
-      performance.measure('cityflows:edit-apply', { start: editStarted, end: performance.now() });
-      // The session the edit ends in: another city opened meanwhile drops it.
-      const { session, run, selection } = get();
-      if (!result || !session || !run || session.editor !== editor) return;
-      const { engine, project } = session;
-      const entry = mode === 'undo' ? before : editor.history.at(-1);
-      if (!result.ok) {
-        set({ rejectedEdit: result.diagnostics });
-        return;
-      }
-      const { city, compiled, diagnostics } = result;
-      if (compiled === session.compiled) {
-        set({
-          session: {
-            ...session,
-            ...stacks(session, mode, cityEdit),
-            project: { ...project, city, history: editor.history },
-          },
-        });
-        return;
-      }
-      cancelComparison();
-      set({ comparison: null });
-      const stale =
-        run.stale ||
-        session.populationKey !== demandKey(city) ||
-        scheduleKey(project.city) !== scheduleKey(city) ||
-        airportChanged(project.city, city) ||
-        // TASK-453: new lines wait for a restart, as does taking them back.
-        entry?.label === 'setTransit';
+    const started = get();
+    if (!started.session || !started.run || (get().viewMode === '3d' && !displayOnly)) return;
+    const { editor } = started.session;
+    const before = editor.history.at(-1);
+    const editStarted = performance.now();
+    // Traffic cells, Track 4: in a large place the patch and the compile run in a worker; the
+    // page answers meanwhile (the run plays on, one edit at a time: `perform`).
+    const work = started.session.editWorker?.work;
+    if (work) set({ editInWorker: true });
+    let result: CommitResult | null;
+    try {
+      result = await Promise.resolve(apply(editor, work)).finally(
+        () => work && set({ editInWorker: false }),
+      );
+    } catch (error) {
+      // A city opened meanwhile closed the worker: the edit went with its session.
+      if (get().session?.editor !== editor) return;
+      throw error;
+    }
+    performance.measure('cityflows:edit-apply', { start: editStarted, end: performance.now() });
+    // The session the edit ends in: another city opened meanwhile drops it.
+    const { session, run, selection } = get();
+    if (!result || !session || !run || session.editor !== editor) return;
+    const { engine, project } = session;
+    const entry = mode === 'undo' ? before : editor.history.at(-1);
+    if (!result.ok) {
+      set({ rejectedEdit: result.diagnostics });
+      return;
+    }
+    const { city, compiled, diagnostics } = result;
+    if (compiled === session.compiled) {
       set({
         session: {
           ...session,
           ...stacks(session, mode, cityEdit),
           project: { ...project, city, history: editor.history },
-          compiled,
-          diagnostics: compiled.rail
-            ? [...diagnostics, ...railPlatformWarnings(compiled.rail)]
-            : diagnostics,
         },
-        run: stale ? { ...run, status: 'paused', achieved: 0, stale: true, patch: undefined } : run,
-        selection: selectionAfterEdit(selection, session.compiled, compiled),
-        selectedRoads: [
-          ...new Set(
-            get().selectedRoads.flatMap((id) => {
-              if (city.roads[id]) return [id];
-              const group = project.city.roads[id]?.streetGroupId;
-              const survivor = group && compiled.roads.find((road) => road.streetGroupId === group);
-              return survivor ? [survivor.id] : [];
-            }),
-          ),
-        ],
-        rejectedEdit: [],
       });
-      if (!stale) {
-        try {
-          const patch = await (session.editWorker?.patchEngine(compiled) ?? engine.patch(compiled));
-          const loadedCompiled = patchSignals(
-            session.compiled,
-            compiled,
-            patch.timeS,
-            signalEpochs,
-          );
-          const { timeS, trips: counts } = await engine.metrics();
-          const signalTiming = await engine.signalTiming();
-          set(({ session, run, selection }) => ({
-            session: { ...session!, loadedCompiled, signalTiming },
-            run: { ...run!, cityVersion: patch.version, timeS, counts, patch },
-            vehicle: null,
-            walker: null,
-            person: null,
-            selection:
-              selection?.kind === 'vehicle' || selection?.kind === 'walker'
-                ? { ...selection }
-                : selection,
-          }));
-          return;
-        } catch (error) {
-          set(({ run }) => ({
-            run: { ...run!, stale: true, status: 'paused', achieved: 0, patch: undefined },
-          }));
-          await engine.pause();
-          throw error;
-        }
-      }
-      if (run.status === 'playing') {
-        await engine.pause();
-        const { timeS, trips: counts } = await engine.metrics();
-        set(({ run }) => ({ run: { ...run!, status: 'paused', timeS, counts, achieved: 0 } }));
-      }
+      return;
+    }
+    cancelComparison();
+    set({ comparison: null });
+    const stale =
+      run.stale ||
+      session.populationKey !== demandKey(city) ||
+      scheduleKey(project.city) !== scheduleKey(city) ||
+      airportChanged(project.city, city) ||
+      // TASK-453: new lines wait for a restart, as does taking them back.
+      entry?.label === 'setTransit';
+    set({
+      session: {
+        ...session,
+        ...stacks(session, mode, cityEdit),
+        project: { ...project, city, history: editor.history },
+        compiled,
+        diagnostics: compiled.rail
+          ? [...diagnostics, ...railPlatformWarnings(compiled.rail)]
+          : diagnostics,
+      },
+      run: stale ? { ...run, status: 'paused', achieved: 0, stale: true, patch: undefined } : run,
+      selection: selectionAfterEdit(selection, session.compiled, compiled),
+      selectedRoads: [
+        ...new Set(
+          get().selectedRoads.flatMap((id) => {
+            if (city.roads[id]) return [id];
+            const group = project.city.roads[id]?.streetGroupId;
+            const survivor = group && compiled.roads.find((road) => road.streetGroupId === group);
+            return survivor ? [survivor.id] : [];
+          }),
+        ),
+      ],
+      rejectedEdit: [],
     });
+    if (!stale) {
+      try {
+        const patch = await (session.editWorker?.patchEngine(compiled) ?? engine.patch(compiled));
+        const loadedCompiled = patchSignals(session.compiled, compiled, patch.timeS, signalEpochs);
+        const { timeS, trips: counts } = await engine.metrics();
+        const signalTiming = await engine.signalTiming();
+        set(({ session, run, selection }) => ({
+          session: { ...session!, loadedCompiled, signalTiming },
+          run: { ...run!, cityVersion: patch.version, timeS, counts, patch },
+          vehicle: null,
+          walker: null,
+          person: null,
+          selection:
+            selection?.kind === 'vehicle' || selection?.kind === 'walker'
+              ? { ...selection }
+              : selection,
+        }));
+        return;
+      } catch (error) {
+        set(({ run }) => ({
+          run: { ...run!, stale: true, status: 'paused', achieved: 0, patch: undefined },
+        }));
+        await engine.pause();
+        throw error;
+      }
+    }
+    if (run.status === 'playing') {
+      await engine.pause();
+      const { timeS, trips: counts } = await engine.metrics();
+      set(({ run }) => ({ run: { ...run!, status: 'paused', timeS, counts, achieved: 0 } }));
+    }
   }
 
   /** TASK-111: test pedestrians are a scenario input like the demand seed: the run waits for a
    * restart. Undo restores `before`; commit and redo apply `after`. */
-  function changeWalkers(
+  async function changeWalkers(
     entry: Extract<EditEntry, { kind: 'walkers' }>,
     mode: 'commit' | 'undo' | 'redo',
   ) {
-    return perform(async () => {
-      const { session, run } = get();
-      if (!session || !run) return;
-      const { project, engine } = session;
-      const walkers = mode === 'undo' ? entry.before : entry.after;
-      const scenario: Scenario = { ...project.scenarios[0]!, walkers };
-      if (!walkers.length) delete scenario.walkers;
-      await engine.pause();
-      const { timeS, trips: counts } = await engine.metrics();
-      set({
-        session: {
-          ...session,
-          ...stacks(session, mode, entry),
-          project: { ...project, scenarios: [scenario, ...project.scenarios.slice(1)] },
-        },
-        run: { ...run, status: 'paused', stale: true, achieved: 0, timeS, counts },
-      });
+    const { session, run } = get();
+    if (!session || !run) return;
+    const { project, engine } = session;
+    const walkers = mode === 'undo' ? entry.before : entry.after;
+    const scenario: Scenario = { ...project.scenarios[0]!, walkers };
+    if (!walkers.length) delete scenario.walkers;
+    await engine.pause();
+    const { timeS, trips: counts } = await engine.metrics();
+    set({
+      session: {
+        ...session,
+        ...stacks(session, mode, entry),
+        project: { ...project, scenarios: [scenario, ...project.scenarios.slice(1)] },
+      },
+      run: { ...run, status: 'paused', stale: true, achieved: 0, timeS, counts },
     });
   }
 
@@ -1189,10 +1190,12 @@ export const useAppStore = create<AppState>((set, get, store) => {
       });
     },
     restoreBaseline: () =>
-      edit((editor) => {
-        const baseline = get().session?.project.baseline;
-        return baseline ? restoreBaseline(editor, baseline) : null;
-      }),
+      queued(() =>
+        edit((editor) => {
+          const baseline = get().session?.project.baseline;
+          return baseline ? restoreBaseline(editor, baseline) : null;
+        }),
+      ),
     runComparison: async () => {
       const session = get().session;
       const baseline = session?.project.baseline;
@@ -1493,32 +1496,38 @@ export const useAppStore = create<AppState>((set, get, store) => {
       })),
     toggleDiagnostics: () => set(({ diagnosticsOpen }) => ({ diagnosticsOpen: !diagnosticsOpen })),
     commit: (command) =>
-      edit(
-        (editor, work) => (work ? editor.applyWith(command, work) : editor.apply(command)),
-        command.kind === 'setMarkingTheme',
+      queued(() =>
+        edit(
+          (editor, work) => (work ? editor.applyWith(command, work) : editor.apply(command)),
+          command.kind === 'setMarkingTheme',
+        ),
       ),
-    undo: () => {
-      const last = get().session?.undoStack.at(-1);
-      if (last?.kind === 'walkers') return changeWalkers(last, 'undo');
-      return edit(
-        (editor, work) => (work ? editor.undoWith(work) : editor.undo()),
-        get().session?.editor.canUndoDisplayOnly,
-        'undo',
-      );
-    },
-    redo: () => {
-      const next = get().session?.redoStack.at(-1);
-      if (next?.kind === 'walkers') return changeWalkers(next, 'redo');
-      return edit(
-        (editor, work) => (work ? editor.redoWith(work) : editor.redo()),
-        get().session?.editor.canRedoDisplayOnly,
-        'redo',
-      );
-    },
-    setTestWalkers: (walkers) => {
-      const before = get().session?.project.scenarios[0]!.walkers ?? [];
-      return changeWalkers({ kind: 'walkers', before, after: walkers }, 'commit');
-    },
+    // What is undone or redone is the last edit once it is this one's turn.
+    undo: () =>
+      queued(() => {
+        const last = get().session?.undoStack.at(-1);
+        if (last?.kind === 'walkers') return changeWalkers(last, 'undo');
+        return edit(
+          (editor, work) => (work ? editor.undoWith(work) : editor.undo()),
+          get().session?.editor.canUndoDisplayOnly,
+          'undo',
+        );
+      }),
+    redo: () =>
+      queued(() => {
+        const next = get().session?.redoStack.at(-1);
+        if (next?.kind === 'walkers') return changeWalkers(next, 'redo');
+        return edit(
+          (editor, work) => (work ? editor.redoWith(work) : editor.redo()),
+          get().session?.editor.canRedoDisplayOnly,
+          'redo',
+        );
+      }),
+    setTestWalkers: (walkers) =>
+      queued(() => {
+        const before = get().session?.project.scenarios[0]!.walkers ?? [];
+        return changeWalkers({ kind: 'walkers', before, after: walkers }, 'commit');
+      }),
     reportError: (error) => set({ error: error instanceof Error ? error.message : String(error) }),
     open: async (source = 'freiburg') => {
       if (get().busy) return;
@@ -1800,6 +1809,8 @@ declare global {
       parkedCars?: () => ParkedCarsSnapshot | null;
       vehicleToScreen?: (id: number) => Vec2 | null;
       /** TASK-710: where the last frame drew the followed vehicle, in CSS pixels; null: none. */
+      /** Whether the map takes a press: idle, and the city as last edited is drawn. */
+      mapTakesPress?: () => boolean;
       followedToScreen?: () => Vec2 | null;
       /** TASK-301: where an aircraft is drawn in 3D, in CSS pixels. */
       aircraftToScreen?: (id: number) => Vec2 | null;

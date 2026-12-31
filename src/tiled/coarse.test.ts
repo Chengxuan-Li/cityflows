@@ -50,6 +50,7 @@ function child(i: number, j: number, ground = true, z = 12, x0 = 20, y0 = 28): C
       rise: Float32Array.from([0, 8, 0, 12, 0, 30]),
       colour: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9]),
       area: Float32Array.from([50, 3000, 6000]),
+      roof: Uint8Array.from([0, 0, 0, 0, 200, 80, 60, 255, 0, 0, 0, 0]),
     },
     roads: {
       first: Uint32Array.from([0, 3]),
@@ -191,6 +192,27 @@ describe('tiled region: coarse levels', () => {
     const tile = { ...child(1, 2), ground: new Uint8Array(GROUND_TEX * GROUND_TEX * 4).fill(7) };
     const encoded = encodeLayerTile('coarse', '21-30', tile.corner, coarseContent(tile))!;
     expect(coarseTile(decodeLayerTile(encoded.bytes))).toEqual(tile);
+  });
+
+  it("TASK-728: keeps each box's roof through the levels; a tile without any is stored as before", () => {
+    // The hall's roof (found), through z11's thinning: the halls and towers, roof by roof.
+    const tile = mergeCoarse(11, 10, 14, { x: 0, z: 0 }, 2 * SIZE, [child(0, 0), child(1, 0)])!;
+    const roofs = [...tile.buildings.sides]
+      .filter((_, k) => k % 2 === 0)
+      .map((long, k) => [long, ...tile.buildings.roof.subarray(4 * k, 4 * k + 4)]);
+    expect(roofs).toEqual([
+      [60, 200, 80, 60, 255],
+      [150, 0, 0, 0, 0],
+      [60, 200, 80, 60, 255],
+      [150, 0, 0, 0, 0],
+    ]);
+    const none = {
+      ...child(1, 2),
+      buildings: { ...child(1, 2).buildings, roof: new Uint8Array(12) },
+    };
+    const encoded = encodeLayerTile('coarse', '21-30', none.corner, coarseContent(none))!;
+    expect(encoded.meta.instances.buildings!.attributes.map((a) => a.name)).not.toContain('roof');
+    expect(coarseTile(decodeLayerTile(encoded.bytes))).toEqual(none);
   });
 
   it("takes a picture of the ground down in linear light, the cells' colour where none", () => {

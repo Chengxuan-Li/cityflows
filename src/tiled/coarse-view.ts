@@ -7,6 +7,7 @@ import {
   BufferGeometry,
   Color,
   Group,
+  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -20,11 +21,15 @@ import {
 import type { WebGLProgramParametersWithUniforms } from 'three';
 import { lampColors } from '../render/lighting';
 import { style } from '../render/style';
+import { MODEL_WALLS } from '../render3d/style-looks';
 import {
   CELLS,
   COARSE_LEVELS,
   GROUND_TEX,
+  LINEAR,
+  linearOf,
   ROAD_WIDTH_M,
+  ROOF_LIGHT,
   ROOF_SEEN,
   type CoarseTile,
 } from './coarse';
@@ -282,12 +287,29 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     bytes += index.length * 4;
   }
   const extras: Object3D[] = [];
-  // The buildings: a box each, along its footprint's long axis, in the roofs' colour as the
-  // picture paints them (seen from above, a box is its roof; the model city's walls are as dark).
+  // The buildings: a box each, along its footprint's long axis. TASK-728: its top in its roof's
+  // colour as the picture paints it (the join's far roofs; else the style's flat roof's), its sides
+  // in a wall colour of the model city's (`boxWall`), so the city keeps its colours past the far
+  // tier: before, every box was the flat roof's pale grey.
   const b = tile.buildings;
   if (b.turn.length) {
-    const mesh = new InstancedMesh(materials.box, materials.building, b.turn.length);
+    const box = flatBox();
+    const walls = new Float32Array(3 * b.turn.length);
+    const mesh = new InstancedMesh(box, materials.building, b.turn.length);
     for (let i = 0; i < b.turn.length; i++) {
+      if (b.roof[4 * i + 3]) {
+        const r = b.roof.subarray(4 * i, 4 * i + 3);
+        colour.setRGB(
+          LINEAR[r[0]!]! * ROOF_LIGHT[0],
+          LINEAR[r[1]!]! * ROOF_LIGHT[1],
+          LINEAR[r[2]!]! * ROOF_LIGHT[2],
+        );
+      } else colour.setRGB(...ROOF_SEEN.flat);
+      mesh.setColorAt(i, colour);
+      walls.set(
+        boxWall(b.at[2 * i]! + tile.corner.x, b.at[2 * i + 1]! + tile.corner.z, b.rise[2 * i + 1]!),
+        3 * i,
+      );
       // On the ground as drawn (its cells are some 100 to 1,600 m: a box on the real ground's height
       // would stand in the air or under it on a slope).
       scratch.p.set(b.at[2 * i]!, meshHeight(b.at[2 * i]!, b.at[2 * i + 1]!), b.at[2 * i + 1]!);
@@ -295,13 +317,14 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
       scratch.s.set(b.sides[2 * i]!, Math.max(1, b.rise[2 * i + 1]!), b.sides[2 * i + 1]!);
       mesh.setMatrixAt(i, scratch.m.compose(scratch.p, scratch.q, scratch.s));
     }
+    box.setAttribute('coarseWall', new InstancedBufferAttribute(walls, 3));
     mesh.name = 'coarse buildings';
     extras.push(mesh);
     // Not 'building': the drawn style's building shader reads attributes a box has not.
     mesh.userData.styleRole = 'other' satisfies StyleRole;
     mesh.computeBoundingSphere();
     root.add(mesh);
-    bytes += mesh.instanceMatrix.array.byteLength;
+    bytes += mesh.instanceMatrix.array.byteLength + 2 * walls.byteLength;
   }
   // The roads: a ribbon along each line, its class's width.
   const r = tile.roads;
@@ -394,6 +417,31 @@ function groundPicture(rgba: Uint8Array) {
     texture.image = { data: null, width: n, height: n } as never;
   };
   return texture;
+}
+
+/** TASK-728: the walls' colour as the far tier draws them seen from afar, against their albedo:
+ * the flat roof's gain (coarse.ts `ROOF_LIGHT`) and a fifth of the wall in dark panes (the model
+ * city's far walls, style-looks.ts: `pane` 0.22 on a plain wall). */
+const WALL_SEEN = ROOF_LIGHT.map((g) => g * 0.8);
+const seen = (hex: number) => linearOf(hex).map((v, k) => v * WALL_SEEN[k]!);
+const WALL_COLOURS = MODEL_WALLS.map(([below, hex]) => [below, seen(hex)] as const);
+/** Towers: the model city's office walls (`modelBuilding`'s facade kinds 1 to 3: ribbon windows,
+ * curtain walls dark and light, stone), which the far tier draws on the tall buildings the map
+ * tags as offices; a tower drawn in brick read wrong in Frankfurt's skyline. */
+const TOWER_M = 30;
+const TOWER_COLOURS = [0x3d434a, 0x3d434a, 0x9aa1a8, 0xcbc6bb, 0xd6cdbb, 0xbab5ab].map(seen);
+
+/** TASK-728: a box's wall colour (linear) as the model city picks a plain building's (style-looks.ts
+ * `MODEL_WALLS`, by a hash in 0 to 10), or an office's for a box `TOWER_M` tall or more: here by
+ * the hash of its middle (world, to the metre), so a building keeps its colour from level to
+ * level. */
+export function boxWall(x: number, z: number, heightM: number): readonly number[] {
+  let h = Math.imul(Math.round(x) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(Math.round(z), 0xc2b2ae35);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h ^= h >>> 12;
+  const u = (h >>> 0) / 4294967296;
+  if (heightM >= TOWER_M) return TOWER_COLOURS[Math.floor(u * TOWER_COLOURS.length)]!;
+  return WALL_COLOURS.find(([below]) => u * 10 < below)?.[1] ?? WALL_COLOURS.at(-1)![1];
 }
 
 /** A building's box, a metre a side, its base at 0: no bottom face (it stands on the ground), so 10
@@ -612,13 +660,30 @@ function makeMaterials() {
       return seasonalGround(material, true);
     },
     road,
-    building: new MeshLambertMaterial({
-      color: new Color().setRGB(...ROOF_SEEN.flat),
-      emissive: lampColors.window,
-      emissiveIntensity: 0,
-    }),
-    box: flatBox(),
+    building: boxMaterial(),
   };
+}
+
+/** TASK-728: the boxes' material: each box's top in its colour (`instanceColor`), its sides in
+ * its wall's (`coarseWall`, an instance attribute of its tile's box). */
+function boxMaterial() {
+  const material = new MeshLambertMaterial({
+    emissive: lampColors.window,
+    emissiveIntensity: 0,
+  });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      'attribute vec3 coarseWall;\n' +
+      shader.vertexShader.replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+        #ifdef USE_INSTANCING_COLOR
+        vColor.rgb = normal.y > 0.5 ? instanceColor.rgb : coarseWall;
+        #endif`,
+      );
+  };
+  material.customProgramCacheKey = () => 'coarse-buildings';
+  return material;
 }
 
 export function createCoarseView(options: {
@@ -699,8 +764,9 @@ export function createCoarseView(options: {
       loaded.root.removeFromParent();
       for (const o of loaded.root.children) {
         options.untag(o);
+        // (TASK-728: the boxes' geometry is their tile's own, for its walls' colours.)
         if (o instanceof InstancedMesh) o.dispose();
-        else (o as Mesh).geometry.dispose();
+        (o as Mesh).geometry.dispose();
       }
       const own = loaded.ground?.material as MeshLambertMaterial | undefined;
       if (own) {

@@ -147,6 +147,7 @@ function coarseTile(lib: GoldenLib, i: number, j: number, seed: number): Coarse.
       rise: pick(2, 60),
       colour: Uint8Array.from({ length: count * 3 }, () => Math.floor(r() * 256)),
       area: pick(1, 9000),
+      roof: new Uint8Array(count * 4),
     },
     roads: {
       first: Uint32Array.from([0, 4, 9]),

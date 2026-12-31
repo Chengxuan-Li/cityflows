@@ -332,8 +332,9 @@ export function createLook(
       return undefined;
     },
     /** Compiles `objects`' programs in the drawn style before they join (scene.ts: `prepare`, so
-     * the first frame that draws them does not wait on them). Tag them first. */
-    prepare(objects: readonly Object3D[]): Promise<unknown> {
+     * the first frame that draws them does not wait on them), waiting `mostMs` at most. Tag them
+     * first. */
+    prepare(objects: readonly Object3D[], mostMs = PREPARE_MS): Promise<unknown> {
       if (!objects.length) return Promise.resolve();
       // At most `PREPARE_MS`: a background compile whose program was deleted meanwhile (a tile
       // evicted as its programs compiled) never resolves, and the tiles waiting on it never
@@ -342,7 +343,7 @@ export function createLook(
       // three compiles what it still lacks as it draws.
       return Promise.race([
         Promise.all(objects.map((o) => styles.prepare(o, scene, styles.selected, parts))),
-        new Promise((resolve) => setTimeout(resolve, PREPARE_MS)),
+        new Promise((resolve) => setTimeout(resolve, mostMs)),
       ]);
     },
     /** Whether the base ground (the plain to the horizon) is drawn: a flat place's ground, which
