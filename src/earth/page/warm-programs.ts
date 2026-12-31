@@ -27,14 +27,22 @@ interface Inside {
 
 /** What the globe alone draws with: the flat map never asks for it. */
 const OF_THE_GLOBE = ['depth', 'atmosphere'];
+/** What the map draws only over terrain, which a flight reaches at zoom 9. */
+const OF_TERRAIN: [name: string, ...defines: string[]][] = [
+  ['terrainDepth'],
+  ['terrain'],
+  ['terrainHeight'],
+  ['hillshadePrepare'],
+  ['hillshade', '#define NUM_ILLUMINATION_SOURCES 1'],
+];
 
 const idle = (then: () => void, timeout?: number) =>
   'requestIdleCallback' in window
     ? requestIdleCallback(then, timeout ? { timeout } : {})
     : setTimeout(then, 60);
 
-/** Gives how many were compiled ahead. */
-export function warmPrograms(map: GlMap): () => number {
+/** Gives how many were compiled ahead. `terrain`: the map will have some, and draws all of them anew. */
+export function warmPrograms(map: GlMap, terrain = false): () => number {
   const { painter, style } = map as unknown as Inside;
   const cache = painter?.programCache;
   const { _mercatorProjection, _verticalPerspectiveProjection } = style?.projection ?? {};
@@ -57,10 +65,10 @@ export function warmPrograms(map: GlMap): () => number {
   const waiting: Variant[] = [];
   // The flat map's come before the visitor is there. The globe's have time, and each stops the
   // picture for a moment: they are made while it stands still.
-  const soon = () => idle(next, waiting[0]?.projectionShaderVariant === flat ? 4000 : undefined);
+  const hasTime = (one?: Variant) => one?.projectionShaderVariant === globe && !one.useTerrain;
+  const soon = () => idle(next, waiting[0] && !hasTime(waiting[0]) ? 4000 : undefined);
   const next = () => {
-    if (waiting[0]?.projectionShaderVariant === globe && map.isMoving())
-      return void map.once('moveend', soon);
+    if (hasTime(waiting[0]) && map.isMoving()) return void map.once('moveend', soon);
     const one = waiting.shift();
     if (!one) return;
     try {
@@ -72,8 +80,10 @@ export function warmPrograms(map: GlMap): () => number {
     }
     if (waiting.length) soon();
   };
-  const keyOf = ({ name, programConfiguration, defines }: Variant, form: { name: string }) =>
-    [form.name, name, programConfiguration?.cacheKey, ...(defines ?? [])].join('/');
+  const keyOf = (
+    { name, programConfiguration, useTerrain, defines }: Variant,
+    form: { name: string },
+  ) => [form.name, name, programConfiguration?.cacheKey, useTerrain, ...(defines ?? [])].join('/');
   const want = (one: Variant, form: typeof flat) => {
     const key = keyOf(one, form);
     if (known.has(key)) return;
@@ -90,6 +100,14 @@ export function warmPrograms(map: GlMap): () => number {
     const form = asked.projectionShaderVariant;
     if (form && (form.name === flat.name || form.name === globe.name)) {
       known.add(keyOf(asked, form));
+      if (terrain && !asked.useTerrain) {
+        const over = { ...asked, useTerrain: true };
+        const own = OF_TERRAIN.map(([name, ...defines]) => ({
+          ...over,
+          ...{ name, defines, programConfiguration: undefined },
+        }));
+        for (const either of [globe, flat]) for (const one of [over, ...own]) want(one, either);
+      }
       if (form.name === globe.name) want(asked, flat);
       else {
         for (const name of OF_THE_GLOBE)

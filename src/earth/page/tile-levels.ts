@@ -37,8 +37,17 @@ export function nearOnly(map: GlMap, id: string, flight: () => boolean) {
   };
 }
 
+/** The same for the heights of the ground, whose tiles are larger and begin later. */
+export const heightLevelInFlight = (zoom: number) =>
+  zoom >= STREETS_Z ? zoom : zoom < 10 ? 8 : 10;
+
 /** Has a source keep to those levels while `flight` says that there is one. */
-export function sparing(map: GlMap, id: string, flight: () => { slow: boolean } | undefined) {
+export function sparing(
+  map: GlMap,
+  id: string,
+  flight: () => { slow: boolean } | undefined,
+  levelOf = levelInFlight,
+) {
   // Maplibre's own numbers: this only has it hand out the function that is its default.
   map.setSourceTileLodParams(9.314, 3, id);
   const source = map.getSource<Source>(id);
@@ -47,6 +56,6 @@ export function sparing(map: GlMap, id: string, flight: () => { slow: boolean } 
   source.calculateTileZoom = (...view) => {
     const zoom = usual(...view);
     const now = flight();
-    return now ? levelInFlight(zoom, now.slow) : zoom;
+    return now ? levelOf(zoom, now.slow) : zoom;
   };
 }

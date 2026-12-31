@@ -31,11 +31,17 @@ export interface Address {
   rules?: string;
   /** The town opens in the app's own scene (src/earth/scene): a switch while that is tried. */
   scene?: 'app';
+  /** The ground has its heights (terrain.ts): a switch while that is tried. */
+  terrain?: true;
 }
 
 /** Whether an address has that switch, also one that names no view: `#scene=app`. */
 export const wantsScene = (hash: string) =>
   new URLSearchParams(hash.replace(/^#/, '')).get('scene') === 'app';
+
+/** The same for `terrain=1`. */
+export const wantsTerrain = (hash: string) =>
+  new URLSearchParams(hash.replace(/^#/, '')).get('terrain') === '1';
 
 export const MAX_PITCH = 82;
 export const MAX_ZOOM = 21;
@@ -73,7 +79,7 @@ export function readAddress(hash: string): Address | undefined {
 /** Degrees as the address holds them: -180 to 180, however often the map was turned round. */
 const turned = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 
-export function writeAddress({ view, place, rules, scene }: Address): string {
+export function writeAddress({ view, place, rules, scene, terrain }: Address): string {
   const at = [
     view.lat.toFixed(5),
     turned(view.lon).toFixed(5),
@@ -92,5 +98,6 @@ export function writeAddress({ view, place, rules, scene }: Address): string {
   }
   add('r', rules);
   add('scene', scene);
+  add('terrain', terrain && '1');
   return text;
 }

@@ -111,6 +111,12 @@ export class ModelLayer implements CustomLayerInterface {
     const whole = new Matrix4()
       .fromArray(defaultProjectionData.mainMatrix as unknown as number[])
       .multiply(toMap);
+    // Over terrain the place is as high as its ground, on the scale of the middle of the view.
+    const high = map.queryTerrainElevation(this.at);
+    if (high) {
+      const scale = Math.cos(lat * RAD) / Math.cos(map.getCenter().lat * RAD);
+      whole.multiply(new Matrix4().makeTranslation(0, high * scale, 0));
+    }
     const { world, projection } = cameraOf(whole, new Vector3());
     camera.matrix.copy(world);
     camera.matrixWorldNeedsUpdate = true;

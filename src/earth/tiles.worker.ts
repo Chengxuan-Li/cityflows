@@ -1,6 +1,7 @@
 /** Reads tiles off the page's thread: fetches them, takes them apart, and hands them on packed. */
 import { raiseBlocks } from './build/blocks';
 import { createTiles } from './tiles';
+import { Elevation, pictureOf } from './tiles/elevation';
 import { pack } from './tiles/packed';
 import type { Asked, Question, ReadReply, ReadRequest } from './tiles/wire';
 
@@ -9,7 +10,13 @@ const scope = self as unknown as {
   postMessage: (reply: ReadReply, transfer: Transferable[]) => void;
 };
 const tiles = createTiles();
+const elevation = new Elevation();
 tiles.onSourceChange((source) => scope.postMessage({ source }, []));
+
+const stats = () => {
+  const { requests, bytes, leftOut } = tiles.stats();
+  return { requests: requests + elevation.requests, bytes: bytes + elevation.bytes, leftOut };
+};
 
 type Answer<Q extends Question> = Promise<{ value: Asked[Q]['get']; transfer?: Transferable[] }>;
 const answers: {
@@ -35,6 +42,14 @@ const answers: {
     const value = await tiles.townGround(tile, signal);
     return { value, transfer: [value] };
   },
+  elevation: async (tile, signal) => {
+    const read = await elevation.read(tile, signal);
+    if (read instanceof ArrayBuffer) return { value: read, transfer: [read] };
+    const value = await createImageBitmap(new ImageData(pictureOf(read.heights), read.side), {
+      ...{ colorSpaceConversion: 'none', premultiplyAlpha: 'none' },
+    });
+    return { value, transfer: [value] };
+  },
   country: async ({ lon, lat }, signal) => ({ value: await tiles.countryAt(lon, lat, signal) }),
   warm: async () => ({ value: (await tiles.warm()) as undefined }),
 };
@@ -50,11 +65,11 @@ scope.onmessage = ({ data }) => {
     .then(
       ({ value, transfer = [] }) =>
         // What nobody waits for any more is not packed off.
-        stop.signal.aborted || scope.postMessage({ id, value, stats: tiles.stats() }, transfer),
+        stop.signal.aborted || scope.postMessage({ id, value, stats: stats() }, transfer),
       (error: unknown) => {
         if (stop.signal.aborted) return;
         const why = error instanceof Error ? error.message : String(error);
-        scope.postMessage({ id, error: why, stats: tiles.stats() }, []);
+        scope.postMessage({ id, error: why, stats: stats() }, []);
       },
     )
     .finally(() => running.delete(id));

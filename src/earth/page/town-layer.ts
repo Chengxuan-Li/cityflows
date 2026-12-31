@@ -36,8 +36,9 @@ import {
 } from '../contract';
 import { materialFor } from '../build/materials';
 import { metresPerPixel } from './footprint';
+import { feetOf, FOOT, footOfVertices, type Ground } from './ground';
 import { HAZE, hazeOf, hazeOver, skyLight, SUN, sunLight } from './light';
-import { ask, BUILDING, buildingOfVertices, makeTint, numberTile } from './picking';
+import { ask, asking, BUILDING, buildingOfVertices, makeTint, numberTile } from './picking';
 
 const SIDE = 2 ** TILE_Z;
 /** The scene moves to a tile near the view when its own is this many tiles away. */
@@ -49,6 +50,8 @@ const SINK = 1.7;
 /** How far the edge of a shadow is soft, metres. */
 const SOFT_M = 0.5;
 const SHADOW_PX = 4096;
+/** Over terrain the shadows lie on a sheet of so many squares to a side. */
+const SHADE_CELLS = 256;
 
 /** While buildings rise their shadows are drawn anew this often, ms. */
 const SHADE_MS = 200;
@@ -84,8 +87,14 @@ export function cameraOf(whole: Matrix4, target: Vector3) {
   return { world, projection: whole.clone().multiply(world) };
 }
 
-/** The map's view for a scene about the tile `origin`: the camera, and the ground in the middle. */
-export function viewFrom(map: number[], centre: { lng: number; lat: number }, origin: TileId) {
+/** The map's view for a scene about the tile `origin`: the camera, and the ground in the middle, which is
+ * `highM` high there. */
+export function viewFrom(
+  map: number[],
+  centre: { lng: number; lat: number },
+  origin: TileId,
+  highM = 0,
+) {
   const { sideM, lon, lat } = frameOf(origin);
   // The map repeats round the world: the scene stands in the copy the view is in.
   const turns = Math.round((centre.lng - lon) / 360);
@@ -97,7 +106,7 @@ export function viewFrom(map: number[], centre: { lng: number; lat: number }, or
   const mercator = (deg: number) => Math.log(Math.tan(Math.PI / 4 + (deg * Math.PI) / 360));
   const target = new Vector3(
     ((centre.lng - turns * 360 - lon) / 360) * SIDE * sideM,
-    0,
+    highM,
     ((mercator(lat) - mercator(centre.lat)) / (2 * Math.PI)) * SIDE * sideM,
   );
   return { ...cameraOf(whole, target), target };
@@ -158,6 +167,8 @@ interface TownOptions {
   shadows?: () => boolean;
   /** Where the haze is full: how far the ground is drawn for an eye so high, metres. */
   reachOf?: (eyeM: number) => number;
+  /** What it stands on where the map has terrain; absent, on level ground at 0. */
+  ground?: Ground;
 }
 
 /** The meshes of a built tile that are drawn by the walls' shader, and the one of its trees. */
@@ -179,6 +190,11 @@ export class TownLayer implements CustomLayerInterface {
   private readonly fog = new Fog(HAZE);
   private readonly haze = hazeOver(this.fog);
   private readonly ground: Mesh;
+  /** The map's terrain, where it has any, and the last of its changes that the shadows know. */
+  readonly terrain?: Ground;
+  private terrainVersion = 0;
+  /** Asks the map for its ground before each frame; there only with terrain. */
+  prerender?: CustomLayerInterface['prerender'];
   private readonly tiles = new Map<string, Shown>();
   private origin?: TileId;
   /** What the shadows were last drawn for. */
@@ -212,6 +228,7 @@ export class TownLayer implements CustomLayerInterface {
     shadowPx = SHADOW_PX,
     shadows = () => true,
     reachOf,
+    ground = beside?.terrain,
   }: TownOptions = {}) {
     this.reachOf = reachOf;
     this.id = id;
@@ -226,13 +243,28 @@ export class TownLayer implements CustomLayerInterface {
       depthWrite: false,
       fog: false,
     });
-    this.ground = new Mesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shade);
+    this.terrain = ground;
+    const cells = ground ? SHADE_CELLS : 1;
+    this.ground = new Mesh(new PlaneGeometry(1, 1, cells, cells).rotateX(-Math.PI / 2), shade);
     this.ground.position.y = 0.05;
+    if (ground) {
+      ground.stand(shade, 'sheet');
+      this.ground.frustumCulled = false;
+      ground.stand(this.tint);
+      ground.stand(asking);
+      if (!beside)
+        this.prerender = (_gl, input) => {
+          if (this.renderer && !input.defaultProjectionData.projectionTransition)
+            ground.draw(this.renderer, input);
+        };
+    }
     this.ground.receiveShadow = true;
     this.ground.onBeforeRender = this.asTheMap;
     this.haze.onBeforeRender = this.asTheMap;
     this.scene.fog = this.fog;
-    this.scene.add(this.ground, this.mark, this.haze);
+    this.scene.add(this.ground, this.mark);
+    // The map has its own haze over terrain.
+    if (!ground) this.scene.add(this.haze);
     this.camera.matrixAutoUpdate = false;
   }
 
@@ -337,7 +369,7 @@ export class TownLayer implements CustomLayerInterface {
     const plane = new PlaneGeometry(1, 1);
     const each = new Group();
     for (const name of [FACADES, 'walls', 'glass'])
-      each.add(Object.assign(new Mesh(plane, materialFor(name)), { receiveShadow: true }));
+      each.add(Object.assign(new Mesh(plane, this.materialOf(name)), { receiveShadow: true }));
     // Compiled for the lights of the scene it is drawn in.
     await renderer.compileAsync(each, this.camera, this.scene);
     plane.dispose();
@@ -355,9 +387,10 @@ export class TownLayer implements CustomLayerInterface {
     if (before) this.free(before);
     const group = new Group();
     let trees: Mesh | undefined;
+    const feet = this.terrain && feetOf(built.meshes, built.ids.length);
     for (const one of built.meshes) {
       if (!one.index.length) continue;
-      const mesh = this.meshOf(one);
+      const mesh = this.meshOf(one, feet);
       group.add(mesh);
       if (one.material === TREES) trees = mesh;
     }
@@ -447,7 +480,12 @@ export class TownLayer implements CustomLayerInterface {
     group.scale.set(scale, scale, scale);
   }
 
-  private meshOf(built: TileMesh) {
+  private materialOf(name: string) {
+    const material = materialFor(name);
+    return this.terrain?.stand(material, 'building', name) ?? material;
+  }
+
+  private meshOf(built: TileMesh, feet?: Float32Array) {
     const { material, positions, normals, colours, index, attributes = {} } = built;
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(positions, 3));
@@ -457,6 +495,7 @@ export class TownLayer implements CustomLayerInterface {
       geometry.setAttribute(name, new BufferAttribute(array, itemSize, normalized));
     const buildings = buildingOfVertices(built);
     if (buildings) geometry.setAttribute(BUILDING, new BufferAttribute(buildings, 1));
+    if (feet) geometry.setAttribute(FOOT, new BufferAttribute(footOfVertices(built, feet), 2));
     geometry.setIndex(new BufferAttribute(index, 1));
     geometry.boundingSphere = new Sphere(new Vector3(), reachOfAll(positions));
     // Once on the GPU the page needs no second copy.
@@ -466,7 +505,9 @@ export class TownLayer implements CustomLayerInterface {
     for (const attribute of Object.values(geometry.attributes))
       (attribute as BufferAttribute).onUpload(drop);
     geometry.index!.onUpload(drop);
-    const mesh = new Mesh(geometry, materialFor(material));
+    const mesh = new Mesh(geometry, this.materialOf(material));
+    mesh.userData.reach = geometry.boundingSphere.radius;
+    if (this.terrain) mesh.customDepthMaterial = this.terrain.depth;
     mesh.receiveShadow = true;
     // A pane casts no shadow that its wall does not.
     mesh.castShadow = material !== 'glass';
@@ -494,6 +535,7 @@ export class TownLayer implements CustomLayerInterface {
     const centre = map.getCenter();
     this.moveOrigin(tileAt(centre.lng, centre.lat));
     const moving = this.rise();
+    this.stand();
     const target = this.follow(defaultProjectionData.mainMatrix as unknown as number[], centre);
     if (!hidden) this.shade(target);
     const chosen = this.chosen && this.tiles.get(tileKey(this.chosen.tile));
@@ -582,12 +624,27 @@ export class TownLayer implements CustomLayerInterface {
     return moving;
   }
 
+  /** Has everything stand on the ground as it is now. */
+  private stand() {
+    const { terrain } = this;
+    if (!terrain) return;
+    terrain.setFor(this.origin!);
+    if (terrain.version !== this.terrainVersion) this.stale = true;
+    this.terrainVersion = terrain.version;
+    for (const { tile, group } of this.tiles.values())
+      for (const mesh of group.children as Mesh[]) {
+        const up = group.scale.y * mesh.scale.y;
+        const { reach } = mesh.userData as { reach: number };
+        terrain.lift(mesh.geometry.boundingSphere!, reach, up, terrain.rangeOf(tile));
+      }
+  }
+
   /** Sets the camera to the map's; gives the ground in the middle of the view. */
   private follow(map: number[], centre: { lng: number; lat: number }) {
-    const view = viewFrom(map, centre, this.origin!);
+    const view = viewFrom(map, centre, this.origin!, this.terrain?.middle(this.origin!));
     const { target } = view;
     const eye = lookFrom(this.camera, view);
-    Object.assign(this.fog, hazeOf(eye.y, eye.distanceTo(target), this.reachOf));
+    Object.assign(this.fog, hazeOf(eye.y - target.y, eye.distanceTo(target), this.reachOf));
     this.haze.position.set(target.x, 0, target.z);
     return target;
   }

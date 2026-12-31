@@ -58,7 +58,7 @@ const place = 'gl_Position = projectionMatrix * modelViewMatrix * vec4(position,
 
 /** Draws numbers for colours. What is of no building (trees) hides what is behind it all the
  * same. */
-const asking = new ShaderMaterial({
+export const asking = new ShaderMaterial({
   uniforms: { tile: { value: 0 } },
   vertexShader: `
     attribute float ${BUILDING};

@@ -18,6 +18,8 @@ export interface Asked {
   cover: { give: CoarseId; get: ArrayBuffer };
   /** The archive's towns in a tile, as a vector tile. */
   towns: { give: CoarseId; get: ArrayBuffer };
+  /** How high the ground of a tile lies (elevation.ts), as a picture for the map. */
+  elevation: { give: CoarseId; get: ArrayBuffer | ImageBitmap };
   country: { give: { lon: number; lat: number }; get: Where };
   warm: { give: undefined; get: undefined };
 }
