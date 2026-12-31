@@ -13,10 +13,14 @@
  * pinned by golden vectors (tests/tiled/T703-golden.test.ts).
  */
 
-/** 2: the core carries the cells' hulls (phase B). */
-export const TILED_FORMAT_VERSION = 2;
+/** 2: the core carries the cells' hulls (phase B). 3 (TASK-731, docs/decisions/
+ * 2026-12-30-mesh-steps.md): a mesh may be stored by steps with octahedral normals (geometry3d.ts
+ * `storedMesh`); a file with none is still written as 2, byte for byte as before. 4 (TASK-736,
+ * docs/decisions/2026-12-30-mesh-meshopt-index.md): a stepped mesh's index may be meshoptimizer's
+ * (geometry3d.ts `MeshoptIndex`); a file with none is written as 3 or 2 as before. */
+export const TILED_FORMAT_VERSION = 4;
 /** The container versions this reader reads. */
-export const TILED_FORMAT_READS: readonly number[] = [TILED_FORMAT_VERSION];
+export const TILED_FORMAT_READS: readonly number[] = [TILED_FORMAT_VERSION, 3, 2];
 
 /** The coarse levels' layer (coarse.ts), named here for the release and the pack openings. */
 export const COARSE_LAYER = 'coarse';
@@ -71,15 +75,17 @@ function typeOf(array: TiledArray): TypeName {
   return name;
 }
 
-/** The file's bytes, before gzip. The arrays are written in the order of `arrays`' keys. */
+/** The file's bytes, before gzip. The arrays are written in the order of `arrays`' keys; the
+ * header says `version` (3 only for what version 2 cannot hold). */
 export function encodeTiled(
   kind: string,
   meta: unknown,
   arrays: Record<string, TiledArray>,
+  version = 2,
 ): Uint8Array {
   const entries = Object.entries(arrays);
   const header: Header = {
-    version: TILED_FORMAT_VERSION,
+    version,
     kind,
     meta,
     arrays: entries.map(([name, array]) => ({ name, type: typeOf(array), length: array.length })),

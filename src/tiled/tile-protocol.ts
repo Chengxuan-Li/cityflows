@@ -1,6 +1,6 @@
 import { type CoarseTile, coarseTile } from './coarse';
 import { decodeTiled, gunzip, type TiledFile } from './format';
-import { decodeTile3d, FAR3D_KIND, TILE3D_KIND } from './geometry3d';
+import { decodeTile3d, FAR3D_KIND, loadMeshoptDecoder, TILE3D_KIND } from './geometry3d';
 import { decodeLayerTile } from './layers/format';
 import type { HeightsExtra } from './layers/terrain/heights';
 import type { LayerTile } from './layers/tile';
@@ -13,7 +13,8 @@ import type { LayerTile } from './layers/tile';
  *
  * The handler is a function of its messages (`createTileHandler`), so the worker (tile-worker.ts)
  * and the main-thread fallback (tile-decoder.ts) run the same code, and tests run it without a
- * worker.
+ * worker. TASK-736: it loads meshoptimizer's decoder (geometry3d.ts `loadMeshoptDecoder`) before
+ * its first decode, so the page loads it in the workers alone.
  */
 
 /** A decoded 3D tile (geometry3d.ts `decodeTile3d`). */
@@ -144,6 +145,7 @@ export function createTileHandler(post: (message: FromWorker, transfer: Transfer
     running.add(id);
     try {
       if (!Object.hasOwn(decoders, kind)) throw new Error(`Unknown tile kind ${String(kind)}`);
+      await loadMeshoptDecoder();
       const t0 = now();
       const raw = await gunzip(bytes);
       const t1 = now();

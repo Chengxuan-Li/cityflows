@@ -7,6 +7,7 @@ import { buildWaterworks } from '../../../render3d/waterworks';
 import type { ContextFeature } from '../../../schema';
 import { openedTerrain } from '../ground/build';
 import { prepareAreaWater, terrainWaterLevels } from '../water/build';
+import { NEAR_STEP_M } from '../../geometry3d';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { WATERWORKS, WORKS_MESHES, type WorksMesh } from './tile';
 
@@ -154,6 +155,9 @@ export function waterworksTile(ctx: LayerBuildContext, i: number, j: number) {
 export const waterworksBuilder: LayerBuilder = {
   name: WATERWORKS,
   grid: 'near',
+  // TASK-731: stored by steps (geometry3d.ts `NEAR_STEP_M`, format 3 files).
+  format: 2,
+  stepM: NEAR_STEP_M,
   // On the global grid, the area's water (its levels) first.
   prepareArea: (ctx, area) => void (ctx.source.terrain && prepareAreaWater(ctx, area)),
   tile(ctx, i, j): LayerTileContent | null {

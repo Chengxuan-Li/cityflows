@@ -6,6 +6,8 @@ import { TREE_SOURCES, treeLook } from '../src/tiled/layers/vegetation/look';
 import { tileTrees } from '../src/tiled/layers/vegetation/view';
 import { buildVegetation } from '../src/render3d/vegetation';
 import { openArchive } from '../src/tiled/pmtiles';
+// TASK-736: meshoptimizer's index codec, for the stepped meshes.
+import './meshopt';
 
 // Tiled region: what a pack's vegetation archive spends its bytes on. For each archive given (a
 // pack's `vegetation.pmtiles` or `vegetation-lite.pmtiles`): its tiles' stored bytes, each set's

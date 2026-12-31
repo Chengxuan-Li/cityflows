@@ -6,6 +6,7 @@ import { buildMapContext } from '../../../render3d/geometry';
 import { guessedRoofs } from '../../../render3d/guessed-roofs';
 import { roofRegion } from '../../../render3d/roof-finish';
 import { rooftopProps } from '../../../render3d/rooftops';
+import { NEAR_STEP_M } from '../../geometry3d';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { PROP_SETS, propSetOf } from './props';
 
@@ -158,6 +159,9 @@ export function roofsTile(ctx: LayerBuildContext, i: number, j: number) {
 export const roofs: LayerBuilder = {
   name: 'roofs',
   grid: 'near',
+  // TASK-731: stored by steps (geometry3d.ts `NEAR_STEP_M`, format 3 files).
+  format: 2,
+  stepM: NEAR_STEP_M,
   tile(ctx, i, j) {
     const built = roofsTile(ctx, i, j);
     if (!built) return null;

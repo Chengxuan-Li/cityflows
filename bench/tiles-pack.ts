@@ -96,6 +96,8 @@ import {
   sha256,
   type Entry,
 } from './tiles-pool';
+// TASK-736: meshoptimizer's index codec, for the stepped meshes.
+import './meshopt';
 
 // Large regions, Stage 1 (docs/decisions/2026-12-20-large-regions-plan.md, "Shipping"): the packs,
 // the release and `current.json` of a place built on the global grid (bench/tiles-build-3d.ts and

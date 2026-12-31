@@ -472,6 +472,93 @@ export function goldenPaletteCases(lib: Pick<GoldenLib, 'geometry3d'>): Record<s
   };
 }
 
+/**
+ * TASK-731 (docs/decisions/2026-12-30-mesh-steps.md): the tiles of format 3, their meshes stored by
+ * steps with octahedral normals, apart from the other cases as `near3dIds` is: `near3d`'s meshes and
+ * piers to 1/64 m (the near step), `far3d`'s to 1/16 m (the far step), `layer`'s to 1/64 m, and the
+ * ground's terrain mesh (zero normals among its normals) to 1/256 m. The steps are given as numbers
+ * (the encoders before have no names for them).
+ */
+export function goldenStepsCases(
+  lib: Pick<GoldenLib, 'geometry3d' | 'layers'>,
+): Record<string, Uint8Array> {
+  const { encodeTile3d, TILE3D_KIND, FAR3D_KIND } = lib.geometry3d;
+  const buildingAttributes = {
+    normal: 3,
+    color: 3,
+    windowInfo: 3,
+    windowSeed: 1,
+    facade: 4,
+    smoothNormal: 3,
+    uv: 2,
+  };
+  const farBuildings = mesh(5, 80, { color: 3, windowSeed: 1, facade: 1 });
+  const p = farBuildings.attributes.position!.array;
+  const centre = new Float32Array((p.length / 3) * 4);
+  for (let v = 0; v < p.length / 3; v++) {
+    const q = Math.floor(v / 6) * 18;
+    centre.set([p[q]! + 4, p[q + 2]! + 4, 10, v % 3], v * 4);
+  }
+  farBuildings.attributes.farCentre = { array: centre, itemSize: 4, normalized: false };
+  const terrain = mesh(8, 50, { normal: 3, color: 3, coverAxis: 1 });
+  // Every ninth quad's normals zero (a degenerate triangle's).
+  terrain.attributes.normal!.array = Float32Array.from(terrain.attributes.normal!.array, (v, i) =>
+    Math.floor(i / 18) % 9 === 4 ? 0 : v,
+  );
+  return {
+    near3dSteps: encodeTile3d(
+      TILE3D_KIND,
+      [3, 4],
+      ORIGIN,
+      {
+        surfaces: mesh(1, 60, { normal: 3, uv: 2 }),
+        markings: mesh(2, 20, { normal: 3, color: 3, paintLine: 3 }),
+        buildings: mesh(3, 120, buildingAttributes),
+        detailedBuildings: mesh(4, 30, buildingAttributes),
+      },
+      [
+        { x: 10.5, y: 20.25, height: 6, base: 1.5 },
+        { x: -3, y: 7, height: 4.75, base: 0 },
+      ],
+      undefined,
+      undefined,
+      1 / 64,
+    ).bytes,
+    far3dSteps: encodeTile3d(
+      FAR3D_KIND,
+      [0, 1],
+      ORIGIN,
+      { farBuildings, farRoads: wide(260) },
+      [],
+      undefined,
+      undefined,
+      1 / 16,
+    ).bytes,
+    layerSteps: lib.layers.encodeLayerTile(
+      'golden',
+      '3_4',
+      ORIGIN,
+      {
+        meshes: { flat: mesh(6, 40, { normal: 3, color: 3 }), lines: mesh(7, 10, { uv: 2 }) },
+        instances: {
+          trees: {
+            p: { array: Float32Array.from({ length: 30 }, (_, k) => k * 1.25 - 7), itemSize: 3 },
+          },
+        },
+        extra: { names: ['Römer'] },
+      },
+      1 / 64,
+    )!.bytes,
+    groundSteps: lib.layers.encodeLayerTile(
+      'ground',
+      '0-0',
+      ORIGIN,
+      { meshes: { terrain } },
+      1 / 256,
+    )!.bytes,
+  };
+}
+
 /** What a page reads of a release through a source: the shape both copies' sources share. */
 interface SourceLike {
   json<T>(path: string): Promise<T | null>;
@@ -683,4 +770,42 @@ export async function readGoldenRelease(source: SourceLike, at: { x: number; z: 
     trains: list(await source.bytes('trains/index.bin.gz')),
     credits: await source.credits(),
   });
+}
+
+/** TASK-736: line segments (a mesh's vertices in pairs) for `goldenMeshoptCases`. */
+export const goldenWires = (): Geometry3d.MeshSource => ({
+  ...mesh(9, 12, { color: 3 }),
+  lines: true,
+});
+
+/**
+ * TASK-736 (docs/decisions/2026-12-30-mesh-meshopt-index.md): the tiles of format 4, the stepped
+ * cases above with their indices as meshoptimizer's (`setEncoder`, geometry3d.ts
+ * `setMeshoptEncoder`, given its encoder, then unset), and a layer of line segments (an index
+ * sequence).
+ */
+export function goldenMeshoptCases(
+  lib: Pick<GoldenLib, 'geometry3d' | 'layers'>,
+  setEncoder: typeof Geometry3d.setMeshoptEncoder,
+  encoder: NonNullable<Parameters<typeof Geometry3d.setMeshoptEncoder>[0]>,
+): Record<string, Uint8Array> {
+  setEncoder(encoder);
+  try {
+    const steps = goldenStepsCases(lib);
+    const wires = goldenWires();
+    return {
+      ...Object.fromEntries(
+        Object.entries(steps).map(([k, v]) => [k.replace('Steps', 'Meshopt'), v]),
+      ),
+      linesMeshopt: lib.layers.encodeLayerTile(
+        'golden',
+        '3_4',
+        ORIGIN,
+        { meshes: { wires } },
+        1 / 64,
+      )!.bytes,
+    };
+  } finally {
+    setEncoder(undefined);
+  }
 }

@@ -4,6 +4,7 @@ import {
   encodeTile3d,
   FAR3D_KIND,
   FAR_STEP_M,
+  fromOctArray,
   fromSteps,
   indexFromSteps,
   indexSteps,
@@ -13,6 +14,7 @@ import {
   rangesOf,
   refAt,
   TILE3D_KIND,
+  toOct,
   toSteps,
   unindexSteps,
   unplanes,
@@ -385,5 +387,32 @@ describe('3D tiles', () => {
         (v, i) => v + (i % 3 === 0 ? o.x : i % 3 === 2 ? o.z : 0),
       );
     world(c, odd).forEach((v, i) => expect(v).toBeCloseTo(world(b, origin)[i]!, 3));
+  });
+
+  it('TASK-731: stores Int8 normals octahedral, within 0.73 degrees, zero ones zero', () => {
+    // Every Int8 normal on a lattice through the sphere, and a zero one.
+    const given: number[] = [0, 0, 0];
+    for (let x = -127; x <= 127; x += 6)
+      for (let y = -127; y <= 127; y += 6)
+        for (const sign of [1, -1]) {
+          const z2 = 127 ** 2 - x * x - y * y;
+          if (z2 >= 0) given.push(x, y, sign * Math.round(Math.sqrt(z2)));
+        }
+    const normals = Int8Array.from(given);
+    const pairs = toOct(normals);
+    expect(pairs.length).toBe((normals.length / 3) * 2);
+    const back = fromOctArray(pairs);
+    expect([...back.subarray(0, 3)]).toEqual([0, 0, 0]);
+    let worst = 0;
+    for (let i = 3; i < normals.length; i += 3) {
+      const a = [...normals.subarray(i, i + 3)],
+        b = [...back.subarray(i, i + 3)];
+      const cos =
+        (a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!) / (Math.hypot(...a) * Math.hypot(...b));
+      worst = Math.max(worst, (Math.acos(Math.min(1, cos)) * 180) / Math.PI);
+    }
+    expect(worst).toBeLessThan(0.75);
+    // Stored again, a decoded normal comes back the same (a tile stored again does not drift).
+    expect([...fromOctArray(toOct(back))]).toEqual([...back]);
   });
 });

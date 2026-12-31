@@ -12,6 +12,7 @@ import type { Vec2 } from '../../../geo/vec2';
 import type { FurnitureBox } from '../../../render/station-furniture';
 import { flatOrder } from '../../../render3d/ground-depth';
 import { markTrench } from '../../../render3d/tunnels';
+import { NEAR_STEP_M } from '../../geometry3d';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { addParts, TileSet } from './parts-build';
 import type { ChunkDesc, Hook, SleeperLook, TransitExtra } from './parts';
@@ -274,6 +275,9 @@ function addChunks(
 const grid = (set: (cut: Cut) => TileSet, name: string, near: boolean): LayerBuilder => ({
   name,
   grid: near ? 'near' : 'ground',
+  // TASK-731: stored by steps (geometry3d.ts `NEAR_STEP_M`, format 3 files).
+  format: 2,
+  stepM: NEAR_STEP_M,
   prepare: (ctx) => void cutOf(ctx),
   tile(ctx, i, j) {
     const cut = cutOf(ctx);
@@ -299,5 +303,6 @@ export const builders: LayerBuilder[] = [
   grid((c) => c.near, 'rail-near', true),
   // TASK-586: format 2 has no jet bridges (prepare.ts); the airport replay draws them. TASK-589:
   // format 3 has its markings on the ground and no lights (the `airfield` layer has them).
-  { ...grid((c) => c.airport, 'airport', false), format: 3 },
+  // TASK-731: 4, stored by steps.
+  { ...grid((c) => c.airport, 'airport', false), format: 4 },
 ];

@@ -269,7 +269,8 @@ export function addParts(
     const lines = o instanceof LineSegments;
     for (const [k, source] of cutGeometry(geometry, lines ? 2 : 3, (x, z) => tiles.keyOf(x, z))) {
       const tile = tiles.get(k);
-      tile.content.meshes![key] = source;
+      // TASK-736: a line set's index is stored as lines (geometry3d.ts `MeshoptIndex`).
+      tile.content.meshes![key] = lines ? { ...source, lines: true } : source;
       (tile.extra.parts ??= []).push({ key, kind: lines ? 'lines' : 'mesh', ...base });
     }
   }

@@ -1,3 +1,5 @@
+import type { MeshoptDecoder as Decoder } from 'meshoptimizer/decoder';
+import type { MeshoptEncoder as Encoder } from 'meshoptimizer/encoder';
 import { decodeTiled, encodeTiled, type TiledArray, type TiledFile } from './format';
 
 /**
@@ -85,12 +87,14 @@ export const MATERIAL_ATTRIBUTES: Record<MeshKind, Record<string, number>> = {
   farRoads: { position: 3, color: 3, farCentre: 2 },
 };
 
-/** An attribute as a tile's meta lists it; `step`, a Float32 one stored by steps (`toSteps`). */
+/** An attribute as a tile's meta lists it; `step`, a Float32 one stored by steps (`toSteps`);
+ * `oct` (TASK-731), normals stored octahedral (`toOct`). */
 export interface StoredAttribute {
   name: string;
   itemSize: number;
   normalized: boolean;
   step?: number;
+  oct?: true;
 }
 
 /** A mesh as plain arrays: its attributes and its index. */
@@ -114,6 +118,9 @@ export interface Tile3dMeta {
       /** TASK-728: stored by steps (`storedMesh`): the index in `<mesh>:index:steps`, and each
        * attribute with a `step` in `<mesh>:<attribute>:steps`. */
       steps?: boolean;
+      /** TASK-736: the index of a mesh stored by steps as meshoptimizer's (`<mesh>:index:meshopt`,
+       * `storedMesh`) in place of its steps. */
+      meshopt?: MeshoptIndex;
       attributes: StoredAttribute[];
     }
   >;
@@ -365,6 +372,8 @@ export function unindexSteps(bytes: Uint8Array, entries: number): Uint8Array | U
 export interface MeshSource {
   attributes: Record<string, { array: ArrayLike<number>; itemSize: number; normalized: boolean }>;
   index: { array: ArrayLike<number> } | null;
+  /** TASK-736: line segments (the index's values in pairs), not triangles. */
+  lines?: boolean;
 }
 
 function quantised(
@@ -437,9 +446,87 @@ export const FAR_STEP_M = 1 / 16;
  * 4 mm, where its x and z were on a 1/1024 m grid already (ground/build.ts `snapped`) and the
  * paths and roads lie 5 cm and more over it. A third of its bytes. */
 export const GROUND_STEP_M = 1 / 256;
+/** TASK-731 (docs/decisions/2026-12-30-mesh-steps.md): every other mesh (the near 3D tiles and
+ * the near layers, the rail) stored by steps to this many metres: half a step is 7.8 mm, under
+ * what a pixel covers at the nearest the camera comes, and 1/64 m keeps the few-millimetre lifts
+ * between kinds drawn on their own ground tiers apart in their tiers. */
+export const NEAR_STEP_M = 1 / 64;
 /** The Float32 attributes rounded to the step; the others are stored by steps exactly (their
  * bits). */
 const STEPPED = new Set(['position', 'farCentre']);
+/** TASK-731: the Int8 normals stored octahedral by steps. */
+const OCT = new Set(['normal', 'smoothNormal']);
+
+/** A unit vector's octahedral pair, both in [-1, 1], from its three components. */
+function octOf(x: number, y: number, z: number): [number, number] {
+  const s = Math.abs(x) + Math.abs(y) + Math.abs(z);
+  let u = x / s,
+    v = y / s;
+  if (z < 0)
+    [u, v] = [(1 - Math.abs(v)) * (u >= 0 ? 1 : -1), (1 - Math.abs(u)) * (v >= 0 ? 1 : -1)];
+  return [u, v];
+}
+
+/** An octahedral pair (Int8, of 127) as the Int8 normal the page draws. */
+function fromOct(a: number, b: number, out: Int8Array, at: number) {
+  let x = a / 127,
+    y = b / 127;
+  const z = 1 - Math.abs(x) - Math.abs(y);
+  if (z < 0)
+    [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)];
+  const s = 127 / Math.hypot(x, y, z);
+  out[at] = Math.round(x * s);
+  out[at + 1] = Math.round(y * s);
+  out[at + 2] = Math.round(z * s);
+}
+
+/**
+ * TASK-731: Int8 normals (three a vertex, of 127) as octahedral pairs, two Int8 a vertex: of the
+ * four roundings of the pair, the one whose normal (`fromOct`) lies nearest (0.73 degrees at most
+ * from the Int8 one). A zero normal (a degenerate triangle's) is (-128, -128), off the pairs'
+ * range, and comes back zero.
+ */
+export function toOct(normals: Int8Array): Int8Array {
+  const n = normals.length / 3;
+  const out = new Int8Array(2 * n);
+  const back = new Int8Array(3);
+  for (let v = 0; v < n; v++) {
+    const x = normals[3 * v]!,
+      y = normals[3 * v + 1]!,
+      z = normals[3 * v + 2]!;
+    if (!x && !y && !z) {
+      out[2 * v] = out[2 * v + 1] = -128;
+      continue;
+    }
+    const [u, w] = octOf(x, y, z);
+    const l = Math.hypot(x, y, z);
+    let best = -Infinity;
+    for (const a of [Math.floor(u * 127), Math.ceil(u * 127)])
+      for (const b of [Math.floor(w * 127), Math.ceil(w * 127)]) {
+        fromOct(a, b, back, 0);
+        // The cosine to the given normal: the largest is the nearest.
+        const c = (back[0]! * x + back[1]! * y + back[2]! * z) / (Math.hypot(...back) * l);
+        if (c > best) {
+          best = c;
+          out[2 * v] = a;
+          out[2 * v + 1] = b;
+        }
+      }
+  }
+  return out;
+}
+
+/** `toOct` read back: Int8 normals, three a vertex. */
+export function fromOctArray(pairs: Int8Array): Int8Array {
+  const n = pairs.length / 2;
+  const out = new Int8Array(3 * n);
+  for (let v = 0; v < n; v++) {
+    const a = pairs[2 * v]!,
+      b = pairs[2 * v + 1]!;
+    if (a !== -128) fromOct(a, b, out, 3 * v);
+  }
+  return out;
+}
 
 const zigzag = (d: number) => ((d << 1) ^ (d >> 31)) >>> 0;
 const unzigzag = (z: number) => (z >>> 1) ^ -(z & 1);
@@ -527,21 +614,58 @@ const gridOffsets = (origin: { x: number; z: number }, stepM: number) =>
       ]
     : [];
 
+/**
+ * TASK-736 (docs/decisions/2026-12-30-mesh-meshopt-index.md): a stepped mesh's index may be stored
+ * as meshoptimizer's (`meshopt` in the mesh's entry, the bytes in `<mesh>:index:meshopt`): its
+ * index buffer codec for triangles, its index sequence codec for line segments. The triangles stay
+ * in their order; the codec may turn a triangle's corners (a, b, c as b, c, a or c, a, b), which
+ * keeps its winding and changes only what a corner alone gives (a flat varying's provoking vertex,
+ * far-roofs.ts's first corner); a pair of a line stays as it was. Its encoder is a build's
+ * (`setMeshoptEncoder`; without it, a stepped index is stored by steps, format 3), its decoder the
+ * decode worker's (`loadMeshoptDecoder`, awaited before the first tile it reads).
+ */
+export type MeshoptIndex = 'triangles' | 'lines';
+type IndexEncoder = Pick<typeof Encoder, 'encodeIndexBuffer' | 'encodeIndexSequence'>;
+type IndexDecoder = Pick<typeof Decoder, 'decodeIndexBuffer' | 'decodeIndexSequence'>;
+let meshoptEncoder: IndexEncoder | undefined;
+let meshoptDecoder: IndexDecoder | undefined;
+let decoderLoading: Promise<void> | undefined;
+
+/** TASK-736: stepped meshes' indices stored as meshoptimizer's from now on (a build's; its
+ * `ready` awaited), or by steps again (`undefined`). */
+export function setMeshoptEncoder(encoder: IndexEncoder | undefined) {
+  meshoptEncoder = encoder;
+}
+
+/** TASK-736: meshoptimizer's decoder, loaded once (its own chunk, with its WebAssembly). */
+export function loadMeshoptDecoder(): Promise<void> {
+  return (decoderLoading ??= import('meshoptimizer/decoder').then(async ({ MeshoptDecoder }) => {
+    await MeshoptDecoder.ready;
+    meshoptDecoder = MeshoptDecoder;
+  }));
+}
+
 /** TASK-728: a welded mesh's stored arrays (by name, from `prefix`, e.g. `farBuildings:`) and its
  * attributes' entries: by steps where `stepM` is given (`toSteps`: its Float32 attributes, with
  * `STEPPED` ones in whole `stepM`, the positions on the world's grid from the tile's corner
- * `origin`; `indexToSteps`), else as they are (the index in byte planes). */
+ * `origin`; `indexToSteps`, or TASK-736 meshoptimizer's index with `setMeshoptEncoder`, `lines` a
+ * mesh of line segments; TASK-731: its Int8 normals octahedral, `toOct`), else as they are (the
+ * index in byte planes). */
 export function storedMesh(
   mesh: PlainMesh,
   prefix: string,
   origin: { x: number; z: number },
   stepM?: number,
+  lines = false,
 ) {
   const arrays: Record<string, TiledArray> = {};
   const attributes: StoredAttribute[] = [];
   for (const [name, a] of Object.entries(mesh.attributes)) {
     const entry: StoredAttribute = { name, itemSize: a.itemSize, normalized: a.normalized };
-    if (stepM !== undefined && a.array instanceof Float32Array) {
+    if (stepM !== undefined && OCT.has(name) && a.array instanceof Int8Array && a.itemSize === 3) {
+      entry.oct = true;
+      arrays[`${prefix}${name}:oct`] = toOct(a.array);
+    } else if (stepM !== undefined && a.array instanceof Float32Array) {
       entry.step = STEPPED.has(name) ? stepM : 0;
       arrays[`${prefix}${name}:steps`] = toSteps(
         a.array,
@@ -552,14 +676,44 @@ export function storedMesh(
     } else arrays[`${prefix}${name}`] = a.array;
     attributes.push(entry);
   }
-  if (stepM !== undefined) arrays[`${prefix}index:steps`] = indexToSteps(mesh.index);
+  let meshopt: MeshoptIndex | undefined;
+  if (stepM !== undefined && meshoptEncoder) {
+    const index = mesh.index;
+    if (index.length % (lines ? 2 : 3))
+      throw new Error(`geometry3d: ${prefix} has ${index.length} indices`);
+    meshopt = lines ? 'lines' : 'triangles';
+    const bytes = new Uint8Array(index.buffer, index.byteOffset, index.byteLength);
+    arrays[`${prefix}index:meshopt`] = (
+      lines ? meshoptEncoder.encodeIndexSequence : meshoptEncoder.encodeIndexBuffer
+    )(bytes, index.length, index.BYTES_PER_ELEMENT);
+  } else if (stepM !== undefined) arrays[`${prefix}index:steps`] = indexToSteps(mesh.index);
   else arrays[`${prefix}index`] = planes(mesh.index);
   // What the steps add or save against the arrays as they decode (`decoded`, encodeTile3d).
   let extra = 0;
   for (const a of Object.values(mesh.attributes)) extra += a.array.byteLength;
   extra += mesh.index.byteLength;
   for (const a of Object.values(arrays)) extra -= a.byteLength;
-  return { arrays, attributes, extra, ...(stepM !== undefined && { steps: true as const }) };
+  return {
+    arrays,
+    attributes,
+    extra,
+    ...(stepM !== undefined && { steps: true as const }),
+    ...(meshopt && { meshopt }),
+  };
+}
+
+/** TASK-736: a meshoptimizer index read back (`count` values; Uint16 under 65,536 vertices). */
+function indexFromMeshopt(bytes: Uint8Array, kind: MeshoptIndex, count: number, vertices: number) {
+  if (!meshoptDecoder)
+    throw new Error('geometry3d: meshoptimizer is not loaded (loadMeshoptDecoder)');
+  const out = vertices < 65536 ? new Uint16Array(count) : new Uint32Array(count);
+  (kind === 'lines' ? meshoptDecoder.decodeIndexSequence : meshoptDecoder.decodeIndexBuffer)(
+    new Uint8Array(out.buffer),
+    count,
+    out.BYTES_PER_ELEMENT,
+    bytes,
+  );
+  return out;
 }
 
 /** A stored mesh read back (`storedMesh`, its tile's corner `origin`): its index and attributes
@@ -567,7 +721,14 @@ export function storedMesh(
 export function readMesh(
   arrays: Record<string, TiledArray>,
   prefix: string,
-  m: { vertices: number; indexBytes: number; steps?: boolean; attributes: StoredAttribute[] },
+  m: {
+    vertices: number;
+    triangles: number;
+    indexBytes: number;
+    steps?: boolean;
+    meshopt?: MeshoptIndex;
+    attributes: StoredAttribute[];
+  },
   origin: { x: number; z: number },
   what: string,
 ): PlainMesh {
@@ -578,11 +739,25 @@ export function readMesh(
   };
   const mesh: PlainMesh = {
     attributes: {},
-    index: m.steps
-      ? indexFromSteps(bytesOf(`${prefix}index:steps`), m.vertices)
-      : unplanes(bytesOf(`${prefix}index`), m.indexBytes),
+    index: m.meshopt
+      ? // (A mesh of lines: `triangles` is its indices / 3, not whole.)
+        indexFromMeshopt(
+          bytesOf(`${prefix}index:meshopt`),
+          m.meshopt,
+          Math.round(m.triangles * 3),
+          m.vertices,
+        )
+      : m.steps
+        ? indexFromSteps(bytesOf(`${prefix}index:steps`), m.vertices)
+        : unplanes(bytesOf(`${prefix}index`), m.indexBytes),
   };
-  for (const { name, itemSize, normalized, step } of m.attributes) {
+  for (const { name, itemSize, normalized, step, oct } of m.attributes) {
+    if (oct) {
+      const pairs = arrays[`${prefix}${name}:oct`];
+      if (!(pairs instanceof Int8Array)) throw new Error(`${what}: no ${prefix}${name}:oct`);
+      mesh.attributes[name] = { array: fromOctArray(pairs), itemSize, normalized };
+      continue;
+    }
     if (step !== undefined) {
       mesh.attributes[name] = {
         array: fromSteps(
@@ -678,6 +853,13 @@ export function welded(
   return { attributes, index };
 }
 
+/** TASK-736: the container version of a file written with `stepM`: 2 without, 3 by steps
+ * (TASK-731), 4 with a meshoptimizer index (any of `meshes`). */
+export const versionOf = (
+  stepM: number | undefined,
+  meshes: Record<string, { meshopt?: unknown }>,
+) => (Object.values(meshes).some((m) => m.meshopt) ? 4 : stepM === undefined ? 2 : 3);
+
 /** A tile's file (before gzip): its meshes by kind (empty ones left out), and its piers; with
  * `ids` (TASK-712), which object drew which triangles of them (runs on a mesh left out are
  * dropped; none left: no table); with `palette` (TASK-722), the colours the meshes' `colourIndex`
@@ -737,6 +919,7 @@ export function encodeTile3d(
       triangles: mesh.index.length / 3,
       indexBytes: mesh.index.BYTES_PER_ELEMENT,
       ...(stored.steps && { steps: true }),
+      ...(stored.meshopt && { meshopt: stored.meshopt }),
       attributes: stored.attributes,
     };
     if (compact && mesh.attributes.colourIndex)
@@ -763,7 +946,9 @@ export function encodeTile3d(
     arrays.palette = compact.colours;
     arrays['palette:owners'] = rows;
   }
-  const bytes = encodeTiled(kind, meta, arrays);
+  // TASK-731: stored by steps, format 3 (a reader of 2 alone cannot read the normals); TASK-736:
+  // with a meshoptimizer index, 4.
+  const bytes = encodeTiled(kind, meta, arrays, versionOf(stepM, meta.meshes));
   // TASK-728: `decoded`, about its size as decoded (its arrays as the page holds them; the file's
   // own size where nothing is stored by steps): what a manifest's `raw` gives the budgets.
   return { bytes, meta, decoded: bytes.length + decodedExtra };

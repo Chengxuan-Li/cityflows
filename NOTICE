@@ -58,6 +58,13 @@ License: BSD-3-Clause (see node_modules/maplibre-gl/LICENSE.txt).
 Used as a dependency in src/ui/import/area-picker.tsx for the area selection map.
 No upstream source was copied.
 
+meshoptimizer 1.3.0 (its JavaScript and WebAssembly build), copyright 2016-2026 Arseny Kapoulkine
+Source: https://github.com/zeux/meshoptimizer/tree/v1.3.0
+License: MIT (see node_modules/meshoptimizer/LICENSE.md).
+Used as a dependency for the tiled meshes' index (src/tiled/geometry3d.ts, TASK-736): its index
+encoder in the tile builds (bench), its decoder in the tile decode workers. No upstream source was
+copied.
+
 clipper2-ts 2.0.1-18 (TypeScript port of Clipper2 by Angus Johnson)
 Source: https://github.com/countertype/clipper2-ts
 License: Boost Software License 1.0 (see node_modules/clipper2-ts/LICENSE).
