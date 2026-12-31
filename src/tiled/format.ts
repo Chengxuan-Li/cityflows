@@ -15,10 +15,12 @@
 
 /** 2: the core carries the cells' hulls (phase B). 3 (TASK-731, docs/decisions/
  * 2026-12-30-mesh-steps.md): a mesh may be stored by steps with octahedral normals (geometry3d.ts
- * `storedMesh`); a file with none is still written as 2, byte for byte as before. */
-export const TILED_FORMAT_VERSION = 3;
+ * `storedMesh`); a file with none is still written as 2, byte for byte as before. 4 (TASK-736,
+ * docs/decisions/2026-12-30-mesh-meshopt-index.md): a stepped mesh's index may be meshoptimizer's
+ * (geometry3d.ts `MeshoptIndex`); a file with none is written as 3 or 2 as before. */
+export const TILED_FORMAT_VERSION = 4;
 /** The container versions this reader reads. */
-export const TILED_FORMAT_READS: readonly number[] = [TILED_FORMAT_VERSION, 2];
+export const TILED_FORMAT_READS: readonly number[] = [TILED_FORMAT_VERSION, 3, 2];
 
 /** The coarse levels' layer (coarse.ts), named here for the release and the pack openings. */
 export const COARSE_LAYER = 'coarse';

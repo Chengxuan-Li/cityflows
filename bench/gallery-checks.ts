@@ -3,6 +3,8 @@ import { gunzipSync } from 'node:zlib';
 import { createTerrain } from '../src/render3d/terrain';
 import type { City } from '../src/schema';
 import { decodeLayerTile } from '../src/tiled/layers/format';
+// TASK-736: meshoptimizer's index codec, for the stepped meshes.
+import './meshopt';
 
 // Gallery checks (docs/decisions/2026-12-20-large-regions-plan.md, stage 2): automatic checks on
 // a sample's built tiles, beside the pictures the owner looks at.

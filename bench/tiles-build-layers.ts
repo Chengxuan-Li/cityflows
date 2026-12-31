@@ -32,6 +32,8 @@ import {
   type Option,
   type PoolBuilder,
 } from './tiles-pool';
+// TASK-736: meshoptimizer's index codec, for the stepped meshes.
+import './meshopt';
 
 // Tiled region (docs/decisions/2026-12-20-tiled-region.md), phase D: the 3D view's other kinds as
 // layers (src/tiled/layers), each built offline into tiles of its grid (near, far or ground).

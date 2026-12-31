@@ -35,6 +35,8 @@ import { tileTrees } from '../src/tiled/layers/vegetation/view';
 import { openArchive, writeArchive, type Archive, type ArchiveTile } from '../src/tiled/pmtiles';
 import type { PackFile } from '../src/tiled/release';
 import { sha256 } from './tiles-pool';
+// TASK-736: meshoptimizer's index codec, for the stepped meshes.
+import './meshopt';
 
 // Large regions (docs/decisions/2026-12-20-large-regions-plan.md, "The far tier: tree clumps and
 // roof colours"): far layers derived from a release's built tiles into its join, with no unit

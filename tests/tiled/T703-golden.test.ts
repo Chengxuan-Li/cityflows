@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
+import { MeshoptEncoder } from 'meshoptimizer/encoder';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as coarse from '../../src/tiled/coarse';
 import * as farRoofs from '../../src/tiled/far-roofs';
@@ -14,9 +15,11 @@ import { openSource } from '../../src/tiled/release';
 import {
   goldenCases,
   goldenIdsCases,
+  goldenMeshoptCases,
   goldenPaletteCases,
   goldenRelease,
   goldenStepsCases,
+  goldenWires,
   readGoldenRelease,
   type GoldenLib,
 } from './golden';
@@ -63,6 +66,16 @@ const GOLDEN_STEPS: Record<string, string> = {
   far3dSteps: '187999282e0858b057e0c5c9c9b4c3563747d5f2fe95cf19c2b44ea770e54d86',
   layerSteps: 'ee215312d96aacf2df584a22a4f8ec0f7ae017702e40ef14e12618dfc054b256',
   groundSteps: '3927be27cfd716ac0d3c3df16cb2d0464ecfe2c98ce4771c233ae6bee6249f69',
+};
+
+// TASK-736: the stepped tiles with a meshoptimizer index, format 4 (additive: the pins above are
+// unchanged, and still read). meshoptimizer 1.3.0's encoder.
+const GOLDEN_MESHOPT: Record<string, string> = {
+  near3dMeshopt: '67f9c99833ff73bf5b614f715e6b27456fcd47982027c32abe7264897d357499',
+  far3dMeshopt: '5fa11e6dad88ed33580d5a380be41bb97c93070f830bd4a3b3abaf21a57dbe9d',
+  layerMeshopt: '1aa7d5ca695840cf233c64d2cbad535d94f54bc32ed601557487d8e961298208',
+  groundMeshopt: 'cc66ef9cc6202ccaa2ee4993023992de5435b1e9ce9d0dad7c6eb1c48e5ce816',
+  linesMeshopt: '9e9e6ddf34d9ff4c34815a80a837a188b744b8efe2a02af680d5353a9fb85783',
 };
 
 const lib: GoldenLib = {
@@ -245,5 +258,77 @@ describe('T703: golden vectors', () => {
     const layer = layers.decodeLayerTile(steps.layerSteps!);
     expect(layer.extra).toEqual({ names: ['Römer'] });
     expect(layer.instances.trees!.p!.array[1]).toBe(-5.75);
+  });
+
+  it('TASK-736: pins the tiles with a meshoptimizer index (format 4), read as format 3', async () => {
+    await MeshoptEncoder.ready;
+    await geometry3d.loadMeshoptDecoder();
+    const mo = goldenMeshoptCases(lib, geometry3d.setMeshoptEncoder, MeshoptEncoder);
+    expect(Object.fromEntries(Object.entries(mo).map(([k, v]) => [k, sha(v)]))).toEqual(
+      GOLDEN_MESHOPT,
+    );
+    // Unset again: the stepped tiles are format 3 as before.
+    const steps = goldenStepsCases(lib);
+    expect(sha(steps.near3dSteps!)).toBe(GOLDEN_STEPS.near3dSteps);
+    const header = (b: Uint8Array) =>
+      JSON.parse(new TextDecoder().decode(b.subarray(8, 8 + b[4]! + 256 * b[5]!))) as {
+        version: number;
+        meta: { meshes: Record<string, { meshopt?: string }> };
+      };
+    for (const k of ['near3d', 'far3d', 'layer', 'ground']) {
+      const h = header(mo[`${k}Meshopt`]!);
+      expect(h.version).toBe(4);
+      expect(Object.values(h.meta.meshes).every((m) => m.meshopt === 'triangles')).toBe(true);
+    }
+    expect(header(mo.linesMeshopt!).meta.meshes.wires!.meshopt).toBe('lines');
+    // The meshes as format 3 gives them, a triangle's corners maybe turned.
+    const sameTriangles = (p: ArrayLike<number>, q: ArrayLike<number>) => {
+      expect(q.length).toBe(p.length);
+      let turned = 0;
+      for (let t = 0; t < p.length; t += 3) {
+        const a = [p[t], p[t + 1], p[t + 2]],
+          b = [q[t], q[t + 1], q[t + 2]];
+        const k = [0, 1, 2].find((r) => a.every((v, i) => v === b[(i + r) % 3]));
+        expect(k).toBeDefined();
+        if (k) turned++;
+      }
+      return turned;
+    };
+    let turned = 0;
+    for (const k of ['near3d', 'far3d'] as const) {
+      const a = geometry3d.decodeTile3d(steps[`${k}Steps`]!),
+        b = geometry3d.decodeTile3d(mo[`${k}Meshopt`]!);
+      for (const [name, m] of Object.entries(a.meshes)) {
+        const n = b.meshes[name as keyof typeof b.meshes]!;
+        expect(n.attributes).toEqual(m.attributes);
+        expect(n.index.constructor).toBe(m.index.constructor);
+        turned += sameTriangles(m.index, n.index);
+      }
+    }
+    for (const k of ['layer', 'ground'] as const) {
+      const a = layers.decodeLayerTile(steps[`${k}Steps`]!),
+        b = layers.decodeLayerTile(mo[`${k}Meshopt`]!);
+      expect(b.instances).toEqual(a.instances);
+      for (const [name, m] of Object.entries(a.meshes)) {
+        expect(b.meshes[name]!.attributes).toEqual(m.attributes);
+        turned += sameTriangles(m.index, b.meshes[name]!.index);
+      }
+    }
+    expect(turned).toBeGreaterThan(0);
+    // A line's pairs stay as they were.
+    const wires = layers.decodeLayerTile(mo.linesMeshopt!).meshes.wires!;
+    const byLayer = (b: Uint8Array) => layers.decodeLayerTile(b).meshes.wires!;
+    const stepped = byLayer(
+      layers.encodeLayerTile(
+        'golden',
+        '3_4',
+        { x: -57.1689453125, z: -1.1923828125 },
+        { meshes: { wires: goldenWires() } },
+        1 / 64,
+      )!.bytes,
+    );
+    expect(wires.attributes).toEqual(stepped.attributes);
+    expect([...wires.index]).toEqual([...stepped.index]);
+    expect(wires.index.length % 2).toBe(0);
   });
 });

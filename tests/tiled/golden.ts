@@ -771,3 +771,41 @@ export async function readGoldenRelease(source: SourceLike, at: { x: number; z: 
     credits: await source.credits(),
   });
 }
+
+/** TASK-736: line segments (a mesh's vertices in pairs) for `goldenMeshoptCases`. */
+export const goldenWires = (): Geometry3d.MeshSource => ({
+  ...mesh(9, 12, { color: 3 }),
+  lines: true,
+});
+
+/**
+ * TASK-736 (docs/decisions/2026-12-30-mesh-meshopt-index.md): the tiles of format 4, the stepped
+ * cases above with their indices as meshoptimizer's (`setEncoder`, geometry3d.ts
+ * `setMeshoptEncoder`, given its encoder, then unset), and a layer of line segments (an index
+ * sequence).
+ */
+export function goldenMeshoptCases(
+  lib: Pick<GoldenLib, 'geometry3d' | 'layers'>,
+  setEncoder: typeof Geometry3d.setMeshoptEncoder,
+  encoder: NonNullable<Parameters<typeof Geometry3d.setMeshoptEncoder>[0]>,
+): Record<string, Uint8Array> {
+  setEncoder(encoder);
+  try {
+    const steps = goldenStepsCases(lib);
+    const wires = goldenWires();
+    return {
+      ...Object.fromEntries(
+        Object.entries(steps).map(([k, v]) => [k.replace('Steps', 'Meshopt'), v]),
+      ),
+      linesMeshopt: lib.layers.encodeLayerTile(
+        'golden',
+        '3_4',
+        ORIGIN,
+        { meshes: { wires } },
+        1 / 64,
+      )!.bytes,
+    };
+  } finally {
+    setEncoder(undefined);
+  }
+}

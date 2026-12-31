@@ -74,6 +74,8 @@ import {
   type PoolBuilder,
 } from './tiles-pool';
 import { globalPlan, placeKeys, shardKeys, type PlaceInfo } from './tiles-plan';
+// TASK-736: meshoptimizer's index codec, for the stepped meshes.
+import './meshopt';
 
 // Tiled region (docs/decisions/2026-12-20-tiled-region.md), phase C1: the region's 3D geometry
 // built offline, a near tile at a time, as the 3D view builds a tile round the camera (scene.ts

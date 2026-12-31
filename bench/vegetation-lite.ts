@@ -12,6 +12,8 @@ import { packTreesLite, unpackTrees, unpackTreesLite } from '../src/tiled/layers
 import { openArchive, writeArchive, type ArchiveTile } from '../src/tiled/pmtiles';
 import type { PackFile } from '../src/tiled/release';
 import { optionsOf } from './tiles-pool';
+// TASK-736: meshoptimizer's index codec, for the stepped meshes.
+import './meshopt';
 
 // Tiled region: a pack's vegetation archive with its trees as compact records (src/tiled/layers/
 // vegetation/pack.ts `packTreesLite`: the first step of the lighter trees, no rebuild), written as

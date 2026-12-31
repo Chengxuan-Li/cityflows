@@ -1,5 +1,13 @@
 import { decodeTiled, encodeTiled, type TiledArray } from '../format';
-import { readMesh, storedMesh, welded, type PlainMesh, type StoredAttribute } from '../geometry3d';
+import {
+  readMesh,
+  storedMesh,
+  versionOf,
+  welded,
+  type MeshoptIndex,
+  type PlainMesh,
+  type StoredAttribute,
+} from '../geometry3d';
 import type { LayerTile, LayerTileContent } from './tile';
 
 /**
@@ -24,6 +32,8 @@ export interface LayerTileMeta {
       indexBytes: number;
       /** TASK-728: stored by steps (geometry3d.ts `storedMesh`). */
       steps?: boolean;
+      /** TASK-736: its index as meshoptimizer's (geometry3d.ts `MeshoptIndex`). */
+      meshopt?: MeshoptIndex;
       attributes: StoredAttribute[];
     }
   >;
@@ -58,12 +68,13 @@ export function encodeLayerTile(
         if (v < min[k]!) min[k] = v;
         if (v > max[k]!) max[k] = v;
       }
-    const stored = storedMesh(mesh, `m:${name}:`, origin, stepM);
+    const stored = storedMesh(mesh, `m:${name}:`, origin, stepM, source.lines);
     meta.meshes[name] = {
       vertices: p.length / 3,
       triangles: mesh.index.length / 3,
       indexBytes: mesh.index.BYTES_PER_ELEMENT,
       ...(stored.steps && { steps: true }),
+      ...(stored.meshopt && { meshopt: stored.meshopt }),
       attributes: stored.attributes,
     };
     Object.assign(arrays, stored.arrays);
@@ -93,7 +104,7 @@ export function encodeLayerTile(
   }
   if (!any) return null;
   if (min[0] <= max[0]) meta.box = { min, max };
-  const bytes = encodeTiled(LAYER_KIND, meta, arrays, stepM === undefined ? 2 : 3);
+  const bytes = encodeTiled(LAYER_KIND, meta, arrays, versionOf(stepM, meta.meshes));
   // TASK-728: about its size as decoded (geometry3d.ts `encodeTile3d`).
   return { bytes, meta, decoded: bytes.length + decodedExtra };
 }

@@ -11,6 +11,9 @@ import { expect, test } from 'vitest';
 const PACKAGES: Record<string, readonly string[]> = {
   // Cut 6: the formats are three-free; a view makes its geometries here.
   'three-adapter.ts': ['three'],
+  // TASK-736: meshoptimizer's index codec (its decoder loaded by the decode worker; the encoder's
+  // types only, a build gives it).
+  'geometry3d.ts': ['meshoptimizer/decoder', 'meshoptimizer/encoder'],
 };
 
 /** The core's files, by name: on main every file of src/tiled. An app that keeps its own files
