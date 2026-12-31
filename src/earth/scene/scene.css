@@ -87,6 +87,10 @@
   .tool:hover {
     background: rgb(18 93 174 / 8%);
   }
+  .tool[aria-expanded='true'] {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
   .tool.primary {
     border-color: var(--accent);
     color: #ffffff;
@@ -193,12 +197,17 @@ body:not([data-at='town']) .look {
 @media (max-width: 480px) {
   [data-scene='app'][data-at='town'] {
     .tools {
-      gap: 6px;
+      gap: 4px;
     }
     .tool {
-      padding: 0 8px;
+      padding: 0 6px;
       font-size: 12px;
     }
+  }
+}
+/* On a phone, and beside the search box in the narrowest window of one row. */
+@media (max-width: 480px), (min-width: 1001px) and (max-width: 1160px) {
+  [data-scene='app'][data-at='town'] {
     .long {
       display: none;
     }

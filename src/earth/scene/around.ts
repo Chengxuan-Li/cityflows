@@ -30,6 +30,7 @@ import { lightBreeze, setWaterWind, waterMaterial, waterWindOf } from '../../ren
 import { geometryOf } from './arrays';
 import type { Drawing, Standing } from './outskirts';
 import { keepStretches, RoofParts, type Roofing } from './roof-details';
+import type { Shows } from './layers';
 import { Trees, type Stand } from './trees';
 
 /** The ground of a piece in its city's frame. */
@@ -49,10 +50,16 @@ const TILE_REACH_M = 2_600;
 /** Heights over the scene's ground, metres, as the app's own layers lie: the bare ground lowest. */
 const HEIGHT = { plain: -0.04, water: -0.02, walks: -0.01, roads: 0 };
 
+/** What the walls' material draws windows by (context.ts). */
+const WINDOWS = ['facade', 'windowInfo'];
+
 interface Shown extends Standing {
   group: Group;
   water?: Mesh;
+  walks: Mesh;
   buildings: Mesh;
+  /** What the walls' windows are drawn by, while they are not shown. */
+  windows?: Record<string, BufferAttribute>;
   trees: Stand;
   roofs: Roofing;
 }
@@ -148,6 +155,37 @@ export class Around implements Drawing {
     for (const shown of this.tiles.values()) shown.buildings.castShadow = buildings;
   }
   private housesCast = true;
+  /** What the visitor wants to see, as the scene shows it of a full piece. Pavements and footways are one
+   * mesh here: it goes with the last of them. */
+  setLayers(shows: Shows) {
+    this.shows = shows;
+    this.trees.shown = shows.layers.trees;
+    this.roofs.shown = shows.buildings;
+    for (const shown of this.tiles.values()) this.layer(shown);
+  }
+  private shows: Shows | undefined;
+  private layer(shown: Shown) {
+    if (!this.shows) return;
+    const { layers, buildings } = this.shows;
+    shown.buildings.visible = buildings;
+    shown.walks.visible = layers.sidewalks || layers.footways;
+    if (layers.buildingDetails === !shown.windows) return;
+    const { geometry } = shown.buildings;
+    // Three.js frees the buffers of those a geometry has as it is disposed.
+    geometry.dispose();
+    if (shown.windows) {
+      for (const [name, attribute] of Object.entries(shown.windows))
+        geometry.setAttribute(name, attribute);
+      shown.windows = undefined;
+      return;
+    }
+    shown.windows = {};
+    for (const name of WINDOWS) {
+      if (!geometry.hasAttribute(name)) continue;
+      shown.windows[name] = geometry.getAttribute(name) as BufferAttribute;
+      geometry.deleteAttribute(name);
+    }
+  }
   get detailedTrees() {
     return this.trees.detailed;
   }
@@ -185,7 +223,7 @@ export class Around implements Drawing {
       made.water.fetch.length > 0
         ? add(waterOf(made.water, this.wind), water, 'water', HEIGHT.water)
         : undefined;
-    add(flatOf(made.walks), walks, 'walk', HEIGHT.walks);
+    const paths = add(flatOf(made.walks), walks, 'walk', HEIGHT.walks);
     add(flatOf(made.roads), roads, 'road', HEIGHT.roads);
     if (made.pitches) add(geometryOf(made.pitches), pitches, 'marking');
     const houses = add(geometryOf(made.buildings), buildings, 'building');
@@ -194,7 +232,11 @@ export class Around implements Drawing {
     if (roofs.blocks.length) group.add(...roofs.blocks.map(({ mesh }) => mesh));
     const trees = this.trees.stand(made.trees);
     if (trees.meshes.length) group.add(...trees.meshes);
-    const shown = { made, frame, group, water: lake, buildings: houses, trees, roofs };
+    const shown: Shown = {
+      ...{ made, frame, group, water: lake, walks: paths },
+      ...{ buildings: houses, trees, roofs },
+    };
+    this.layer(shown);
     this.tiles.set(key, shown);
     this.into.add(group);
     this.place(shown);

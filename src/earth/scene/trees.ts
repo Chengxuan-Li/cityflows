@@ -207,11 +207,21 @@ export class Trees {
       mesh.instanceMatrix = new InstancedBufferAttribute(some(matrices, 16), 16);
       mesh.instanceColor = new InstancedBufferAttribute(some(colours, 3), 3);
       mesh.count = kept.length;
-      mesh.visible = kept.length > 0;
+      mesh.visible = this.show && kept.length > 0;
       mesh.computeBoundingSphere();
     });
     this.focused.x = NaN;
   }
+
+  /** Whether they are drawn at all, up close from the next `focus` on. */
+  set shown(show: boolean) {
+    if (show === this.show) return;
+    this.show = show;
+    for (const { meshes } of this.stands)
+      for (const mesh of meshes) mesh.visible = show && mesh.count > 0;
+    this.focused.x = NaN;
+  }
+  private show = true;
 
   /** Whether they throw a shadow. */
   set casting(cast: boolean) {
@@ -234,7 +244,7 @@ export class Trees {
   /** What the camera looks at, in the scene's x and z, and from how far. */
   focus(x: number, y: number, awayM: number) {
     const { focused } = this;
-    const { branched, crowns } = reachOf(awayM);
+    const { branched, crowns } = this.show ? reachOf(awayM) : { branched: 0, crowns: 0 };
     // By steps: at each one all are chosen again.
     const same =
       Math.abs(branched - focused.branched) < 40 && Math.abs(crowns - focused.crowns) < 60;

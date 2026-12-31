@@ -5,13 +5,13 @@ import { createGeoReference, type GeoReference } from '../../geo/projection';
 import { labelLayersOf } from '../../render/labels';
 import { paintedCity } from '../../render/road-paint';
 import { mapPalettes } from '../../render/style';
-import { defaultLayers } from '../../render/types';
 import { keepWalkGeometry } from '../../render/walk-geometry';
 import { Scene3D } from '../../render3d/scene';
 import { keepRippleBytes } from '../../render3d/water-ripples';
 import type { View } from '../page/address';
 import type { BuiltPiece } from './wire';
 import { Around } from './around';
+import { useLayers, type Shows } from './layers';
 import { clockS, lightWithin, type SceneLimits } from './light';
 import { sourceOf } from './meshes';
 import { extentOf } from './piece';
@@ -24,9 +24,11 @@ const SLICE_MS = 12;
 const LONG_MS = 100;
 /** A draw that leaves room for more in the next one, ms. */
 const LIGHT_MS = 25;
-/** The scene draws stops and stations as signs without a name, to be asked: nobody can ask here. */
-const LABELS = labelLayersOf({ ...defaultLayers, stopNames: false, stationNames: false });
-const NO_LABELS = { ...LABELS, roadNames: false, placeNames: false };
+const NO_LABELS = labelLayersOf({
+  ...useLayers.getInitialState().layers,
+  roadNames: false,
+  placeNames: false,
+});
 
 const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 
@@ -107,7 +109,6 @@ export class TownScene {
     if (this.gone) return;
     if (this.full) {
       this.scene.clearCity();
-      this.scene.setLabels(NO_LABELS);
       this.full = false;
     }
     this.light(createGeoReference(at));
@@ -151,10 +152,30 @@ export class TownScene {
     this.geo = geo;
     this.scene.setMapPalette(mapPalettes.light);
     this.relight();
-    this.scene.setSurroundings(true, true);
+    this.showLayers(true);
     this.scene.setTiles(false);
     this.scene.setCallouts(false);
   }
+
+  /** What the visitor wants to see of the town. `anew`: the scene has other parts than before. */
+  private showLayers(anew = false) {
+    const shows = useLayers.getState();
+    if (shows === this.shows && !anew) return;
+    this.shows = shows;
+    const { scene } = this;
+    const { layers, buildings } = shows;
+    scene.setSurroundings(true, buildings);
+    scene.setBuildingDetails(layers.buildingDetails);
+    scene.setTrees(layers.trees, layers.streetTrees);
+    scene.setWalkLayers(layers.sidewalks, layers.footways);
+    scene.setRail(layers.rail);
+    scene.setOverheadLines(layers.overheadLines);
+    scene.setStreet(layers.streetLights, layers.signs, layers.curbs, layers.markings);
+    scene.setParkingStalls(layers.parkingStalls);
+    scene.setLabels(this.full ? labelLayersOf(layers) : NO_LABELS);
+    this.around.setLayers(shows);
+  }
+  private shows: Shows | undefined;
 
   /** Builds a piece in slices, and draws it once before it says that it is there. Ends early when
    * `current` no longer holds; a `patient` one rests while the visitor moves the map. */
@@ -223,7 +244,7 @@ export class TownScene {
       while (patient && this.map.isMoving() && current());
       if (!current()) return;
     }
-    scene.setLabels(LABELS);
+    this.showLayers(true);
     scene.setBoundary(false);
     scene.setPlaces(false);
     scene.setPedestrians(false);
@@ -264,6 +285,7 @@ export class TownScene {
   draw() {
     if (!this.geo) return;
     this.relight();
+    this.showLayers();
     this.look();
     this.scene.render(0, 0, false);
   }

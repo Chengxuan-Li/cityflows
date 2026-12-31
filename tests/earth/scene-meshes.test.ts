@@ -1,10 +1,15 @@
 import { BoxGeometry, Group, type InstancedMesh, Material, type Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
+import { createGeoReference } from '../../src/geo/projection';
+import type { LayerVisibility } from '../../src/render/types';
+import { groups } from '../../src/ui/show-layers';
 import { rulesFor } from '../../src/earth/rules/regional';
 import { arraysOf, geometryOf, packed, type Arrays } from '../../src/earth/scene/arrays';
 import { meshesOf } from '../../src/earth/scene/meshes';
 import { groundOf, pieceOf } from '../../src/earth/scene/piece';
 import { plainTile } from '../../src/earth/scene/plain';
+import { Around } from '../../src/earth/scene/around';
+import { offers, useLayers, type Shows } from '../../src/earth/scene/layers';
 import { RoofParts } from '../../src/earth/scene/roof-details';
 import { guessedRoofs } from '../../src/render3d/guessed-roofs';
 import { roofRegion } from '../../src/render3d/roof-finish';
@@ -151,11 +156,75 @@ describe('a tile of the plain town', () => {
     expect(instances()).toBe(0);
     expect(roofing.blocks.some(({ mesh }) => mesh.visible)).toBe(false);
   });
+  it('leaves out what the visitor does not want to see, and has it back whole', () => {
+    const into = new Group();
+    const around = new Around(into, () => {});
+    const standing = { made: plainTile(houses, streets, rules), frame: SPECIMEN_AT };
+    around.setGround(createGeoReference(SPECIMEN_AT));
+    around.add('here', standing);
+    const seen = () => {
+      const meshes: Record<string, boolean> = {};
+      for (const { children } of into.children)
+        for (const child of children) {
+          const { element } = child.userData;
+          if (element) meshes[element] ||= child.visible;
+        }
+      return meshes;
+    };
+    const windows = () =>
+      into.children
+        .flatMap(({ children }) => children as Mesh[])
+        .find(({ userData }) => userData.element === 'building')!
+        .geometry.hasAttribute('windowInfo');
+    const all = useLayers.getInitialState();
+    const without = (...names: (keyof LayerVisibility)[]) => ({
+      ...all,
+      layers: { ...all.layers, ...Object.fromEntries(names.map((name) => [name, false])) },
+    });
+    const show = (shows: Shows) => {
+      around.setLayers(shows);
+      around.focus({ x: 0, y: 0 }, 300);
+    };
+    show(all);
+    const whole = seen();
+    expect(whole).toMatchObject({ building: true, walk: true, road: true, tree: true });
+    expect(windows()).toBe(true);
+    show({ ...all, buildings: false });
+    expect(seen()).toEqual({ ...whole, building: false });
+    show(without('trees'));
+    expect(seen()).toEqual({ ...whole, tree: false });
+    expect(around.detailedTrees).toBe(0);
+    show(without('sidewalks'));
+    expect(seen()).toEqual(whole);
+    show(without('sidewalks', 'footways'));
+    expect(seen()).toEqual({ ...whole, walk: false });
+    show(without('buildingDetails'));
+    expect(windows()).toBe(false);
+    // A tile that comes later follows too.
+    around.remove('here');
+    around.add('here', standing);
+    expect(windows()).toBe(false);
+    show(all);
+    expect(windows()).toBe(true);
+    expect(seen()).toEqual(whole);
+    around.destroy();
+  });
   it('stands where there is no building, as at sea', () => {
     const sea = plainTile({ ...houses, features: [] }, streets, rules);
     expect(sea.stretches).toHaveLength(0);
     expect(geometryOf(sea.buildings).getAttribute('position').count).toBe(0);
     expect(sea.ground.position!.array.length).toBeGreaterThan(0);
+  });
+});
+
+describe('the Show page', () => {
+  it('offers only what the app has in its groups, and less where only the plain town comes', () => {
+    const inGroups = groups.flatMap(({ layers }) => layers);
+    expect(inGroups.filter(offers(false))).toEqual(['buildingDetails', 'trees']);
+    const offered = inGroups.filter(offers(true));
+    expect(offered).toHaveLength(14);
+    // All of them show at first.
+    expect(offered.filter((layer) => !useLayers.getState().layers[layer])).toEqual([]);
   });
 });
 

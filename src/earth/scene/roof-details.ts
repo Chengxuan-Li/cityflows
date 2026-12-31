@@ -104,7 +104,7 @@ export class RoofParts {
   /** What the camera looks at, in the scene's x and z, and from how far. */
   focus(x: number, y: number, awayM: number) {
     const { focused } = this;
-    const reach = awayM < AWAY_M ? REACH_M : 0;
+    const reach = this.shown && awayM < AWAY_M ? REACH_M : 0;
     if (reach === focused.reach && (!reach || Math.hypot(x - focused.x, y - focused.y) < MOVED_M))
       return;
     Object.assign(focused, { x, y, reach });
@@ -125,6 +125,9 @@ export class RoofParts {
     }
     for (const shape of propShapes) fill(this.near[shape], chosen[shape]);
   }
+
+  /** Whether they are drawn at all, from the next `focus` on. */
+  shown = true;
 
   /** Whether they throw a shadow, as the buildings do. */
   set casting(cast: boolean) {
