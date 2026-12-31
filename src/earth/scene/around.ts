@@ -27,7 +27,11 @@ import { buildingMaterial, groundMaterial } from '../../render3d/context';
 import { groundTier, setGroundTier } from '../../render3d/ground-depth';
 import type { Weather } from '../../render3d/effects';
 import { lightBreeze, setWaterWind, waterMaterial, waterWindOf } from '../../render3d/water-shader';
+import { createTerrain, type Terrain } from '../../render3d/terrain';
+import { tileKey, TILE_Z } from '../contract';
 import { geometryOf } from './arrays';
+import { groundMesh, slopesAt } from './laid';
+import type { FarLand, Grid } from './land';
 import type { Drawing, Standing } from './outskirts';
 import { keepStretches, RoofParts, type Roofing } from './roof-details';
 import type { Shows } from './layers';
@@ -49,6 +53,11 @@ const GRID = 1024,
 const TILE_REACH_M = 2_600;
 /** Heights over the scene's ground, metres, as the app's own layers lie: the bare ground lowest. */
 const HEIGHT = { plain: -0.04, water: -0.02, walks: -0.01, roads: 0 };
+/** On ground with heights the plain town goes in under the edge of the piece so far, metres: the two
+ * grounds meet to a few centimetres, and nothing shows between. */
+const UNDER_M = 0.5;
+/** The land far off goes down so far at its tiles' edges, metres. */
+const FAR_DOWN_M = 80;
 
 /** What the walls' material draws windows by (context.ts). */
 const WINDOWS = ['facade', 'windowInfo'];
@@ -62,6 +71,13 @@ interface Shown extends Standing {
   windows?: Record<string, BufferAttribute>;
   trees: Stand;
   roofs: Roofing;
+  terrain?: Terrain;
+}
+/** The land far off as it is drawn: the corners of its mesh's index for each of its tiles. */
+interface Far {
+  land: FarLand;
+  mesh: Mesh;
+  parts: { key: string; index: Uint32Array }[];
 }
 
 export class Around implements Drawing {
@@ -80,6 +96,9 @@ export class Around implements Drawing {
   private readonly trees: Trees;
   private readonly roofs: RoofParts;
   private readonly plain: Mesh;
+  private far: Far | undefined;
+  /** The piece's own ground, before the app levels it for the streets. */
+  private own: Terrain | undefined;
   private readonly grid = new DataTexture(
     new Uint8Array(GRID * GRID),
     GRID,
@@ -133,13 +152,114 @@ export class Around implements Drawing {
   }
 
   /** The frame the tiles are placed in, and the full piece they are cut to, where one stands. */
-  setGround(geo: GeoReference, ground?: Ground) {
+  setGround(geo: GeoReference, ground?: Ground, heights?: Grid) {
     this.geo = geo;
     this.ground = ground;
+    this.own = heights && createTerrain(heights);
     const { min, max } = ground ?? { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } };
-    this.cut.value.set(min.x, min.y, max.x, max.y);
+    const under = heights ? UNDER_M : 0;
+    this.cut.value.set(min.x + under, min.y + under, max.x - under, max.y - under);
     for (const shown of this.tiles.values()) this.place(shown);
+    if (this.far) this.lay(this.far.mesh, this.far.land.frame);
     this.paintGrid();
+  }
+
+  /** The land round the town, as far as it is seen, in place of the level ground there. */
+  setFar(land: FarLand | undefined) {
+    if (land === this.far?.land) return;
+    this.far?.mesh.removeFromParent();
+    this.far?.mesh.geometry.dispose();
+    this.far = land && this.farOf(land);
+    this.clearFar();
+  }
+
+  private farOf(land: FarLand): Far {
+    const { tiles, cells, heights, sideM } = land;
+    const side = tiles * cells + 1,
+      step = sideM / (side - 1);
+    const at = (x: number, y: number) =>
+      heights[
+        Math.min(side - 1, Math.max(0, Math.round(y / step + (side - 1) / 2))) * side +
+          Math.min(side - 1, Math.max(0, Math.round(x / step + (side - 1) / 2)))
+      ]!;
+    const parts: Far['parts'] = [];
+    const each = 3 * ((cells + 1) ** 2 + 8 * (cells + 1));
+    const corners = new Float32Array(tiles * tiles * each);
+    for (let y = 0; y < tiles; y++)
+      for (let x = 0; x < tiles; x++) {
+        const made = groundMesh(
+          cells + 1,
+          (col, row) => {
+            const [u, v] = [
+              (x * cells + col) * step - sideM / 2,
+              (y * cells + row) * step - sideM / 2,
+            ];
+            return [u, at(u, v), v];
+          },
+          FAR_DOWN_M,
+        );
+        const first = parts.length * each;
+        corners.set(made.corners, first);
+        const tile = { z: TILE_Z, x: (land.x + x) & (2 ** TILE_Z - 1), y: land.y + y } as const;
+        parts.push({ key: tileKey(tile), index: made.index.map((i) => i + first / 3) });
+      }
+    const geometry = geometryOf({
+      position: { array: corners, itemSize: 3 },
+      normal: { array: slopesAt(corners, step, at), itemSize: 4, normalized: true },
+    });
+    const mesh = new Mesh(geometry, this.plain.material);
+    mesh.position.y = HEIGHT.plain;
+    mesh.renderOrder = 2;
+    mesh.receiveShadow = true;
+    mesh.userData.element = 'ground';
+    this.lay(mesh, land.frame);
+    this.into.add(mesh);
+    return { land, mesh, parts };
+  }
+
+  /** Leaves out of the land far off what stands as a tile. */
+  private clearFar() {
+    const { far, plain } = this;
+    plain.visible = !far;
+    if (!far) return;
+    const left = far.parts.filter(({ key }) => !this.tiles.has(key));
+    const index = new Uint32Array(left.reduce((sum, part) => sum + part.index.length, 0));
+    let n = 0;
+    for (const part of left) {
+      index.set(part.index, n);
+      n += part.index.length;
+    }
+    // Three.js frees the index with the geometry alone.
+    if (far.mesh.geometry.index) far.mesh.geometry.dispose();
+    far.mesh.geometry.setIndex(new BufferAttribute(index, 1));
+    far.mesh.visible = n > 0;
+  }
+
+  /** How high what stands there has the ground at a place in the scene's frame, metres; `undefined` where
+   * there is only the land far off. */
+  standsAt({ x, y }: Vec2): number | undefined {
+    if (!this.geo) return;
+    for (const { terrain, frame, made } of this.tiles.values()) {
+      if (!terrain) continue;
+      const { at, k } = this.placeOf(frame);
+      const [u, v] = [(x - at.x) / k, (y - at.y) / k];
+      const half = made.land!.sideM / 2;
+      if (Math.abs(u) <= half && Math.abs(v) <= half) return terrain.groundAt(u, v);
+    }
+    return this.own?.groundAt(x, y);
+  }
+  /** The same everywhere. */
+  heightAt(p: Vec2): number {
+    const stands = this.standsAt(p);
+    if (stands !== undefined) return stands;
+    const { far } = this;
+    if (!far || !this.geo) return [...this.tiles.values()][0]?.made.land?.range[0] ?? 0;
+    const { at, k } = this.placeOf(far.land.frame);
+    const { heights, sideM } = far.land;
+    const side = Math.sqrt(heights.length);
+    const point = (n: number) =>
+      Math.min(side - 1, Math.max(0, Math.round((n / sideM + 0.5) * (side - 1))));
+    return heights[point((p.y - at.y) / k) * side + point((p.x - at.x) / k)]!;
   }
 
   /** What the camera looks at, in the scene's frame, and from how far: there the trees are the app's, and
@@ -205,6 +325,8 @@ export class Around implements Drawing {
 
   add(key: string, { made, frame }: Standing) {
     const group = new Group();
+    const { land } = made;
+    const [low, high] = land?.range ?? [0, 0];
     const add = (
       geometry: BufferGeometry,
       material: Material,
@@ -213,7 +335,10 @@ export class Around implements Drawing {
       order = 0,
     ) => {
       // Wide enough for what stands over a tile's edge; the corners are not gone through for it.
-      geometry.boundingSphere = new Sphere(new Vector3(), TILE_REACH_M);
+      geometry.boundingSphere = new Sphere(
+        new Vector3(0, (low + high) / 2, 0),
+        TILE_REACH_M + (high - low) / 2,
+      );
       const mesh = new Mesh(geometry, material);
       mesh.position.y = height;
       mesh.renderOrder = order;
@@ -223,13 +348,20 @@ export class Around implements Drawing {
       return mesh;
     };
     const { ground, water, walks, roads, pitches, buildings } = this.materials;
+    if (land)
+      add(geometryOf(land.bare), this.plain.material as Material, 'ground', HEIGHT.plain, 2);
     add(geometryOf(made.ground), ground, 'surroundings', 0, 3);
     const lake =
       made.water.fetch.length > 0
         ? add(waterOf(made.water, this.wind), water, 'water', HEIGHT.water)
         : undefined;
-    const paths = add(flatOf(made.walks), walks, 'walk', HEIGHT.walks);
-    add(flatOf(made.roads), roads, 'road', HEIGHT.roads);
+    const paths = add(
+      land ? geometryOf(land.walks) : flatOf(made.walks),
+      walks,
+      'walk',
+      HEIGHT.walks,
+    );
+    add(land ? geometryOf(land.roads) : flatOf(made.roads), roads, 'road', HEIGHT.roads);
     if (made.pitches) add(geometryOf(made.pitches), pitches, 'marking');
     const houses = add(geometryOf(made.buildings), buildings, 'building');
     houses.castShadow = this.housesCast;
@@ -240,11 +372,13 @@ export class Around implements Drawing {
     const shown: Shown = {
       ...{ made, frame, group, water: lake, walks: paths },
       ...{ buildings: houses, trees, roofs },
+      ...(land && { terrain: createTerrain(land.grid) }),
     };
     this.layer(shown);
     this.tiles.set(key, shown);
     this.into.add(group);
     this.place(shown);
+    this.clearFar();
     this.paintGrid();
   }
 
@@ -266,6 +400,7 @@ export class Around implements Drawing {
     this.roofs.destroy();
     this.into.clear();
     this.plain.geometry.dispose();
+    this.far?.mesh.geometry.dispose();
     (this.plain.material as Material).dispose();
     for (const material of Object.values(this.materials)) material.dispose();
     this.grid.dispose();
@@ -281,19 +416,32 @@ export class Around implements Drawing {
     this.roofs.remove(roofs);
     for (const child of group.children)
       if (!trees.meshes.includes(child as InstancedMesh)) (child as Mesh).geometry.dispose();
+    this.clearFar();
+  }
+
+  /** Where the middle of a tile lies in the piece's frame, and its metres in the piece's. */
+  private placeOf(frame: Standing['frame']) {
+    const geo = this.geo!;
+    // A town at 180 degrees has tiles on both sides of that line.
+    const turns = Math.round((geo.origin.lon - frame.lon) / 360);
+    const at = lonLatToLocal(geo, { ...frame, lon: frame.lon + 360 * turns });
+    // Both frames are Mercator, each true to scale at its own latitude.
+    const k = Math.cos((geo.origin.lat * Math.PI) / 180) / Math.cos((frame.lat * Math.PI) / 180);
+    return { at, k };
+  }
+  private lay(it: Group | Mesh, frame: Standing['frame']) {
+    if (!this.geo) return;
+    const { at, k } = this.placeOf(frame);
+    it.position.set(at.x, it.position.y, at.y);
+    it.scale.set(k, 1, k);
   }
 
   /** Puts a tile where it lies in the piece's frame, and leaves out what the piece has itself. */
   private place({ frame, group, made, buildings, trees, roofs }: Shown) {
     const { geo, ground } = this;
     if (!geo) return;
-    // A town at 180 degrees has tiles on both sides of that line.
-    const turns = Math.round((geo.origin.lon - frame.lon) / 360);
-    const at = lonLatToLocal(geo, { ...frame, lon: frame.lon + 360 * turns });
-    // Both frames are Mercator, each true to scale at its own latitude.
-    const k = Math.cos((geo.origin.lat * Math.PI) / 180) / Math.cos((frame.lat * Math.PI) / 180);
-    group.position.set(at.x, 0, at.y);
-    group.scale.set(k, 1, k);
+    const { at, k } = this.placeOf(frame);
+    this.lay(group, frame);
     const inside = (x: number, y: number) => {
       if (!ground) return false;
       const [u, v] = [at.x + x * k, at.y + y * k];

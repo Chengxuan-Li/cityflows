@@ -282,4 +282,7 @@ export type CityGeometry = {
   walk?: City['walk'];
   /** What a place's rules say of buildings the map says nothing of (src/earth); no project has it. */
   look?: BuildingLook;
+  /** On terrain, a box at whose edge the ground is not graded for the roads: another scene's ground goes
+   * on there (src/earth); no project has it. */
+  groundMeets?: { min: Vec2; max: Vec2 };
 };

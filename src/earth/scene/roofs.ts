@@ -6,10 +6,12 @@ import { Material, type InstancedMesh, type Mesh } from 'three';
 import type { Vec2 } from '../../geo/vec2';
 import { withoutStructureOutlines } from '../../render/structures';
 import type { RoofSource, SourceRange } from '../../render3d/context';
+import { buildingBase } from '../../render3d/footing';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import { guessedRoofs } from '../../render3d/guessed-roofs';
 import type { RoofRegion } from '../../render3d/roof-finish';
 import { rooftopProps } from '../../render3d/rooftops';
+import type { Terrain } from '../../render3d/terrain';
 import { worksBuildings } from '../../render3d/water-barriers';
 import type { ContextFeature } from '../../schema/city';
 import { arraysOf, buffersIn, type Arrays } from './arrays';
@@ -46,9 +48,16 @@ const BLOCK_M = 400;
 export function roofsOf(
   sources: readonly RoofSource[],
   features: readonly ContextFeature[],
-  how: { region: RoofRegion; south: boolean; fine: boolean; middleOf: MiddleOf },
+  how: {
+    region: RoofRegion;
+    south: boolean;
+    fine: boolean;
+    middleOf: MiddleOf;
+    /** What the buildings stand on, where the ground has its heights. */
+    terrain?: Terrain | undefined;
+  },
 ): { roofs?: { arrays: Arrays; ranges: readonly SourceRange[] }; details: RoofDetails } {
-  const { region, fine, middleOf } = how;
+  const { region, fine, middleOf, terrain } = how;
   const sun = how.south ? -1 : 1;
   const here = { x: 0, y: 0 };
   const material = new Material();
@@ -58,7 +67,7 @@ export function roofsOf(
   );
   const props = rooftopProps(
     fine ? withoutStructureOutlines(guessed.kept, features) : [],
-    () => 0,
+    (rings) => (terrain ? buildingBase(rings, terrain) : 0),
     here,
     Infinity,
     false,

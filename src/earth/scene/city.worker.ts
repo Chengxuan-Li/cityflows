@@ -3,6 +3,8 @@ import { TILE_Z } from '../contract';
 import { rippleBytes } from '../../render3d/water-ripples';
 import { rulesFor } from '../rules/regional';
 import { createTiles } from '../tiles';
+import { Elevation } from '../tiles/elevation';
+import { readTown } from './land';
 import { meshesOf } from './meshes';
 import { groundOf, NoStreets, pieceOf } from './piece';
 import { tilesOn } from './streets/facts';
@@ -19,8 +21,9 @@ const scope = self as unknown as {
 // The land of the streets' tiles has the woods.
 const tiles = createTiles({ woods: false });
 void warmStreets();
+const elevation = new Elevation();
 
-async function build({ id, lon, lat, sideM, rules: given, place }: PieceRequest) {
+async function build({ id, lon, lat, sideM, rules: given, place, terrain }: PieceRequest) {
   const ms: Record<string, number> = {};
   let at = performance.now();
   const lap = (step: string) => {
@@ -35,12 +38,13 @@ async function build({ id, lon, lat, sideM, rules: given, place }: PieceRequest)
     ms[step] = Math.round(performance.now() - start);
     return got;
   };
-  const [facts, buildings] = await Promise.all([
+  const [facts, buildings, heights] = await Promise.all([
     timed('read streets', readFacts(box)),
     timed(
       'read buildings',
       Promise.all(tilesOn(box).map(({ x, y }) => tiles.fetchTile(TILE_Z, x, y))),
     ),
+    terrain ? timed('read heights', readTown(elevation, box)) : undefined,
   ]);
   lap('read');
   // The page knows it from the search; else the tiles say in which borders they lie.
@@ -49,7 +53,7 @@ async function build({ id, lon, lat, sideM, rules: given, place }: PieceRequest)
   const streets = osmOf(facts, box, mPerUnit);
   lap('streets');
   const { city, compiled, without } = pieceOf(
-    { box, streets, tiles: buildings, rules, country: where?.country },
+    { box, streets, tiles: buildings, rules, country: where?.country, ...(heights && { heights }) },
     lap,
   );
   const meshes = meshesOf(city, compiled, rules);

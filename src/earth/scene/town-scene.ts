@@ -2,6 +2,7 @@
  * round it in the same look, from where the map's camera is. The map stays what the visitor moves. */
 import type { Map as GlMap } from 'maplibre-gl';
 import { createGeoReference, type GeoReference } from '../../geo/projection';
+import type { Vec2 } from '../../geo/vec2';
 import { labelLayersOf } from '../../render/labels';
 import { paintedCity } from '../../render/road-paint';
 import { mapPalettes } from '../../render/style';
@@ -11,6 +12,7 @@ import { keepRippleBytes } from '../../render3d/water-ripples';
 import type { View } from '../page/address';
 import type { BuiltPiece } from './wire';
 import { Around } from './around';
+import type { FarLand } from './land';
 import { useLayers, type Shows } from './layers';
 import type { Rising } from './rising';
 import { Veil } from './veil';
@@ -19,7 +21,7 @@ import { sourceOf } from './meshes';
 import { extentOf } from './piece';
 import { plantFrame } from './planting';
 import { treePlace } from './trees';
-import { SCENE_FOV, sceneView } from './view';
+import { awayOf, overTheGround, sceneView } from './view';
 
 /** What a frame may spend on building the scene, ms. */
 const SLICE_MS = 12;
@@ -66,6 +68,8 @@ export class TownScene {
     limits: SceneLimits,
     /** What of it hides the map. */
     private readonly rising: Rising,
+    /** The ground has its heights. */
+    private readonly terrain: boolean,
     /** The graphics card gave the scene up. */
     lost: (why: string) => void,
   ) {
@@ -79,8 +83,9 @@ export class TownScene {
     this.around = new Around(this.scene.outside, (grid, rect) =>
       this.scene.setBuiltDensity(grid, rect),
     );
-    this.veil = new Veil(rising);
-    this.scene.onDrawn = (renderer, camera) => this.veil.draw(renderer, camera, this.geo!);
+    this.veil = new Veil(rising, terrain);
+    this.scene.onDrawn = (renderer, camera) =>
+      this.veil.draw(renderer, camera, this.geo!, this.levelM, this.awayM);
     map.on('render', this.drawn);
     map.on('moveend', this.keepClear);
     this.lost = () => lost('The graphics card gave the scene up');
@@ -88,6 +93,9 @@ export class TownScene {
   }
   private readonly lost: () => void;
   private readonly veil: Veil;
+  /** How high lies what the camera looks at, and how far off, metres. */
+  private levelM = 0;
+  private awayM = 0;
   /** The state of `rising` that was drawn last. */
   private risen = -1;
   private readonly lightNow: ReturnType<typeof lightWithin>;
@@ -243,7 +251,7 @@ export class TownScene {
       if (took > LONG_MS) long.push([part, Math.round(took)]);
       return done;
     };
-    const parts = scene.buildCity(compiled, source, false, true, piece.made);
+    const parts = scene.buildCity(compiled, source, !!city.terrain, true, piece.made);
     for (let done = false; !done;) {
       const until = performance.now() + SLICE_MS;
       do {
@@ -262,7 +270,7 @@ export class TownScene {
     scene.setBoundary(false);
     scene.setPlaces(false);
     scene.setPedestrians(false);
-    this.around.setGround(geo, extentOf(city));
+    this.around.setGround(geo, extentOf(city), city.terrain);
     const buildMs = performance.now() - start;
     end();
     part = 'style';
@@ -290,10 +298,33 @@ export class TownScene {
 
   private look() {
     const view = sceneView(this.geo!, this.instead ?? this.viewOf());
-    this.scene.setView(view.centre, view.zoom, view.pitch, view.bearing);
-    // How far off the scene's camera stands then.
-    const half = this.canvas.clientHeight / 2 / view.zoom;
-    this.around.focus(view.centre, half / Math.tan((SCENE_FOV * Math.PI) / 360));
+    this.awayM = awayOf(view.zoom, this.canvas.clientHeight);
+    this.around.focus(view.centre, this.awayM);
+    if (!this.terrain) return this.scene.setView(view.centre, view.zoom, view.pitch, view.bearing);
+    const heightAt = (p: Vec2) => this.around.heightAt(p);
+    this.levelM = this.targetM(view.centre);
+    const pitch = overTheGround(view, this.canvas.clientHeight, this.levelM, heightAt);
+    this.scene.setView(view.centre, view.zoom, pitch, view.bearing, this.levelM);
+  }
+  /** The height of what the camera looks at. Until something of the town stands there it is the map's own:
+   * its blocks are seen beside the first tiles. */
+  private targetM(centre: Vec2) {
+    const { map, around } = this;
+    const stands = around.standsAt(centre);
+    if (stands === undefined && !this.instead && map.getTerrain()) return map.getCenterElevation();
+    return (stands ?? around.heightAt(centre)) + this.lift();
+  }
+  /** While the visitor moves the map its middle keeps its height, and is over the ground or under it. */
+  private lift() {
+    const { map } = this;
+    const ground = !this.instead && map.queryTerrainElevation(map.getCenter());
+    return typeof ground === 'number' ? map.getCenterElevation() - ground : 0;
+  }
+
+  /** The land round the town, as far as it is seen. */
+  setFar(land: FarLand) {
+    this.around.setFar(land);
+    this.veil.setLand(land);
   }
 
   draw() {

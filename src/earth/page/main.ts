@@ -123,7 +123,7 @@ let place = start?.place;
 const inApp = wantsScene(location.hash);
 /** The light the address came with, for that scene. */
 const startLight = lightOf(location.hash);
-/** The other one: the ground has its heights. The app's scene stands on level ground still. */
+/** The other one: the ground has its heights, in either drawing. */
 const wantsHeights = wantsTerrain(location.hash);
 /** The town in the app's scene, or this page's own. */
 const draws = new WhoDraws<AppView, { camera: Camera; soon?: Camera }>(
@@ -185,7 +185,7 @@ const guard = new LoadGuard(({ keep }) => {
 /** What the guard leaves for the tiles, bytes. */
 let spared = Infinity;
 
-const ground = wantsHeights && !inApp ? new Ground(map) : undefined;
+const ground = wantsHeights ? new Ground(map) : undefined;
 if (ground) wireTerrain(map, ground, () => bound && { slow: slowLink });
 element('terrain-credit').hidden = !ground;
 const town = new TownLayer({
@@ -532,6 +532,7 @@ if (inApp) {
       roomy: gigabytes >= 8,
       room: () => Math.min(room, spared),
       look: { shadowPx, shadows: () => guard.load.shadows },
+      terrain: wantsHeights,
       place: () => (rules.isAway(bound ?? viewOf()) ? undefined : place),
       onNews: tell,
       ...(startLight && { light: startLight }),

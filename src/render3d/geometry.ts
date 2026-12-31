@@ -26,7 +26,7 @@ import { buildContext } from './context';
 import { asMapped } from './mapped-source';
 import { roofRegion } from './roof-finish';
 import { liftCanopies } from './footbridges';
-import { drape, indexTerrain, terrainAreas } from './terrain';
+import { drape, drapeParts, indexTerrain, terrainAreaParts } from './terrain';
 import { paintedCity } from '../render/road-paint';
 import { airsideAreas } from '../render/airside-geometry';
 import { style } from '../render/style';
@@ -270,18 +270,21 @@ export function* buildGeometryParts(
       const road = city.roads['road' in part ? part.road : city.lanes[part.lane]!.road]!;
       part.height += heights.roads[road.idx]!.crossfall?.(roadStation(road, part), part) ?? 0;
     }
-  const terrainBuffer = (
+  const terrainBuffer = function* (
     flat: Floats,
     land: Floats,
     smooth = false,
     areas?: Vec2[][],
     areaOffset = 0,
-  ) => {
+  ) {
     if (!source.terrain) return buffer(flat, smooth);
     const a = buffer(flat),
-      b = drape(buffer(land), heights.terrain, 0, true);
+      b = yield* drapeParts(buffer(land), heights.terrain, 0, true);
     const parts = [a, b];
-    if (areas) parts.push(terrainAreas(areas, heights.terrain).translate(0, areaOffset, 0));
+    if (areas) {
+      const paved = yield* terrainAreaParts(areas, heights.terrain);
+      parts.push(paved.translate(0, areaOffset, 0));
+    }
     const result = mergeGeometries(parts)!;
     a.dispose();
     b.dispose();
@@ -292,7 +295,7 @@ export function* buildGeometryParts(
   const context =
     ahead?.context ?? buildMapContext(city, source, heights, omitContextGround, palette);
   yield;
-  const surfaceGeometry = terrainBuffer(surfaces, landSurfaces, true, flatAreas);
+  const surfaceGeometry = yield* terrainBuffer(surfaces, landSurfaces, true, flatAreas);
   const positions = surfaceGeometry.getAttribute('position');
   const uv = new Float32BufferAttribute(new Float32Array(positions.count * 2), 2);
   for (let i = 0; i < positions.count; i++)
@@ -306,7 +309,7 @@ export function* buildGeometryParts(
     surfaces: surfaceGeometry,
     slabs: buffer(slabs),
     markings,
-    crossings: terrainBuffer(crossings, landCrossings),
+    crossings: yield* terrainBuffer(crossings, landCrossings),
     places: placeGeometry,
     airside: source.airport ? buildAirside(source, heights) : undefined,
     piers,

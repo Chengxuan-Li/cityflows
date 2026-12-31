@@ -26,7 +26,13 @@ import { FLOOD_ATTRIBUTE } from '../../render3d/church-lights';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import { roofRegion } from '../../render3d/roof-finish';
 import { pitchMarkings } from '../../render3d/pitches';
-import { triangulate } from '../../render3d/terrain';
+import {
+  createTerrain,
+  drape,
+  terrainHeights,
+  triangulate,
+  type Terrain,
+} from '../../render3d/terrain';
 import { buildVegetation } from '../../render3d/vegetation';
 import { modelShrub, valueNoise } from '../../render3d/ground-cover';
 import { waterBodies, waterLevels } from '../../render3d/water';
@@ -39,6 +45,8 @@ import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import type { Rules, TileFeatures, TileId } from '../contract';
 import { ruledBuildings } from '../rules/apply';
 import { arraysOf, buffersIn, packed, type Arrays } from './arrays';
+import { bareGround, draped, laid, sloped } from './laid';
+import { rangeOf, type Grid } from './land';
 import { grovesOf, junctionsOf, nowhere } from './planting';
 import {
   joinedArrays,
@@ -74,8 +82,21 @@ export interface PlainTile {
     height: number;
     rect: [number, number, number, number];
   };
+  /** On ground with heights: its grid, its lowest and highest place, the bare ground, and what is paved in
+   * place of `walks` and `roads`. All the rest then stands at its height. */
+  land?: {
+    grid: Grid;
+    sideM: number;
+    range: [low: number, high: number];
+    bare: Arrays;
+    walks: Arrays;
+    roads: Arrays;
+  };
   bytes: number;
 }
+
+/** The bare ground goes down so far at a tile's edges, metres: the land far off is of coarser points. */
+const DOWN_M = 60;
 
 /** The width of a street's carriageway and of the pavement on each side, metres: the app's defaults for
  * its class; what is not here is a path. */
@@ -136,15 +157,18 @@ const round = (p: Vec2, r: number, i: number) => [
   p.y + r * Math.sin((i * Math.PI) / 4),
 ];
 
-/** `look`: what the trees are planted and coloured by. `fine`: with what stands on the roofs. */
+/** `look`: what the trees are planted and coloured by. `fine`: with what stands on the roofs. `grid`: how
+ * high the ground lies; absent, it is level. */
 export function plainTile(
   tile: TileFeatures,
   osm: OsmData,
   rules: Rules,
   look = firstVisual,
   fine = true,
+  grid?: Grid,
 ): PlainTile {
   const { sideM, lon, lat } = tile.frame;
+  const terrain = grid && createTerrain(grid);
   const geo = createGeoReference({ lon, lat });
   const positions = new Map(osm.node.map((node) => [node.id, lonLatToLocal(geo, node)]));
   const half = sideM / 2;
@@ -162,8 +186,9 @@ export function plainTile(
   const features: ContextFeature[] = [...land, ...buildings];
   const region = roofRegion(tile.country?.toLowerCase(), tile.frame);
   const context = buildContext(
-    features,
-    undefined,
+    // The app lays a water's bed level; here the water itself lies on the slope.
+    terrain ? features.filter((f) => f.class !== 'water') : features,
+    terrain,
     true,
     mapPalettes.light,
     undefined,
@@ -181,7 +206,7 @@ export function plainTile(
   const middleOf = middlesOf(buildings);
   const walls = arraysOf(houses);
   const { roofs, details } = roofsOf(context.roofs, features, {
-    ...{ region, middleOf, fine },
+    ...{ region, middleOf, fine, terrain },
     south: lat < 0,
   });
   const corners = houses.getAttribute('position')?.count ?? 0;
@@ -211,8 +236,8 @@ export function plainTile(
       part = [];
     };
     line.forEach((p, i) => {
-      const near = inside(p) || [line[i - 1], line[i + 1]].some((q) => q && inside(q));
-      if (near) part.push(p);
+      const from = inside(p) ? p : [line[i - 1], line[i + 1]].find((q) => q && inside(q));
+      if (from) part.push(terrain ? noFurther(from, p, half + 3 * grid.cellM) : p);
       else end();
     });
     end();
@@ -234,13 +259,21 @@ export function plainTile(
     return !!streets[kind] && kind !== 'service';
   });
   const groves = grovesOf(features, { geo, half }, { clear, junctions }, density?.at, stand);
+  const ground = packed(arraysOf(context.ground));
+  const raised = terrain && {
+    ...{ grid, sideM },
+    range: rangeOf(terrainHeights(grid).map((h) => grid.baseM + h)),
+    bare: bareGround(terrain, sideM, DOWN_M),
+    walks: laid(walks.done(), terrain),
+    roads: laid(roads.done(), terrain),
+  };
   const made = {
     tile: tile.tile,
-    ground: packed(arraysOf(context.ground)),
-    water: waterOf(features),
-    walks: walks.done(),
-    roads: roads.done(),
-    ...pitchesOf(features, half),
+    ground: terrain ? sloped(ground, terrain) : ground,
+    water: waterOf(features, terrain),
+    walks: raised ? new Float32Array() : walks.done(),
+    roads: raised ? new Float32Array() : roads.done(),
+    ...pitchesOf(features, half, terrain),
     buildings: packed(roofs ? joinedArrays(walls, roofs.arrays) : walls),
     ...(density && { built: { bytes: data as Uint8Array, width, height, rect: density.rect } }),
     stretches: stretchesOf(
@@ -273,12 +306,29 @@ export function plainTile(
       { lon, lat },
       look,
     ),
+    ...(raised && { land: raised }),
   };
+  if (terrain)
+    for (const { matrices } of made.trees)
+      for (let i = 0; i < matrices.length; i += 16)
+        matrices[i + 13]! += terrain.surfaceAt(matrices[i + 12]!, matrices[i + 14]!);
   return { ...made, bytes: buffersOf(made).reduce((sum, { byteLength }) => sum + byteLength, 0) };
 }
 
+/** A place on the way from one to the next, no further out than `reach`. */
+function noFurther(from: Vec2, to: Vec2, reach: number): Vec2 {
+  const share = (a: number, b: number) =>
+    Math.abs(b) > reach ? (Math.sign(b) * reach - a) / (b - a) : 1;
+  const t = Math.min(share(from.x, to.x), share(from.y, to.y));
+  return t === 1 ? to : { x: from.x + t * (to.x - from.x), y: from.y + t * (to.y - from.y) };
+}
+
 /** As the app paints them. One that the tile's edge cuts would have its lines in the wrong places. */
-function pitchesOf(features: ContextFeature[], half: number): Pick<PlainTile, 'pitches'> {
+function pitchesOf(
+  features: ContextFeature[],
+  half: number,
+  terrain?: Terrain,
+): Pick<PlainTile, 'pitches'> {
   const whole = features.filter(
     (f) =>
       f.kind === 'area' &&
@@ -289,21 +339,25 @@ function pitchesOf(features: ContextFeature[], half: number): Pick<PlainTile, 'p
   if (!stripes || !lines) return {};
   const white = new Float32Array(lines.getAttribute('position').array.length).fill(1);
   lines.setAttribute('color', new BufferAttribute(white, 3));
-  return { pitches: packed(joinedArrays(arraysOf(stripes), arraysOf(lines))) };
+  if (!terrain) return { pitches: packed(joinedArrays(arraysOf(stripes), arraysOf(lines))) };
+  // A stripe is longer than the ground is even: laid on it, a little over the grass as the app has them.
+  const [below, above] = [drape(stripes, terrain, 0.07), drape(lines, terrain, 0.1)];
+  return { pitches: sloped(packed(joinedArrays(arraysOf(below), arraysOf(above))), terrain) };
 }
 
 /** The water, piers and beaches cut out, and the wind's way over it as the app takes it. */
-function waterOf(features: readonly ContextFeature[]): PlainTile['water'] {
+function waterOf(features: readonly ContextFeature[], terrain?: Terrain): PlainTile['water'] {
   const corners: number[] = [],
     fetch: number[] = [];
-  for (const { outer, holes, widthM } of waterBodies(features))
+  for (const { outer, holes, widthM } of waterBodies(features)) {
+    const body: number[] = [];
     for (const [a, b, c] of triangulate([outer, ...holes])) {
       const up = (b!.x - a!.x) * (c!.y - a!.y) < (b!.y - a!.y) * (c!.x - a!.x);
-      for (const p of up ? [a!, b!, c!] : [a!, c!, b!]) {
-        corners.push(p.x, 0, p.y);
-        fetch.push(2 * widthM);
-      }
+      for (const p of up ? [a!, b!, c!] : [a!, c!, b!]) body.push(p.x, 0, p.y);
     }
+    for (const at of terrain ? draped(Float32Array.from(body), terrain) : body) corners.push(at);
+    while (fetch.length < corners.length / 3) fetch.push(2 * widthM);
+  }
   return { corners: new Float32Array(corners), fetch: new Float32Array(fetch) };
 }
 
@@ -461,6 +515,9 @@ export const buffersOf = (tile: Omit<PlainTile, 'bytes'>) => [
     ...tile.trees.flatMap(({ matrices, colours }) => [matrices, colours]),
   ].map(({ buffer }) => buffer as ArrayBuffer),
   ...(tile.built ? [tile.built.bytes.buffer as ArrayBuffer] : []),
+  ...(tile.land
+    ? [...buffersIn(tile.land.bare), ...buffersIn(tile.land.walks), ...buffersIn(tile.land.roads)]
+    : []),
 ];
 
 /** Whether a plant stands clear of the streets. */

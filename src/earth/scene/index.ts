@@ -12,6 +12,7 @@ import type { SharedLight, View } from '../page/address';
 import { useVisual } from '../../ui/lighting-store';
 import { distanceTo, tilesInView } from '../page/footprint';
 import { isNear, NEAR_ZOOM } from '../page/handover';
+import { fetchFarLand } from '../tiles/remote';
 import { wireBar, type BarParts } from './bar';
 import type { Outskirts } from './outskirts';
 import { PIECE_M, PIECE_SIDES_M } from './piece-size';
@@ -37,6 +38,8 @@ const TRIES = 2;
 /** These tiles, so near the middle of the view, are the place: without one of them there is no town to be
  * seen, metres. */
 const NEAR_M = 900;
+/** The land with heights reaches so far round the place, metres: past the haze. */
+const FAR_M = 12_000;
 /** The scene's own limit; the map's is a little lower over the ground. */
 const MAX_PITCH = 80;
 /** As a flight arrives, near the streets, and among them. */
@@ -62,6 +65,8 @@ interface Parts extends Omit<BarParts, 'at'> {
   /** What the page allows on this device: bytes for the tiles, the shadows' picture and whether there are any. */
   room(): number;
   look: Omit<SceneLimits, 'fine' | 'visual'>;
+  /** The ground has its heights. */
+  terrain?: boolean;
   /** What the address says of the light. */
   light?: SharedLight;
   /** Told as `light` changes. */
@@ -154,6 +159,9 @@ export function openAppView(parts: Parts) {
   map.setMaxPitch(MAX_PITCH);
   const moved = () => widen();
   map.on('move', moved);
+  // Over the place of a link nothing moves the map before the scene is seen beside its blocks. On level
+  // ground it stays as it was.
+  if (parts.terrain) widen();
   const unwatch = useVisual.subscribe(() => {
     parts.onLight();
     // The scene takes the light at its next frame; the plain town's trees are planted anew.
@@ -244,6 +252,20 @@ export function openAppView(parts: Parts) {
     settle();
   }
 
+  /** The land round the place as far as it is seen, for both scenes. The town does not wait for it. */
+  let farAt: LonLat | undefined;
+  async function lookFar(to: LonLat) {
+    if (metres(farAt, to) <= MOVE_M) return;
+    farAt = to;
+    try {
+      const land = await fetchFarLand({ lon: to.lon, lat: to.lat, reachM: FAR_M });
+      if (farAt === to && !over) for (const scene of [front, back]) scene?.setFar(land);
+    } catch (error) {
+      console.warn('scene', error);
+      if (farAt === to) farAt = undefined;
+    }
+  }
+
   /** Has the plain town drawn once some of the place stands. */
   function settle() {
     if (outskirts?.broken) return giveUp(outskirts.broken);
@@ -280,7 +302,7 @@ export function openAppView(parts: Parts) {
       import('./outskirts'),
     ]);
     if (over) return;
-    outskirts = new Outskirts(Math.max(1, Math.min(4, spare)), parts.room);
+    outskirts = new Outskirts(Math.max(1, Math.min(4, spare)), parts.room, !!parts.terrain);
     outskirts.onChange = () => {
       settle();
       // The next frame has the new tile come.
@@ -288,7 +310,7 @@ export function openAppView(parts: Parts) {
     };
     outskirts.use(rising);
     const limits = { ...parts.look, visual: look.visual, fine: parts.roomy && !weak() };
-    const scene = () => new TownScene(holder, map, viewOf, limits, rising, giveUp);
+    const scene = () => new TownScene(holder, map, viewOf, limits, rising, !!parts.terrain, giveUp);
     front = scene();
     if (!weak()) back = scene();
   })();
@@ -394,6 +416,7 @@ export function openAppView(parts: Parts) {
       outskirts!.use(front!.around);
     }
     surround();
+    if (parts.terrain) void lookFar(at);
     building = true;
     let quiet = '';
     try {
@@ -408,6 +431,7 @@ export function openAppView(parts: Parts) {
           ...{ id, ...at, sideM },
           ...(wanted && { rules: wanted }),
           ...(place && { place }),
+          ...(parts.terrain && { terrain: true }),
         };
         const piece = await tried(() => pieceOf(request), current);
         await faded;

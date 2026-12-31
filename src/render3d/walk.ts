@@ -2,7 +2,7 @@ import Flatbush from 'flatbush';
 import { BufferGeometry, Float32BufferAttribute } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { asMapped } from './mapped-source';
-import { drape } from './terrain';
+import { drapeParts } from './terrain';
 import { heightAt, once, roadSurfaceAt, type cityHeights } from './heights';
 import { walkGeometry } from '../render/walk-geometry';
 import type { CompiledCity, CWalkLink } from '../network';
@@ -466,10 +466,10 @@ export function* buildWalkParts(
     computeVertexNormals(g);
     return g;
   };
-  const surface = (raised: Floats, land: Floats, offset: number) => {
+  const surface = function* (raised: Floats, land: Floats, offset: number) {
     const a = buffer(raised),
       flat = buffer(land);
-    const b = source.terrain ? drape(flat, heights.terrain, offset, false, true) : flat;
+    const b = source.terrain ? yield* drapeParts(flat, heights.terrain, offset, false, true) : flat;
     const result = mergeGeometries([a, b])!;
     a.dispose();
     b.dispose();
@@ -477,8 +477,8 @@ export function* buildWalkParts(
     return result;
   };
   yield;
-  const paved = surface(sidewalks, landSidewalks, paving);
+  const paved = yield* surface(sidewalks, landSidewalks, paving);
   yield;
-  const paths = surface(footways, landFootways, paving);
-  return { sidewalks: paved, footways: paths, steps: surface(steps, landSteps, 0.15) };
+  const paths = yield* surface(footways, landFootways, paving);
+  return { sidewalks: paved, footways: paths, steps: yield* surface(steps, landSteps, 0.15) };
 }

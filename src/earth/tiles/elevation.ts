@@ -56,7 +56,7 @@ export function quarterOf(heights: Float32Array, side: number, east: number, sou
 const parentOf = ({ z, x, y }: CoarseId): CoarseId => ({ z: z - 1, x: x >> 1, y: y >> 1 });
 
 /** The heights of a tile, row by row from the north, and how many there are to a row. */
-interface Heights {
+export interface Heights {
   heights: Float32Array;
   side: number;
 }
@@ -81,13 +81,16 @@ export class Elevation {
   /** What is not there is no failure here, and is not asked for twice. */
   private readonly fineHost: Host;
   private readonly pictures = new Kept<ArrayBuffer | undefined>(24);
-  private readonly heights = new Kept<Heights>(6);
+  private readonly heights: Kept<Heights>;
   private readonly none = new Set<string>();
 
   constructor(
     net: NetOptions = netDefaults,
     private readonly decode: Decode = decodeHere,
+    /** So many tiles stay taken apart, a megabyte each. */
+    keep = 6,
   ) {
+    this.heights = new Kept(keep);
     this.host = new Host(net);
     this.fineHost = new Host({ ...net, pausesMs: [] });
   }
@@ -102,7 +105,7 @@ export class Elevation {
   async read(tile: CoarseId, signal?: AbortSignal): Promise<ElevationTile> {
     const picture = await this.picture(tile, signal);
     // Who asks takes it away.
-    return picture ? picture.slice(0) : this.made(tile, signal);
+    return picture ? picture.slice(0) : this.heightsIn(tile, signal);
   }
 
   /** As it is served; undefined where no survey is as fine. */
@@ -129,13 +132,14 @@ export class Elevation {
     );
   }
 
-  private made(tile: CoarseId, signal?: AbortSignal): Promise<Heights> {
+  /** The same as numbers. Who asks shares them. */
+  heightsIn(tile: CoarseId, signal?: AbortSignal): Promise<Heights> {
     return this.heights.get(
       `${tile.z}/${tile.x}/${tile.y}`,
       async (stop) => {
         const picture = await this.picture(tile, stop);
         if (picture) return this.decode(picture);
-        const { heights, side } = await this.made(parentOf(tile), stop);
+        const { heights, side } = await this.heightsIn(parentOf(tile), stop);
         return { heights: quarterOf(heights, side, tile.x & 1, tile.y & 1), side };
       },
       signal,

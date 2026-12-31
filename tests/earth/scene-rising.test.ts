@@ -4,7 +4,7 @@ import { coarseKey } from '../../src/earth/page/footprint';
 import { Handover, parentOf } from '../../src/earth/page/handover';
 import type { Standing } from '../../src/earth/scene/outskirts';
 import { Rising } from '../../src/earth/scene/rising';
-import { cellOf, CELLS, gridOf } from '../../src/earth/scene/veil';
+import { cellOf, CELLS, columnsTo, gridOf } from '../../src/earth/scene/veil';
 import { likeTheMap } from '../../src/earth/scene/light';
 import { firstVisual } from '../../src/render/lighting';
 
@@ -120,6 +120,8 @@ describe('the plain town in the place of the blocks', () => {
       const east = { ...tile, x: (tile.x + 1) % 2 ** 14 };
       expect(cellOf(east, first)).toBe(middle + 1);
       expect(cellOf({ ...tile, x: (tile.x + 5000) % 2 ** 14 }, first)).toBeUndefined();
+      // The land far off begins some tiles west of the place, by a number that may be below zero.
+      expect(columnsTo(tile.x - 9, first.x)).toBe(CELLS / 2 - 9);
     }
   });
 });
