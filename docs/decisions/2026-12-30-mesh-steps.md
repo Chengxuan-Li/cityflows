@@ -48,7 +48,7 @@ and as steps (−35.8 %).
   for byte as before). The reader reads 3 and 2, so a release can mix tiles of both; a pack and a
   release built now say `format: 3`.
 - The 1/64 m keeps what lies on the roads apart: paint at +20 mm stays at least 4 mm over the road
-  (each rounds by half a step at most, and rounding keeps their order); the ground's kinds a few
+  (each vertex moves by half a step at most); the ground's kinds a few
   millimetres apart (the airside, the lots) are held apart by their polygon-offset tiers
   (render3d/ground-depth.ts), not by their heights.
 
@@ -59,10 +59,33 @@ in either form and stored by steps, everything else in the file the same bytes) 
 against the one it was: the same meshes, attributes and index, each position exactly
 `round(world / step) * step` (so within half a step, and a vertex two tiles share stays one: both
 round the same world value), each normal within a degree, every other value, array and the meta the
-same. The live R7 root was stored again so into `a2/build-731` (see the PR for its numbers).
+same. The live R7 release (`ac9d78da54a5ed38`) was stored again so into `a2/build-731` (release
+`bfe81b6ab308d76b`; 732 archives of 55 packs, 13 minutes on 24 processes): every tile passed.
+
+| layer | before | after | |
+| --- | ---: | ---: | ---: |
+| 3d | 2,958 MB | 1,527 MB | −48 % |
+| water | 1,397 MB | 710 MB | −49 % |
+| ground-near | 1,061 MB | 555 MB | −48 % |
+| street | 1,048 MB | 459 MB | −56 % |
+| roofs | 742 MB | 656 MB | −12 % |
+| rail | 341 MB | 130 MB | −62 % |
+| far | 310 MB | 153 MB | −51 % |
+| rail-near | 187 MB | 77 MB | −59 % |
+| airport, footbridges, landforms, waterworks, monorail | 40 MB | 18 MB | −54 % |
+| ground (728's, now with octahedral normals) | 5,776 MB | 5,667 MB | −1.9 % |
+| water-far (728's, now with octahedral normals) | 691 MB | 644 MB | −6.9 % |
+| all mesh layers | 14.55 GB | 10.60 GB | −27 % |
+| the release's tiles | 20.41 GB | 16.45 GB | −19 % |
+
+The far roofs' join (728's steps, no normals) gains nothing and stays as it was (format 2), as do
+the coarse join and the tree clumps; the release mixes both formats.
 
 ## What a page before this one does with the new tiles
 
-It reads format 2 only: each format 3 tile fails to decode ("Tiled format 3; this reader reads 2")
-and is not drawn. A cached page must be reloaded after the release changes; tiles of format 2 are
-read by both.
+It reads format 2 only: each format 3 tile fails to decode ("Tiled format 3; this reader reads 2",
+checked with the reader of d2529828) and is not drawn: the meshes of every layer above are missing,
+the instances, the far roofs' join, the coarse levels and the traffic still show. Its loader asks for
+a failed tile again while it is wanted, after 4 s doubling to 2 minutes (tiles.ts `RETRY_MS`), so an
+old page left open on a new release keeps fetching the tiles it cannot read. The page and the release
+go out together; a page open across the change must be reloaded. Tiles of format 2 are read by both.
