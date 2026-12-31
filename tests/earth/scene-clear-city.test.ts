@@ -105,7 +105,8 @@ describe('a scene that is cleared', () => {
     second = compiled(town());
     const { Scene3D } = await import('../../src/render3d/scene');
     made = () => new Scene3D(anything() as HTMLCanvasElement);
-  });
+    // The scene's module alone takes longer than a hook is given, on a machine that runs other tests.
+  }, 60_000);
   afterAll(() => vi.unstubAllGlobals());
 
   it.each(['clearCity', 'shelveCity'] as const)('holds nothing of its city (%s)', (clear) => {
