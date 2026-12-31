@@ -1,5 +1,5 @@
 import type { Map as GlMap } from 'maplibre-gl';
-import { levelInFlight, nearOnly } from '../../src/earth/page/tile-levels';
+import { levelInFlight, levelOnWayOut, nearOnly, sparing } from '../../src/earth/page/tile-levels';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { frameOf, tileAt, tileKey, type Camera } from '../../src/earth/contract';
@@ -161,5 +161,18 @@ describe("the map's tiles in a flight", () => {
     const slow = [5, 7, 9.5, 9.6, 10.9, 11].map((zoom) => levelInFlight(zoom, true));
     expect(slow).toEqual([0, 0, 0, 10, 10, 12]);
     expect([12, 13.4, 15.7].map((zoom) => levelInFlight(zoom))).toEqual([12, 13.4, 15.7]);
+  });
+
+  it('has the tiles of the view of a moment later for who zooms out fast, and else the own zoom’s', () => {
+    expect([11.9, 11, 9, 8.9, 5].map((zoom) => levelOnWayOut(zoom, 1.9))).toEqual([10, 7, 7, 7, 4]);
+    const source = { calculateTileZoom: (zoom: number) => zoom };
+    const map = { setSourceTileLodParams() {}, getSource: () => source } as unknown as GlMap;
+    let now: { slow: boolean } | { wider: number } | undefined;
+    sparing(map, 'flat', () => now);
+    expect(source.calculateTileZoom(11.5)).toBe(11.5);
+    now = { wider: 2 };
+    expect(source.calculateTileZoom(11.5)).toBe(7);
+    now = { slow: true };
+    expect(source.calculateTileZoom(11.5)).toBe(12);
   });
 });

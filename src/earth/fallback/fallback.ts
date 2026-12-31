@@ -28,6 +28,10 @@ const markup = `
 
 export function showRecording(why: Reason) {
   document.body.dataset.fallback = why;
+  // A link opened over its place (earth.html), of which there is nothing to see here.
+  document.body.dataset.at = 'globe';
+  delete document.body.dataset.land;
+  delete document.body.dataset.loading;
   const box = document.createElement('section');
   box.className = 'recording';
   box.innerHTML = markup;

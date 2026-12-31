@@ -13,6 +13,9 @@ import { keepRippleBytes } from '../../render3d/water-ripples';
 import type { View } from '../page/address';
 import type { BuiltPiece } from './wire';
 import { Around } from './around';
+import type { FarLand } from './land';
+import type { Rising } from './rising';
+import { Veil } from './veil';
 import { clockS, lightWithin, type SceneLimits } from './light';
 import { sourceOf } from './meshes';
 import { extentOf } from './piece';
@@ -61,6 +64,8 @@ export class TownScene {
     private readonly map: GlMap,
     private readonly viewOf: () => View,
     limits: SceneLimits,
+    /** What of it hides the map. */
+    private readonly rising: Rising,
     /** The ground has its heights. */
     private readonly terrain: boolean,
     /** The graphics card gave the scene up. */
@@ -76,12 +81,21 @@ export class TownScene {
     this.around = new Around(this.scene.outside, (grid, rect) =>
       this.scene.setBuiltDensity(grid, rect),
     );
+    this.veil = new Veil(rising, terrain);
+    this.scene.onDrawn = (renderer, camera) =>
+      this.veil.draw(renderer, camera, this.geo!, this.levelM, this.awayM);
     map.on('render', this.drawn);
     map.on('moveend', this.keepClear);
     this.lost = () => lost('The graphics card gave the scene up');
     this.canvas.addEventListener('webglcontextlost', this.lost);
   }
   private readonly lost: () => void;
+  private readonly veil: Veil;
+  /** How high lies what the camera looks at, and how far off, metres. */
+  private levelM = 0;
+  private awayM = 0;
+  /** The state of `rising` that was drawn last. */
+  private risen = -1;
   private readonly lightNow: ReturnType<typeof lightWithin>;
   private readonly drawn = () => {
     if (this.shown) this.draw();
@@ -99,6 +113,7 @@ export class TownScene {
     this.map.off('moveend', this.keepClear);
     this.canvas.removeEventListener('webglcontextlost', this.lost);
     this.around.destroy();
+    this.veil.dispose();
     this.scene.destroy();
     this.canvas.remove();
   }
@@ -258,12 +273,21 @@ export class TownScene {
 
   private look() {
     const view = sceneView(this.geo!, this.instead ?? this.viewOf());
-    this.around.focus(view.centre, awayOf(view.zoom, this.canvas.clientHeight));
+    this.awayM = awayOf(view.zoom, this.canvas.clientHeight);
+    this.around.focus(view.centre, this.awayM);
     if (!this.terrain) return this.scene.setView(view.centre, view.zoom, view.pitch, view.bearing);
     const heightAt = (p: Vec2) => this.around.heightAt(p);
-    const heightM = heightAt(view.centre) + this.lift();
-    const pitch = overTheGround(view, this.canvas.clientHeight, heightM, heightAt);
-    this.scene.setView(view.centre, view.zoom, pitch, view.bearing, heightM);
+    this.levelM = this.targetM(view.centre);
+    const pitch = overTheGround(view, this.canvas.clientHeight, this.levelM, heightAt);
+    this.scene.setView(view.centre, view.zoom, pitch, view.bearing, this.levelM);
+  }
+  /** The height of what the camera looks at. Until something of the town stands there it is the map's own:
+   * its blocks are seen beside the first tiles. */
+  private targetM(centre: Vec2) {
+    const { map, around } = this;
+    const stands = around.standsAt(centre);
+    if (stands === undefined && !this.instead && map.getTerrain()) return map.getCenterElevation();
+    return (stands ?? around.heightAt(centre)) + this.lift();
   }
   /** While the visitor moves the map its middle keeps its height, and is over the ground or under it. */
   private lift() {
@@ -272,10 +296,18 @@ export class TownScene {
     return typeof ground === 'number' ? map.getCenterElevation() - ground : 0;
   }
 
+  /** The land round the town, as far as it is seen. */
+  setFar(land: FarLand) {
+    this.around.setFar(land);
+    this.veil.setLand(land);
+  }
+
   draw() {
     if (!this.geo) return;
     this.relight();
     this.look();
+    if (this.risen !== this.rising.version) this.scene.invalidate();
+    this.risen = this.rising.version;
     this.scene.render(0, 0, false);
   }
 
@@ -288,10 +320,12 @@ export class TownScene {
     this.scene.setCovered(boxes);
   };
 
-  /** Shows it over whatever is shown. */
-  show() {
+  /** Shows it over whatever is shown, in a fade of the whole picture, or `atOnce`: then what hides the map
+   * comes in `rising`'s time. */
+  show(atOnce = false) {
     if (this.shown || !this.geo) return;
     this.shown = true;
+    this.canvas.style.transition = atOnce ? 'none' : '';
     this.keepClear();
     this.canvas.parentElement!.append(this.canvas);
     // The canvas was moved: its fade starts from what it is now.
@@ -306,6 +340,7 @@ export class TownScene {
   }
   hide() {
     this.shown = false;
+    this.canvas.style.transition = '';
     cancelAnimationFrame(this.frame);
     delete this.canvas.dataset.shown;
   }

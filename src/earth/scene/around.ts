@@ -228,10 +228,10 @@ export class Around implements Drawing {
     far.mesh.visible = n > 0;
   }
 
-  /** How high the ground lies at a place in the scene's frame, metres. */
-  heightAt({ x, y }: Vec2): number {
-    const { geo, own, far } = this;
-    if (!geo) return 0;
+  /** How high what stands there has the ground at a place in the scene's frame, metres; `undefined` where
+   * there is only the land far off. */
+  standsAt({ x, y }: Vec2): number | undefined {
+    if (!this.geo) return;
     for (const { terrain, frame, made } of this.tiles.values()) {
       if (!terrain) continue;
       const { at, k } = this.placeOf(frame);
@@ -239,14 +239,20 @@ export class Around implements Drawing {
       const half = made.land!.sideM / 2;
       if (Math.abs(u) <= half && Math.abs(v) <= half) return terrain.groundAt(u, v);
     }
-    if (own) return own.groundAt(x, y);
-    if (!far) return [...this.tiles.values()][0]?.made.land?.range[0] ?? 0;
+    return this.own?.groundAt(x, y);
+  }
+  /** The same everywhere. */
+  heightAt(p: Vec2): number {
+    const stands = this.standsAt(p);
+    if (stands !== undefined) return stands;
+    const { far } = this;
+    if (!far || !this.geo) return [...this.tiles.values()][0]?.made.land?.range[0] ?? 0;
     const { at, k } = this.placeOf(far.land.frame);
     const { heights, sideM } = far.land;
     const side = Math.sqrt(heights.length);
     const point = (n: number) =>
       Math.min(side - 1, Math.max(0, Math.round((n / sideM + 0.5) * (side - 1))));
-    return heights[point((y - at.y) / k) * side + point((x - at.x) / k)]!;
+    return heights[point((p.y - at.y) / k) * side + point((p.x - at.x) / k)]!;
   }
 
   /** What the camera looks at, in the scene's frame, and from how far: there the trees are the app's, and
