@@ -12,6 +12,8 @@ import { keepRippleBytes } from '../../render3d/water-ripples';
 import type { View } from '../page/address';
 import type { BuiltPiece } from './wire';
 import { Around } from './around';
+import type { Rising } from './rising';
+import { Veil } from './veil';
 import { clockS, lightWithin, type SceneLimits } from './light';
 import { sourceOf } from './meshes';
 import { extentOf } from './piece';
@@ -58,6 +60,8 @@ export class TownScene {
     private readonly map: GlMap,
     private readonly viewOf: () => View,
     limits: SceneLimits,
+    /** What of it hides the map. */
+    private readonly rising: Rising,
     /** The graphics card gave the scene up. */
     lost: (why: string) => void,
   ) {
@@ -71,12 +75,17 @@ export class TownScene {
     this.around = new Around(this.scene.outside, (grid, rect) =>
       this.scene.setBuiltDensity(grid, rect),
     );
+    this.veil = new Veil(rising);
+    this.scene.onDrawn = (renderer, camera) => this.veil.draw(renderer, camera, this.geo!);
     map.on('render', this.drawn);
     map.on('moveend', this.keepClear);
     this.lost = () => lost('The graphics card gave the scene up');
     this.canvas.addEventListener('webglcontextlost', this.lost);
   }
   private readonly lost: () => void;
+  private readonly veil: Veil;
+  /** The state of `rising` that was drawn last. */
+  private risen = -1;
   private readonly lightNow: ReturnType<typeof lightWithin>;
   private readonly drawn = () => {
     if (this.shown) this.draw();
@@ -94,6 +103,7 @@ export class TownScene {
     this.map.off('moveend', this.keepClear);
     this.canvas.removeEventListener('webglcontextlost', this.lost);
     this.around.destroy();
+    this.veil.dispose();
     this.scene.destroy();
     this.canvas.remove();
   }
@@ -257,6 +267,8 @@ export class TownScene {
     if (!this.geo) return;
     this.relight();
     this.look();
+    if (this.risen !== this.rising.version) this.scene.invalidate();
+    this.risen = this.rising.version;
     this.scene.render(0, 0, false);
   }
 
@@ -269,10 +281,12 @@ export class TownScene {
     this.scene.setCovered(boxes);
   };
 
-  /** Shows it over whatever is shown. */
-  show() {
+  /** Shows it over whatever is shown, in a fade of the whole picture, or `atOnce`: then what hides the map
+   * comes in `rising`'s time. */
+  show(atOnce = false) {
     if (this.shown || !this.geo) return;
     this.shown = true;
+    this.canvas.style.transition = atOnce ? 'none' : '';
     this.keepClear();
     this.canvas.parentElement!.append(this.canvas);
     // The canvas was moved: its fade starts from what it is now.
@@ -287,6 +301,7 @@ export class TownScene {
   }
   hide() {
     this.shown = false;
+    this.canvas.style.transition = '';
     cancelAnimationFrame(this.frame);
     delete this.canvas.dataset.shown;
   }

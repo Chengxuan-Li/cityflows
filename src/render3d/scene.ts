@@ -249,7 +249,7 @@ function disposeMeshes(root: Object3D) {
 export class Scene3D {
   private readonly scene = new Scene();
   private readonly demand = new FrameDemand();
-  private readonly invalidate = this.demand.invalidate;
+  readonly invalidate = this.demand.invalidate;
   private vehicleAgeS = 0;
   private roadVehicleAgeS = 0;
   private colourByClass = false;
@@ -509,6 +509,9 @@ export class Scene3D {
   /** What is drawn beside the city by whoever holds the scene (the globe preview, src/earth): each mesh
    * says what it is drawn as in `userData.element`. Empty in the app. */
   readonly outside = new Group();
+  /** Called after each frame that was drawn, while its picture is still the renderer's: the globe's page
+   * lets its map be seen through it. None in the app. */
+  onDrawn: ((renderer: WebGLRenderer, camera: PerspectiveCamera) => void) | undefined;
   private readonly frustum = new Frustum();
   /** TASK-512: where the bridge piers stand, for their feet in the lowered water. */
   /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
@@ -3244,6 +3247,7 @@ export class Scene3D {
     const draw = () => {
       this.clouds.draw(this.renderer, this.camera);
       this.drawScene();
+      this.onDrawn?.(this.renderer, this.camera);
     };
     if (import.meta.env.MODE === 'test') this.timeGpu(draw);
     else draw();

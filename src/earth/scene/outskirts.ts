@@ -123,6 +123,11 @@ export class Outskirts {
     if (this.drawings.delete(drawing)) for (const key of this.tiles.keys()) drawing.remove(key);
   }
 
+  /** Nothing is being built: what stands is all there will be of what is wanted. */
+  get resting() {
+    return !this.pool.some(({ busy }) => busy);
+  }
+
   get bytes() {
     return [...this.tiles.values()].reduce((sum, { made }) => sum + made.bytes, 0);
   }

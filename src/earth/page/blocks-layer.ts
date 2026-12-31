@@ -175,6 +175,10 @@ function blocksMaterial(
   return ground?.stand(material, 'blocks') ?? material;
 }
 
+/** What takes the place of the blocks near by: this page's buildings, or the town in the app's scene
+ * (../scene/rising.ts). */
+type Buildings = Pick<TownLayer, 'standing' | 'setUp'>;
+
 export class BlocksLayer implements CustomLayerInterface {
   readonly id = 'town-blocks';
   readonly type = 'custom' as const;
@@ -199,7 +203,12 @@ export class BlocksLayer implements CustomLayerInterface {
   /** Told of the blocks that are not needed any more, the buildings of their tile being there. */
   onSpent?: (tile: CoarseId) => void;
 
-  constructor(private readonly town: TownLayer) {
+  constructor(
+    private readonly town: TownLayer,
+    /** The app's scene, where it draws the town: what of it stands, and whether it hides the map whole.
+     * Then the blocks are kept, but not drawn: who zooms out finds them there. */
+    private readonly app: () => { town: Buildings; covers: boolean } | undefined = () => undefined,
+  ) {
     this.material = blocksMaterial(this.own, undefined, undefined, town.terrain);
     this.scene.add(skyLight(), sunLight(), this.haze);
     this.scene.fog = this.fog;
@@ -326,12 +335,14 @@ export class BlocksLayer implements CustomLayerInterface {
     const ms = Math.min(50, now - this.last);
     this.last = now;
     const zoom = map.getZoom();
-    const setUp = (key: string, up: boolean) => town.setUp(key, up);
-    const changes = this.handover.step(zoom, ms, town.standing(), setUp, this.landing);
+    const app = this.app();
+    const buildings = app?.town ?? town;
+    const setUp = (key: string, up: boolean) => buildings.setUp(key, up);
+    const changes = this.handover.step(zoom, ms, buildings.standing(), setUp, this.landing);
     town.woods = this.handover.near;
     if (changes) map.triggerRepaint();
     for (const tile of this.handover.spent) this.onSpent?.(tile);
-    if (this.compiled !== 'yes') return;
+    if (this.compiled !== 'yes' || app?.covers) return;
     this.own.tinted.value = tintedAt(zoom);
     let most = blocksAt(zoom);
     const seen = [...this.tiles].filter(([key, { tile, mesh, covers }]) => {
