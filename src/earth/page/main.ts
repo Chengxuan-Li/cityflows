@@ -45,6 +45,7 @@ import { retryMap } from './map-retry';
 import { LongWait } from './long-wait';
 import {
   COVER,
+  COVER_GROUND,
   farLayers,
   FIRST_NAMES,
   LETTERS,
@@ -535,11 +536,12 @@ function slowIs(slow: boolean) {
     map.setLayerZoomRange(layer, 0, until);
 }
 
-/** In a flight the ground cover, which is only a tint, waits until the link has shown that it is fast. A
- * layer that is not shown asks for no tiles. */
-const showCover = (shown: boolean) =>
-  map.getLayer(TOWN_GROUND[2]) &&
-  map.setLayoutProperty(TOWN_GROUND[2], 'visibility', shown ? 'visible' : 'none');
+/** In a flight the ground cover, which is only colour, waits until the link has shown that it is fast. A
+ * source of which no layer is shown asks for no tiles. */
+function showCover(shown: boolean) {
+  for (const id of COVER_GROUND)
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', shown ? 'visible' : 'none');
+}
 
 /** Has the browser fetch the flat map's tiles for the way down; what fails, the map asks for. On a
  * slow link the order counts: the streets under the first buildings go with those buildings' data,
