@@ -20,8 +20,12 @@ import type { ContextFeature } from '../../schema/city';
  * latitude: within a hundredth so at the place itself, and the same for all places round it. */
 export function plantFrame(geo: GeoReference): PlantFrame {
   const region = createGeoReference({ lon: 0, lat: Math.round(geo.origin.lat) });
-  const between = (from: GeoReference, to: GeoReference) => (p: Vec2) =>
-    lonLatToLocal(to, localToLonLat(from, p));
+  // Both are the same map, scaled: every point need not go through the globe.
+  const between = (from: GeoReference, to: GeoReference) => {
+    const { x, y } = lonLatToLocal(to, localToLonLat(from, { x: 0, y: 0 }));
+    const scale = to.scale / from.scale;
+    return (p: Vec2) => ({ x: x + p.x * scale, y: y + p.y * scale });
+  };
   return { to: between(geo, region), from: between(region, geo) };
 }
 

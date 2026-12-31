@@ -17,7 +17,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Vec2 } from '../geo/vec2';
-import { pointInPolygon } from '../geo/polyline';
+import { preparePolygon } from '../geo/polyline';
 import { mix32, type Season } from '../render/lighting';
 import { style } from '../render/style';
 import { leafy } from './crowns';
@@ -101,11 +101,11 @@ export function waterKind(level: WaterLevel, mapped: readonly MappedArea[]) {
 }
 
 const inWater = (level: WaterLevel, p: Vec2) =>
-  pointInPolygon(p, closed(level.ring)) &&
-  !(level.holes ?? []).some((hole) => pointInPolygon(p, closed(hole)));
-const closedRings = new WeakMap<readonly Vec2[], Vec2[]>();
-const closed = (ring: readonly Vec2[]) =>
-  closedRings.get(ring) ?? closedRings.set(ring, [...ring, ring[0]!]).get(ring)!;
+  inside(level.ring)(p) && !(level.holes ?? []).some((hole) => inside(hole)(p));
+/** Whether a point is in a ring, prepared for the many a bank asks about. */
+const prepared = new WeakMap<readonly Vec2[], (p: Vec2) => boolean>();
+const inside = (ring: readonly Vec2[]) =>
+  prepared.get(ring) ?? prepared.set(ring, preparePolygon([...ring, ring[0]!])).get(ring)!;
 
 export interface WaterPlantSpots {
   pads: { pos: Vec2; y: number; r: number; turn: number; flower: boolean }[];
@@ -136,7 +136,7 @@ export function* waterPlantParts(
   const spots: WaterPlantSpots = { pads: [], reeds: [], willows: [], shrubs: [] };
   const willowCells = new Set<string>();
   const decks = mapped.filter((f) => f.sub === 'pier' && f.rings[0]?.length);
-  const onDeck = (p: Vec2) => decks.some((f) => pointInPolygon(p, closed(f.rings[0]!)));
+  const onDeck = (p: Vec2) => decks.some((f) => inside(f.rings[0]!)(p));
   const step = 1.3;
   for (const level of levels) {
     if (
