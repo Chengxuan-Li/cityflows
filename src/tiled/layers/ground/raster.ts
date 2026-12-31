@@ -405,7 +405,29 @@ export function groundHeights(ctx: GroundContext, minX: number, minY: number, si
   return {
     extra: { originM, cellM: grid.cellM, cols, rows, baseM },
     h: predictHeights(cm, cols, rows),
+    metres,
   };
+}
+
+/** TASK-733: the box a raster tile draws in (`LayerTileContent.box`): its square from (`minX`,
+ * `minZ`), `sizeM` a side, from the lowest of its heights' nodes to the highest (in metres). Its
+ * tile's box was its earthworks' alone where it had any, some 450 of the region's 4,864 tiles: a
+ * tile whose earthworks lay off the screen counted as out of view and was not wanted past
+ * `OUT_OF_VIEW_FAR_M` of the target (view3d.ts), and the coarse level drew in its place, its water
+ * a pale square on the Main by the EZB from the east. */
+export function rasterBox(
+  minX: number,
+  minZ: number,
+  sizeM: number,
+  metres: ArrayLike<number>,
+): { min: [number, number, number]; max: [number, number, number] } {
+  let low = Infinity,
+    high = -Infinity;
+  for (let i = 0; i < metres.length; i++) {
+    low = Math.min(low, metres[i]!);
+    high = Math.max(high, metres[i]!);
+  }
+  return { min: [minX, low, minZ], max: [minX + sizeM, high, minZ + sizeM] };
 }
 
 export const groundRaster: LayerBuilder = {
@@ -442,6 +464,7 @@ export const groundRaster: LayerBuilder = {
         ...(ground.bands ? { bands: { b: { array: ground.bands, itemSize: 1 } } } : {}),
       },
       extra,
+      box: rasterBox(minX, minY, ctx.farM, heights.metres),
     };
   },
 };

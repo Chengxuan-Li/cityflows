@@ -1,7 +1,7 @@
 import { ShaderLib, type WebGLProgramParametersWithUniforms } from 'three';
 import { describe, expect, it } from 'vitest';
 import { groundMaterial } from '../../../render3d/context';
-import { groundMode, predictHeights, unpredictHeights } from './raster-format';
+import { groundMode, MESH_GROUND_SHARE, predictHeights, unpredictHeights } from './raster-format';
 import type { ContextFeature } from '../../../schema';
 import {
   BAND_STEPS,
@@ -10,8 +10,10 @@ import {
   EDGE_STEPS,
   edgeDistances,
   groundRaster,
+  rasterBox,
   scanRings,
 } from './raster';
+import { decodeLayerTile, encodeLayerTile } from '../format';
 import { layerCacheName, type LayerTile } from '../types';
 import type { RasterExtra } from './raster-format';
 import { classTexture, rasterShader, shapeOf } from './raster-view';
@@ -127,12 +129,42 @@ describe('ground-raster', () => {
     for (let i = 0; i < cm.length; i++) expect(back[i]).toBeCloseTo(100 + cm[i]! / 100, 3);
   });
 
+  it('boxes a tile over its square and heights, not over its earthworks alone', () => {
+    // TASK-733: a tile whose box was its earthworks' counted as out of view where they were.
+    const box = rasterBox(100, 200, 50, [12.5, 9, 30]);
+    expect(box).toEqual({ min: [100, 9, 200], max: [150, 30, 250] });
+    const earthworks = {
+      attributes: {
+        position: {
+          array: new Float64Array([110, 10, 210, 112, 11, 210, 110, 10, 212]),
+          itemSize: 3,
+          normalized: false,
+        },
+      },
+      index: { array: new Uint32Array([0, 1, 2]) },
+    };
+    const encoded = encodeLayerTile(
+      'ground-raster',
+      '0-0',
+      { x: 100, z: 200 },
+      {
+        meshes: { earthworks },
+        extra: {},
+        box,
+      },
+    )!;
+    expect(encoded.meta.box).toEqual(box);
+    expect(decodeLayerTile(encoded.bytes).box).toEqual(box);
+  });
+
   it('reads the mode from the address', () => {
-    expect(groundMode('')).toEqual({ mode: 'lod', meshM: Number.NaN });
-    expect(groundMode('?ground=mesh')).toEqual({ mode: 'mesh', meshM: Infinity });
+    const share = MESH_GROUND_SHARE;
+    expect(groundMode('')).toEqual({ mode: 'lod', meshM: Number.NaN, share });
+    expect(groundMode('?ground=lod:2.5')).toEqual({ mode: 'lod', meshM: Number.NaN, share: 2.5 });
+    expect(groundMode('?ground=mesh')).toEqual({ mode: 'mesh', meshM: Infinity, share });
     expect(groundMode('?ground=raster').mode).toBe('raster');
-    expect(groundMode('?ground=hybrid')).toEqual({ mode: 'hybrid', meshM: 1000 });
-    expect(groundMode('?ground=hybrid:600')).toEqual({ mode: 'hybrid', meshM: 600 });
+    expect(groundMode('?ground=hybrid')).toEqual({ mode: 'hybrid', meshM: 1000, share });
+    expect(groundMode('?ground=hybrid:600')).toEqual({ mode: 'hybrid', meshM: 600, share });
   });
 
   it('gives the shared grid normals, so three does not draw it flat-shaded', () => {

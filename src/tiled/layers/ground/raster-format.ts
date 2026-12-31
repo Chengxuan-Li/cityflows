@@ -98,20 +98,34 @@ export function unpredictHeights(
   return out;
 }
 
+/** TASK-733: in the `lod` mode, the mesh ground draws only where the far tier's error on screen is
+ * over this share of the threshold (lod.ts; the near tier is where it is over 1), the raster
+ * ground in the rest: where a metre is 1.6 px or more on the screen at a square's nearest point,
+ * some 700 m from the camera, so the ground's thinnest ribbons (0.45 and 0.7 m, narrower than a
+ * raster pixel) stay the mesh's close up. With the raster's tiles boxed (raster.ts `rasterBox`)
+ * the two draw the same: Frankfurt's poses from 0.12 to 20 px a metre drawn both ways differ in
+ * 0.2 % of the pixels or less, at the hand-over too (2 and 8 drew alike). From 1.2 px a metre at
+ * 55° no mesh tile is left (seven before, some 12 MB). */
+export const MESH_GROUND_SHARE = 4;
+
 /** How the page draws the ground on terrain (URL `&ground=`): by the levels of detail (`lod`, the
- * default: the `ground` layer's mesh where the near tier shows, lod.ts, and the raster ground in
- * the rest of the far tier), the mesh everywhere (`mesh`), the raster ground everywhere (`raster`),
- * or the mesh for the ground tiles within `meshM` of the camera's target and the raster beyond
- * (`hybrid`, `hybrid:<metres>`, 1,000 m by default). A release without the `ground-raster` layer
- * draws the mesh whatever this says, and one with it where a pack has no raster tile (view3d.ts). */
+ * default: the `ground` layer's mesh where the far tier's error is over `MESH_GROUND_SHARE` of the
+ * threshold, lod.ts, or `lod:<share>`, and the raster ground in the rest of the far tier), the
+ * mesh everywhere (`mesh`), the raster ground everywhere (`raster`), or the mesh for the ground
+ * tiles within `meshM` of the camera's target and the raster beyond (`hybrid`, `hybrid:<metres>`,
+ * 1,000 m by default). A release without the `ground-raster` layer draws the mesh whatever this
+ * says, and one with it where a pack has no raster tile (view3d.ts). */
 export function groundMode(search = globalThis.location?.search ?? ''): {
   mode: 'lod' | 'mesh' | 'raster' | 'hybrid';
   meshM: number;
+  share: number;
 } {
   const value = new URLSearchParams(search).get('ground') ?? '';
-  if (value === 'raster') return { mode: 'raster', meshM: -1 };
-  if (value === 'mesh') return { mode: 'mesh', meshM: Infinity };
+  const share = MESH_GROUND_SHARE;
+  if (value === 'raster') return { mode: 'raster', meshM: -1, share };
+  if (value === 'mesh') return { mode: 'mesh', meshM: Infinity, share };
   const hybrid = /^hybrid(?::(\d+))?$/.exec(value);
-  if (hybrid) return { mode: 'hybrid', meshM: hybrid[1] ? Number(hybrid[1]) : 1000 };
-  return { mode: 'lod', meshM: Number.NaN };
+  if (hybrid) return { mode: 'hybrid', meshM: hybrid[1] ? Number(hybrid[1]) : 1000, share };
+  const lod = /^lod:(\d+(?:\.\d+)?)$/.exec(value);
+  return { mode: 'lod', meshM: Number.NaN, share: lod ? Number(lod[1]) : share };
 }

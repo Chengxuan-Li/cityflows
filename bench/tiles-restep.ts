@@ -12,6 +12,8 @@ import {
   unindexSteps,
   versionOf,
   type MeshoptIndex,
+  type MeshSource,
+  type PlainMesh,
   type StoredAttribute,
 } from '../src/tiled/geometry3d';
 import { layerBuilders } from '../src/tiled/layers/builders';
@@ -40,6 +42,24 @@ export function stepOf(layer: string): number | undefined {
   if (layer === '3d') return NEAR_STEP_M;
   if (layer === 'far') return FAR_STEP_M;
   return layerBuilders.find((b) => b.name === layer)?.stepM;
+}
+
+/** A decoded mesh as an encoder takes it: positions back in the world (Float64, exactly). */
+export function worldMesh(mesh: PlainMesh, origin: { x: number; z: number }): MeshSource {
+  const p = mesh.attributes.position!.array;
+  const world = new Float64Array(p.length);
+  for (let k = 0; k < p.length; k += 3) {
+    world[k] = p[k]! + origin.x;
+    world[k + 1] = p[k + 1]!;
+    world[k + 2] = p[k + 2]! + origin.z;
+  }
+  return {
+    attributes: {
+      ...mesh.attributes,
+      position: { array: world, itemSize: 3, normalized: false },
+    },
+    index: { array: mesh.index },
+  };
 }
 
 interface FileMeta {
