@@ -391,8 +391,8 @@ export type DaySlice = ReturnType<typeof decodeDaySlice>;
  * `cursor` keeps each trip's keyframe and road from the call before (a slice is read forward).
  */
 export function sliceRecords(
-  slice: DaySlice,
-  network: DayNetwork,
+  slice: DaySlice & { own?: DayPart['own'] },
+  network: DayRoads,
   timeS: number,
   cursor: { key: Int32Array; road: Int32Array; atS: number },
 ): CoreRecords & { departed: number; done: number } {
@@ -413,6 +413,7 @@ export function sliceRecords(
   let departed = 0;
   let done = 0;
   const ff = network.roadFreeFlowS;
+  const own = slice.own;
   for (let i = 0; i < n; i++) {
     const first = ko[i]!,
       last = ko[i + 1]! - 1;
@@ -440,6 +441,8 @@ export function sliceRecords(
       r--;
       at = 1;
     } else if (flat && cum[base + r + 1]! - covered < SNAP_S) at = 1;
+    // TASK-734: a part's piece places only the cars on its own roads (its context is another's).
+    if (own && (r < own.lo[i]! || r > own.hi[i]!)) continue;
     const id = roads[ro[i]! + r]!;
     const length = ff[id]!;
     if (at < 0) at = length > 0 ? Math.min(1, Math.max(0, (covered - cum[base + r]!) / length)) : 1;
@@ -717,4 +720,587 @@ export function dayCoreTrips(trips: readonly CoreInput['trips'][number][], seamS
     .filter((t) => t.departS < seamS)
     .map((t) => ({ ...t, departS: t.departS + DAY_S, startS: t.startS + DAY_S }));
   return [...trips, ...again].sort((a, b) => a.startS - b.startS || a.source - b.source);
+}
+
+/**
+ * TASK-734: the day by blocks of the traffic's map grid, so that the cars in view come before the
+ * rest. A block is `blockTiles` map tiles a side, keyed `<col>-<row>` (map tile `<c>-<r>` lies in
+ * block `<c / n>-<r / n>`, rounded down); a road is in its map tile's block. Beside the network and
+ * the slices (which stay as they are, read whole after), the join holds:
+ * - `parts/head.bin.gz`: the network's meta, the cells' neighbours and hulls, the blocks and which
+ *   of them each slice has a part for;
+ * - `parts/roads/<block>.bin.gz`: the block's roads with their free-flow time, record cell and
+ *   successors (the network's, for the roads of the block);
+ * - `parts/<k>/counts.bin.gz`: slice `k`'s departures and arrivals by tenth of a second, from which
+ *   the trips departed, done and on the road at any time of the slice are counted as the whole
+ *   slice counts them;
+ * - `parts/<k>/<block>.bin.gz`: the pieces of slice `k`'s trips in the block. A piece is a run of
+ *   a trip's roads in the block (its own roads) with a road of the route before it and two after
+ *   (its context, in other blocks), the keyframes about the time it drives them, and the covered
+ *   time at its first road as the whole slice sums it. A piece places a car exactly as the whole
+ *   slice does while the car is on one of its own roads, and no car else; each road of a sub-route
+ *   is one piece's own, so the pieces of all blocks give the whole slice's cars, and those of some
+ *   blocks the whole slice's cars on their roads.
+ */
+export const DAY_HEAD_KIND = 'cityflows-tiled-day-head';
+export const DAY_ROADS_KIND = 'cityflows-tiled-day-roads';
+export const DAY_COUNTS_KIND = 'cityflows-tiled-day-counts';
+export const DAY_PART_KIND = 'cityflows-tiled-day-part';
+export const DAY_HEAD_PATH = 'parts/head.bin.gz';
+/** The blocks' size the builders take, map tiles a side (8 km of the traffic's 2 km tiles). */
+export const DAY_BLOCK_TILES = 4;
+export const roadsPath = (block: string) => `parts/roads/${block}.bin.gz`;
+export const countsPath = (k: number) => `parts/${k}/counts.bin.gz`;
+export const partPath = (k: number, block: string) => `parts/${k}/${block}.bin.gz`;
+/** The block of map tile `<col>-<row>`. */
+export function blockOfTile(key: string, blockTiles: number) {
+  const [c, r] = key.split('-').map(Number) as [number, number];
+  return `${Math.floor(c / blockTiles)}-${Math.floor(r / blockTiles)}`;
+}
+
+/** What the replay reads of the roads: the network's, or those of the blocks read so far. */
+export interface DayRoads {
+  roadFreeFlowS: ArrayLike<number>;
+  recordCell: ArrayLike<number>;
+  successors: Successors | null;
+}
+
+export interface DayHeadMeta extends DayMeta {
+  roads: number;
+  /** The network's successors in all (the roads files' together). */
+  edges: number;
+  blockTiles: number;
+  /** The blocks with roads; `sliceBlocks` names them by index. */
+  blocks: string[];
+}
+
+/** The pieces' flags beside `FIRST` and `LAST`: a road of context before, and how many after. */
+const BEFORE = 16;
+const AFTER_SHIFT = 5;
+
+/** Offline: the head, from the network and each slice's blocks with a part (indices). */
+export function encodeDayHead(
+  network: DayNetwork,
+  blockTiles: number,
+  blocks: readonly string[],
+  sliceBlocks: readonly (readonly number[])[],
+) {
+  const meta: DayHeadMeta = {
+    ...network.meta,
+    roads: network.roadFreeFlowS.length,
+    edges: network.successors!.to.length,
+    blockTiles,
+    blocks: [...blocks],
+  };
+  const stride = Math.ceil(blocks.length / 8);
+  const bits = new Uint8Array(sliceBlocks.length * stride);
+  sliceBlocks.forEach((list, k) => {
+    for (const b of list) bits[k * stride + (b >> 3)]! |= 1 << (b & 7);
+  });
+  return encodeTiled(DAY_HEAD_KIND, meta, {
+    neighbourOffsets: network.neighbourOffsets,
+    neighbours: network.neighbours,
+    hullOffsets: network.hullOffsets,
+    hullXy: network.hullXy,
+    sliceBlocks: bits,
+  });
+}
+
+export function decodeDayHead(file: TiledFile) {
+  if (file.kind !== DAY_HEAD_KIND) throw new Error(`Not a day's head: ${file.kind}`);
+  const meta = file.meta as DayHeadMeta;
+  const a = arraysOf(file, {
+    neighbourOffsets: Uint32Array,
+    neighbours: Int32Array,
+    hullOffsets: Uint32Array,
+    hullXy: Float32Array,
+    sliceBlocks: Uint8Array,
+  });
+  const stride = Math.ceil(meta.blocks.length / 8);
+  /** The blocks slice `k` has a part for. */
+  const blocksOf = (k: number) =>
+    new Set(meta.blocks.filter((_, b) => a.sliceBlocks[k * stride + (b >> 3)]! & (1 << (b & 7))));
+  return { meta, ...a, blocksOf };
+}
+export type DayHead = ReturnType<typeof decodeDayHead>;
+
+/** Offline: a block's roads (ascending) as the network has them. */
+export function encodeDayRoads(block: string, roads: readonly number[], network: DayNetwork) {
+  const { start, to } = network.successors!;
+  const ids: number[] = [];
+  const count = new Uint8Array(roads.length);
+  const succ: number[] = [];
+  let last = -1;
+  roads.forEach((r, i) => {
+    if (r <= last) throw new Error("A block's roads ascend");
+    pushVarint(ids, r - last - 1);
+    last = r;
+    count[i] = start[r + 1]! - start[r]!;
+    for (let e = start[r]!; e < start[r + 1]!; e++) pushVarint(succ, zigzag(to[e]! - r));
+  });
+  return encodeTiled(
+    DAY_ROADS_KIND,
+    { block, count: roads.length },
+    {
+      roads: Uint8Array.from(ids),
+      freeFlowS: Float32Array.from(roads, (r) => network.roadFreeFlowS[r]!),
+      recordCell: Int32Array.from(roads, (r) => network.recordCell[r]!),
+      successorCount: count,
+      successors: Uint8Array.from(succ),
+    },
+  );
+}
+
+/** The roads read so far, by road id: free-flow time, record cell and successors (`to[start[r]]`
+ * on, as the network's), filled a block at a time (`addDayRoads`). */
+export function createDayRoads(roads: number, edges: number) {
+  return {
+    roadFreeFlowS: new Float32Array(roads),
+    recordCell: new Int32Array(roads).fill(-1),
+    successors: { start: new Uint32Array(roads), to: new Int32Array(edges) },
+    /** The successors filled so far. */
+    edges: 0,
+  };
+}
+export type DayRoadsStore = ReturnType<typeof createDayRoads>;
+
+export function addDayRoads(store: DayRoadsStore, file: TiledFile) {
+  if (file.kind !== DAY_ROADS_KIND) throw new Error(`Not a block's roads: ${file.kind}`);
+  const a = arraysOf(file, {
+    roads: Uint8Array,
+    freeFlowS: Float32Array,
+    recordCell: Int32Array,
+    successorCount: Uint8Array,
+    successors: Uint8Array,
+  });
+  const ids = varintReader(a.roads);
+  const succ = varintReader(a.successors);
+  const { start, to } = store.successors;
+  let r = -1;
+  for (let i = 0; i < a.freeFlowS.length; i++) {
+    r += ids.next() + 1;
+    store.roadFreeFlowS[r] = a.freeFlowS[i]!;
+    store.recordCell[r] = a.recordCell[i]!;
+    start[r] = store.edges;
+    for (let e = 0; e < a.successorCount[i]!; e++) to[store.edges++] = r + unzig(succ.next());
+  }
+  if (!ids.done() || !succ.done()) throw new Error("A block's roads: bytes left over");
+}
+
+/** Offline: slice `k`'s departures and arrivals in it by tenth of a second (those at its end or
+ * later are never counted in it), and the trips on the road through its start. */
+export function encodeDayCounts(slice: DaySlice, sliceS: number) {
+  const bins = sliceS * TENTHS;
+  const begins = new Uint16Array(bins);
+  const ends = new Uint16Array(bins);
+  let carried = 0;
+  const put = (hist: Uint16Array, s: number) => {
+    const tt = Math.round(s * TENTHS);
+    if (tt < 0) throw new Error('A departure or arrival before its slice');
+    if (tt < bins && ++hist[tt]! === 0xffff) throw new Error('Too many in a tenth');
+  };
+  for (let i = 0; i < slice.count; i++) {
+    const f = slice.flags[i]!;
+    if (f & BEGINS) put(begins, slice.t[slice.keyOffsets[i]!]!);
+    else carried++;
+    if (f & ENDS) put(ends, slice.t[slice.keyOffsets[i + 1]! - 1]!);
+  }
+  return encodeTiled(
+    DAY_COUNTS_KIND,
+    { slice: slice.slice, count: slice.count, carried },
+    { begins, ends },
+  );
+}
+
+export function decodeDayCounts(file: TiledFile) {
+  if (file.kind !== DAY_COUNTS_KIND) throw new Error(`Not a slice's counts: ${file.kind}`);
+  const meta = file.meta as { slice: number; count: number; carried: number };
+  const { begins, ends } = arraysOf(file, { begins: Uint16Array, ends: Uint16Array });
+  const sum = (hist: Uint16Array) => {
+    const out = new Uint32Array(hist.length + 1);
+    for (let i = 0; i < hist.length; i++) out[i + 1] = out[i]! + hist[i]!;
+    return out;
+  };
+  return { ...meta, begins: sum(begins), ends: sum(ends) };
+}
+export type DayCounts = ReturnType<typeof decodeDayCounts>;
+
+/** The counts at `s` seconds into the slice as `sliceRecords` makes them of the whole slice: a
+ * time `tt` tenths is the slice's single-precision `tt / 10`, counted at or before `s`. */
+export function countsAt(counts: DayCounts, s: number) {
+  const upTo = (sums: Uint32Array) => {
+    const bins = sums.length - 1;
+    let i = Math.min(bins, Math.max(0, Math.floor(s * TENTHS) + 1));
+    while (i > 0 && Math.fround((i - 1) / TENTHS) > s) i--;
+    while (i < bins && Math.fround(i / TENTHS) <= s) i++;
+    return sums[i]!;
+  };
+  const departed = upTo(counts.begins);
+  const done = upTo(counts.ends);
+  return { departed, done, onRoad: counts.carried + departed - done };
+}
+
+/** A piece of a slice's trip in a block (`cutSlice`). */
+export interface DayPiece {
+  id: number;
+  /** `FIRST`, `LAST` (its roads begin or end the route), and its context (`BEFORE`, after). */
+  flags: number;
+  lagS: number;
+  /** The covered time at its first road, as the whole slice's decoding sums it (double). */
+  cum0: number;
+  roads: number[];
+  t: number[];
+  c: number[];
+}
+
+/**
+ * Offline: slice `slice`'s trips (decoded against `network`) cut into pieces by block
+ * (`blockOf[road]`, an index), by block, each ascending by id. A piece that could place no car (its
+ * keyframes never reach its own roads) is left out.
+ */
+export function cutSlice(slice: DaySlice, network: DayNetwork, blockOf: Int32Array) {
+  const ff = network.roadFreeFlowS;
+  const out = new Map<number, DayPiece[]>();
+  const { roadOffsets: ro, roads, cum, keyOffsets: ko, t, c } = slice;
+  for (let i = 0; i < slice.count; i++) {
+    const n = ro[i + 1]! - ro[i]!;
+    const k0 = ko[i]!,
+      m = ko[i + 1]! - k0;
+    if (!n || m < 2) continue;
+    const road = (r: number) => roads[ro[i]! + r]!;
+    const cumAt = (r: number) => cum[ro[i]! + i + r]!;
+    // The double sums the decoding keeps before each road.
+    const sums = new Float64Array(n);
+    for (let r = 0, sum = 0; r < n; r++) {
+      sums[r] = sum;
+      sum += ff[road(r)]!;
+    }
+    for (let a = 0; a < n;) {
+      const block = blockOf[road(a)]!;
+      let b = a;
+      while (b + 1 < n && blockOf[road(b + 1)] === block) b++;
+      const from = Math.max(0, a - 1),
+        to = Math.min(n - 1, b + 2);
+      // A car is on an own road only while its covered time is from `cumAt(a)` and before
+      // `cumAt(b + 2)` (the start of the second road after; none after the route's end).
+      const lo = cumAt(a);
+      const hi = b + 2 <= n - 1 ? cumAt(b + 2) : Infinity;
+      let kLo = 0;
+      while (kLo < m - 1 && c[k0 + kLo + 1]! < lo) kLo++;
+      let kHi = m - 2;
+      while (kHi >= 0 && c[k0 + kHi]! >= hi) kHi--;
+      // So only from the first keyframe's segment that reaches `lo` to the last that starts
+      // before `hi` (on a segment the covered time is between its keyframes').
+      if (kLo <= kHi && kLo < m - 1) {
+        const j0 = kLo,
+          j1 = kHi + 1;
+        const f = slice.flags[i]!;
+        let list = out.get(block);
+        if (!list) out.set(block, (list = []));
+        list.push({
+          id: slice.id[i]!,
+          flags:
+            (f & FIRST && from === 0 ? FIRST : 0) |
+            (f & LAST && to === n - 1 ? LAST : 0) |
+            (from < a ? BEFORE : 0) |
+            ((to - b) << AFTER_SHIFT),
+          lagS: slice.lagS[i]!,
+          cum0: sums[from]!,
+          roads: Array.from({ length: to - from + 1 }, (_, r) => road(from + r)),
+          t: Array.from(t.subarray(k0 + j0, k0 + j1 + 1)),
+          c: Array.from(c.subarray(k0 + j0, k0 + j1 + 1)),
+        });
+      }
+      a = b + 1;
+    }
+  }
+  return out;
+}
+
+/** Offline: a block's pieces of slice `k`. A turn from a road of the block is its index among the
+ * road's successors (`network`'s), else the road follows in full; the free-flow times of the
+ * pieces' roads in other blocks come along. */
+export function encodeDayPart(
+  k: number,
+  startS: number,
+  block: string,
+  pieces: readonly DayPiece[],
+  inBlock: (road: number) => boolean,
+  network: DayNetwork,
+) {
+  const { start, to } = network.successors!;
+  const n = pieces.length;
+  const id = new Uint32Array(n);
+  const flags = new Uint8Array(n);
+  const lag = new Int32Array(n);
+  const cum0 = new Float64Array(n);
+  const roadCount = new Uint16Array(n);
+  const keyCount = new Uint16Array(n);
+  const firsts: number[] = [];
+  const turns: number[] = [];
+  const escapes: number[] = [];
+  const times: number[] = [];
+  const covered: number[] = [];
+  const foreign = new Set<number>();
+  let lastId = 0;
+  let lastFirst = 0;
+  pieces.forEach((p, i) => {
+    if (p.id < lastId) throw new Error('A part lists its pieces by id, ascending');
+    if (p.roads.length > 0xffff || p.t.length > 0xffff) throw new Error('A piece too long');
+    id[i] = p.id - lastId;
+    lastId = p.id;
+    flags[i] = p.flags;
+    lag[i] = Math.round(p.lagS * TENTHS);
+    cum0[i] = p.cum0;
+    roadCount[i] = p.roads.length;
+    keyCount[i] = p.t.length;
+    pushVarint(firsts, zigzag(p.roads[0]! - lastFirst));
+    lastFirst = p.roads[0]!;
+    for (let r = 0; r < p.roads.length; r++) {
+      if (!inBlock(p.roads[r]!)) foreign.add(p.roads[r]!);
+      if (!r) continue;
+      const from = p.roads[r - 1]!;
+      let turn = -1;
+      if (inBlock(from))
+        for (let e = start[from]!; e < start[from + 1]!; e++)
+          if (to[e] === p.roads[r]) {
+            turn = e - start[from]!;
+            break;
+          }
+      if (turn >= 0 && turn < ESCAPE) turns.push(turn);
+      else {
+        turns.push(ESCAPE);
+        pushVarint(escapes, p.roads[r]!);
+      }
+    }
+    let tt0 = 0;
+    let cc0 = 0;
+    for (let j = 0; j < p.t.length; j++) {
+      const tt = Math.round(p.t[j]! * TENTHS);
+      const cc = Math.round(p.c[j]! * TENTHS);
+      if (j === 0) {
+        // The first covered time from the piece's start, and its time from that covered time
+        // after the departure (its delay then): both small.
+        pushVarint(times, zigzag(tt - lag[i]! - cc));
+        pushVarint(covered, zigzag(cc - Math.round(p.cum0 * TENTHS)));
+      } else {
+        if (tt < tt0 || cc < cc0) throw new Error('Keyframes go back');
+        pushVarint(times, tt - tt0);
+        pushVarint(covered, cc - cc0);
+      }
+      tt0 = tt;
+      cc0 = cc;
+    }
+  });
+  const others = [...foreign].sort((a, b) => a - b);
+  const otherIds: number[] = [];
+  others.forEach((r, i) => pushVarint(otherIds, r - (i ? others[i - 1]! : -1) - 1));
+  return encodeTiled(
+    DAY_PART_KIND,
+    { slice: k, startS, block, count: n },
+    {
+      id,
+      flags,
+      lag,
+      cum0,
+      roadCount,
+      keyCount,
+      firsts: Uint8Array.from(firsts),
+      turns: Uint8Array.from(turns),
+      escapes: Uint8Array.from(escapes),
+      times: Uint8Array.from(times),
+      covered: Uint8Array.from(covered),
+      others: Uint8Array.from(otherIds),
+      othersFreeFlowS: Float32Array.from(others, (r) => network.roadFreeFlowS[r]!),
+    },
+  );
+}
+
+/** A block's part of a slice, as `sliceRecords` reads it: its pieces as a slice's trips, with the
+ * local indices of each one's own roads (`own.lo` to `own.hi`). Its roads in other blocks' free-flow
+ * times go into `store` (the network's, so the same); a turn from a road of the block reads its
+ * successors there, so the block's roads are read first. */
+export function decodeDayPart(file: TiledFile, store: DayRoadsStore | DayNetwork) {
+  if (file.kind !== DAY_PART_KIND) throw new Error(`Not a day's part: ${file.kind}`);
+  const meta = file.meta as { slice: number; startS: number; block: string; count: number };
+  const a = arraysOf(file, {
+    id: Uint32Array,
+    flags: Uint8Array,
+    lag: Int32Array,
+    cum0: Float64Array,
+    roadCount: Uint16Array,
+    keyCount: Uint16Array,
+    firsts: Uint8Array,
+    turns: Uint8Array,
+    escapes: Uint8Array,
+    times: Uint8Array,
+    covered: Uint8Array,
+    others: Uint8Array,
+    othersFreeFlowS: Float32Array,
+  });
+  const ff = store.roadFreeFlowS;
+  const or = varintReader(a.others);
+  for (let i = 0, r = -1; i < a.othersFreeFlowS.length; i++) {
+    r += or.next() + 1;
+    ff[r] = a.othersFreeFlowS[i]!;
+  }
+  const { start, to } = store.successors!;
+  const n = meta.count;
+  const id = new Int32Array(n);
+  const lagS = new Float32Array(n);
+  const roadOffsets = new Uint32Array(n + 1);
+  const keyOffsets = new Uint32Array(n + 1);
+  const lo = new Uint16Array(n);
+  const hi = new Uint16Array(n);
+  for (let i = 0; i < n; i++) {
+    id[i] = (i ? id[i - 1]! : 0) + a.id[i]!;
+    lagS[i] = a.lag[i]! / TENTHS;
+    roadOffsets[i + 1] = roadOffsets[i]! + a.roadCount[i]!;
+    keyOffsets[i + 1] = keyOffsets[i]! + a.keyCount[i]!;
+    lo[i] = a.flags[i]! & BEFORE ? 1 : 0;
+    hi[i] = a.roadCount[i]! - 1 - (a.flags[i]! >> AFTER_SHIFT);
+  }
+  const roads = new Int32Array(roadOffsets[n]!);
+  const cum = new Float32Array(roadOffsets[n]! + n);
+  const fr = varintReader(a.firsts);
+  const er = varintReader(a.escapes);
+  let first = 0;
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const r0 = roadOffsets[i]!,
+      r1 = roadOffsets[i + 1]!;
+    let road = (first += unzig(fr.next()));
+    let sum = a.cum0[i]!;
+    for (let r = r0; r < r1; r++) {
+      if (r > r0) {
+        const turn = a.turns[k++]!;
+        road = turn === ESCAPE ? er.next() : to[start[road]! + turn]!;
+      }
+      roads[r] = road;
+      cum[r + i] = sum;
+      sum += ff[road]!;
+    }
+    cum[r1 + i] = sum;
+  }
+  if (!fr.done() || !er.done() || k !== a.turns.length || !or.done())
+    throw new Error("Day's part: bytes left over");
+  const t = new Float32Array(keyOffsets[n]!);
+  const c = new Float32Array(keyOffsets[n]!);
+  const tr = varintReader(a.times);
+  const cr = varintReader(a.covered);
+  for (let i = 0; i < n; i++) {
+    let tt = 0;
+    let cc = 0;
+    for (let j = keyOffsets[i]!; j < keyOffsets[i + 1]!; j++) {
+      if (j === keyOffsets[i]) {
+        cc = unzig(cr.next()) + Math.round(a.cum0[i]! * TENTHS);
+        tt = unzig(tr.next()) + a.lag[i]! + cc;
+      } else {
+        tt += tr.next();
+        cc += cr.next();
+      }
+      t[j] = tt / TENTHS;
+      c[j] = cc / TENTHS;
+    }
+  }
+  if (!tr.done() || !cr.done()) throw new Error("Day's part: keyframes' bytes left over");
+  return {
+    slice: meta.slice,
+    startS: meta.startS,
+    block: meta.block,
+    count: n,
+    id,
+    flags: a.flags,
+    lagS,
+    roadOffsets,
+    roads,
+    cum,
+    keyOffsets,
+    t,
+    c,
+    own: { lo, hi },
+  };
+}
+export type DayPart = ReturnType<typeof decodeDayPart>;
+
+/** The cars of a slice's parts read so far at clock time `timeS` (`sliceRecords` of each, a cursor
+ * each), ascending by id as the whole slice gives them. */
+export function partsRecords(
+  parts: Iterable<{ part: DayPart; cursor: Parameters<typeof sliceRecords>[3] }>,
+  roads: DayRoads,
+  timeS: number,
+): CoreRecords {
+  const each = [...parts].map(({ part, cursor }) => sliceRecords(part, roads, timeS, cursor));
+  const count = each.reduce((s, r) => s + r.count, 0);
+  const out: CoreRecords = {
+    count,
+    id: new Int32Array(count),
+    road: new Int32Array(count),
+    along: new Float32Array(count),
+    next: new Int32Array(count),
+    cell: new Int32Array(count),
+    waiting: new Uint8Array(count),
+    delayS: new Float32Array(count),
+  };
+  // Each part's cars ascend by id (and a trip is on one part's roads at a time): merged.
+  const at = new Int32Array(each.length);
+  for (let j = 0; j < count; j++) {
+    let p = -1;
+    for (let q = 0; q < each.length; q++)
+      if (at[q]! < each[q]!.count && (p < 0 || each[q]!.id[at[q]!]! < each[p]!.id[at[p]!]!)) p = q;
+    const r = each[p]!,
+      i = at[p]!++;
+    out.id[j] = r.id[i]!;
+    out.road[j] = r.road[i]!;
+    out.along[j] = r.along[i]!;
+    out.next[j] = r.next[i]!;
+    out.cell[j] = r.cell[i]!;
+    out.waiting[j] = r.waiting[i]!;
+    out.delayS[j] = r.delayS[i]!;
+  }
+  return out;
+}
+
+/** Offline: each road's block (an index into `blocks`, sorted) from its map tile's key. */
+export function roadBlocks(tileOfRoad: readonly string[], blockTiles: number) {
+  const keys = tileOfRoad.map((t) => blockOfTile(t, blockTiles));
+  const blocks = [...new Set(keys)].sort();
+  const index = new Map(blocks.map((b, i) => [b, i]));
+  return { blocks, blockOf: Int32Array.from(keys, (k) => index.get(k)!) };
+}
+
+/** Offline: the parts' files (path and raw bytes, to be gzipped) of a day from its network and its
+ * slices (decoded against it, in order), the roads' blocks as `roadBlocks` gives them. */
+export function* dayPartFiles(
+  network: DayNetwork,
+  slices: Iterable<DaySlice>,
+  blocks: readonly string[],
+  blockOf: Int32Array,
+  blockTiles: number,
+) {
+  const members: number[][] = blocks.map(() => []);
+  blockOf.forEach((b, r) => members[b]!.push(r));
+  for (let b = 0; b < blocks.length; b++)
+    yield { path: roadsPath(blocks[b]!), raw: encodeDayRoads(blocks[b]!, members[b]!, network) };
+  const sliceBlocks: number[][] = [];
+  for (const slice of slices) {
+    const k = slice.slice;
+    yield { path: countsPath(k), raw: encodeDayCounts(slice, network.meta.sliceS) };
+    const cut = cutSlice(slice, network, blockOf);
+    const present = [...cut.keys()].sort((a, b) => a - b);
+    sliceBlocks[k] = present;
+    for (const b of present)
+      yield {
+        path: partPath(k, blocks[b]!),
+        raw: encodeDayPart(
+          k,
+          slice.startS,
+          blocks[b]!,
+          cut.get(b)!,
+          (r) => blockOf[r] === b,
+          network,
+        ),
+      };
+  }
+  yield { path: DAY_HEAD_PATH, raw: encodeDayHead(network, blockTiles, blocks, sliceBlocks) };
 }

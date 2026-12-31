@@ -14,6 +14,7 @@ import {
 } from '../render/demo-camera';
 import type { VisualSettings } from '../render/lighting';
 import { punctualityBand } from '../sim/debug-snapshot';
+import { blockOfTile, DAY_HEAD_PATH } from './day';
 import { createDayClock, type CarWindow, type DayStep } from './day-clock';
 import { createTiledDemoCamera, type TiledDemoCamera } from './demo';
 import {
@@ -59,6 +60,8 @@ interface Manifest {
   bbox: [number, number, number, number];
   counts: { roads: number; cells: number; trips: number };
   files: Record<string, { bytes: number; raw: number }>;
+  /** TASK-734: a day with parts by block (day.ts), read from its head. */
+  day?: { parts?: { blockTiles: number } };
 }
 
 /** Map tiles kept at most (the view's own are always kept), cell packages kept at most, and the
@@ -135,6 +138,10 @@ export interface TiledStats {
     decodedMB: number;
     fetched: number;
     bytes: number;
+    /** TASK-734: the parts of the time's slice read, and the parts' files read and their bytes. */
+    parts: number;
+    partFiles: number;
+    partBytes: number;
   } | null;
 }
 
@@ -181,7 +188,25 @@ export function createTiledView(
   const hashes = new Map<number, (hash: number) => void>();
   /** TASK-587: the day's slice files being read, and those read and their bytes. */
   const slicesReading = new Set<number>();
-  const sliceFiles = { fetched: 0, bytes: 0 };
+  const sliceFiles = { fetched: 0, bytes: 0, partFiles: 0, partBytes: 0 };
+  /** TASK-734: a day's parts by block: the blocks' size in map tiles (null: none), the map tiles
+   * the view last wanted and the blocks of them last told the worker. */
+  let blockTiles: number | null = null;
+  let wantedTiles: string[] = [];
+  let toldBlocks = '';
+  const viewBlocks = () => [...new Set(wantedTiles.map((t) => blockOfTile(t, blockTiles!)))];
+  function tellBlocks() {
+    if (blockTiles === null || !layout) return;
+    const blocks = viewBlocks();
+    if (blocks.join() === toldBlocks) return;
+    toldBlocks = blocks.join();
+    post({ type: 'view', blocks });
+  }
+  /** A file of the traffic's read for the worker and handed over (moved, not copied). */
+  const fileOf = (gz: Uint8Array) =>
+    (gz.byteOffset === 0 && gz.byteLength === gz.buffer.byteLength
+      ? gz.buffer
+      : gz.slice().buffer) as ArrayBuffer;
   let nextHash = 1;
   const pauseWaits: { timeS: number; resolve: () => void }[] = [];
   let mode: ViewMode = '2d';
@@ -279,7 +304,8 @@ export function createTiledView(
   // TASK-709: the page's one tile decoder (tile-decoder.ts: a pool of decode workers, made as
   // tiles come), shared by the 3D view's near, far, layer and coarse tiles.
   const decoder = createTileDecoder();
-  const fetchBytes = async (path: string) => (await sourceReady).bytes(path);
+  const fetchBytes = async (path: string, priority?: () => number) =>
+    (await sourceReady).bytes(path, priority);
 
   // A release without traffic (a preview, a region's geometry alone) opens with the view free:
   // no traffic worker, the 2D view over the frame's origin.
@@ -306,27 +332,35 @@ export function createTiledView(
         lookThere(lookAt ?? { x: 0, y: 0 });
         return null;
       }
-      // TASK-584: the core's file read here, from this source, and handed to the worker (which
-      // opened a source of its own before: the release and its join's archives read twice).
-      const t0 = performance.now();
-      void source.bytes('core.bin.gz').then(
-        (gz) => {
-          // (The source's read is the whole response's buffer: moved, not copied.)
-          const whole = gz.byteOffset === 0 && gz.byteLength === gz.buffer.byteLength;
-          const file = (whole ? gz.buffer : gz.slice().buffer) as ArrayBuffer;
-          worker.postMessage(
-            { type: 'init', core: file, fetchMs: performance.now() - t0, atS } satisfies ToWorker,
-            [file],
-          );
-        },
-        (e: unknown) => (error = `core.bin.gz: ${String(e)}`),
-      );
       return source.json<Manifest>('manifest.json');
     })
     .then((m) => {
       if (traffic === false) return;
       if (!m) throw new Error('manifest.json: none');
       manifest = m;
+      // TASK-584: the core's file read here, from this source, and handed to the worker (which
+      // opened a source of its own before: the release and its join's archives read twice).
+      // TASK-734: a day with parts sends its head and the blocks the view wants.
+      blockTiles = m.day?.parts?.blockTiles ?? null;
+      const corePath = blockTiles === null ? 'core.bin.gz' : DAY_HEAD_PATH;
+      const t0 = performance.now();
+      void fetchBytes(corePath).then(
+        (gz) => {
+          const file = fileOf(gz);
+          worker.postMessage(
+            {
+              type: 'init',
+              core: file,
+              fetchMs: performance.now() - t0,
+              atS,
+              ...(blockTiles !== null && { view: viewBlocks() }),
+            } satisfies ToWorker,
+            [file],
+          );
+          if (blockTiles !== null) toldBlocks = viewBlocks().join();
+        },
+        (e: unknown) => (error = `${corePath}: ${String(e)}`),
+      );
       grid = { origin: m.origin, tileM: m.tileM, cols: m.grid.cols, rows: m.grid.rows };
       exists = new Set(
         Object.keys(m.files)
@@ -347,6 +381,7 @@ export function createTiledView(
     switch (message.type) {
       case 'core': {
         layout = message;
+        tellBlocks();
         const neighbours = Array.from({ length: message.cellCount }, (_, c) =>
           Array.from(
             message.neighbours.subarray(
@@ -414,11 +449,24 @@ export function createTiledView(
         hashes.delete(message.id);
         break;
       case 'want':
+        // TASK-734: the parts first (in the queue as the map tiles), the whole network after.
+        for (const path of message.files ?? [])
+          void fetchBytes(path, () => (path.startsWith('parts/') ? 0 : 1)).then(
+            (gz) => {
+              if (path.startsWith('parts/')) {
+                sliceFiles.partFiles++;
+                sliceFiles.partBytes += gz.byteLength;
+              }
+              const file = fileOf(gz);
+              worker.postMessage({ type: 'file', path, file } satisfies ToWorker, [file]);
+            },
+            (e: unknown) => (error = `${path}: ${String(e)}`),
+          );
         // TASK-587: the day's slices, read from the source and handed over as the core was.
         for (const k of message.slices) {
           if (slicesReading.has(k)) continue;
           slicesReading.add(k);
-          void fetchBytes(`day/${k}.bin.gz`)
+          void fetchBytes(`day/${k}.bin.gz`, () => (blockTiles === null ? 0 : 1))
             .then(
               (gz) => {
                 sliceFiles.fetched++;
@@ -881,6 +929,8 @@ export function createTiledView(
         lastWanted = key;
         mapWanted = wanted;
         mapLoader.want(wanted);
+        wantedTiles = wanted;
+        tellBlocks();
       }
     }
     const activated = demo?.activated() ?? ownerActivated;
@@ -1062,6 +1112,7 @@ export function createTiledView(
               sliceS: layout.day.sliceS,
               loaded: snapshot?.slices?.loaded ?? [],
               decodedMB: snapshot?.slices?.decodedMB ?? 0,
+              parts: snapshot?.slices?.parts ?? 0,
               ...sliceFiles,
             }
           : null,

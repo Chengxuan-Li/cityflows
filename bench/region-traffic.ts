@@ -67,16 +67,21 @@ import {
 import { decodeCore, encodeCore, type CoreInput } from '../src/tiled/core';
 import { createCoreRunner, type CoreObserver } from '../src/tiled/core-run';
 import {
+  DAY_BLOCK_TILES,
   dayCoreTrips,
+  dayPartFiles,
   dayPaths,
+  decodeDayNetwork,
+  decodeDaySlice,
   encodeDayNetwork,
   encodeDaySlice,
+  roadBlocks,
   sliceDay,
   wrapDay,
   type DayMeta,
   type DayTripPath,
 } from '../src/tiled/day';
-import { decodeTiled, TILED_FORMAT_VERSION } from '../src/tiled/format';
+import { arraysOf, decodeTiled, TILED_FORMAT_VERSION } from '../src/tiled/format';
 import { globalGrid, keyOf, SHARD_ZOOM, tileAt } from '../src/tiled/grid';
 
 // Large regions (docs/decisions/2026-12-20-large-regions-plan.md, "The pilot's traffic"): a
@@ -103,7 +108,9 @@ import { globalGrid, keyOf, SHARD_ZOOM, tileAt } from '../src/tiled/grid';
 // on, and the run goes --tail hours past it for the night's last trips to arrive. The congestion
 // passes weigh each cell and exit by the clock's hour. The last run keeps each shown trip's covered
 // time as keyframes (sampled every --sample s, within --tolerance free-flow s), written as the day's
-// network (core.bin.gz) and a file a --slice of the clock (day/<k>.bin.gz).
+// network (core.bin.gz) and a file a --slice of the clock (day/<k>.bin.gz). TASK-734: and the day
+// by blocks of DAY_BLOCK_TILES map tiles a side (parts/, src/tiled/day.ts `dayPartFiles`), which
+// the manifest counts (`day.parts`) but does not list.
 // --state-cache (for iterating on the steps after the compile): the opened project and the
 // compiled city are written to the file after the compile, V8-serialized, and read from it
 // instead of opening and compiling when it exists; the pack is the same either way. TASK-590: in
@@ -889,6 +896,23 @@ async function main() {
   } else add('core.bin.gz', encodeCore(input!));
   const map = buildMapTiles(compiled, layout.cellOfRoad, 2000, 1.5);
   for (const [key, raw] of map.tiles) add(`map/${key}.bin.gz`, raw);
+  if (day) {
+    // TASK-734: the day's parts, a road in its map tile's block.
+    const tileOfRoad = new Array<string>(compiled.roads.length);
+    for (const [key, raw] of map.tiles)
+      for (const r of arraysOf(decodeTiled(raw), { road: Int32Array }).road) tileOfRoad[r] = key;
+    const network = decodeDayNetwork(
+      decodeTiled(pending.find((p) => p.name === 'core.bin.gz')!.raw),
+    );
+    const { blocks, blockOf } = roadBlocks(tileOfRoad, DAY_BLOCK_TILES);
+    const sliceRaws = pending.filter((p) => p.name.startsWith('day/')).map((p) => p.raw);
+    function* slices() {
+      for (const raw of sliceRaws) yield decodeDaySlice(decodeTiled(raw), network);
+    }
+    for (const { path, raw } of dayPartFiles(network, slices(), blocks, blockOf, DAY_BLOCK_TILES))
+      add(path, raw);
+    dayInfo!.parts = { blockTiles: DAY_BLOCK_TILES, blocks: blocks.length, files: 0, bytes: 0 };
+  }
   // No engine ran: each signal's program is the compiled one (an actuated one's fixed fallback).
   const timed = runSignals(compiled, {});
   const members = cellMembers(compiled, layout);
@@ -896,6 +920,15 @@ async function main() {
     add(`cells/${c}.bin.gz`, buildCellDetail(compiled, layout, c, timed, undefined, members));
   lap('encode');
   const store = (fileName: string, raw: Uint8Array, gz: Uint8Array) => {
+    if (fileName.startsWith('parts/')) {
+      // TASK-734: counted, not listed (the page reads the manifest first).
+      mkdirSync(`${outDir}/${fileName}`.replace(/\/[^/]+$/, ''), { recursive: true });
+      writeFileSync(`${outDir}/${fileName}`, gz);
+      const parts = dayInfo!.parts as { files: number; bytes: number };
+      parts.files++;
+      parts.bytes += gz.length;
+      return;
+    }
     writeFileSync(`${outDir}/${fileName}`, gz);
     files[fileName] = {
       bytes: gz.length,

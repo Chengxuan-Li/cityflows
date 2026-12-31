@@ -27,11 +27,12 @@ export const SIDE_FILE_BYTES = 8e6;
 export const TRAFFIC: Extension = {
   name: 'traffic',
   mount: '',
-  isPath: (p) => p === 'manifest.json' || p === 'core.bin.gz' || /^(map|cells|day)\//.test(p),
+  // TASK-734: a day's parts by block (`parts/`, day.ts).
+  isPath: (p) => p === 'manifest.json' || p === 'core.bin.gz' || /^(map|cells|day|parts)\//.test(p),
   // A place's folder has no release notices: its traffic manifest's.
   credits: 'manifest.json',
-  // TASK-726: the cars come once the view's own tiles are in (the core is the whole region's
-  // network, one file the worker needs whole: it waits whole).
+  // TASK-726: the cars come once the view's own tiles are in (TASK-734: the view's parts first,
+  // where the day has them; else the core, the whole region's network, waits whole).
   afterView: true,
 };
 
