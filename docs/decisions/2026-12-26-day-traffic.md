@@ -117,6 +117,35 @@ day wrapping past 24:00 without a seam for cars, trains and aircraft, the page s
   ground vehicles to go home in the night: changes to the flight operations and the ground
   vehicles, another feature's, left to the lead. The jet bridges were docked again on the new day
   (`bench/fra-jet-bridges.ts`: 170 dockings by 16 bridges, at most 10 docked at once; 2.97 kB).
+- T12. **The view's cars first** (TASK-734, format change, additive). Since TASK-726 the traffic
+  waits for the view's geometry, and the network (4.7 MB) and two slices (3.4 MB) followed whole
+  before the first car. A day's join now also holds `parts/` (`day.ts`, the format in its
+  comment), by blocks of 4 by 4 map tiles (8 km): a head (the network's meta, the cells'
+  hulls and neighbours, which blocks each slice has; 0.23 MB), each block's roads, each slice's
+  counts (departures and arrivals by tenth of a second) and each slice's pieces of trips by
+  block. A piece is a run of a sub-route's roads in the block with one road before and two
+  after, the keyframes while it can be on them, and the covered time at its start as the whole
+  slice sums it (a double), so it places a car exactly as the whole slice while the car is on
+  its own roads, and none else.
+  - The page sends the head and the blocks of the map tiles it wants (`view`); the worker asks
+    for those blocks' roads, the slice's counts and its parts, shows the cars once they are in
+    (the counts the whole slice's), then the whole network and slices as before; the parts go
+    when the whole slice is in. A hash waits for the whole slice; the time does not run into a
+    slice before it is in whole. A join without `parts/` is read as before, and a page before
+    this one reads the new join (its other files are unchanged).
+  - `bench/day-parts.ts` adds the parts to a built join (A2's: 16,624 files, 200 MB); `--day`
+    builds write them; `bench/tiles-pack.ts` copies them. The manifest counts them
+    (`day.parts`) without listing them: it is read before the view.
+  - Measured on the home line (50 Mbit/s, 40 ms; `a2/r2/726/tools/load-probe2.mjs`, two runs
+    each, A2's join of TASK-718): from the view complete to the first cars 3.8 to 4.0 s before,
+    1.1 to 1.2 s after at the opening view, 2.2 s (from 3.9 to 4.0) at the Hauptwache, 1.6 s
+    (from 3.7 to 3.8) at mid zoom; the traffic's bytes before the first cars (map tiles too,
+    the manifest aside) from 8.8 to 9.2 MB to 1.8 to 2.0 MB, 4.0 MB at mid zoom (8 blocks). The
+    rest of the gap is the main thread (a shader's link of about a second). The parts of all
+    96 slices, against the whole slices at 94,750 times (a step through each slice, its ends,
+    keyframes' times and just about them), give the same cars (every field), those of every
+    third block alone (read with only their own roads) the same cars on their roads, and the
+    same counts.
 
 ## Measured
 
