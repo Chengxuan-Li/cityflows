@@ -144,6 +144,8 @@ export function createLook(
   // roots, added as they are made and dropped as they leave.
   const roots = new Map<Object3D, StyleRole>();
   const parts: StyleParts = { roots };
+  /** TASK-735: whether a drawn style has drawn yet (`render`). */
+  let styledOnce = false;
 
   // The base ground (scene.ts: `plain` surroundings, no terrain).
   const groundMaterial = new MeshLambertMaterial({ color: palette.background });
@@ -250,6 +252,8 @@ export function createLook(
     if (drawn !== styles.selected) void styles.select(drawn, scene, parts);
     state.style = v.style;
   }
+  // TASK-735: the surfaces' code in the first programs where the first weather lays water or snow.
+  styles.setCover(wx.wantsCover(), scene, parts);
   applyVisual();
   listUnlit(scene);
   applyLight();
@@ -283,6 +287,7 @@ export function createLook(
       if (next !== visual || origin !== lightOrigin) {
         seasons.setVisual(next, origin);
         wx.setVisual(next);
+        styles.setCover(wx.wantsCover(), scene, parts);
         const changed = next !== visual;
         visual = next;
         lightOrigin = origin;
@@ -373,6 +378,7 @@ export function createLook(
         targetDirty = false;
       }
       wx.frame(renderer, target);
+      styles.setCover(wx.wantsCover(), scene, parts);
       clouds.opacity = wx.cloudOpacity;
       const next = ease.at(targetLight, performance.now());
       if (next !== light || wx.easing) {
@@ -402,6 +408,14 @@ export function createLook(
     },
     render(camera: PerspectiveCamera) {
       const drawn = styles.style;
+      // TASK-735: nothing until the first drawn style's programs are ready, rather than Standard:
+      // its programs (compiled at once as it drew, a few hundred ms of the main thread) drew only
+      // the first second or two of the page.
+      if (drawn === 'standard' && styles.selected !== 'standard' && !styledOnce) {
+        renderer.clear();
+        return;
+      }
+      styledOnce ||= drawn !== 'standard';
       // TASK-716: the last drawn frame for the wet surfaces' street (none in Standard).
       wx.beforeDraw(renderer, drawn === 'standard' ? null : styles.lastFrame);
       if (drawn === 'standard') {

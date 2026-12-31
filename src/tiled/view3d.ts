@@ -33,6 +33,7 @@ import { punctualityColours } from '../render/debug-geometry';
 import type { DemoCameraPose } from '../render/demo-camera';
 import { mapPalettes, markingThemes, style } from '../render/style';
 import { buildingMaterial } from '../render3d/context';
+import { hasThemedWalls } from '../render3d/facade-style';
 import {
   farBuildingMaterial,
   farDepthMaterial,
@@ -718,6 +719,18 @@ export function createView3d(
       return m.userData.lights as Record<'windowShare' | 'windowGlow', { value: number }>;
     },
   );
+  /** TASK-735: the near buildings' material with the design themes' code (context.ts
+   * `CF_THEMES`), for a tile with a themed wall, made for the first; its lights are the near
+   * buildings'. Every other tile's program goes without that code (half its compile). */
+  let themedBuildings: MeshLambertMaterial | null = null;
+  function themedMaterial() {
+    if (themedBuildings) return themedBuildings;
+    const plain = materials.detailedBuildings!.material as MeshLambertMaterial;
+    themedBuildings = buildingMaterial(palette.buildings.window, paletteAtlas.uniform, true);
+    themedBuildings.defines = { ...plain.defines, CF_THEMES: '' };
+    themedBuildings.userData.lights = plain.userData.lights;
+    return themedBuildings;
+  }
   // TASK-577: the glow over the light grid's settled land from far (night-glow.ts).
   const glowOverlay = createGlowOverlay();
   scene.add(glowOverlay.mesh);
@@ -1358,7 +1371,8 @@ export function createView3d(
         for (const attribute of [...Object.values(geometry.attributes), geometry.index!])
           tile.bytes += attribute.array.byteLength;
         tile.triangles += plain.index.length / 3;
-        const mesh = new Mesh(geometry, kind.material);
+        const themed = name === 'detailedBuildings' && hasThemedWalls(plain.attributes.uv?.array);
+        const mesh = new Mesh(geometry, themed ? themedMaterial() : kind.material);
         mesh.name = name;
         mesh.position.set(meta.origin.x, 0, meta.origin.z);
         mesh.renderOrder = kind.order;

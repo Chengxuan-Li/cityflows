@@ -3931,9 +3931,11 @@ export class Scene3D {
       0xffffff,
     );
     this.buildings.material.dispose();
+    // TASK-735: the themes' code compiled in where the city draws themes (geometry.ts).
     this.buildings.material = buildingMaterial(
       this.palette.buildings.window,
       geometry.context.palette,
+      this.source?.context?.themes === 'tagged',
     );
     this.buildings.material.side = DoubleSide;
     this.fadeBuildings();
@@ -5034,7 +5036,11 @@ export class Scene3D {
     if (!this.tileOrigin)
       buildings.geometry = this.buildingDetails ? context.detailedBuildings : context.buildings;
     buildings.material.dispose();
-    buildings.material = buildingMaterial(palette.buildings.window, context.palette);
+    buildings.material = buildingMaterial(
+      palette.buildings.window,
+      context.palette,
+      this.source?.context?.themes === 'tagged',
+    );
     buildings.material.side = DoubleSide;
     this.fadeBuildings();
     this.canvas.dataset.contextBuildMs = context.buildMs.toFixed(1);

@@ -702,6 +702,13 @@ export function createTiledWeather(
   let framed = false;
   /** TASK-716: whether the wet surfaces mirror the street this frame (street-reflections.ts). */
   let streetWanted = false;
+  /** TASK-735: whether the drawn styles' variants take the surfaces' code (style-pass.ts
+   * `setCover`): the surfaces' weather on and water or snow lying, or the weather laying some. */
+  let coverWanted = false;
+  const lays = (next: VisualSettings) => {
+    const t = coverTarget(weatherOf[next.weather]);
+    return next.surfaceWeather && Math.max(t.wet, t.puddles, t.snow) > 0;
+  };
 
   /** The fall's colour by the light drawn: the city's (the sky's horizon for rain, a white surface's
    * light for snow) and the street lamps' after dark. */
@@ -736,6 +743,8 @@ export function createTiledWeather(
       visual = next;
       preset = next.weather;
       targetAir = airOf(preset, next);
+      // (Before the first frame too: the first programs compile as the weather wants them.)
+      if (lays(next)) coverWanted = true;
     },
     /** The day clock's time, s (the surfaces move with it). */
     time(timeS: number) {
@@ -803,6 +812,8 @@ export function createTiledWeather(
       seasonUniforms.cfSnow.value = coverUniforms.cfxSnow.value = c.snow * on;
       seasonUniforms.cfWet.value = coverUniforms.cfxWet.value = c.wet * on;
       coverUniforms.cfxPuddle.value = c.puddles * on;
+      // (A thousandth: the amounts shown ease toward the state's and reach 0 only in the limit.)
+      coverWanted = lays(visual) || (on > 0 && Math.max(c.wet, c.puddles, c.snow) > 1e-3);
       coverUniforms.cfxRain.value = weatherOf[preset].precipitation === 'rain' ? 1 : 0;
       coverUniforms.cfxTime.value = (nowMs / 1000) % 1000;
       // TASK-716: the ploughed roads after snow are wet asphalt with a trace of slush; the banks
@@ -876,6 +887,10 @@ export function createTiledWeather(
      * (style-pass.ts `lastFrame`) while they are wanted; returns whether they draw this frame. */
     beforeDraw(renderer: WebGLRenderer, last: Parameters<StreetReflections['capture']>[1]) {
       return street.capture(renderer, last, camera, streetWanted);
+    },
+    /** TASK-735: whether the surfaces' code is wanted in the drawn styles' variants. */
+    wantsCover() {
+      return coverWanted;
     },
     /** For the page's tests: the amounts drawn. */
     stats() {

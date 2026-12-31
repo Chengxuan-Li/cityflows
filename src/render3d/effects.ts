@@ -22,6 +22,8 @@ import {
   type PerspectiveCamera,
   type Texture,
   type ToneMapping as ThreeToneMapping,
+  type Camera,
+  type Material,
   type WebGLRenderer,
 } from 'three';
 import {
@@ -542,10 +544,20 @@ export class FrameEffects {
     if (this.halfTarget.width !== width || this.halfTarget.height !== height)
       this.halfTarget.setSize(width, height);
     renderer.setRenderTarget(this.halfTarget);
-    this.half ??= this.material(halfFragment, {}, false);
-    this.pass(renderer, this.half, colour, depth, frame);
+    this.pass(renderer, this.halfPass(), colour, depth, frame);
     renderer.setRenderTarget(target);
-    let composite = this.composites.get(frame.toneMapped);
+    const composite = this.composite(frame.toneMapped);
+    composite.uniforms.halfSize!.value.set(width, height);
+    composite.uniforms.antialias!.value = antialias ? 1 : 0;
+    this.pass(renderer, composite, colour, depth, frame);
+  }
+
+  private halfPass() {
+    return (this.half ??= this.material(halfFragment, {}, false));
+  }
+
+  private composite(toneMapped: boolean) {
+    let composite = this.composites.get(toneMapped);
     if (!composite) {
       composite = this.material(
         compositeFragment,
@@ -554,13 +566,22 @@ export class FrameEffects {
           halfSize: { value: new Vector2() },
           antialias: { value: 0 },
         },
-        frame.toneMapped,
+        toneMapped,
       );
-      this.composites.set(frame.toneMapped, composite);
+      this.composites.set(toneMapped, composite);
     }
-    composite.uniforms.halfSize!.value.set(width, height);
-    composite.uniforms.antialias!.value = antialias ? 1 : 0;
-    this.pass(renderer, composite, colour, depth, frame);
+    return composite;
+  }
+
+  /** TASK-735: whether the passes' programs (`toneMapped`'s composite) are linked, as `draw`
+   * draws them over the renderer's current target; any not compiled yet starts, without waiting
+   * (style-pass.ts `passReady`). */
+  ready(renderer: WebGLRenderer, toneMapped: boolean) {
+    const target = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.halfTarget);
+    const half = passReady(renderer, this.scene, this.screen, this.halfPass());
+    renderer.setRenderTarget(target);
+    return passReady(renderer, this.scene, this.screen, this.composite(toneMapped)) && half;
   }
 
   dispose() {
@@ -569,4 +590,27 @@ export class FrameEffects {
     this.halfTarget.dispose();
     this.quad.geometry.dispose();
   }
+}
+
+/** TASK-735: whether `material`'s program, drawn on `scene`'s one mesh over the renderer's
+ * current target, is linked; one not compiled yet starts (the driver links it on its own threads,
+ * KHR_parallel_shader_compile). A frame that drew it unlinked waited for the link on the main
+ * thread (0.7 s for the model city's frame pass under ANGLE's Direct3D 11). */
+export function passReady(
+  renderer: WebGLRenderer,
+  scene: Scene,
+  camera: Camera,
+  material: Material,
+) {
+  const programOf = () =>
+    (renderer.properties.get(material) as { currentProgram?: { isReady(): boolean } })
+      .currentProgram;
+  if (!programOf()) {
+    const mesh = scene.children[0] as Mesh;
+    const own = mesh.material;
+    mesh.material = material;
+    renderer.compile(scene, camera);
+    mesh.material = own;
+  }
+  return programOf()?.isReady() !== false;
 }
