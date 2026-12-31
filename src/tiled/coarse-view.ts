@@ -64,7 +64,8 @@ const BUDGET_BYTES = 120e6;
  * largest step between two levels; so the far tier shows twice as far before it gives way (at
  * 0.12 px/m over Frankfurt, which the map showed alone). */
 const DETAIL_GAP = 2;
-const IN_FLIGHT = 8;
+/** Requests kept waiting in the source's queue (TASK-737: as view3d.ts `IN_FLIGHT`). */
+const IN_FLIGHT = 64;
 const ROAD_LIFT_M = 0.4;
 /** A coarse tile's ground in pieces a side, one a z14 square, for where it fills the detailed
  * levels' gaps (`fill`): a z12 tile's four, a z13 tile's two; a coarser tile has none (it fills

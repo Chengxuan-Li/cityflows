@@ -89,6 +89,12 @@ describe('PMTiles', () => {
     expect(opened.header.maxZoom).toBe(16);
     expect(reads).toEqual([[0, FIRST_BYTES]]);
     for (const t of tiles) expect(await opened.tile(t.z, t.x, t.y)).toEqual(t.data);
+    // TASK-737: where each lies, from the root alone.
+    for (const t of tiles) {
+      const at = opened.locate(t.z, t.x, t.y)!;
+      expect(archive.subarray(at.offset, at.offset + at.length)).toEqual(t.data);
+    }
+    expect(opened.locate(16, 1, 1)).toBeNull();
     expect(await opened.tile(16, 1, 1)).toBeNull();
     expect(await opened.tile(15, 17350, 10500)).toBeNull();
     // The same tiles in another order make the same bytes.
@@ -109,9 +115,14 @@ describe('PMTiles', () => {
     const archive = writeArchive(tiles, {}, gzip, [0, 0, 1, 1]);
     const { opened, reads } = await open(archive);
     expect(opened.header.leafLength).toBeGreaterThan(0);
+    // TASK-737: a tile behind a leaf not yet read is not located; once read, it is.
+    const t0 = tiles[0]!;
+    expect(opened.locate(t0.z, t0.x, t0.y)).toBeUndefined();
     for (let k = 0; k < tiles.length; k += 997) {
       const t = tiles[k]!;
       expect(await opened.tile(t.z, t.x, t.y)).toEqual(t.data);
+      const at = opened.locate(t.z, t.x, t.y)!;
+      expect(archive.subarray(at.offset, at.offset + at.length)).toEqual(t.data);
     }
     expect(await opened.tile(16, 29999, 20000)).toBeNull();
     // Each leaf read once.

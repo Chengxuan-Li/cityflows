@@ -1,5 +1,12 @@
 import { expect, test } from 'vitest';
-import { createFetchQueue, createLoader, RETRY_MS, Skipped, tilesInView } from './tiles';
+import {
+  createFetchQueue,
+  createLoader,
+  RETRY_MS,
+  Skipped,
+  tilesInView,
+  type SpanRead,
+} from './tiles';
 
 const grid = { origin: { x: -2000, y: -2000 }, tileM: 1000, cols: 4, rows: 4 };
 const all = new Set(
@@ -120,7 +127,7 @@ test('the fetch queue starts the best waiting request as a place frees, and drop
   const results = ['a', 'b', 'c', 'd', 'e'].map(run);
   // Two at once, in the order asked while places were free.
   expect(started).toEqual(['a', 'b']);
-  expect(queue.stats()).toEqual({ active: 2, waiting: 3, bytes: 0 });
+  expect(queue.stats()).toEqual({ active: 2, waiting: 3, bytes: 0, merged: 0 });
   // d is no longer wanted; c now comes first.
   priority.set('d', Infinity);
   priority.set('c', 0);
@@ -154,7 +161,7 @@ test('the fetch queue keeps the link free for better requests to come', async ()
   expect(started).toEqual(['x']);
   const high = [run('a', 1), run('b', 2), run('c', 3)];
   expect(started).toEqual(['x', 'a', 'b']);
-  expect(queue.stats()).toEqual({ active: 3, waiting: 2, bytes: 3e6 });
+  expect(queue.stats()).toEqual({ active: 3, waiting: 2, bytes: 3e6, merged: 0 });
   release.get('x')!();
   await low[0];
   await Promise.resolve();
@@ -296,7 +303,7 @@ test('the fetch queue cancels a running request no longer wanted; its place free
   queue.pump();
   release.get('c')!();
   await expect(c).resolves.toBe('c');
-  expect(queue.stats()).toEqual({ active: 0, waiting: 0, bytes: 0 });
+  expect(queue.stats()).toEqual({ active: 0, waiting: 0, bytes: 0, merged: 0 });
 });
 
 test('a failure of a running request that was not cancelled stays a failure', async () => {
@@ -340,4 +347,78 @@ test('the loader cancels a load a new want no longer names, and asks again once 
   for (let k = 0; k < 10; k++) await Promise.resolve();
   expect(loader.get('a')).toBe('a');
   expect(loader.requestOrder()).toEqual(['a', 'b', 'c', 'a']);
+});
+
+test('TASK-737: ranges of one file waiting side by side go as one request, each answered as it arrives', async () => {
+  const file = Uint8Array.from({ length: 100 }, (_, i) => i);
+  const reads: [string, number, number][] = [];
+  const finish: (() => void)[] = [];
+  // A read that hands over its first 25 bytes at once, the rest when finished.
+  const read: SpanRead = (name, offset, length, signal, progress) => {
+    reads.push([name, offset, length]);
+    const out = new Uint8Array(length);
+    out.set(file.subarray(offset, offset + Math.min(25, length)));
+    progress(out, Math.min(25, length));
+    return new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+      finish.push(() => {
+        out.set(file.subarray(offset, offset + length));
+        resolve(out);
+      });
+    });
+  };
+  const queue = createFetchQueue(1, () => Infinity, { read, gap: 4, within: 100, most: 1000 });
+  const priority = new Map([
+    ['a', 1],
+    ['b', 2],
+    ['c', 3],
+    ['far', 3],
+    ['late', 500],
+    ['other', 0],
+  ]);
+  const span = (key: string, f: string, offset: number, length: number) =>
+    queue.runSpan(() => priority.get(key)!, { file: f, offset, length });
+  // A task holds the one place while the ranges come in.
+  let free = () => {};
+  void queue.run(
+    () => -1,
+    () => new Promise<void>((resolve) => (free = resolve)),
+  );
+  const got: Record<string, Uint8Array | Error> = {};
+  const keep = (key: string) => (p: Promise<Uint8Array>) =>
+    p.then(
+      (b) => void (got[key] = b),
+      (e: Error) => void (got[key] = e),
+    );
+  keep('b')(span('b', 'x', 30, 10)); // after a, 2 bytes between
+  keep('a')(span('a', 'x', 10, 18));
+  keep('c')(span('c', 'x', 0, 10)); // just before a
+  keep('far')(span('far', 'x', 60, 30)); // 20 bytes past b: not merged
+  keep('late')(span('late', 'x', 40, 5)); // next to b, but its priority is too far behind
+  keep('other')(span('other', 'y', 40, 5)); // another file
+  free();
+  await new Promise((r) => setTimeout(r, 0));
+  // The best (another file's) first, alone.
+  expect(reads).toEqual([['y', 40, 5]]);
+  finish.shift()!();
+  await new Promise((r) => setTimeout(r, 0));
+  // Then a with c and b: one read of 0-40; c (bytes 0-10) is answered with the first bytes.
+  expect(reads[1]).toEqual(['x', 0, 40]);
+  expect(queue.stats().merged).toBe(2);
+  expect(Array.from(got.c as Uint8Array)).toEqual(Array.from(file.subarray(0, 10)));
+  expect(got.a).toBeUndefined();
+  finish.shift()!();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(Array.from(got.a as Uint8Array)).toEqual(Array.from(file.subarray(10, 28)));
+  expect(Array.from(got.b as Uint8Array)).toEqual(Array.from(file.subarray(30, 40)));
+  // Then far, then late, each alone.
+  expect(reads[2]).toEqual(['x', 60, 30]);
+  // No longer wanted while it runs: cancelled, and it ends as skipped.
+  priority.set('far', Infinity);
+  priority.set('late', Infinity);
+  queue.pump();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(got.far).toBeInstanceOf(Skipped);
+  expect(got.late).toBeInstanceOf(Skipped);
+  expect(queue.stats()).toMatchObject({ active: 0, waiting: 0 });
 });
