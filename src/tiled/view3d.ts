@@ -373,8 +373,16 @@ export interface View3dStats {
   /** TASK-726: the view's own tiles (the wanted ones in the camera's view, every layer) not yet
    * shown (not in the scene, or held back by its square's coarse level; a failed one counts as
    * done), and the packs in view not yet open (release.ts `viewPacks`). Both 0: the view is
-   * complete. */
-  view: { pending: number; packs: number; tiles: number; waiting: string[] };
+   * complete. TASK-732: the view's tiles, those pending, and of those the ones whose bytes are in
+   * (decoding, building or held back), by their class in the page's queue (release.ts
+   * `layerClass`, an array by class). */
+  view: {
+    pending: number;
+    packs: number;
+    tiles: number;
+    waiting: string[];
+    classes: { tiles: number[]; pending: number[]; arrived: number[] };
+  };
 }
 
 export interface Frame3d {
@@ -1587,33 +1595,50 @@ export function createView3d(
   let wantedInView: string[] = [];
   /** TASK-726: the view's own tiles not yet shown (stats().view; `waiting`, a few of them). */
   function viewState() {
+    const classes = {
+      tiles: [0, 0, 0, 0, 0, 0],
+      pending: [0, 0, 0, 0, 0, 0],
+      arrived: [0, 0, 0, 0, 0, 0],
+    };
     const waiting = wantedInView.filter((key) => {
-      if (loader.failed(key)) return false;
-      const tile = inScene.get(key);
-      if (!tile?.ready) return true;
-      const name = tile.layer;
-      if (name && layers.get(name)?.module.everyLevel) return false;
-      const sq = tile.far
-        ? farSquareOf.get(key)
-        : name
-          ? layerSquareOf.get(key)
-          : nearSquareOf.get(key);
-      return !detailShownIn(sq);
+      const cls = classOfKey.get(key) ?? 4;
+      classes.tiles[cls]!++;
+      const wait = waits(key);
+      if (wait) classes.pending[cls]!++;
+      if (wait && loader.has(key)) classes.arrived[cls]!++;
+      return wait;
     });
     return {
       pending: waiting.length,
       packs: source?.viewPacks() ?? 0,
       tiles: wantedInView.length,
       waiting: waiting.slice(0, 8),
+      classes,
     };
+  }
+  /** Whether a tile of the view is not yet shown. */
+  function waits(key: string) {
+    if (loader.failed(key)) return false;
+    const tile = inScene.get(key);
+    if (!tile?.ready) return true;
+    const name = tile.layer;
+    if (name && layers.get(name)?.module.everyLevel) return false;
+    const sq = tile.far
+      ? farSquareOf.get(key)
+      : name
+        ? layerSquareOf.get(key)
+        : nearSquareOf.get(key);
+    return !detailShownIn(sq);
   }
   /** TASK-726: the extensions' files let go (`EXTRAS_WAIT_MS`), and the wants in a row the view
    * was complete; the first frame's time. */
   let extrasOpened = false;
   let completeWants = 0;
   let firstFrameMs: number | null = null;
-  /** Each wanted tile's place in the page's one request queue (release.ts `priorityOf`). */
+  /** Each wanted tile's place in the page's one request queue (release.ts `priorityOf`), and its
+   * class there. */
   const priorityOfKey = new Map<string, number>();
+  const classOfKey = new Map<string, number>();
   function updateFrustum() {
     projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projScreen);
@@ -1877,6 +1902,7 @@ export function createView3d(
     // camera waited behind the ground round the target.
     const height = cam.y - cam.groundY;
     priorityOfKey.clear();
+    classOfKey.clear();
     // TASK-726: a coarse tile gives way to the detailed levels (every tile under it, the near
     // buildings too) only once the far, raster ground and far water tiles under it are all in
     // (`detailReady`), those out of the camera's view too: where it is refined and has not, those
@@ -1898,6 +1924,7 @@ export function createView3d(
           gate = true;
         }
       }
+      classOfKey.set(key, cls);
       const sq = squareOf(key);
       const waitedFor = gate && !!sq && detailIn(sq) && !detailShownIn(sq);
       priorityOfKey.set(

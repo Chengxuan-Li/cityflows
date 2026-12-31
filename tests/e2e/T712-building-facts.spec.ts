@@ -1,7 +1,5 @@
-import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
-import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import { pageErrors } from './helpers';
+import { expect, test } from '@playwright/test';
+import { pageErrors, serveTilesRoot } from './helpers';
 
 // TASK-712: a click on a building in Frankfurt's tiled 3D view shows what it is: its ref, its
 // values and where each came from; Escape or a click on the ground closes it, a drag picks nothing,
@@ -10,40 +8,6 @@ import { pageErrors } from './helpers';
 // trial root, `a2/r2/712/root`), served to the page from there, and is skipped without one.
 
 const root = process.env.CITYFLOWS_TILED_ROOT;
-
-/** Serves `root` to the page under /t712-tiles/, ranges included (the packs are read by range). */
-async function serveRoot(page: Page, dir: string) {
-  // By path: the page's own URL names the root in its query.
-  await page.route(
-    (url) => url.pathname.startsWith('/t712-tiles/'),
-    async (route) => {
-      const url = new URL(route.request().url());
-      const path = join(dir, decodeURIComponent(url.pathname.slice('/t712-tiles/'.length)));
-      if (!existsSync(path)) return route.fulfill({ status: 404, body: 'Not found' });
-      const fd = openSync(path, 'r');
-      try {
-        const size = fstatSync(fd).size;
-        const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
-        const start = range ? Number(range[1]) : 0;
-        const end = range && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
-        const body = Buffer.alloc(Math.max(0, end - start + 1));
-        readSync(fd, body, 0, body.length, start);
-        return route.fulfill({
-          status: range ? 206 : 200,
-          body,
-          headers: {
-            'content-type': path.endsWith('.json')
-              ? 'application/json'
-              : 'application/octet-stream',
-            ...(range && { 'content-range': `bytes ${start}-${end}/${size}` }),
-          },
-        });
-      } finally {
-        closeSync(fd);
-      }
-    },
-  );
-}
 
 test('T712 a click on a building shows its facts, and Escape, the ground or a drag as they should', async ({
   page,
@@ -54,7 +18,7 @@ test('T712 a click on a building shows its facts, and Escape, the ground or a dr
   );
   test.setTimeout(480_000);
   const errors = pageErrors(page);
-  await serveRoot(page, root!);
+  await serveTilesRoot(page, root!, '/t712-tiles/');
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/?city=a2&tiled&view=3d&tiles=/t712-tiles/&day=12:30&at=12:30');
   await page.waitForFunction(() => !!window.cityflowsTiled?.stats?.().view3d, null, {

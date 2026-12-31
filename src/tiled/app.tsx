@@ -25,6 +25,7 @@ import { TopBar } from '../ui/top-bar';
 import { shownVehicleLabels } from '../render/vehicle-labels';
 import type { Credit } from './release';
 import { VALUE_FIELDS, type BuildingPick, type ValueSource } from './building-pick';
+import { loadStatus, loadWords, type LoadStatus } from './load-status';
 import {
   createTiledView,
   exposeTiled,
@@ -150,6 +151,9 @@ export function TiledMap({
     loading: true,
     error: null,
   });
+  /** TASK-732: the loading status as last drawn (`loadRef`: as last worked out). */
+  const [load, setLoad] = useState<LoadStatus | null>(null);
+  const loadRef = useRef<LoadStatus | null>(null);
 
   useEffect(() => {
     const view = createTiledView(canvasRef.current!, canvas3dRef.current!, base, atS, initialMode, {
@@ -162,6 +166,7 @@ export function TiledMap({
       onBuilding: setBuilding,
     });
     setView(view);
+    loadRef.current = null;
     let live = true;
     void view.credits.then((list) => live && setCredits(list));
     const setMode = (next: ViewMode) => {
@@ -242,6 +247,9 @@ export function TiledMap({
       setStatus((was) =>
         was.loading === loading && was.error === s.error ? was : { loading, error: s.error },
       );
+      const next = loadStatus(s, loadRef.current, performance.now());
+      loadRef.current = next;
+      setLoad((was) => (was && sameLoad(was, next) ? was : next));
     }, 100);
     return () => {
       live = false;
@@ -274,11 +282,6 @@ export function TiledMap({
         style={{ position: 'absolute', inset: 0 }}
       />
       <div ref={vehicleLabelsRef} className="map-vehicle-labels" hidden={mode !== '3d'} />
-      {status.loading && !status.error && (
-        <p className="building-3d" role="status">
-          Loading the region…
-        </p>
-      )}
       {status.error && (
         <div className="map-error" role="alert">
           {status.error}
@@ -297,6 +300,7 @@ export function TiledMap({
         {isPreview && (
           <small className="chip preview-note">Preview: unreleased features from main</small>
         )}
+        {load && !load.gone && <LoadStatusChip status={load} />}
       </div>
       <div className="map-corner end">
         <button
@@ -331,6 +335,36 @@ export function TiledMap({
         )}
       </div>
     </>
+  );
+}
+
+/** Whether two loading statuses draw the same. */
+const sameLoad = (a: LoadStatus, b: LoadStatus) =>
+  a.stage === b.stage &&
+  Math.round(a.fraction * 100) === Math.round(b.fraction * 100) &&
+  a.stalled === b.stalled &&
+  a.failed === b.failed &&
+  a.gone === b.gone;
+
+/** TASK-732: the loading status, docked over the map's bottom-left corner (not over the view): the
+ * stage in words, announced politely, and a thin bar; "Done" for a moment once the view is complete
+ * and the cars run, then gone. A stall or an error stays and says so. */
+function LoadStatusChip({ status }: { status: LoadStatus }) {
+  const state = status.failed ? 'failed' : status.stalled ? 'stalled' : status.stage;
+  return (
+    <div className="chip load-status" data-stage={status.stage} data-state={state}>
+      <span role="status">{loadWords(status)}</span>
+      <span
+        className="load-bar"
+        role="progressbar"
+        aria-label="Loading the region"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(status.fraction * 100)}
+      >
+        <span style={{ transform: `scaleX(${status.fraction})` }} />
+      </span>
+    </div>
   );
 }
 

@@ -4750,3 +4750,73 @@ h4.section-label {
 .map-corner .day-time input[type='range'] {
   width: 140px;
 }
+
+/* TASK-732: a tiled region's loading status (src/tiled/app.tsx), docked over the bottom-left
+   corner's chips (on a phone, under them at the top): never over the view itself, and nothing
+   beside it moves when it goes. */
+.map-corner .load-status {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.load-status .load-bar {
+  position: relative;
+  width: 56px;
+  height: 3px;
+  overflow: hidden;
+  background: var(--ui-border-subtle);
+}
+
+.load-status .load-bar > span {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  background: var(--ui-accent);
+  transition: transform 300ms ease-out;
+}
+
+.map-corner .load-status[data-state='stalled'] {
+  border-color: var(--ui-warning);
+  color: var(--ui-warning);
+}
+
+.load-status[data-state='stalled'] .load-bar > span {
+  background: var(--ui-warning);
+}
+
+.map-corner .load-status[data-state='failed'] {
+  border-color: var(--danger-edge);
+  color: var(--danger-text);
+}
+
+.load-status[data-state='failed'] .load-bar > span {
+  background: var(--danger-text);
+}
+
+/* Done shows a moment, then fades (load-status.ts `GONE_MS` takes it away). */
+.map-corner .load-status[data-state='done'] {
+  opacity: 0;
+  transition: opacity 400ms ease-in 1200ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .load-status .load-bar > span {
+    transition: none;
+  }
+
+  .map-corner .load-status[data-state='done'] {
+    transition-duration: 0s;
+  }
+}
+
+@media (max-width: 600px) {
+  .map-corner .load-status {
+    top: calc(100% + 6px);
+    bottom: auto;
+  }
+}
