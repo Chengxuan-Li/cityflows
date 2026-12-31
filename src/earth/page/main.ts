@@ -138,10 +138,16 @@ const draws = new WhoDraws<AppView, { camera: Camera; soon?: Camera }>(
 let touched = false;
 for (const name of ['pointerdown', 'keydown', 'wheel'])
   window.addEventListener(name, () => (touched = true), { once: true });
-/** The globe beside the text of the first page, for the page's size now. */
+/** The globe beside the text of the first page, for the page's size now. A link opens without that text
+ * (earth.html): it is measured as it will stand on the way back to the globe. */
 function besideText() {
   const { clientWidth: width, clientHeight: height } = element('map');
+  const { dataset } = document.body;
+  const now = { ...dataset };
+  dataset.at = 'globe';
+  delete dataset.land;
   const text = document.querySelector('.ask')!.getBoundingClientRect();
+  Object.assign(dataset, now);
   const foot = document.querySelector<HTMLElement>('.credits')!.offsetHeight;
   return globeBeside(text, { width, height }, foot, discPx(START, height));
 }
@@ -187,14 +193,17 @@ const town = new TownLayer({
   reachOf: furthestBlocksM,
   ground,
 });
-const blocks = new BlocksLayer(town);
+const blocks = new BlocksLayer(
+  town,
+  () => draws.app,
+  () => ({ pending, endZoom: bound?.zoom }),
+);
 map.on('load', () => {
   map.addLayer(town, FIRST_NAMES);
   map.addLayer(blocks, town.id);
-  coverBlocks();
 });
 map.once('load', () => {
-  sparing(map, MAP_SOURCE, () => bound && { slow: slowLink });
+  sparing(map, MAP_SOURCE, () => (bound ? { slow: slowLink } : wider ? { wider } : undefined));
   nearOnly(map, COVER.protocol, () => !!bound);
 });
 let compiledAhead = () => 0;
@@ -279,16 +288,9 @@ const blockStream = new BlockStream({
   // On a slow link not before the map wants the same tiles.
   from: () => (slowLink ? BLOCKS_Z : BLOCKS_FROM),
   far: hasTowns,
-  stands: (tile) => town.hasRisen(tile),
+  stands: (tile) => (draws.app?.town ?? town).hasRisen(tile),
 });
 blocks.onSpent = (tile) => blockStream.drop(tile);
-/** The blocks under the app's scene are neither drawn nor loaded; as it goes they are there again. */
-function coverBlocks() {
-  if (!map.getLayer(blocks.id)) return;
-  map.setLayoutProperty(blocks.id, 'visibility', draws.covered ? 'none' : 'visible');
-  if (draws.covered) blockStream.rest();
-  else if (draws.byApp) look();
-}
 let regional: Rules | undefined;
 const region = new Region({
   countryAt,
@@ -362,6 +364,9 @@ const cameraOf = (view: View): Camera => ({
   minZoom: MIN_ZOOM,
 });
 const ahead = new Ahead();
+/** By how many zooms the view of a visitor who zooms out fast is wider in a moment; else 0. */
+let wider = 0;
+const FAST_OUT = 1;
 /** Has the ground cover round a view read that begins to zoom out of a town: the map asks for it too
  * late, and piece by piece. */
 function coverRound(camera: Camera) {
@@ -372,9 +377,10 @@ const look = () => {
   const camera = cameraOf(bound ?? viewOf());
   if (bound || !map.isMoving()) ahead.rest();
   const soon = bound ? camera : ahead.of(camera, performance.now());
+  wider = camera.zoom - soon.zoom >= FAST_OUT ? camera.zoom - soon.zoom : 0;
   draws.see({ camera, soon });
   // In a flight they come after the first buildings (`readAhead`).
-  if (!bound && !draws.covered) {
+  if (!bound) {
     if (camera.zoom >= HOUSES_FROM && soon.zoom < HOUSES_FROM) coverRound(soon);
     blockStream.setView(camera, soon);
   }
@@ -416,6 +422,8 @@ element('search-credits').replaceChildren(
   }),
 );
 
+/** The map of a link's view is not there yet. */
+let opens = !!start;
 /** Buildings of the place are on their way and none stands yet. */
 const wait = new LongWait(tell);
 
@@ -423,28 +431,40 @@ function tell() {
   const near = map.getZoom() >= CHOOSING_ZOOM || bound !== undefined;
   document.body.dataset.at = near ? 'town' : 'globe';
   // Nearer than this the map lies under the heading, which is told apart from the dark sky only.
-  document.body.toggleAttribute('data-land', hasGrown(firstGlobe, discNow()));
-  element('place').hidden = !near;
+  const land = hasGrown(firstGlobe, discNow());
+  document.body.toggleAttribute('data-land', land);
+  document.body.toggleAttribute('data-loading', opens && (near || land));
   element('place-name').textContent = place?.name ?? coordinates(bound ?? viewOf());
   const { givenUp, nextMs } = draws.byApp
     ? { givenUp: !!draws.app?.failing(), nextMs: undefined }
     : stream.failing;
+  const waits = draws.byApp ? !!draws.app?.waiting() : pending > 0;
   element('place-state').textContent = bound
     ? 'On the way'
-    : nextMs !== undefined
-      ? 'Some buildings could not be loaded. Trying again.'
-      : pending
-        ? 'Buildings are going up'
-        : givenUp
-          ? 'Some buildings could not be loaded.'
-          : '';
-  element('retry').hidden = !givenUp || nextMs !== undefined || pending > 0 || !!bound;
-  wait.waiting = (pending > 0 || nextMs !== undefined) && !town.report().tiles;
+    : opens
+      ? 'Loading the map'
+      : nextMs !== undefined
+        ? 'Some buildings could not be loaded. Trying again.'
+        : waits
+          ? 'Buildings are going up'
+          : givenUp
+            ? 'Some buildings could not be loaded.'
+            : '';
+  element('retry').hidden = !givenUp || nextMs !== undefined || waits || !!bound;
+  wait.waiting = opens || ((waits || nextMs !== undefined) && !town.report().tiles);
   element('slow').hidden = !wait.isLong;
 }
 
 const discNow = () =>
   discPx({ zoom: map.getZoom(), lat: map.getCenter().lat }, map.getContainer().clientHeight);
+// A link's place is named while its map loads. An address that names none opens as the globe.
+if (start) tell();
+else {
+  document.body.dataset.at = 'globe';
+  delete document.body.dataset.land;
+  delete document.body.dataset.loading;
+}
+
 /** Moves the map's element, so that the globe stands beside the text while it is small. */
 function moveAside() {
   const { clientWidth: width, clientHeight: height, style } = map.getContainer();
@@ -516,7 +536,7 @@ if (inApp) {
       onNews: tell,
       ...(startLight && { light: startLight }),
       onLight: keepAddress,
-      onCover: coverBlocks,
+      onCover: () => map.triggerRepaint(),
       toGlobe: () => goTo({ ...START, ...middleOf(viewOf()), zoom: firstZoom() }),
       giveUp: () => draws.own(),
     });
@@ -589,7 +609,7 @@ async function readAhead(view: View) {
   const end = cameraOf(view);
   // They weigh a tenth of what the streets under them do, and stand for the town until all is there.
   const wide = { ...end, zoom: Math.min(view.zoom, BLOCKS_Z) };
-  if (hasTowns && !draws.covered) blockStream.setView(wide, wide, true);
+  if (hasTowns) blockStream.setView(wide, wide, true);
   const buildings =
     view.zoom >= MIN_ZOOM && !draws.byApp ? fetchTileFirst(z, x, y).catch(() => {}) : undefined;
   slowIs(false);
@@ -601,7 +621,7 @@ async function readAhead(view: View) {
   clearTimeout(late);
   if (bound !== view) return;
   // On the way down the view is wider than where it ends.
-  if (!draws.covered) blockStream.setView(end, slowLink && !hasTowns ? end : wide);
+  blockStream.setView(end, slowLink && !hasTowns ? end : wide);
   const way = above.filter(({ z }) => z > map.getZoom());
   if (!slowLink) return void read([...round, ...way], 'low');
   // The few light ones of the way are over before the others are needed.
@@ -640,8 +660,8 @@ function goTo(view: View, chosen?: Place, link?: string) {
     features: [],
     builds: [],
   });
-  // Those that are built first.
-  const under = tilesInView(cameraOf(view)).slice(0, LANDING_TILES);
+  // Those that are built first. The app's scene has none: its trees would end with them in the wood.
+  const under = draws.byApp ? [] : tilesInView(cameraOf(view)).slice(0, LANDING_TILES);
   blocks.landing = new Set(under.map(tileKey));
   if (view.zoom >= MIN_ZOOM) look();
   // After the tiles of the place before are given up, and before one of this place is built.
@@ -700,6 +720,7 @@ map.once('load', () => {
   // A tile's streets are drawn when the letters of its names are there. The globe needs none of
   // these, and on a slow link they would be asked for in the middle of the flight.
   for (const url of LETTERS) fetch(url, { priority: 'low' }).catch(() => {});
+  opens = false;
   if (start) times.arrived = performance.now();
   if (start?.place || start?.rules || opening.zoom >= RULES_ZOOM)
     rules.choose(opening, start?.place, start?.rules);
