@@ -62,6 +62,7 @@ const colours = {
   wood: '#c6d5b3',
   sand: '#f0e6c8',
   rock: '#e0dcd4',
+  bare: '#e9e3d3',
   ice: '#f7fafb',
   water: '#a0c7d8',
   road: '#ffffff',
@@ -93,6 +94,8 @@ const near = {
   wood: '#6b8336',
   sand: '#cbb283',
   rock: '#9e917b',
+  /** Dry open ground without a use: between the rock and the sand. */
+  bare: '#a79a76',
   ice: '#e4e8e8',
   water: '#455657',
   road: '#857a6a',
@@ -275,6 +278,21 @@ const COVERS: [name: keyof typeof near, classes: string[], subclasses?: string[]
   ['ice', ['ice']],
 ];
 
+/** The same kinds by Overture's land cover (../tiles/cover.ts), which knows the whole land: where the
+ * map has no use of the land, in most of the open country outside Europe and in much of it, the ground
+ * would be of the one colour of the land. Under all that the map knows. */
+const OPEN: [name: keyof typeof near, subtypes: string[]][] = [
+  ['field', ['crop']],
+  ['meadow', ['grass', 'moss']],
+  ['scrub', ['shrub']],
+  ['bare', ['barren']],
+  ['wood', ['forest', 'mangrove']],
+  ['grass', ['wetland']],
+  ['ice', ['snow']],
+];
+/** The layers of the land cover: the open ground by its kinds, and what is built up. */
+export const COVER_GROUND = [...OPEN.map(([name]) => `open-${name}`), TOWN_GROUND[2]];
+
 function townsLayers(): FillLayerSpecification[] {
   const tints = townTints(true) as Record<string, ExpressionSpecification>;
   const its = { source: TOWNS.protocol, minzoom: TOWNS.minzoom };
@@ -323,6 +341,17 @@ export function mapStyle(towns = false): StyleSpecification {
         'raster-saturation': 0.15,
       },
     },
+    ...OPEN.map(([name, subtypes]) => ({
+      ...fill(
+        `open-${name}`,
+        COVER_LAYER,
+        ground(name),
+        ['in', ['get', 'subtype'], ['literal', subtypes]],
+        zoomed(1, COVER.minzoom, 0, COVER.minzoom + 0.4, 1),
+      ),
+      source: COVER.protocol,
+      minzoom: COVER.minzoom,
+    })),
     // Under the woods and fields: the bounds of a suburb take in what lies round it.
     {
       ...fill(

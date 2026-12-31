@@ -5,6 +5,7 @@ import { onTheGround } from '../../src/earth/page/far-look';
 import { BLOCKS_FROM } from '../../src/earth/page/handover';
 import {
   COVER,
+  COVER_GROUND,
   mapStyle,
   TOWN_GROUND,
   TOWNS_GROUND,
@@ -83,6 +84,31 @@ it('tints what is built up by two sources, both under woods and water', () => {
     expect(order.indexOf(id)).toBeLessThan(order.indexOf('cover-wood'));
   }
   expect(sources[COVER.protocol]).toMatchObject({ tiles: ['cover://{z}/{x}/{y}'] });
+});
+
+it('has the open ground of the land cover under all that the map knows, every kind in a layer', () => {
+  const order = layers.map(({ id }) => id);
+  const open = layers.filter(({ id }) => id.startsWith('open-'));
+  expect([...open.map(({ id }) => id), TOWN_GROUND[2]]).toEqual(COVER_GROUND);
+  const kinds = new Set<string>();
+  for (const layer of open) {
+    expect(layer).toMatchObject({ type: 'fill', source: COVER.protocol, minzoom: COVER.minzoom });
+    expect(order.indexOf(layer.id)).toBeGreaterThan(order.indexOf('relief'));
+    expect(order.indexOf(layer.id)).toBeLessThan(order.indexOf(TOWN_GROUND[2]));
+    // Near the ground in the colour of the map's own layer of that kind.
+    expect(near(layer.id)).toBe(
+      layer.id === 'open-bare' ? 0xa79a76 : near(`cover-${layer.id.slice('open-'.length)}`),
+    );
+    const [, , [, subtypes]] = (layer as { filter: [string, unknown, [string, string[]]] }).filter;
+    for (const subtype of subtypes) {
+      expect(kinds.has(subtype), subtype).toBe(false);
+      kinds.add(subtype);
+    }
+  }
+  // Overture's subtypes but the built-up ground, which has its own layer.
+  expect([...kinds].sort()).toEqual(
+    ['barren', 'crop', 'forest', 'grass', 'mangrove', 'moss', 'shrub', 'snow', 'wetland'].sort(),
+  );
 });
 
 describe('with an archive of towns', () => {
