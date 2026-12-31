@@ -15,12 +15,14 @@ import { buildMapContext } from '../../render3d/geometry';
 import { cityHeights } from '../../render3d/heights';
 import type { City } from '../../schema/city';
 import type { Rules } from '../contract';
+import { extentOf } from './piece';
 import type { BuiltPiece } from './wire';
 
 /** The city as the scene takes it. */
 export const sourceOf = (city: City, rules: Rules): CityGeometry => ({
   ...city,
   look: lookOf(rules),
+  ...(city.terrain && { groundMeets: extentOf(city) }),
 });
 
 export function meshesOf(
@@ -36,7 +38,7 @@ export function meshesOf(
   }));
   const drawn = withRoundaboutIslands(withUnlabelledGarages(source));
   const heights = cityHeights(compiled, drawn);
-  const context = buildMapContext(compiled, drawn, heights, false, mapPalettes.light);
+  const context = buildMapContext(compiled, drawn, heights, !!drawn.terrain, mapPalettes.light);
   const houses = context.detailedBuildings;
   // Where there is none, the mesh has no directions.
   if (houses.getAttribute('normal')) smoothFacadeNormals(houses);

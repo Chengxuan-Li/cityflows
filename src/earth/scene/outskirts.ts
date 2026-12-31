@@ -53,6 +53,8 @@ export class Outskirts {
     workers: number,
     /** What the tiles' meshes may hold, bytes; the least wanted are dropped first. */
     private readonly room: () => number,
+    /** The ground has its heights. */
+    private readonly terrain = false,
   ) {
     // Their script is loaded with the page, not once the first tile is wanted.
     for (let i = 0; i < workers; i++) this.start((this.pool[i] = {}));
@@ -161,6 +163,7 @@ export class Outskirts {
         ...(rules && { rules }),
         ...(place && { place }),
         ...(look && { look }),
+        ...(this.terrain && { terrain: true }),
       };
       free.worker!.postMessage(request);
     }

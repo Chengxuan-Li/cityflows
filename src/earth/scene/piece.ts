@@ -10,6 +10,7 @@ import type { City, ContextAreaFeature } from '../../schema/city';
 import type { Rules, TileFeatures } from '../contract';
 import { ruledBuildings } from '../rules/apply';
 import { drivesLeft } from './driving-side';
+import { pieceLand, type HeightAt } from './land';
 import { overTheEdge, type Extent } from './open-water';
 import { PIECE_M } from './piece-size';
 import { EARTH_M, lonLatToUnit, unitToLonLat, WORLD, type Box, type Unit } from './streets/facts';
@@ -36,6 +37,8 @@ export interface PieceInput {
   rules: Rules;
   /** Where the piece lies (ISO 3166-1 alpha-2); absent, as its tiles say. */
   country?: string;
+  /** How high the ground lies; absent, it is level. */
+  heights?: HeightAt;
 }
 export interface Piece {
   city: City;
@@ -122,7 +125,7 @@ function insideOf([ax, ay]: Unit, [bx, by]: Unit, { minX, minY, maxX, maxY }: Bo
 }
 
 export function pieceOf(
-  { box, streets: given, tiles, rules, country: known }: PieceInput,
+  { box, streets: given, tiles, rules, country: known, heights }: PieceInput,
   told: Told = () => {},
 ): Piece {
   const [first] = tiles;
@@ -160,6 +163,7 @@ export function pieceOf(
       told('import');
       const city = imported.city;
       if (country) city.country = country.toLowerCase();
+      if (heights) city.terrain = pieceLand(city.geo!.origin, extentOf(city), heights);
       dropDemand(city);
       const others = (city.context?.features ?? []).filter((f) => f.class !== 'building');
       city.context = { ...city.context, features: [...others, ...buildingsOf(city, tiles, rules)] };

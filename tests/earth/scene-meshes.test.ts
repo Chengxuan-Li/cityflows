@@ -11,7 +11,7 @@ import {
   specimenHouses,
   specimenStreets,
 } from '../../src/earth/scene/specimen';
-import { fovAt, SCENE_FOV, sceneView } from '../../src/earth/scene/view';
+import { fovAt, overTheGround, SCENE_FOV, sceneView } from '../../src/earth/scene/view';
 import { pieceReceiver, sendPiece } from '../../src/earth/scene/wire';
 
 const { box, mPerUnit } = groundOf(SPECIMEN_AT, SPECIMEN_M);
@@ -104,6 +104,19 @@ describe('the map’s camera in the scene', () => {
     expect(view).toMatchObject({ centre: { x: 0, y: 0 }, pitch: 40, bearing: -30 });
     // 512 pixels to a tile of 40,075 km over 2^16, at the latitude's scale.
     expect(view.zoom).toBeCloseTo((512 * 65536) / (40_075_017 * geo.scale), 4);
+  });
+  it('stands over a slope behind it, and as it was wanted elsewhere', () => {
+    // 900 px at 0.45 to a metre: 2.4 km off, 10 degrees over the horizon, so 420 m up.
+    const view = { centre: { x: 0, y: 0 }, zoom: 0.45, pitch: 10, bearing: 0 };
+    expect(overTheGround(view, 900, 600, () => 600)).toBe(10);
+    // It lies to the south, where the ground rises by half.
+    const slope = ({ y }: { y: number }) => 600 + Math.max(0, y) / 2;
+    const pitch = (overTheGround(view, 900, 600, slope) * Math.PI) / 180;
+    const away = 900 / (2 * Math.tan(Math.PI / 8) * 0.45);
+    const over = away * Math.sin(pitch) - (away * Math.cos(pitch)) / 2;
+    expect(over).toBeGreaterThan(19.9);
+    expect(over).toBeLessThan(25);
+    expect(overTheGround({ ...view, bearing: 180 }, 900, 600, slope)).toBe(10);
   });
   it('opens as the scene’s over a town only', () => {
     expect(fovAt(12)).toBe(SCENE_FOV);

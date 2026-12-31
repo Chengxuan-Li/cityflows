@@ -105,11 +105,11 @@ import { streetParts, type buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
 import { vehicleRegion } from './vehicle-models';
 import { buildWalkSignals, Walkers3D } from './walkers';
-import { clipGround, groundMesh, openGround } from './terrain';
+import { clipGround, groundMeshParts, openGround } from './terrain';
 import { lotGeometry } from './stalls';
 import { stripGeometry } from './strips';
 import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
-import { blendBands, buildTerrainGround } from './context';
+import { blendBands, buildTerrainGround, terrainGroundParts } from './context';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
 import { groundTier, setGroundTier } from './ground-depth';
@@ -1132,18 +1132,29 @@ export class Scene3D {
     const width = Math.max(100, box.max.x - box.min.x + 500),
       depth = Math.max(100, box.max.z - box.min.z + 500);
     const grid = renderedSource.terrain;
-    const bounds = {
-      minX: Math.min(box.min.x - 250, grid?.originM.x ?? Infinity),
-      minY: Math.min(box.min.z - 250, grid?.originM.y ?? Infinity),
-      maxX: Math.max(
-        box.max.x + 250,
-        grid ? grid.originM.x + (grid.cols - 1) * grid.cellM : -Infinity,
-      ),
-      maxY: Math.max(
-        box.max.z + 250,
-        grid ? grid.originM.y + (grid.rows - 1) * grid.cellM : -Infinity,
-      ),
-    };
+    const within = grid && this.standsWithin;
+    // The grid's line nearest the edge of what stands here: round it another ground goes on.
+    const line = (v: number, origin: number) =>
+      origin + Math.round((v - origin) / grid!.cellM) * grid!.cellM;
+    const bounds = within
+      ? {
+          minX: line(within.min.x, grid.originM.x),
+          minY: line(within.min.y, grid.originM.y),
+          maxX: line(within.max.x, grid.originM.x),
+          maxY: line(within.max.y, grid.originM.y),
+        }
+      : {
+          minX: Math.min(box.min.x - 250, grid?.originM.x ?? Infinity),
+          minY: Math.min(box.min.z - 250, grid?.originM.y ?? Infinity),
+          maxX: Math.max(
+            box.max.x + 250,
+            grid ? grid.originM.x + (grid.cols - 1) * grid.cellM : -Infinity,
+          ),
+          maxY: Math.max(
+            box.max.z + 250,
+            grid ? grid.originM.y + (grid.rows - 1) * grid.cellM : -Infinity,
+          ),
+        };
     // TASK-198: a polygon import's ground is its boundary ring, the city's natural edge; on
     // terrain (TASK-201) the terrain ground cut to that ring.
     const ring = renderedSource.geo?.boundary?.map(([lon, lat]) =>
@@ -1152,8 +1163,8 @@ export class Scene3D {
     this.ground = new Mesh(
       renderedSource.terrain
         ? ring
-          ? clipGround(groundMesh(terrain, bounds, -0.04), ring)
-          : groundMesh(terrain, bounds, -0.04)
+          ? clipGround(yield* groundMeshParts(terrain, bounds, -0.04), ring)
+          : yield* groundMeshParts(terrain, bounds, -0.04)
         : ring
           ? new ShapeGeometry(new Shape(ring.map(({ x, y }) => new Vector2(x, -y))))
           : new PlaneGeometry(width, depth),
@@ -1184,7 +1195,8 @@ export class Scene3D {
     if (grid) {
       const surface = this.ground.geometry.clone().translate(0, 0.015, 0);
       const islands = withRoundaboutIslands(source);
-      this.terrainGround = buildTerrainGround(
+      yield;
+      this.terrainGround = yield* terrainGroundParts(
         surface,
         withAllotmentAreas(islands.context?.features ?? [], islands),
         this.palette,
@@ -2652,7 +2664,7 @@ export class Scene3D {
     this.canvas.dataset.buildingDetails = String(enabled);
   }
 
-  setView(centre: Vec2, zoom: number, pitch = 55, bearing = 0) {
+  setView(centre: Vec2, zoom: number, pitch = 55, bearing = 0, heightM?: number) {
     this.controls.maxPolarAngle = maxPolarAngle;
     this.targetLiftM = 0;
     // Consume and clear the previous gesture before installing the next view.
@@ -2660,7 +2672,7 @@ export class Scene3D {
     this.controls.enableDamping = false;
     this.controls.update();
     this.controls.enableDamping = damping;
-    const ground = this.geometry?.heights.terrain.groundAt(centre.x, centre.y) ?? 0;
+    const ground = heightM ?? this.geometry?.heights.terrain.groundAt(centre.x, centre.y) ?? 0;
     this.controls.target.set(centre.x, ground, centre.y);
     const distance =
       this.canvas.clientHeight / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * zoom);
@@ -3106,6 +3118,7 @@ export class Scene3D {
     // Reuse an unchanged light map. Moving vehicles always refresh their shadows.
     const cacheShadows =
       Boolean(this.geometry?.heights.terrain.grid) &&
+      !this.outside.children.length &&
       this.vehicles.mesh.count === 0 &&
       this.walkers.mesh.count === 0;
     const shadowView = [

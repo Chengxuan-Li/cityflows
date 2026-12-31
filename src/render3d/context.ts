@@ -1233,7 +1233,11 @@ export function blendBands(material: Material) {
 }
 
 /** Split the shared terrain by context boundaries, keeping one colour pass and exact heights. */
-export function buildTerrainGround(
+export const buildTerrainGround = (...args: Parameters<typeof terrainGroundParts>) =>
+  finish(terrainGroundParts(...args));
+
+/** `buildTerrainGround`, a little at a time (steps.ts). */
+export function* terrainGroundParts(
   ground: BufferGeometry,
   features: readonly ContextFeature[],
   palette: MapPalette = mapPalettes.light,
@@ -1301,6 +1305,7 @@ export function buildTerrainGround(
   const background = new Color(palette.background);
   const green = new Color(palette.context.green);
   for (let i = 0; i < count; i += 3) {
+    if (i % 1500 === 1497) yield;
     const ids = [0, 1, 2].map((j) => ground.index?.getX(i + j) ?? i + j);
     const vertices = ids.map((j) => ({ x: p.getX(j), y: p.getZ(j), h: p.getY(j) }));
     const [a, b, c] = vertices as [

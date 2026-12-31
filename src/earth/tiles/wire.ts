@@ -3,6 +3,7 @@ import type { SourceState, TilesStats } from '.';
 import type { TileId } from '../contract';
 import type { Blocks } from '../build/blocks';
 import type { CoarseId } from '../page/footprint';
+import type { FarLand } from '../scene/land';
 import type { Where } from './country';
 import type { PackedFeatures } from './packed';
 
@@ -20,6 +21,8 @@ export interface Asked {
   towns: { give: CoarseId; get: ArrayBuffer };
   /** How high the ground of a tile lies (elevation.ts), as a picture for the map. */
   elevation: { give: CoarseId; get: ArrayBuffer | ImageBitmap };
+  /** The land round a town as far as it is seen (scene/land.ts). */
+  farLand: { give: { lon: number; lat: number; reachM: number }; get: FarLand };
   country: { give: { lon: number; lat: number }; get: Where };
   warm: { give: undefined; get: undefined };
 }

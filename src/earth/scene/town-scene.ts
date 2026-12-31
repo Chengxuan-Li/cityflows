@@ -2,6 +2,7 @@
  * round it in the same look, from where the map's camera is. The map stays what the visitor moves. */
 import type { Map as GlMap } from 'maplibre-gl';
 import { createGeoReference, type GeoReference } from '../../geo/projection';
+import type { Vec2 } from '../../geo/vec2';
 import { labelLayersOf } from '../../render/labels';
 import { paintedCity } from '../../render/road-paint';
 import { mapPalettes } from '../../render/style';
@@ -15,7 +16,7 @@ import { Around } from './around';
 import { clockS, lightWithin, type SceneLimits } from './light';
 import { sourceOf } from './meshes';
 import { extentOf } from './piece';
-import { sceneView } from './view';
+import { overTheGround, sceneView } from './view';
 
 /** What a frame may spend on building the scene, ms. */
 const SLICE_MS = 12;
@@ -58,6 +59,8 @@ export class TownScene {
     private readonly map: GlMap,
     private readonly viewOf: () => View,
     limits: SceneLimits,
+    /** The ground has its heights. */
+    private readonly terrain: boolean,
     /** The graphics card gave the scene up. */
     lost: (why: string) => void,
   ) {
@@ -203,7 +206,7 @@ export class TownScene {
       if (took > LONG_MS) long.push([part, Math.round(took)]);
       return done;
     };
-    const parts = scene.buildCity(compiled, source, false, true, piece.made);
+    const parts = scene.buildCity(compiled, source, !!city.terrain, true, piece.made);
     for (let done = false; !done;) {
       const until = performance.now() + SLICE_MS;
       do {
@@ -222,7 +225,7 @@ export class TownScene {
     scene.setBoundary(false);
     scene.setPlaces(false);
     scene.setPedestrians(false);
-    this.around.setGround(geo, extentOf(city));
+    this.around.setGround(geo, extentOf(city), city.terrain);
     const buildMs = performance.now() - start;
     end();
     part = 'style';
@@ -250,7 +253,17 @@ export class TownScene {
 
   private look() {
     const view = sceneView(this.geo!, this.instead ?? this.viewOf());
-    this.scene.setView(view.centre, view.zoom, view.pitch, view.bearing);
+    if (!this.terrain) return this.scene.setView(view.centre, view.zoom, view.pitch, view.bearing);
+    const heightAt = (p: Vec2) => this.around.heightAt(p);
+    const heightM = heightAt(view.centre) + this.lift();
+    const pitch = overTheGround(view, this.canvas.clientHeight, heightM, heightAt);
+    this.scene.setView(view.centre, view.zoom, pitch, view.bearing, heightM);
+  }
+  /** While the visitor moves the map its middle keeps its height, and is over the ground or under it. */
+  private lift() {
+    const { map } = this;
+    const ground = !this.instead && map.queryTerrainElevation(map.getCenter());
+    return typeof ground === 'number' ? map.getCenterElevation() - ground : 0;
   }
 
   draw() {
