@@ -172,7 +172,7 @@ import { guessedRoofParts, type guessedRoofs } from './guessed-roofs';
 import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
-import { groveParts } from './groves';
+import { groveParts, grovesIn, type PlantFrame } from './groves';
 import { buildWaterPlants, waterPlantParts } from './water-plants';
 import { slopeTrees } from './slopes';
 import { builtDensity, type BuiltDensity } from './built-density';
@@ -356,6 +356,8 @@ export class Scene3D {
   byPart = false;
   /** What a tree's kit and tone are picked by (vegetation.ts); absent, its place in the city. */
   treePlace: TreeLook['placeOf'];
+  /** What the groves are laid out in (groves.ts); absent, the city's own frame. */
+  plantFrame: PlantFrame | undefined;
   private selectedTrain: string | null = null;
   private railSelection: string | undefined;
   private source: CityGeometry | undefined;
@@ -1676,7 +1678,7 @@ export class Scene3D {
       let groves: NonNullable<typeof this.styleExtras>['groves'];
       if (extras?.groves && this.trees) {
         const look = this.currentTreeLook();
-        const trees = yield* groveParts(
+        const trees = yield* (this.plantFrame ? grovesIn.bind(null, this.plantFrame) : groveParts)(
           features,
           centre,
           1500,

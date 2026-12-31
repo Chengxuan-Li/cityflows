@@ -83,7 +83,7 @@ export class Around implements Drawing {
   /** The box that is cut out, in the scene's x and z: min, max. */
   private readonly cut = { value: new Vector4() };
   private readonly materials: Record<
-    'ground' | 'water' | 'walks' | 'roads' | 'buildings',
+    'ground' | 'water' | 'walks' | 'roads' | 'pitches' | 'buildings',
     Material
   >;
   private readonly trees: Trees;
@@ -123,6 +123,12 @@ export class Around implements Drawing {
       water: this.cutOut(water),
       walks: this.cutOut(flat(walk.sidewalk, groundTier.runway)),
       roads: this.cutOut(flat(style.asphalt, 0)),
+      pitches: this.cutOut(
+        new MeshLambertMaterial({
+          ...{ vertexColors: true, side: DoubleSide },
+          ...{ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 },
+        }),
+      ),
       buildings: walls,
     };
     this.grid.magFilter = this.grid.minFilter = LinearFilter;
@@ -292,7 +298,7 @@ export class Around implements Drawing {
       group.add(mesh);
       return mesh;
     };
-    const { ground, water, walks, roads, buildings } = this.materials;
+    const { ground, water, walks, roads, pitches, buildings } = this.materials;
     if (land)
       add(geometryOf(land.bare), this.plain.material as Material, 'ground', HEIGHT.plain, 2);
     add(geometryOf(made.ground), ground, 'surroundings', 0, 3);
@@ -302,6 +308,7 @@ export class Around implements Drawing {
         : undefined;
     add(land ? geometryOf(land.walks) : flatOf(made.walks), walks, 'walk', HEIGHT.walks);
     add(land ? geometryOf(land.roads) : flatOf(made.roads), roads, 'road', HEIGHT.roads);
+    if (made.pitches) add(geometryOf(made.pitches), pitches, 'marking');
     const houses = add(geometryOf(made.buildings), buildings, 'building');
     houses.castShadow = this.housesCast;
     const roofs = this.roofs.stand(made.roofs, buildings);

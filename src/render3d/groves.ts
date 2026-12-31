@@ -206,3 +206,36 @@ export function* groveParts(
   found.sort((a, b) => a.d - b.d);
   return found.slice(0, budget).map((f) => f.tree);
 }
+
+/** A frame that plants are picked by in place of their city's: metres too, but the same for every city, so
+ * that two builds round different places have the same trees (src/earth/). */
+export interface PlantFrame {
+  to(p: Vec2): Vec2;
+  from(p: Vec2): Vec2;
+}
+
+/** `groveParts`, its grid and its noise laid in the frame; what goes in and comes out is the city's. */
+export function* grovesIn(
+  { to, from }: PlantFrame,
+  ...[features, focus, radiusM, clear, built, existing, budget]: Parameters<typeof groveParts>
+): Generator<undefined, Tree[]> {
+  const moved = features.flatMap((f) =>
+    f.kind === 'area' && f.class !== 'building'
+      ? [{ ...f, rings: f.rings.map((ring) => ring.map(to)) }]
+      : [],
+  );
+  const trees = yield* groveParts(
+    moved,
+    to(focus),
+    radiusM,
+    (p, radius) => clear(from(p), radius),
+    built &&
+      ((x, y) => {
+        const p = from({ x, y });
+        return built(p.x, p.y);
+      }),
+    existing.map((tree) => ({ ...tree, pos: to(tree.pos) })),
+    budget,
+  );
+  return trees.map((tree) => ({ ...tree, pos: from(tree.pos) }));
+}

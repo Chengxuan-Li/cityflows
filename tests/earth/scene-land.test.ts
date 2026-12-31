@@ -20,6 +20,7 @@ import {
   tilesOn,
   WORLD,
 } from '../../src/earth/scene/streets/facts';
+import type { OsmData } from '../../src/importers/osm/parse';
 import type { Elevation, Heights } from '../../src/earth/tiles/elevation';
 import { cityHeights } from '../../src/render3d/heights';
 import { createTerrain } from '../../src/render3d/terrain';
@@ -184,6 +185,32 @@ describe('a tile of the plain town on ground with heights', () => {
     let corners = 0;
     for (let i = 1; i < made.stretches.length; i += 4) corners += made.stretches[i]!;
     expect(corners).toBe(array.length / 3);
+  });
+
+  it('has its pitches a little over the grass everywhere', async () => {
+    const houses = { ...specimenHouses(), features: [] };
+    const raw = await readTown(hills, boxOf(houses.tile));
+    const grid = tileLand(houses.tile, raw);
+    const terrain = createTerrain(grid);
+    const { lon, lat } = houses.frame;
+    const node = [
+      [-0.0007, -0.0003],
+      [0.0007, -0.0003],
+      [0.0007, 0.0003],
+      [-0.0007, 0.0003],
+    ].map(([x, y], i) => ({ id: i + 1, lon: lon + x!, lat: lat + y!, tag: {} }));
+    const osm = {
+      ...{ node, relation: [] },
+      way: [{ id: 9, nd: [1, 2, 3, 4, 1], tag: { leisure: 'pitch', sport: 'soccer' } }],
+    } as unknown as OsmData;
+    const { pitches } = plainTile(houses, osm, rulesFor('DE'), undefined, true, grid);
+    const { array } = pitches!.position!;
+    const over = Array.from(
+      { length: array.length / 3 },
+      (_, i) => array[3 * i + 1]! - terrain.surfaceAt(array[3 * i]!, array[3 * i + 2]!),
+    );
+    expect(Math.min(...over)).toBeGreaterThan(0.06);
+    expect(Math.max(...over)).toBeLessThan(0.11);
   });
 
   it('is cut at the folds and keeps each corner once', () => {

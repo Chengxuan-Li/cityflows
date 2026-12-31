@@ -16,6 +16,7 @@ import { Around } from './around';
 import { clockS, lightWithin, type SceneLimits } from './light';
 import { sourceOf } from './meshes';
 import { extentOf } from './piece';
+import { plantFrame } from './planting';
 import { treePlace } from './trees';
 import { awayOf, overTheGround, sceneView } from './view';
 
@@ -184,6 +185,7 @@ export class TownScene {
     this.look();
     scene.standsWithin = extentOf(city);
     scene.treePlace = treePlace(geo);
+    scene.plantFrame = plantFrame(geo);
     const source = sourceOf(city, rules);
     const painted = paintedCity(compiled);
     const { links } = painted.walk;

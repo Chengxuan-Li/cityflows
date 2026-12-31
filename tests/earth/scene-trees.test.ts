@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { Group, InstancedMesh, Matrix4, Vector3 } from 'three';
-import { createGeoReference, lonLatToLocal } from '../../src/geo/projection';
+import { createGeoReference, localToLonLat, lonLatToLocal } from '../../src/geo/projection';
+import type { Vec2 } from '../../src/geo/vec2';
+import type { OsmData } from '../../src/importers/osm/parse';
+import { grovesOf, junctionsOf, plantFrame } from '../../src/earth/scene/planting';
+import { grovesIn } from '../../src/render3d/groves';
+import { finish } from '../../src/render3d/steps';
+import type { ContextFeature } from '../../src/schema/city';
 import { firstVisual, mixWeights, treeKits } from '../../src/render/lighting';
 import { treeKit } from '../../src/render3d/vegetation';
 import {
@@ -85,5 +91,67 @@ describe('the trees of the plain town', () => {
     );
     expect(new Set(kits[0]).size).toBeGreaterThan(1);
     expect(kits[0]).toEqual(kits[1]);
+  });
+});
+
+describe('the groves of the plain town', () => {
+  const ring = [
+    { x: -200, y: -200 },
+    { x: 200, y: -200 },
+    { x: 200, y: 200 },
+    { x: -200, y: 200 },
+  ];
+  const at = { lon: 7.85, lat: 47.99 };
+  const all = () => true;
+
+  it('are the ones of a piece round another place', () => {
+    const here = createGeoReference(at),
+      there = createGeoReference({ lon: 7.8437, lat: 47.9973 });
+    const moved = ring.map((p) => lonLatToLocal(there, localToLonLat(here, p)));
+    const park = (rings: Vec2[][]) =>
+      ({ kind: 'area', class: 'green', sub: 'park', rings }) as ContextFeature;
+    const own = finish(
+      grovesIn(plantFrame(here), [park([ring])], { x: 0, y: 0 }, 1500, all, undefined, []),
+    );
+    const others = finish(
+      grovesIn(plantFrame(there), [park([moved])], moved[0]!, 1500, all, undefined, []),
+    );
+    expect(own.length).toBeGreaterThan(50);
+    expect(others).toHaveLength(own.length);
+    const places = new Set(
+      others.map(({ pos }) => {
+        const p = lonLatToLocal(here, localToLonLat(there, pos));
+        return `${Math.round(p.x)} ${Math.round(p.y)}`;
+      }),
+    );
+    const same = own.filter(({ pos: { x, y } }) =>
+      [-1, 0, 1].some((dx) =>
+        [-1, 0, 1].some((dy) => places.has(`${Math.round(x) + dx} ${Math.round(y) + dy}`)),
+      ),
+    );
+    expect(same.length).toBe(own.length);
+  });
+
+  it('keep off the junctions and inside the tile', () => {
+    const green = { kind: 'area', class: 'green', sub: 'park', rings: [ring] } as ContextFeature;
+    const trees = grovesOf(
+      [green],
+      { geo: createGeoReference(at), half: 150 },
+      { clear: all, junctions: [{ x: 0, y: 0 }] },
+      undefined,
+      [],
+    );
+    expect(trees.length).toBeGreaterThan(20);
+    for (const { pos } of trees) {
+      expect(Math.hypot(pos.x, pos.y)).toBeGreaterThanOrEqual(15);
+      expect(Math.max(Math.abs(pos.x), Math.abs(pos.y))).toBeLessThanOrEqual(150);
+    }
+  });
+
+  it('take a street that only goes on for no junction', () => {
+    const way = (...nd: number[]) => ({ id: nd[0]!, nd, tag: { highway: 'residential' } });
+    const positions = new Map([1, 2, 3, 4].map((id) => [id, { x: id, y: 0 }]));
+    const ways = [way(1, 2), way(2, 3), way(3, 4), way(3, 1)] as OsmData['way'];
+    expect(junctionsOf(ways, positions, () => true)).toEqual([{ x: 3, y: 0 }]);
   });
 });
