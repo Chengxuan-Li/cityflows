@@ -143,7 +143,7 @@ export class TownScene {
     const visual = this.lightNow();
     this.scene.setVisual(visual, clockS(visual, origin), origin);
     this.around.setWeather(this.scene.weather);
-    this.around.treesCast = visual.casters.trees;
+    this.around.setCasters(visual.casters);
   }
 
   private light(geo: GeoReference) {

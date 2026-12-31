@@ -16,6 +16,8 @@ export interface PlainRequest {
   rules?: Rules;
   /** Where the visitor's place is, for a tile that does not say it. */
   place?: { country?: string; subdivision?: string; region?: string };
+  /** With what stands on the roofs. */
+  fine: boolean;
   /** What the trees are planted and coloured by. Absent: a new visitor's. */
   look?: VisualSettings;
 }
@@ -28,6 +30,7 @@ export type PlainReply =
       ms: [read: number, build: number];
       /** As it was asked with. */
       version: string;
+      fine: boolean;
     }
   | { type: 'failed'; tile: TileId; error: string };
 
@@ -44,7 +47,7 @@ const regionOf = ({ country, subdivision }: NonNullable<PlainRequest['place']> =
   ...(subdivision && { subdivision }),
 });
 
-async function build({ tile, version, rules, place, look }: PlainRequest) {
+async function build({ tile, version, rules, place, look, fine }: PlainRequest) {
   const { x, y } = tile;
   const box = {
     minX: x * EXTENT,
@@ -71,6 +74,7 @@ async function build({ tile, version, rules, place, look }: PlainRequest) {
         { lon, lat },
       ),
     look,
+    fine,
   );
   scope.postMessage(
     {
@@ -79,6 +83,7 @@ async function build({ tile, version, rules, place, look }: PlainRequest) {
       frame: { lon, lat },
       ms: [Math.round(start - asked), Math.round(performance.now() - start)],
       version,
+      fine,
     },
     buffersOf(made),
   );

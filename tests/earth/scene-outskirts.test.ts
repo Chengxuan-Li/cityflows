@@ -23,10 +23,10 @@ class FakeWorker {
     this.ended = true;
   }
   build(bytes = 1e6) {
-    const { tile, version } = this.asked.at(-1)!;
+    const { tile, version, fine } = this.asked.at(-1)!;
     const made = { tile, bytes };
     const frame = { lon: 0, lat: 0 };
-    this.heard.message!({ data: { type: 'built', made, frame, ms: [0, 0], version } });
+    this.heard.message!({ data: { type: 'built', made, frame, ms: [0, 0], version, fine } });
   }
   fail() {
     const { tile } = this.asked.at(-1)!;
@@ -76,6 +76,24 @@ describe('the tiles of the plain town', () => {
     buildAll();
     expect(askedInAll()).toBe(2 * first);
     expect(town(1).every(outskirts.stands)).toBe(true);
+  });
+
+  it('have what stands on the roofs once the visitor is near, and keep it', () => {
+    const outskirts = new Outskirts(1, () => 600e6);
+    const tiles = town(1, 3);
+    const wantFine = (fine: TileId[]) =>
+      outskirts.want(tiles, undefined, undefined, undefined, fine);
+    const asked = () => FakeWorker.all[0]!.asked.map(({ tile, fine }) => [tile.x, fine]);
+    wantFine([tiles[0]!]);
+    buildAll();
+    const first = tiles.map(({ x }, i) => [x, i === 0]);
+    expect(asked()).toEqual(first);
+    wantFine([tiles[1]!]);
+    expect(tiles.every(outskirts.stands)).toBe(true);
+    FakeWorker.all[0]!.build();
+    expect(asked()).toEqual([...first, [tiles[1]!.x, true]]);
+    wantFine([tiles[0]!]);
+    expect(asked()).toHaveLength(4);
   });
 
   it('all stand in every town of a journey, the towns before going for them', () => {

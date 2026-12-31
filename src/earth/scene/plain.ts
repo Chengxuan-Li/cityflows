@@ -39,11 +39,15 @@ import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import type { Rules, TileFeatures, TileId } from '../contract';
 import { ruledBuildings } from '../rules/apply';
 import { arraysOf, buffersIn, packed, type Arrays } from './arrays';
+import {
+  joinedArrays,
+  middlesOf,
+  roofBuffers,
+  roofsOf,
+  type RoofDetails,
+  type Stretches,
+} from './roofs';
 import { shapeOf, treePlace, type Planting } from './trees';
-
-/** Whose the corners of the buildings' mesh are: for each stretch its first corner, how many, and the
- * middle of the building. */
-export type Stretches = Float64Array;
 
 export interface PlainTile {
   tile: TileId;
@@ -54,8 +58,10 @@ export interface PlainTile {
   /** What the app paves in its two tones: footways with the pavements beside streets, and streets. */
   walks: Float32Array;
   roads: Float32Array;
+  /** The buildings with their roofs. */
   buildings: Arrays;
   stretches: Stretches;
+  roofs: RoofDetails;
   /** Trees and the shrubs of the banks, by kit. */
   trees: Planting[];
   /** How built up the ground is, a byte a cell, and where the cells lie (built-density.ts). */
@@ -137,12 +143,13 @@ const nowhere = {
   movements: [],
 } as unknown as CompiledCity;
 
-/** `look`: what the trees are planted and coloured by. */
+/** `look`: what the trees are planted and coloured by. `fine`: with what stands on the roofs. */
 export function plainTile(
   tile: TileFeatures,
   osm: OsmData,
   rules: Rules,
   look = firstVisual,
+  fine = true,
 ): PlainTile {
   const { sideM, lon, lat } = tile.frame;
   const geo = createGeoReference({ lon, lat });
@@ -160,6 +167,7 @@ export function plainTile(
     tile.roofShapeUnmapped,
   );
   const features: ContextFeature[] = [...land, ...buildings];
+  const region = roofRegion(tile.country?.toLowerCase(), tile.frame);
   const context = buildContext(
     features,
     undefined,
@@ -167,7 +175,7 @@ export function plainTile(
     mapPalettes.light,
     undefined,
     false,
-    roofRegion(tile.country?.toLowerCase(), tile.frame),
+    region,
     false,
     false,
     lookOf(rules),
@@ -177,6 +185,13 @@ export function plainTile(
   if (houses.getAttribute('normal')) smoothFacadeNormals(houses);
   // What lights churches at night.
   houses.deleteAttribute(FLOOD_ATTRIBUTE);
+  const middleOf = middlesOf(buildings);
+  const walls = arraysOf(houses);
+  const { roofs, details } = roofsOf(context.roofs, features, {
+    ...{ region, middleOf, fine },
+    south: lat < 0,
+  });
+  const corners = houses.getAttribute('position')?.count ?? 0;
 
   const walks = new Bands(),
     roads = new Bands();
@@ -224,9 +239,19 @@ export function plainTile(
     water: waterOf(features),
     walks: walks.done(),
     roads: roads.done(),
-    buildings: packed(arraysOf(houses)),
+    buildings: packed(roofs ? joinedArrays(walls, roofs.arrays) : walls),
     ...(density && { built: { bytes: data as Uint8Array, width, height, rect: density.rect } }),
-    stretches: stretchesOf(context.sources.detailed, buildings),
+    stretches: stretchesOf(
+      [
+        ...context.sources.detailed,
+        ...(roofs?.ranges ?? []).map((range) => ({ ...range, start: range.start + corners })),
+      ],
+      middleOf,
+    ),
+    roofs: {
+      ...details,
+      blocks: details.blocks.map((block) => ({ ...block, arrays: packed(block.arrays) })),
+    },
     trees: crownsOf(
       [...trees, ...woodTrees(woods, tile.tile)].filter(({ pos, crownM }) =>
         clear(pos, crownM / 4),
@@ -410,6 +435,7 @@ function crownsOf(
 export const buffersOf = (tile: Omit<PlainTile, 'bytes'>) => [
   ...buffersIn(tile.ground),
   ...buffersIn(tile.buildings),
+  ...roofBuffers(tile.roofs),
   ...[
     tile.water.corners,
     tile.water.fetch,
@@ -450,18 +476,5 @@ function clearOf(obstacles: readonly { line: Vec2[]; halfM: number }[], half: nu
     });
 }
 
-function stretchesOf(ranges: readonly SourceRange[], buildings: readonly ContextAreaFeature[]) {
-  const middles = new Map(
-    buildings.map(({ ref, rings: [outline] }) => {
-      const xs = outline!.map(({ x }) => x),
-        ys = outline!.map(({ y }) => y);
-      return [
-        ref,
-        [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2] as const,
-      ];
-    }),
-  );
-  return new Float64Array(
-    ranges.flatMap(({ ref, start, count }) => [start, count, ...(middles.get(ref) ?? [1e9, 1e9])]),
-  );
-}
+const stretchesOf = (ranges: readonly SourceRange[], middleOf: ReturnType<typeof middlesOf>) =>
+  new Float64Array(ranges.flatMap(({ ref, start, count }) => [start, count, ...middleOf(ref)]));

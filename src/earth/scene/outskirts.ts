@@ -26,7 +26,7 @@ interface PoolWorker {
 }
 
 export class Outskirts {
-  readonly tiles = new Map<string, Standing & { version: string }>();
+  readonly tiles = new Map<string, Standing & { version: string; fine: boolean }>();
   /** What each tile took to read, to build and to place in the scenes, ms, and when it stood; and those
    * that failed. */
   readonly built: [read: number, build: number, placed: number, at: number][] = [];
@@ -42,6 +42,7 @@ export class Outskirts {
   private rules: Rules | undefined;
   private place: PlainRequest['place'];
   private look: VisualSettings | undefined;
+  private fine: ReadonlySet<string> = new Set();
   /** The rules and the look of the trees the tiles are wanted with. */
   private version = '';
   /** Workers that ended one after the other, with no answer between. */
@@ -59,13 +60,15 @@ export class Outskirts {
   }
 
   /** The tiles to have, the most wanted first, under the visitor's rules or else each under its
-   * region's, their trees in the look of the settings. A tile built under other rules stands until the
+   * region's, their trees in the look of the settings; those in `fine` with what stands on the roofs,
+   * which is as much again to hold. A tile built under other rules stands until the
    * new one is there. */
   want(
     tiles: TileId[],
     rules?: Rules,
     place?: PlainRequest['place'],
     look: VisualSettings | undefined = this.look,
+    fine: readonly TileId[] = [],
   ) {
     const keys = new Set(tiles.map(tileKey));
     const version = `${rules?.version ?? ''} ${look ? treesKey(look) : ''}`;
@@ -82,6 +85,7 @@ export class Outskirts {
     this.rules = rules;
     this.place = place;
     this.look = look;
+    this.fine = new Set(fine.map(tileKey));
     this.version = version;
     this.next();
   }
@@ -151,13 +155,18 @@ export class Outskirts {
     for (const [i, tile] of this.wanted.entries()) {
       if (this.crowded && i >= LEAST) return;
       const key = tileKey(tile);
-      if (this.settled(tile) || this.pool.some(({ busy }) => busy === key)) continue;
+      if (
+        this.failed.has(key) ||
+        (this.stands(tile) && this.enough(key)) ||
+        this.pool.some(({ busy }) => busy === key)
+      )
+        continue;
       const free = this.pool.find(({ busy }) => !busy);
       if (!free) return;
       free.busy = key;
       const { version, rules, place, look } = this;
       const request: PlainRequest = {
-        ...{ tile, version },
+        ...{ tile, version, fine: this.fine.has(key) },
         ...(rules && { rules }),
         ...(place && { place }),
         ...(look && { look }),
@@ -209,12 +218,14 @@ export class Outskirts {
     if (tries >= TRIES) this.failed.set(key, why);
   }
 
-  private show({ made, frame, version }: Extract<PlainReply, { type: 'built' }>) {
+  private enough = (key: string) => this.tiles.get(key)!.fine || !this.fine.has(key);
+
+  private show({ made, frame, version, fine }: Extract<PlainReply, { type: 'built' }>) {
     const key = tileKey(made.tile);
     // Built under rules, or in a look, that were changed meanwhile.
     if (version !== this.version) return;
     if (this.tiles.has(key)) this.drop(key);
-    const standing = { made, frame, version };
+    const standing = { made, frame, version, fine };
     this.tiles.set(key, standing);
     for (const drawing of this.drawings) drawing.add(key, standing);
   }

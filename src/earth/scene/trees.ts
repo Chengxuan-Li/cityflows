@@ -32,6 +32,7 @@ import { style } from '../../render/style';
 import { branchedGeometry, branchedKits } from '../../render3d/branched-trees';
 import { crownGeometry, leafy, puffyKits } from '../../render3d/crowns';
 import { bareGeometry, kitGeometry } from '../../render3d/vegetation';
+import { fill, type Lie, type Picked } from './instances';
 
 /** A place in some frame as the same numbers for every frame: by it a tree has its kit and its tone, so
  * that it keeps them as the full piece comes over it. Its kit is picked by tenths of these, whole metres. */
@@ -130,8 +131,7 @@ export function farShape(plants: Shape): BufferGeometry {
 /** The trees of a tile, each kit a mesh. */
 export interface Stand {
   meshes: InstancedMesh[];
-  /** From the tile's frame to the scene's: metres and a scale. */
-  at: { x: number; y: number; k: number };
+  at: Lie;
 }
 
 /** A kit's trees near the camera, of all tiles. */
@@ -187,7 +187,7 @@ export class Trees {
   keep(
     stand: Stand,
     plantings: readonly Planting[],
-    at: Stand['at'],
+    at: Lie,
     stands: (x: number, y: number) => boolean,
   ) {
     stand.at = at;
@@ -249,6 +249,7 @@ export class Trees {
         if (Math.hypot(at.x - x, at.y - y) < crowns + 1800)
           for (const mesh of meshes) {
             const from = mesh.instanceMatrix.array;
+            const all = { matrices: from, colours: mesh.instanceColor!.array };
             let into = chosen.get(mesh.name);
             if (!into) chosen.set(mesh.name, (into = { crowns: [], branched: [] }));
             for (let i = 0; i < mesh.count; i++) {
@@ -257,7 +258,7 @@ export class Trees {
               const away = dx * dx + dy * dy;
               if (away >= crowns * crowns) continue;
               const near = away < branched * branched && this.near.get(mesh.name)!.branched;
-              (near ? into.branched : into.crowns).push([mesh, i, at]);
+              (near ? into.branched : into.crowns).push([all, i, at]);
             }
           }
     for (const [key, near] of this.near) {
@@ -351,33 +352,6 @@ export class Trees {
     material.customProgramCacheKey = () => `tree-hole:${key}`;
     return material;
   }
-}
-
-type Picked = [mesh: InstancedMesh, i: number, at: Stand['at']][];
-
-/** Puts the chosen trees into a mesh, in the scene's own frame. */
-function fill(mesh: InstancedMesh, picked: Picked) {
-  if (picked.length > mesh.instanceMatrix.count) {
-    // A quarter more, so that the next few steps need no new memory.
-    const room = Math.ceil(picked.length * 1.25);
-    mesh.dispose();
-    mesh.instanceMatrix = new InstancedBufferAttribute(new Float32Array(16 * room), 16);
-    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-    mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(3 * room), 3);
-  }
-  const matrices = mesh.instanceMatrix.array,
-    colours = mesh.instanceColor!.array;
-  picked.forEach(([from, i, { x, y, k }], to) => {
-    for (let n = 0; n < 16; n++) matrices[16 * to + n] = from.instanceMatrix.array[16 * i + n]!;
-    // As the tile lies: each column's x and z, and the place.
-    for (const n of [0, 2, 4, 6, 8, 10]) matrices[16 * to + n]! *= k;
-    matrices[16 * to + 12] = x + matrices[16 * to + 12]! * k;
-    matrices[16 * to + 14] = y + matrices[16 * to + 14]! * k;
-    for (let n = 0; n < 3; n++) colours[3 * to + n] = from.instanceColor!.array[3 * i + n]!;
-  });
-  mesh.count = picked.length;
-  mesh.visible = picked.length > 0;
-  mesh.instanceMatrix.needsUpdate = mesh.instanceColor!.needsUpdate = true;
 }
 
 function treesOf(shape: BufferGeometry, material: Material) {
