@@ -29,7 +29,8 @@ import { mapPalettes, style } from '../../render/style';
 import { buildingMaterial, groundMaterial } from '../../render3d/context';
 import { leafy } from '../../render3d/crowns';
 import { groundTier, setGroundTier } from '../../render3d/ground-depth';
-import { lightBreeze, setWaterWind, waterMaterial } from '../../render3d/water-shader';
+import type { Weather } from '../../render3d/effects';
+import { lightBreeze, setWaterWind, waterMaterial, waterWindOf } from '../../render3d/water-shader';
 import { geometryOf } from './arrays';
 import type { Drawing, Standing } from './outskirts';
 
@@ -52,6 +53,7 @@ const HEIGHT = { plain: -0.04, water: -0.02, walks: -0.01, roads: 0 };
 
 interface Shown extends Standing {
   group: Group;
+  water?: Mesh;
   buildings: Mesh;
   /** The broadleaves and the conifers. */
   trees: InstancedMesh[];
@@ -61,6 +63,9 @@ export class Around implements Drawing {
   private readonly tiles = new Map<string, Shown>();
   private geo: GeoReference | undefined;
   private ground: Ground | undefined;
+  /** The weather whose wind and rain are on the water. */
+  private weather: Weather | undefined;
+  private wind = lightBreeze;
   /** The box that is cut out, in the scene's x and z: min, max. */
   private readonly cut = { value: new Vector4() };
   private readonly materials: Record<
@@ -131,6 +136,14 @@ export class Around implements Drawing {
     this.paintGrid();
   }
 
+  /** The wind and the rain on the water. */
+  setWeather(weather: Weather) {
+    if (weather === this.weather) return;
+    this.weather = weather;
+    this.wind = waterWindOf(weather);
+    for (const { water } of this.tiles.values()) if (water) setWaterWind(water.geometry, this.wind);
+  }
+
   add(key: string, { made, frame }: Standing) {
     const group = new Group();
     const add = (
@@ -152,7 +165,10 @@ export class Around implements Drawing {
     };
     const { ground, water, walks, roads, buildings } = this.materials;
     add(geometryOf(made.ground), ground, 'surroundings', 0, 3);
-    if (made.water.fetch.length) add(waterOf(made.water), water, 'water', HEIGHT.water);
+    const lake =
+      made.water.fetch.length > 0
+        ? add(waterOf(made.water, this.wind), water, 'water', HEIGHT.water)
+        : undefined;
     add(flatOf(made.walks), walks, 'walk', HEIGHT.walks);
     add(flatOf(made.roads), roads, 'road', HEIGHT.roads);
     const houses = add(geometryOf(made.buildings), buildings, 'building');
@@ -164,7 +180,7 @@ export class Around implements Drawing {
       group.add(mesh);
       return mesh;
     });
-    const shown = { made, frame, group, buildings: houses, trees };
+    const shown = { made, frame, group, water: lake, buildings: houses, trees };
     this.tiles.set(key, shown);
     this.into.add(group);
     this.place(shown);
@@ -313,12 +329,12 @@ export class Around implements Drawing {
 }
 
 /** Still water: no current. */
-function waterOf({ corners, fetch }: Standing['made']['water']) {
+function waterOf({ corners, fetch }: Standing['made']['water'], wind: typeof lightBreeze) {
   const geometry = flatOf(corners);
   geometry.setAttribute('flow', new BufferAttribute(new Int8Array(fetch.length * 4), 4));
   geometry.setAttribute('wave', new BufferAttribute(new Float32Array(fetch.length * 2), 2));
   geometry.userData.fetch = fetch;
-  setWaterWind(geometry, lightBreeze);
+  setWaterWind(geometry, wind);
   return geometry;
 }
 

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { tileKey, type TileId } from '../../src/earth/contract';
 import type { PlainRequest } from '../../src/earth/scene/plain.worker';
 import { Outskirts } from '../../src/earth/scene/outskirts';
+import { firstVisual } from '../../src/render/lighting';
 
 /** A worker that answers when it is told to. */
 class FakeWorker {
@@ -22,10 +23,9 @@ class FakeWorker {
     this.ended = true;
   }
   build(bytes = 1e6) {
-    const { tile, rules } = this.asked.at(-1)!;
+    const { tile, version } = this.asked.at(-1)!;
     const made = { tile, bytes };
     const frame = { lon: 0, lat: 0 };
-    const version = rules?.version ?? '';
     this.heard.message!({ data: { type: 'built', made, frame, ms: [0, 0], version } });
   }
   fail() {
@@ -58,6 +58,24 @@ describe('the tiles of the plain town', () => {
   beforeEach(() => {
     FakeWorker.all = [];
     vi.stubGlobal('Worker', FakeWorker);
+  });
+
+  it('are planted anew for another season, not for another hour or weather', () => {
+    const outskirts = new Outskirts(2, () => 600e6);
+    outskirts.want(town(1), undefined, undefined, firstVisual);
+    buildAll();
+    const first = askedInAll();
+    outskirts.want(town(1), undefined, undefined, {
+      ...firstVisual,
+      mode: 'night',
+      weather: 'rain',
+    });
+    expect(askedInAll()).toBe(first);
+    outskirts.want(town(1), undefined, undefined, { ...firstVisual, foliageSeason: 'winter' });
+    expect(outskirts.tiles.size).toBe(15);
+    buildAll();
+    expect(askedInAll()).toBe(2 * first);
+    expect(town(1).every(outskirts.stands)).toBe(true);
   });
 
   it('all stand in every town of a journey, the towns before going for them', () => {

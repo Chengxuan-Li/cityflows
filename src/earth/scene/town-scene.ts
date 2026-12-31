@@ -3,7 +3,6 @@
 import type { Map as GlMap } from 'maplibre-gl';
 import { createGeoReference, type GeoReference } from '../../geo/projection';
 import { labelLayersOf } from '../../render/labels';
-import { firstVisual, type VisualSettings } from '../../render/lighting';
 import { paintedCity } from '../../render/road-paint';
 import { mapPalettes } from '../../render/style';
 import { defaultLayers } from '../../render/types';
@@ -13,23 +12,11 @@ import { keepRippleBytes } from '../../render3d/water-ripples';
 import type { View } from '../page/address';
 import type { BuiltPiece } from './wire';
 import { Around } from './around';
+import { clockS, lightWithin, type SceneLimits } from './light';
 import { sourceOf } from './meshes';
 import { extentOf } from './piece';
 import { sceneView } from './view';
 
-/** Daylight in the Model city look: the hour stands still. */
-const daylight: VisualSettings = {
-  ...firstVisual,
-  mode: 'fixed',
-  time: '10:00',
-  shadowSoft: false,
-};
-/** What the page allows on this device. */
-export interface SceneLimits {
-  /** The side of the shadows' picture: 128 MB on the graphics card at 4096, 32 at 2048. */
-  shadowPx: VisualSettings['shadowResolution'];
-  shadows(): boolean;
-}
 /** What a frame may spend on building the scene, ms. */
 const SLICE_MS = 12;
 const LONG_MS = 100;
@@ -70,11 +57,12 @@ export class TownScene {
     before: Element,
     private readonly map: GlMap,
     private readonly viewOf: () => View,
-    private readonly limits: SceneLimits,
+    limits: SceneLimits,
     /** The graphics card gave the scene up. */
     lost: (why: string) => void,
   ) {
     this.canvas.className = 'scene';
+    this.lightNow = lightWithin(limits);
     before.append(this.canvas);
     this.scene = new Scene3D(this.canvas);
     this.scene.trainsRun = false;
@@ -89,6 +77,7 @@ export class TownScene {
     this.canvas.addEventListener('webglcontextlost', this.lost);
   }
   private readonly lost: () => void;
+  private readonly lightNow: ReturnType<typeof lightWithin>;
   private readonly drawn = () => {
     if (this.shown) this.draw();
   };
@@ -146,12 +135,13 @@ export class TownScene {
     }
   }
 
-  /** The light within what the page allows now. */
-  relight() {
+  /** The visitor's light within what the page allows, as both are now. */
+  private relight() {
     if (!this.geo) return;
-    const { shadowPx: shadowResolution, shadows } = this.limits;
-    const visual = { ...daylight, shadowResolution, shadows: shadows() };
-    this.scene.setVisual(visual, 0, this.geo.origin);
+    const { origin } = this.geo;
+    const visual = this.lightNow();
+    this.scene.setVisual(visual, clockS(visual, origin), origin);
+    this.around.setWeather(this.scene.weather);
   }
 
   private light(geo: GeoReference) {
@@ -265,6 +255,7 @@ export class TownScene {
 
   draw() {
     if (!this.geo) return;
+    this.relight();
     this.look();
     this.scene.render(0, 0, false);
   }

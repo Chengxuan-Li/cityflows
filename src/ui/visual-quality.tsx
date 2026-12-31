@@ -1,6 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo } from 'react';
 import {
-  addsOffline,
   blurRange,
   shadowSoftnessRange,
   occlusionStrengthRange,
@@ -12,28 +11,15 @@ import {
   category,
   climateZone,
   exposureRange,
-  foliageSeason,
   intensityRange,
   lightPlace,
-  mapStyles,
-  parseVisual,
-  presetFor,
-  presetKeys,
-  samePresetValue,
   toneMappings,
   treeKits,
   waterLooks,
-  weatherPresets,
   weatherVisibilityM,
-  type Caster,
   type FoliageColour,
   type LampMode,
-  type LightingMode,
-  type MapStyle,
-  type PresetFields,
-  type QualityPreset,
   type RenderScale,
-  type Season,
   type ShadowRange,
   type ShadowResolution,
   type SpeciesMix,
@@ -41,12 +27,22 @@ import {
   type TreeKit,
   type VisualSettings,
   type WaterLook,
-  type WeatherPreset,
 } from '../render/lighting';
-import { PanelDisclosure, SegmentedControl, Sheet, Slider, Stepper, Switch } from './controls';
+import { PanelDisclosure, SegmentedControl, Slider, Stepper, Switch } from './controls';
+import { Field, LookBlocks, Note, TimeFields } from './look-blocks';
+import {
+  casterLabels,
+  presets,
+  qualityState,
+  ranges,
+  styleLabels,
+  useUpdate,
+  waterLabels,
+  type Cost,
+  type Preset,
+} from './visual-fields';
 import { useAppearance } from './appearance-store';
 import { useVisual } from './lighting-store';
-import { integratedGpu } from './gpu';
 import { useAppStore } from './store';
 
 // TASK-341: lighting by date, time and place, light by source, shadows, trees and render quality,
@@ -54,25 +50,6 @@ import { useAppStore } from './store';
 // quality, time of day, weather, season, then More) and Advanced page (what quality sets, and the
 // interface), after the TASK-526 inventory.
 
-type Cost = 'Low' | 'Medium' | 'High';
-const modes: { value: LightingMode; label: string; tooltip?: string }[] = [
-  { value: 'day', label: 'Day' },
-  { value: 'evening', label: 'Evening' },
-  { value: 'night', label: 'Night' },
-  { value: 'clock', label: 'Clock', tooltip: 'Follow the simulation clock' },
-];
-const presets: { value: QualityPreset; label: string; cost: Cost }[] = [
-  { value: 'low', label: 'Low', cost: 'Low' },
-  { value: 'balanced', label: 'Balanced', cost: 'Low' },
-  { value: 'high', label: 'High', cost: 'Medium' },
-  { value: 'ultra', label: 'Ultra', cost: 'High' },
-  { value: 'cinematic', label: 'Cinematic', cost: 'High' },
-];
-const ranges: { value: ShadowRange; label: string; cost: Cost }[] = [
-  { value: 'near', label: 'Near', cost: 'Low' },
-  { value: 'medium', label: 'Medium', cost: 'Medium' },
-  { value: 'far', label: 'Far', cost: 'Medium' },
-];
 const resolutions: { value: ShadowResolution; cost: Cost }[] = [
   { value: 1024, cost: 'Low' },
   { value: 2048, cost: 'Low' },
@@ -84,14 +61,6 @@ const scales: { value: RenderScale; cost: Cost }[] = [
   { value: 1.5, cost: 'Medium' },
   { value: 2, cost: 'High' },
 ];
-const casterLabels: Record<Caster, string> = {
-  buildings: 'Buildings',
-  trees: 'Trees',
-  vehicles: 'Vehicles',
-  aircraft: 'Aircraft',
-  people: 'People',
-  furniture: 'Street furniture',
-};
 const mixLabels: Record<SpeciesMix, string> = {
   map: 'Map',
   auto: 'Auto',
@@ -112,26 +81,11 @@ const kitLabels: Record<TreeKit, string> = {
   cypress: 'Narrow conifer',
   umbrella: 'Umbrella pine',
 };
-const seasonLabels: Record<Season | 'auto', string> = {
-  auto: 'Auto',
-  spring: 'Spring',
-  summer: 'Summer',
-  autumn: 'Autumn',
-  winter: 'Winter',
-};
 const colourLabels: Record<FoliageColour, string> = {
   natural: 'Natural',
   vivid: 'Vivid',
   muted: 'Muted',
   map: 'Map',
-};
-const styleLabels: Record<MapStyle, string> = {
-  standard: 'Standard',
-  diorama: 'Diorama',
-  line: 'Linework',
-  model: 'Model city',
-  lowpoly: 'Low poly',
-  cartoon: 'Cartoon',
 };
 const toneLabels: Record<ToneMapping, string> = {
   off: 'Off',
@@ -140,52 +94,8 @@ const toneLabels: Record<ToneMapping, string> = {
   agx: 'AgX',
   aces: 'ACES filmic',
 };
-const waterLabels: Record<WaterLook, string> = { flat: 'Flat', reflective: 'Reflective' };
-const weatherLabels: Record<WeatherPreset, string> = {
-  clear: 'Clear',
-  partlyCloudy: 'Partly cloudy',
-  overcast: 'Overcast',
-  rain: 'Rain',
-  snow: 'Snow',
-  fog: 'Fog',
-};
 const kelvins = [2000, 2500, 3500, 4500, 5500, 6500, 8000, 10000];
 const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
-
-/** A category 3 or 4 value's one-line note; categories 1 and 2 carry none. */
-function Note({ level }: { level: number }) {
-  if (level === 3)
-    return <p className="quality-note experimental">Experimental: lowers the frame rate</p>;
-  if (level === 4) return <p className="quality-note offline">Offline rendering: very slow</p>;
-  return null;
-}
-
-/** A labelled control, with its cost hint where the cost depends on the value and the tag that marks
- *  a setting its quality preset set otherwise. */
-function Field({
-  label,
-  cost,
-  tag,
-  as: Element = 'label',
-  children,
-}: {
-  label: string;
-  cost?: Cost;
-  tag?: ReactNode;
-  as?: 'label' | 'div';
-  children: ReactNode;
-}) {
-  return (
-    <Element className="edit-field quality-field">
-      <span>{label}</span>
-      <span className="field-control">
-        {children}
-        {tag}
-      </span>
-      {cost && <small className="cost-hint">{cost}</small>}
-    </Element>
-  );
-}
 
 function Level({
   label,
@@ -267,77 +177,6 @@ const metres = (m: number) =>
 const degrees = (value: number, positive: string, negative: string) =>
   `${Math.abs(value).toFixed(2)}° ${value >= 0 ? positive : negative}`;
 
-/** TASK-531: the fields a quality preset sets (render/lighting.ts); choosing one sets them all, as
- *  before (TASK-510: Low keeps the look before the effects). TASK-538: always the preset for the
- *  current style (`presetFor`), which keeps the style's look. */
-type Preset = PresetFields;
-/** The preset fields of the settings that differ from the style's preset. */
-const differences = (visual: VisualSettings, preset: QualityPreset) => {
-  const values = presetFor(visual.style, preset);
-  return presetKeys.filter((key) => !samePresetValue(visual[key], values[key]));
-};
-
-/** The preset the settings match on every quality field; else the preset chosen last (or the
- *  nearest), modified, with the fields that differ. */
-function qualityState(visual: VisualSettings, chosen: QualityPreset | null) {
-  const exact = presets.find(({ value }) => differences(visual, value).length === 0)?.value;
-  if (exact) return { preset: exact, changed: [] as (keyof Preset)[] };
-  const nearest = [...presets].sort(
-    (a, b) => differences(visual, a.value).length - differences(visual, b.value).length,
-  )[0]!.value;
-  const preset = chosen ?? nearest;
-  return { preset, changed: differences(visual, preset) };
-}
-
-const fieldLabels: Record<keyof Preset, string> = {
-  shadows: 'Sun shadows',
-  shadowRange: 'Shadow range',
-  shadowResolution: 'Shadow resolution',
-  shadowSoft: 'Edges',
-  casters: 'Shadow casters',
-  speciesMix: 'Species mix',
-  foliageColour: 'Foliage colour',
-  renderScale: 'Render scale',
-  ambientOcclusion: 'Ambient occlusion',
-  bloom: 'Bloom',
-  toneMapping: 'Tone mapping',
-  sky: 'Sky',
-  haze: 'Distance haze',
-  focalBlur: 'Focal blur',
-  water: 'Water',
-  waterScene: 'Reflected scene',
-  clouds: 'Clouds',
-  precipitation: 'Rain and snow',
-  seasonalTrees: 'Seasonal trees',
-  surfaceWeather: 'Wet and snowy surfaces',
-  churchLights: 'Floodlit churches',
-};
-
-/** A field's value as the panel names it. */
-function valueText(key: keyof Preset, value: unknown) {
-  if (typeof value === 'boolean') return value ? 'on' : 'off';
-  if (key === 'shadowRange') return ranges.find((r) => r.value === value)!.label;
-  if (key === 'renderScale') return `${String(value)}×`;
-  if (key === 'water') return waterLabels[value as WaterLook];
-  if (key === 'casters')
-    return casters
-      .filter((c) => (value as Record<Caster, boolean>)[c])
-      .map((c) => casterLabels[c].toLowerCase())
-      .join(', ');
-  return String(value);
-}
-
-/** "Shadow range Far instead of Medium." for each changed field. */
-function changeText(visual: VisualSettings, preset: QualityPreset, changed: (keyof Preset)[]) {
-  return changed
-    .map((key) =>
-      key === 'shadowSoft'
-        ? `Edges ${visual.shadowSoft ? 'Soft' : 'Hard'} instead of ${visual.shadowSoft ? 'Hard' : 'Soft'}`
-        : `${fieldLabels[key]} ${valueText(key, visual[key])} instead of ${valueText(key, presetFor(visual.style, preset)[key])}`,
-    )
-    .join('. ');
-}
-
 /** The tag beside a setting that its quality preset set otherwise. */
 function Modified({ field }: { field: keyof Preset }) {
   const { visual, quality } = useVisual();
@@ -345,176 +184,25 @@ function Modified({ field }: { field: keyof Preset }) {
   return changed.includes(field) ? <span className="tag">Modified</span> : null;
 }
 
-/** A change that turns on an offline (category 4) value asks first, once a session. */
-function useUpdate() {
-  const [pending, setPending] = useState<Partial<VisualSettings> | null>(null);
-  const { visual, setVisual } = useVisual();
-  const update = (next: Partial<VisualSettings>) => {
-    if (
-      !useVisual.getState().offlineConfirmed &&
-      addsOffline(visual, parseVisual({ ...visual, ...next }))
-    )
-      setPending(next);
-    else setVisual(next);
-  };
-  const confirm = (
-    <Sheet title="Offline rendering" open={pending !== null} onClose={() => setPending(null)}>
-      <p>
-        This setting is meant for rendering videos frame by frame. The view becomes very slow while
-        it is on.
-      </p>
-      <div className="sheet-actions">
-        <button onClick={() => setPending(null)}>Cancel</button>
-        <button
-          className="primary"
-          onClick={() => {
-            useVisual.setState({ offlineConfirmed: true });
-            setVisual(pending!);
-            setPending(null);
-          }}
-        >
-          Use it
-        </button>
-      </div>
-    </Sheet>
-  );
-  return { update, confirm };
-}
-
-/** A small label over a block of the panel. */
-function Block({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="block">
-      <span className="flabel">{label}</span>
-      {children}
-    </div>
-  );
-}
-
 /** The Look page: style and quality first, then the time of day, weather and season; everything
  *  else about the light and the look one level down, under More. */
 export function LookPage() {
-  const { visual, quality, setQuality } = useVisual();
   const view3d = useAppStore((state) => state.viewMode === '3d');
   const gpu = useAppStore((state) => state.gpu);
   const origin = useAppStore((state) => state.session?.project.city.geo?.origin);
   const expanded = useAppStore((state) => state.expanded);
   const { toggleExpanded } = useAppStore.getState();
   const { update, confirm } = useUpdate();
-  const { preset, changed } = qualityState(visual, quality);
-  const levels = category(visual);
-  const choose = (next: QualityPreset) => {
-    setQuality(next);
-    update(presetFor(visual.style, next));
-  };
   return (
     <section className="look-page">
-      <Block label="Style">
-        <SegmentedControl
-          label="Style"
-          className="grid"
-          options={mapStyles.map((value) => ({ value, label: styleLabels[value] }))}
-          value={visual.style}
-          disabled={!view3d}
-          onChange={(style) => update({ style })}
-        />
-        {/* Plan v2 step 6: any style drawn all white, for the data overlays to colour. */}
-        <Switch
-          label="All white"
-          checked={visual.allWhite}
-          disabled={!view3d}
-          onChange={(event) => update({ allWhite: event.currentTarget.checked })}
-        />
-      </Block>
-      <Block label="Quality">
-        <SegmentedControl
-          label="Quality"
-          className="full"
-          options={presets.map(({ value, label, cost }) => ({
-            value,
-            label,
-            tooltip: `${cost} cost`,
-          }))}
-          value={preset}
-          disabled={!view3d}
-          onChange={choose}
-        />
-        {changed.length > 0 && (
-          <>
-            <div className="modified">
-              <span className="state">
-                {presets.find((p) => p.value === preset)!.label}, <em>modified</em>
-              </span>
-              <button onClick={() => choose(preset)}>Reset</button>
-            </div>
-            <p className="panel-hint">{changeText(visual, preset, changed)}.</p>
-          </>
-        )}
-        <Note level={Math.max(levels.shadowResolution, levels.renderScale)} />
-        {view3d && integratedGpu(gpu, navigator.userAgent) && (
-          <p className="panel-hint">
-            The 3D view draws on built-in graphics. If this computer also has a graphics card,
-            choose High performance for the browser in Windows Settings, System, Display, Graphics,
-            then restart the browser.
-          </p>
-        )}
-        <p className="panel-hint">
-          {view3d
-            ? 'Quality sets shadows, effects and detail: higher looks better and costs more.'
-            : 'Style and quality draw in 3D.'}
-        </p>
-      </Block>
-      <div className="sep" />
-      <Block label="Time of day">
-        <SegmentedControl
-          label="Time of day"
-          className="full"
-          options={modes}
-          value={visual.mode}
-          onChange={(mode) => update({ mode })}
-        />
-        <p className="panel-hint">
-          {visual.mode === 'fixed'
-            ? `A fixed time: ${visual.time} on ${visual.date}, under More.`
-            : 'Clock follows the simulation clock; a fixed date and time are under More.'}
-        </p>
-      </Block>
-      {view3d && (
-        <div className="block two">
-          <label>
-            <span className="flabel">Weather</span>
-            <select
-              aria-label="Weather"
-              value={visual.weather}
-              onChange={(event) => update({ weather: event.currentTarget.value as WeatherPreset })}
-            >
-              {weatherPresets.map((value) => (
-                <option key={value} value={value}>
-                  {weatherLabels[value]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span className="flabel">Season</span>
-            <select
-              aria-label="Foliage season"
-              value={visual.foliageSeason}
-              onChange={(event) =>
-                update({ foliageSeason: event.currentTarget.value as Season | 'auto' })
-              }
-            >
-              {(Object.keys(seasonLabels) as (Season | 'auto')[]).map((season) => (
-                <option key={season} value={season}>
-                  {season === 'auto'
-                    ? `Auto: ${seasonLabels[foliageSeason(visual, origin)].toLowerCase()}`
-                    : seasonLabels[season]}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      )}
+      <LookBlocks
+        view3d={view3d}
+        gpu={gpu}
+        origin={origin}
+        clock="the simulation clock"
+        where="under More"
+        update={update}
+      />
       <div className="sep" />
       <PanelDisclosure
         title="More"
@@ -790,37 +478,7 @@ function MoreLook({ update }: { update: (next: Partial<VisualSettings>) => void 
         </>
       )}
       <h4 className="section-label">Sun and place</h4>
-      {(timed || view3d) && (
-        <Field label="Date">
-          <input
-            type="date"
-            aria-label="Date"
-            value={visual.date}
-            required
-            onChange={(event) => {
-              if (event.currentTarget.value) update({ date: event.currentTarget.value });
-            }}
-          />
-        </Field>
-      )}
-      <Switch
-        label="Fixed time"
-        checked={visual.mode === 'fixed'}
-        onChange={(event) => update({ mode: event.currentTarget.checked ? 'fixed' : 'clock' })}
-      />
-      {visual.mode === 'fixed' && (
-        <Field label="Time">
-          <input
-            type="time"
-            aria-label="Time"
-            value={visual.time}
-            required
-            onChange={(event) => {
-              if (event.currentTarget.value) update({ time: event.currentTarget.value });
-            }}
-          />
-        </Field>
-      )}
+      <TimeFields dated={timed || view3d} update={update} />
       {timed && (
         <>
           <Switch
