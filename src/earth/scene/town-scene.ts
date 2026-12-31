@@ -15,7 +15,8 @@ import { Around } from './around';
 import { clockS, lightWithin, type SceneLimits } from './light';
 import { sourceOf } from './meshes';
 import { extentOf } from './piece';
-import { sceneView } from './view';
+import { treePlace } from './trees';
+import { SCENE_FOV, sceneView } from './view';
 
 /** What a frame may spend on building the scene, ms. */
 const SLICE_MS = 12;
@@ -142,6 +143,7 @@ export class TownScene {
     const visual = this.lightNow();
     this.scene.setVisual(visual, clockS(visual, origin), origin);
     this.around.setWeather(this.scene.weather);
+    this.around.treesCast = visual.casters.trees;
   }
 
   private light(geo: GeoReference) {
@@ -178,6 +180,7 @@ export class TownScene {
     this.light(geo);
     this.look();
     scene.standsWithin = extentOf(city);
+    scene.treePlace = treePlace(geo);
     const source = sourceOf(city, rules);
     const painted = paintedCity(compiled);
     const { links } = painted.walk;
@@ -251,6 +254,9 @@ export class TownScene {
   private look() {
     const view = sceneView(this.geo!, this.instead ?? this.viewOf());
     this.scene.setView(view.centre, view.zoom, view.pitch, view.bearing);
+    // How far off the scene's camera stands then.
+    const half = this.canvas.clientHeight / 2 / view.zoom;
+    this.around.focus(view.centre, half / Math.tan((SCENE_FOV * Math.PI) / 360));
   }
 
   draw() {

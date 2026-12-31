@@ -50,6 +50,9 @@ export interface TreeLook {
   /** TASK-513: bare broadleaves in winter, autumn colours and spring blossom, each tree's tone by a
    * hash of its position. Off keeps TASK-341's trees. */
   seasonal: boolean;
+  /** What a tree's kit and tone are picked by in place of its position: for one tree in several frames
+   * (src/earth/). */
+  placeOf?: (pos: Vec2) => Vec2;
 }
 /** The look before TASK-341: the map's round broadleaf and cone conifer in the map palette. */
 export const mapLook: TreeLook = {
@@ -62,8 +65,9 @@ export const mapLook: TreeLook = {
 };
 
 /** A kit's trunk and crown, one unit tall from the ground (the instance scales it to the tree's
- * height) and one unit in crown radius. Round and cone are the map's two shapes. */
-function kitGeometry(kit: TreeKit) {
+ * height) and one unit in crown radius. Round and cone are the map's two shapes. (With `bareGeometry`
+ * also for the town round a piece, src/earth/.) */
+export function kitGeometry(kit: TreeKit) {
   const trunk = (top: number, radius = 0.08, base = 0.11) =>
     new CylinderGeometry(radius, base, top, kit === 'palm' ? 5 : 4).translate(0, top / 2, 0);
   const sphere = (width: number, height: number, segments = 6, rings = 4) =>
@@ -113,7 +117,7 @@ const envelopes: Partial<
  * out to the leafed crown's envelope, so the tree keeps its outline as a silhouette. Rods are
  * three-sided and open (112 triangles, the leafed round kit's 52). The instance colour is the
  * bark; the trunk a shade darker. */
-function bareGeometry(kit: TreeKit) {
+export function bareGeometry(kit: TreeKit) {
   const { trunk, middle, half, width } = envelopes[kit]!;
   const up = new Vector3(0, 1, 0);
   const rod = (from: Vector3, to: Vector3, base: number, tip: number, shade = 1) => {
@@ -167,21 +171,21 @@ function bareGeometry(kit: TreeKit) {
 }
 
 /** A per-tree hash in [0, 1) from its position, apart from the kit's (`salt`). */
-const treeHash = (tree: Tree, salt: number) =>
-  mix32(
-    (Math.imul(Math.round(tree.pos.x * 10), 0x9e3779b1) ^ Math.round(tree.pos.y * 10) ^ salt) >>> 0,
-  ) / 4294967296;
+const treeHash = ({ x, y }: Vec2, salt: number) =>
+  mix32((Math.imul(Math.round(x * 10), 0x9e3779b1) ^ Math.round(y * 10) ^ salt) >>> 0) / 4294967296;
 
 /** The kit a tree takes: a weighted pick among the kits of its leaf type, from a hash of its
  * position, so a tree keeps its kit as long as the mix stays. */
-export function treeKit(tree: Tree, weights: Record<TreeKit, number>): TreeKit {
+export function treeKit(
+  tree: Tree,
+  weights: Record<TreeKit, number>,
+  { x, y } = tree.pos,
+): TreeKit {
   const needle = tree.leafType === 'needleleaved';
   const kits = treeKits.filter((k) => k.needle === needle && weights[k.kit] > 0);
   if (!kits.length) return needle ? 'cone' : 'round';
   const total = kits.reduce((sum, k) => sum + weights[k.kit], 0);
-  const seed = mix32(
-    (Math.imul(Math.round(tree.pos.x * 10), 0x9e3779b1) ^ Math.round(tree.pos.y * 10)) >>> 0,
-  );
+  const seed = mix32((Math.imul(Math.round(x * 10), 0x9e3779b1) ^ Math.round(y * 10)) >>> 0);
   let u = (seed / 4294967296) * total;
   for (const k of kits) if ((u -= weights[k.kit]) < 0) return k.kit;
   return kits[kits.length - 1]!.kit;
@@ -251,12 +255,13 @@ function treeTones(look: TreeLook) {
   return (tree: Tree, kit: TreeKit, i: number) => {
     const palette = palettes.get(kit)!;
     if (!look.seasonal) return palette[i % palette.length]!;
-    const pick = treeHash(tree, 0x85ebca6b);
+    const place = look.placeOf?.(tree.pos) ?? tree.pos;
+    const pick = treeHash(place, 0x85ebca6b);
     if (
       look.season === 'spring' &&
       (kit === 'round' || kit === 'spreading') &&
       planted(tree) &&
-      treeHash(tree, 0xc2b2ae35) < blossomShare
+      treeHash(place, 0xc2b2ae35) < blossomShare
     )
       return blossom[Math.floor(pick * blossom.length)]!;
     return palette[Math.floor(pick * palette.length)]!;
@@ -277,6 +282,7 @@ export function buildVegetation(
   group.add(natural, street);
   const transform = new Object3D();
   const toneOf = treeTones(look);
+  const kitOf = (tree: Tree) => treeKit(tree, look.weights, look.placeOf?.(tree.pos));
   const details: Group[] = [],
     blobs: Group[] = [],
     meshes: InstancedMesh[] = [];
@@ -290,7 +296,7 @@ export function buildVegetation(
     details.push(near);
     blobs.push(far);
     const selected = trees.filter((tree) => (tree.source === 'street') === generated);
-    const kits = selected.map((tree) => treeKit(tree, look.weights));
+    const kits = selected.map(kitOf);
     const blob = new InstancedMesh(
       new SphereGeometry(1, 6, 3),
       new MeshLambertMaterial(),
@@ -338,10 +344,7 @@ export function buildVegetation(
   };
   update(0);
   const counts = Object.fromEntries(
-    treeKits.map(({ kit }) => [
-      kit,
-      trees.filter((tree) => treeKit(tree, look.weights) === kit).length,
-    ]),
+    treeKits.map(({ kit }) => [kit, trees.filter((tree) => kitOf(tree) === kit).length]),
   ) as Record<TreeKit, number>;
   return {
     group,
