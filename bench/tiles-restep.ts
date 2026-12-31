@@ -19,7 +19,7 @@ import { optionsOf, sha256 } from './tiles-pool';
 // Usage: node --experimental-transform-types --import ./bench/register.ts bench/tiles-restep.ts //   --archive <pack dir>/<layer>.pmtiles --out <dir>
 
 /** A decoded mesh as an encoder takes it: positions back in the world (Float64, exactly). */
-function worldMesh(mesh: PlainMesh, origin: { x: number; z: number }): MeshSource {
+export function worldMesh(mesh: PlainMesh, origin: { x: number; z: number }): MeshSource {
   const p = mesh.attributes.position!.array;
   const world = new Float64Array(p.length);
   for (let k = 0; k < p.length; k += 3) {

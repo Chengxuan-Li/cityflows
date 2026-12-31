@@ -27,6 +27,10 @@ export interface LayerTileContent {
   meshes?: Record<string, MeshSource>;
   instances?: Record<string, Record<string, { array: TiledArray; itemSize: number }>>;
   extra?: unknown;
+  /** TASK-733: what it draws besides its meshes, world metres, y up (the raster ground's grid
+   * over its square), joined to their box: the page reads a tile's box to tell whether it is in
+   * view. */
+  box?: { min: [number, number, number]; max: [number, number, number] };
 }
 
 /** A layer's name in a build cache's key: with its tiles' format when it declares one, so a new
@@ -47,7 +51,7 @@ export interface LayerTile {
   meshes: Record<string, PlainMesh>;
   instances: Record<string, Record<string, { array: TiledArray; itemSize: number }>>;
   extra: unknown;
-  /** The box of its meshes, world metres, y up (absent without meshes). */
+  /** The box of its meshes and its content's `box`, world metres, y up (absent without either). */
   box?: { min: [number, number, number]; max: [number, number, number] };
   /** The tile's file as fetched (gzip), set by a page that keeps it to make what it drew anew
    * (Frankfurt's raster ground). */
