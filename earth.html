@@ -16,6 +16,17 @@
     <script type="module" src="/src/earth/page/start.ts"></script>
   </head>
   <body data-at="globe">
+    <script>
+      // A link that names a place opens over it, not with the start panel. That is known here, before
+      // the first paint; the page's own script (page/main.ts `tell`) comes later and goes on from this.
+      {
+        const { body } = document;
+        const at = new URLSearchParams(location.hash.slice(1)).get('at')?.split(',') ?? [];
+        const zoom = at.length === 5 ? Number(at[2]) : 0;
+        if (zoom >= 12.5) body.dataset.at = 'town';
+        if (zoom >= 3) body.dataset.land = body.dataset.loading = '';
+      }
+    </script>
     <div id="map" aria-label="Map"></div>
     <div class="over">
       <header class="bar">
@@ -66,9 +77,9 @@
       </main>
       <!-- The rules panel is mounted here. -->
       <aside id="rules" class="side" aria-label="Building rules" hidden></aside>
-      <p id="place" class="place" hidden>
+      <p id="place" class="place">
         <strong id="place-name"></strong>
-        <span id="place-state"></span>
+        <span id="place-state">Loading the map</span>
         <button id="retry" type="button" hidden>Try again</button>
         <span id="slow" class="rules-note" hidden
           >This is taking longer than usual: the map servers answer slowly.</span

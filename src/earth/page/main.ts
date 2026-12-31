@@ -138,10 +138,16 @@ const draws = new WhoDraws<AppView, { camera: Camera; soon?: Camera }>(
 let touched = false;
 for (const name of ['pointerdown', 'keydown', 'wheel'])
   window.addEventListener(name, () => (touched = true), { once: true });
-/** The globe beside the text of the first page, for the page's size now. */
+/** The globe beside the text of the first page, for the page's size now. A link opens without that text
+ * (earth.html): it is measured as it will stand on the way back to the globe. */
 function besideText() {
   const { clientWidth: width, clientHeight: height } = element('map');
+  const { dataset } = document.body;
+  const now = { ...dataset };
+  dataset.at = 'globe';
+  delete dataset.land;
   const text = document.querySelector('.ask')!.getBoundingClientRect();
+  Object.assign(dataset, now);
   const foot = document.querySelector<HTMLElement>('.credits')!.offsetHeight;
   return globeBeside(text, { width, height }, foot, discPx(START, height));
 }
@@ -416,6 +422,8 @@ element('search-credits').replaceChildren(
   }),
 );
 
+/** The map of a link's view is not there yet. */
+let opens = !!start;
 /** Buildings of the place are on their way and none stands yet. */
 const wait = new LongWait(tell);
 
@@ -423,28 +431,39 @@ function tell() {
   const near = map.getZoom() >= CHOOSING_ZOOM || bound !== undefined;
   document.body.dataset.at = near ? 'town' : 'globe';
   // Nearer than this the map lies under the heading, which is told apart from the dark sky only.
-  document.body.toggleAttribute('data-land', hasGrown(firstGlobe, discNow()));
-  element('place').hidden = !near;
+  const land = hasGrown(firstGlobe, discNow());
+  document.body.toggleAttribute('data-land', land);
+  document.body.toggleAttribute('data-loading', opens && (near || land));
   element('place-name').textContent = place?.name ?? coordinates(bound ?? viewOf());
   const { givenUp, nextMs } = draws.byApp
     ? { givenUp: !!draws.app?.failing(), nextMs: undefined }
     : stream.failing;
   element('place-state').textContent = bound
     ? 'On the way'
-    : nextMs !== undefined
-      ? 'Some buildings could not be loaded. Trying again.'
-      : pending
-        ? 'Buildings are going up'
-        : givenUp
-          ? 'Some buildings could not be loaded.'
-          : '';
+    : opens
+      ? 'Loading the map'
+      : nextMs !== undefined
+        ? 'Some buildings could not be loaded. Trying again.'
+        : pending
+          ? 'Buildings are going up'
+          : givenUp
+            ? 'Some buildings could not be loaded.'
+            : '';
   element('retry').hidden = !givenUp || nextMs !== undefined || pending > 0 || !!bound;
-  wait.waiting = (pending > 0 || nextMs !== undefined) && !town.report().tiles;
+  wait.waiting = opens || ((pending > 0 || nextMs !== undefined) && !town.report().tiles);
   element('slow').hidden = !wait.isLong;
 }
 
 const discNow = () =>
   discPx({ zoom: map.getZoom(), lat: map.getCenter().lat }, map.getContainer().clientHeight);
+// A link's place is named while its map loads. An address that names none opens as the globe.
+if (start) tell();
+else {
+  document.body.dataset.at = 'globe';
+  delete document.body.dataset.land;
+  delete document.body.dataset.loading;
+}
+
 /** Moves the map's element, so that the globe stands beside the text while it is small. */
 function moveAside() {
   const { clientWidth: width, clientHeight: height, style } = map.getContainer();
@@ -700,6 +719,7 @@ map.once('load', () => {
   // A tile's streets are drawn when the letters of its names are there. The globe needs none of
   // these, and on a slow link they would be asked for in the middle of the flight.
   for (const url of LETTERS) fetch(url, { priority: 'low' }).catch(() => {});
+  opens = false;
   if (start) times.arrived = performance.now();
   if (start?.place || start?.rules || opening.zoom >= RULES_ZOOM)
     rules.choose(opening, start?.place, start?.rules);
