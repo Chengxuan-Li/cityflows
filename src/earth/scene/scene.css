@@ -130,6 +130,8 @@
   position: fixed;
   z-index: 1;
   inset: 52px 0 0;
+  /* The app's root is white; here the town stands behind, and takes the pointer beside the panel. */
+  background: none;
   pointer-events: none;
 }
 body:not([data-at='town']) .look {

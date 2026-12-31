@@ -12,6 +12,7 @@ export function mountLook(into: HTMLElement) {
   // The names of the app's colours and sizes stand on its root; here that is the element.
   style.textContent = styles.replace(/:root\b/g, ':host');
   const place = document.createElement('div');
+  place.style.pointerEvents = 'auto';
   shadow.append(style, place);
   const root = createRoot(place);
   return {
