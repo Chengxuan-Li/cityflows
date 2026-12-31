@@ -12,7 +12,12 @@ import { useVisual } from '../../src/ui/lighting-store';
 
 const FREIBURG = { lon: 7.852, lat: 47.996 };
 const view = { ...FREIBURG, zoom: 16, bearing: 0, pitch: 60 };
-const free: SceneLimits = { shadowPx: 4096, shadows: () => true, fine: true };
+const free: SceneLimits = {
+  visual: () => useVisual.getState().visual,
+  shadowPx: 4096,
+  shadows: () => true,
+  fine: true,
+};
 const set = useVisual.getState().setVisual;
 
 describe('the light over a town in the app’s scene', () => {

@@ -129,6 +129,41 @@
   font-display: swap;
   src: url('../../site/fonts/geist-mono-latin.woff2') format('woff2');
 }
+/* The app's caption while a city opens (loading-screen.css), over the middle of the town. */
+.scene-loading {
+  position: fixed;
+  z-index: 1;
+  top: 45%;
+  left: 50%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: baseline;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--edge);
+  color: var(--text);
+  font-size: 13px;
+  background: #ffffff;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+.scene-loading:empty {
+  display: none;
+}
+.scene-loading strong {
+  font-size: 15px;
+}
+.scene-loading em {
+  color: var(--accent);
+  font:
+    700 11px 'Geist Mono',
+    monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
 /* Where the app's panel has its place (app.css): the map under the bar, or a phone's lower part. */
 .look {
   position: fixed;
@@ -195,6 +230,10 @@ body:not([data-at='town']) .look {
   }
 }
 @media (max-width: 480px) {
+  /* Above the panel, which takes the lower part. */
+  .scene-loading {
+    top: 200px;
+  }
   [data-scene='app'][data-at='town'] {
     .tools {
       gap: 4px;

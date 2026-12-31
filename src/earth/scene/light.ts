@@ -13,6 +13,8 @@ import type { SharedLight } from '../page/address';
 
 /** What the page allows on this device. */
 export interface SceneLimits {
+  /** The visitor's settings, as far as the scenes are to know of them (switching.ts). */
+  visual(): VisualSettings;
   /** The side of the shadows' picture: 128 MB on the graphics card at 4096, 32 at 2048. */
   shadowPx: VisualSettings['shadowResolution'];
   shadows(): boolean;
@@ -26,7 +28,7 @@ export interface SceneLimits {
 export function lightWithin(limits: SceneLimits) {
   let asked: VisualSettings | undefined, had: boolean | undefined, given: VisualSettings;
   return () => {
-    const { visual } = useVisual.getState();
+    const visual = limits.visual();
     const shadows = limits.shadows();
     if (visual === asked && shadows === had) return given;
     [asked, had] = [visual, shadows];

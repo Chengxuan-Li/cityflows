@@ -74,9 +74,9 @@ export class Around implements Drawing {
   /** The box that is cut out, in the scene's x and z: min, max. */
   private readonly cut = { value: new Vector4() };
   private readonly materials: Record<
-    'ground' | 'water' | 'walks' | 'roads' | 'pitches' | 'buildings',
+    'ground' | 'water' | 'walks' | 'roads' | 'pitches',
     Material
-  >;
+  > & { buildings: ReturnType<typeof buildingMaterial> };
   private readonly trees: Trees;
   private readonly roofs: RoofParts;
   private readonly plain: Mesh;
@@ -185,6 +185,11 @@ export class Around implements Drawing {
       shown.windows[name] = geometry.getAttribute(name) as BufferAttribute;
       geometry.deleteAttribute(name);
     }
+  }
+  /** The walls, whose windows are lit after dark as the scene lights its own: with the same program too,
+   * the dearest of all. */
+  get walls() {
+    return this.materials.buildings;
   }
   get detailedTrees() {
     return this.trees.detailed;

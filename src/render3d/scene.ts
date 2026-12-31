@@ -2125,6 +2125,12 @@ export class Scene3D {
     this.canvas.dataset.paletteMs = (performance.now() - start).toFixed(1);
   }
 
+  /** Lights the windows and the churches of a wall material (`buildingMaterial`) as the city's own are now. */
+  lightWalls(material: MeshLambertMaterial) {
+    const { windows, windowGlow, lamps } = this.light;
+    setBuildingLights(material, windows, windowGlow, this.visual.churchLights ? lamps : undefined);
+  }
+
   private applyLight() {
     const light = this.light;
     const key = `${lightKey(light)},${this.visual.shadows},${this.streetLightsVisible},${this.railVisible},${this.visual.weather},${this.visual.churchLights}`;
@@ -2168,13 +2174,7 @@ export class Scene3D {
     if (this.airfieldLights)
       this.canvas.dataset.airfieldLights = JSON.stringify(this.airfieldLights.counts());
     if (this.street) (this.street.heads.material as MeshLambertMaterial).emissiveIntensity = lamps;
-    if (this.buildings)
-      setBuildingLights(
-        this.buildings.material,
-        light.windows,
-        light.windowGlow,
-        this.visual.churchLights ? lamps : undefined,
-      );
+    if (this.buildings) this.lightWalls(this.buildings.material);
     if (this.night) {
       const { lampPools, lampHalos, platformPools, signalHalos } = this.night;
       lampPools.visible = lampHalos.visible = lamps > 0 && this.streetLightsVisible;

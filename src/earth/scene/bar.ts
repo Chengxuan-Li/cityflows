@@ -90,13 +90,34 @@ export function wireBar({ link, toGlobe, at, weak }: BarParts) {
   news.className = 'scene-news';
   news.setAttribute('role', 'status');
   document.querySelector('.ask')!.append(news);
+
+  // As the app says that a city opens (src/ui/loading-screen.css, the caption).
+  const loading = document.createElement('p');
+  loading.className = 'scene-loading';
+  loading.setAttribute('role', 'status');
+  document.body.append(loading);
   return {
     say: (text: string) => (news.textContent = text),
+    /** A look that is on its way, by its name; none, that it is there. */
+    prepare(what?: string) {
+      const part = (tag: string, textContent: string) =>
+        Object.assign(document.createElement(tag), { textContent });
+      loading.replaceChildren(
+        ...(what
+          ? [
+              part('strong', what),
+              part('span', 'The first time takes a few seconds'),
+              part('em', 'Loading'),
+            ]
+          : []),
+      );
+    },
     remove() {
       tools.remove();
       panel.remove();
       mounted?.remove();
       news.remove();
+      loading.remove();
     },
   };
 }

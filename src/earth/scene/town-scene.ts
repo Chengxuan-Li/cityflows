@@ -125,6 +125,9 @@ export class TownScene {
     this.around.setGround(this.geo!);
   }
 
+  /** Ends when it draws in the style that was asked for last. */
+  styled = () => this.scene.whenStyled();
+
   /** Readies the plain town for its first frame, off the page's thread as far as the browser can. */
   prepare = () => this.scene.compileAhead();
 
@@ -156,6 +159,7 @@ export class TownScene {
     this.scene.setVisual(visual, clockS(visual, origin), origin);
     this.around.setWeather(this.scene.weather);
     this.around.setCasters(visual.casters);
+    this.scene.lightWalls(this.around.walls);
   }
 
   private light(geo: GeoReference) {
