@@ -159,6 +159,9 @@ export function openAppView(parts: Parts) {
   map.setMaxPitch(MAX_PITCH);
   const moved = () => widen();
   map.on('move', moved);
+  // Over the place of a link nothing moves the map before the scene is seen beside its blocks. On level
+  // ground it stays as it was.
+  if (parts.terrain) widen();
   const unwatch = useVisual.subscribe(() => {
     parts.onLight();
     // The scene takes the light at its next frame; the plain town's trees are planted anew.
