@@ -16,6 +16,7 @@ import {
   goldenIdsCases,
   goldenPaletteCases,
   goldenRelease,
+  goldenStepsCases,
   readGoldenRelease,
   type GoldenLib,
 } from './golden';
@@ -53,6 +54,15 @@ const GOLDEN_IDS: Record<string, string> = {
 // TASK-722: the near tile with its building palette (additive: the pins above are unchanged).
 const GOLDEN_PALETTE: Record<string, string> = {
   near3dPalette: 'ad43448ca969038c8b060d1fd123bb7b363d38733924777f59c9e3ebcef78d0b',
+};
+
+// TASK-731: the tiles of format 3, stored by steps (additive: the pins above are unchanged, and
+// still read, as format 2).
+const GOLDEN_STEPS: Record<string, string> = {
+  near3dSteps: 'b7e8eb85a57b25ec6c368b55d05d6236f9caeac4584b70ccc3e7a87240fa5bd0',
+  far3dSteps: '187999282e0858b057e0c5c9c9b4c3563747d5f2fe95cf19c2b44ea770e54d86',
+  layerSteps: 'ee215312d96aacf2df584a22a4f8ec0f7ae017702e40ef14e12618dfc054b256',
+  groundSteps: '3927be27cfd716ac0d3c3df16cb2d0464ecfe2c98ce4771c233ae6bee6249f69',
 };
 
 const lib: GoldenLib = {
@@ -178,5 +188,62 @@ describe('T703: golden vectors', () => {
       );
     // The table beside it is as given.
     expect(geometry3d.refAt(tile.ids, 'buildings', 0)).toBe('osm:way/2000');
+  });
+
+  it('TASK-731: pins the tiles stored by steps (format 3), which read back to the plain ones', () => {
+    const steps = goldenStepsCases(lib);
+    expect(Object.fromEntries(Object.entries(steps).map(([k, v]) => [k, sha(v)]))).toEqual(
+      GOLDEN_STEPS,
+    );
+    expect(geometry3d.NEAR_STEP_M).toBe(1 / 64);
+    expect(geometry3d.FAR_STEP_M).toBe(1 / 16);
+    expect(geometry3d.GROUND_STEP_M).toBe(1 / 256);
+    const version = (b: Uint8Array) =>
+      (
+        JSON.parse(new TextDecoder().decode(b.subarray(8, 8 + b[4]! + 256 * b[5]!))) as {
+          version: number;
+        }
+      ).version;
+    // The plain tiles stay format 2, the stepped ones are 3; both read.
+    expect(version(cases.near3d!)).toBe(2);
+    expect(version(steps.near3dSteps!)).toBe(3);
+    const pairs = [
+      [steps.near3dSteps!, cases.near3d!, 1 / 64],
+      [steps.far3dSteps!, cases.far3d!, 1 / 16],
+    ] as const;
+    for (const [stepped, plain, step] of pairs) {
+      const a = geometry3d.decodeTile3d(plain),
+        b = geometry3d.decodeTile3d(stepped);
+      expect(Object.keys(b.meshes)).toEqual(Object.keys(a.meshes));
+      expect([...b.piers]).toEqual([...a.piers]);
+      for (const [name, m] of Object.entries(a.meshes)) {
+        const n = b.meshes[name as keyof typeof b.meshes]!;
+        expect([...n.index]).toEqual([...m.index]);
+        expect(n.index.constructor).toBe(m.index.constructor);
+        for (const [attr, { array }] of Object.entries(m.attributes)) {
+          const got = n.attributes[attr]!.array;
+          expect(got.constructor).toBe(array.constructor);
+          if (attr === 'position' || attr === 'farCentre')
+            array.forEach((v, i) => expect(Math.abs(got[i]! - v)).toBeLessThanOrEqual(step / 2));
+          else if (attr === 'normal' || attr === 'smoothNormal')
+            for (let i = 0; i < array.length; i += 3) {
+              const dot = [0, 1, 2].reduce((d, k) => d + array[i + k]! * got[i + k]!, 0);
+              const la = Math.hypot(array[i]!, array[i + 1]!, array[i + 2]!),
+                lb = Math.hypot(got[i]!, got[i + 1]!, got[i + 2]!);
+              expect(dot / (la * lb)).toBeGreaterThan(Math.cos((0.75 * Math.PI) / 180));
+            }
+          else expect([...got]).toEqual([...array]);
+        }
+      }
+    }
+    // The ground's zero normals come back zero; the layer's instances and extra as given.
+    const ground = layers.decodeLayerTile(steps.groundSteps!).meshes.terrain!;
+    const normal = ground.attributes.normal!.array;
+    expect(
+      normal.some((_, i) => i % 3 === 0 && !normal[i] && !normal[i + 1] && !normal[i + 2]),
+    ).toBe(true);
+    const layer = layers.decodeLayerTile(steps.layerSteps!);
+    expect(layer.extra).toEqual({ names: ['Römer'] });
+    expect(layer.instances.trees!.p!.array[1]).toBe(-5.75);
   });
 });

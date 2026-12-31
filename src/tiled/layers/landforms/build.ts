@@ -3,6 +3,7 @@ import { isCliff, isLandformPoint } from '../../../render/landforms';
 import { boulders, buildLandforms } from '../../../render3d/landforms';
 import type { ContextFeature } from '../../../schema';
 import { packMatrix } from '../levels';
+import { NEAR_STEP_M } from '../../geometry3d';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { LANDFORMS, type LandformsExtra } from './tile';
 
@@ -81,6 +82,9 @@ export function landformsTile(ctx: LayerBuildContext, c: number, r: number) {
 export const landforms: LayerBuilder = {
   name: LANDFORMS,
   grid: 'ground',
+  // TASK-731: stored by steps (geometry3d.ts `NEAR_STEP_M`, format 3 files).
+  format: 2,
+  stepM: NEAR_STEP_M,
   tile(ctx, c, r) {
     return landformsTile(ctx, c, r)?.content ?? null;
   },

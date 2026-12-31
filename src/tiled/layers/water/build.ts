@@ -23,7 +23,7 @@ import {
 } from '../../../render3d/water';
 import { overWater, waterwayWidthM } from '../../../render/style';
 import type { ContextFeature, Road, WalkLink } from '../../../schema';
-import { FAR_STEP_M } from '../../geometry3d';
+import { FAR_STEP_M, NEAR_STEP_M } from '../../geometry3d';
 import { openedTerrain } from '../ground/build';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { TriangleCut, type SoupAttributes, type Square } from './cut';
@@ -665,6 +665,9 @@ export const builders: LayerBuilder[] = [
   {
     name: NEAR_WATER,
     grid: 'near',
+    // TASK-731: stored by steps (geometry3d.ts `NEAR_STEP_M`, format 3 files).
+    format: 2,
+    stepM: NEAR_STEP_M,
     prepare: (ctx) => void (ctx.source.terrain && !ctx.byArea && terrainPlace(ctx)),
     prepareArea: (ctx, area) => void (ctx.source.terrain && prepareAreaWater(ctx, area)),
     tile: (ctx, i, j) =>
@@ -673,8 +676,9 @@ export const builders: LayerBuilder[] = [
   {
     name: FAR_WATER,
     grid: 'ground',
-    // TASK-728: stored by steps (2), half the bytes of the floats as they were (1).
-    format: 2,
+    // TASK-728: stored by steps (2), half the bytes of the floats as they were (1); TASK-731 (3):
+    // its normals octahedral.
+    format: 3,
     stepM: FAR_STEP_M,
     prepare: (ctx) => void (ctx.source.terrain ? ctx.byArea || terrainPlace(ctx) : farPlace(ctx)),
     prepareArea: (ctx, area) => void (ctx.source.terrain && prepareAreaWater(ctx, area)),

@@ -85,12 +85,14 @@ export const MATERIAL_ATTRIBUTES: Record<MeshKind, Record<string, number>> = {
   farRoads: { position: 3, color: 3, farCentre: 2 },
 };
 
-/** An attribute as a tile's meta lists it; `step`, a Float32 one stored by steps (`toSteps`). */
+/** An attribute as a tile's meta lists it; `step`, a Float32 one stored by steps (`toSteps`);
+ * `oct` (TASK-731), normals stored octahedral (`toOct`). */
 export interface StoredAttribute {
   name: string;
   itemSize: number;
   normalized: boolean;
   step?: number;
+  oct?: true;
 }
 
 /** A mesh as plain arrays: its attributes and its index. */
@@ -437,9 +439,87 @@ export const FAR_STEP_M = 1 / 16;
  * 4 mm, where its x and z were on a 1/1024 m grid already (ground/build.ts `snapped`) and the
  * paths and roads lie 5 cm and more over it. A third of its bytes. */
 export const GROUND_STEP_M = 1 / 256;
+/** TASK-731 (docs/decisions/2026-12-30-mesh-steps.md): every other mesh (the near 3D tiles and
+ * the near layers, the rail) stored by steps to this many metres: half a step is 7.8 mm, under
+ * what a pixel covers at the nearest the camera comes, and 1/64 m keeps the few-millimetre lifts
+ * between kinds drawn on their own ground tiers apart in their tiers. */
+export const NEAR_STEP_M = 1 / 64;
 /** The Float32 attributes rounded to the step; the others are stored by steps exactly (their
  * bits). */
 const STEPPED = new Set(['position', 'farCentre']);
+/** TASK-731: the Int8 normals stored octahedral by steps. */
+const OCT = new Set(['normal', 'smoothNormal']);
+
+/** A unit vector's octahedral pair, both in [-1, 1], from its three components. */
+function octOf(x: number, y: number, z: number): [number, number] {
+  const s = Math.abs(x) + Math.abs(y) + Math.abs(z);
+  let u = x / s,
+    v = y / s;
+  if (z < 0)
+    [u, v] = [(1 - Math.abs(v)) * (u >= 0 ? 1 : -1), (1 - Math.abs(u)) * (v >= 0 ? 1 : -1)];
+  return [u, v];
+}
+
+/** An octahedral pair (Int8, of 127) as the Int8 normal the page draws. */
+function fromOct(a: number, b: number, out: Int8Array, at: number) {
+  let x = a / 127,
+    y = b / 127;
+  const z = 1 - Math.abs(x) - Math.abs(y);
+  if (z < 0)
+    [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)];
+  const s = 127 / Math.hypot(x, y, z);
+  out[at] = Math.round(x * s);
+  out[at + 1] = Math.round(y * s);
+  out[at + 2] = Math.round(z * s);
+}
+
+/**
+ * TASK-731: Int8 normals (three a vertex, of 127) as octahedral pairs, two Int8 a vertex: of the
+ * four roundings of the pair, the one whose normal (`fromOct`) lies nearest (0.73 degrees at most
+ * from the Int8 one). A zero normal (a degenerate triangle's) is (-128, -128), off the pairs'
+ * range, and comes back zero.
+ */
+export function toOct(normals: Int8Array): Int8Array {
+  const n = normals.length / 3;
+  const out = new Int8Array(2 * n);
+  const back = new Int8Array(3);
+  for (let v = 0; v < n; v++) {
+    const x = normals[3 * v]!,
+      y = normals[3 * v + 1]!,
+      z = normals[3 * v + 2]!;
+    if (!x && !y && !z) {
+      out[2 * v] = out[2 * v + 1] = -128;
+      continue;
+    }
+    const [u, w] = octOf(x, y, z);
+    const l = Math.hypot(x, y, z);
+    let best = -Infinity;
+    for (const a of [Math.floor(u * 127), Math.ceil(u * 127)])
+      for (const b of [Math.floor(w * 127), Math.ceil(w * 127)]) {
+        fromOct(a, b, back, 0);
+        // The cosine to the given normal: the largest is the nearest.
+        const c = (back[0]! * x + back[1]! * y + back[2]! * z) / (Math.hypot(...back) * l);
+        if (c > best) {
+          best = c;
+          out[2 * v] = a;
+          out[2 * v + 1] = b;
+        }
+      }
+  }
+  return out;
+}
+
+/** `toOct` read back: Int8 normals, three a vertex. */
+export function fromOctArray(pairs: Int8Array): Int8Array {
+  const n = pairs.length / 2;
+  const out = new Int8Array(3 * n);
+  for (let v = 0; v < n; v++) {
+    const a = pairs[2 * v]!,
+      b = pairs[2 * v + 1]!;
+    if (a !== -128) fromOct(a, b, out, 3 * v);
+  }
+  return out;
+}
 
 const zigzag = (d: number) => ((d << 1) ^ (d >> 31)) >>> 0;
 const unzigzag = (z: number) => (z >>> 1) ^ -(z & 1);
@@ -530,7 +610,8 @@ const gridOffsets = (origin: { x: number; z: number }, stepM: number) =>
 /** TASK-728: a welded mesh's stored arrays (by name, from `prefix`, e.g. `farBuildings:`) and its
  * attributes' entries: by steps where `stepM` is given (`toSteps`: its Float32 attributes, with
  * `STEPPED` ones in whole `stepM`, the positions on the world's grid from the tile's corner
- * `origin`; `indexToSteps`), else as they are (the index in byte planes). */
+ * `origin`; `indexToSteps`; TASK-731: its Int8 normals octahedral, `toOct`), else as they are
+ * (the index in byte planes). */
 export function storedMesh(
   mesh: PlainMesh,
   prefix: string,
@@ -541,7 +622,10 @@ export function storedMesh(
   const attributes: StoredAttribute[] = [];
   for (const [name, a] of Object.entries(mesh.attributes)) {
     const entry: StoredAttribute = { name, itemSize: a.itemSize, normalized: a.normalized };
-    if (stepM !== undefined && a.array instanceof Float32Array) {
+    if (stepM !== undefined && OCT.has(name) && a.array instanceof Int8Array && a.itemSize === 3) {
+      entry.oct = true;
+      arrays[`${prefix}${name}:oct`] = toOct(a.array);
+    } else if (stepM !== undefined && a.array instanceof Float32Array) {
       entry.step = STEPPED.has(name) ? stepM : 0;
       arrays[`${prefix}${name}:steps`] = toSteps(
         a.array,
@@ -582,7 +666,13 @@ export function readMesh(
       ? indexFromSteps(bytesOf(`${prefix}index:steps`), m.vertices)
       : unplanes(bytesOf(`${prefix}index`), m.indexBytes),
   };
-  for (const { name, itemSize, normalized, step } of m.attributes) {
+  for (const { name, itemSize, normalized, step, oct } of m.attributes) {
+    if (oct) {
+      const pairs = arrays[`${prefix}${name}:oct`];
+      if (!(pairs instanceof Int8Array)) throw new Error(`${what}: no ${prefix}${name}:oct`);
+      mesh.attributes[name] = { array: fromOctArray(pairs), itemSize, normalized };
+      continue;
+    }
     if (step !== undefined) {
       mesh.attributes[name] = {
         array: fromSteps(
@@ -763,7 +853,8 @@ export function encodeTile3d(
     arrays.palette = compact.colours;
     arrays['palette:owners'] = rows;
   }
-  const bytes = encodeTiled(kind, meta, arrays);
+  // TASK-731: stored by steps, format 3 (a reader of 2 alone cannot read the normals).
+  const bytes = encodeTiled(kind, meta, arrays, stepM === undefined ? 2 : 3);
   // TASK-728: `decoded`, about its size as decoded (its arrays as the page holds them; the file's
   // own size where nothing is stored by steps): what a manifest's `raw` gives the budgets.
   return { bytes, meta, decoded: bytes.length + decodedExtra };

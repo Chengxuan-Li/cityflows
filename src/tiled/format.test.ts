@@ -43,10 +43,14 @@ test('a reader refuses a container version it does not list, and what is not a t
   const bytes = encodeTiled('test', null, {});
   expect(new DataView(bytes.buffer).getUint32(0, true)).toBe(0x31544643);
   const json = new TextDecoder().decode(bytes.subarray(8, 8 + bytes[4]!));
-  expect(JSON.parse(json)).toMatchObject({ version: TILED_FORMAT_VERSION });
-  const later = new TextEncoder().encode(json.replace('"version":2', '"version":3'));
+  // TASK-731: written as 2 unless asked for 3 (meshes by steps); both read.
+  expect(JSON.parse(json)).toMatchObject({ version: 2 });
+  expect(TILED_FORMAT_VERSION).toBe(3);
+  const v3 = encodeTiled('test', null, {}, 3);
+  expect(decodeTiled(v3).kind).toBe('test');
+  const later = new TextEncoder().encode(json.replace('"version":2', '"version":4'));
   const other = bytes.slice();
   other.set(later, 8);
-  expect(() => decodeTiled(other)).toThrow(/Tiled format 3; this reader reads 2/);
+  expect(() => decodeTiled(other)).toThrow(/Tiled format 4; this reader reads 3, 2/);
   expect(() => decodeTiled(new Uint8Array(16))).toThrow(/Not a tiled file/);
 });

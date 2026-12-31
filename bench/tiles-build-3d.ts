@@ -27,7 +27,9 @@ import { TILED_FORMAT_VERSION } from '../src/tiled/format';
 import {
   encodeTile3d,
   FAR3D_KIND,
+  FAR_STEP_M,
   NEAR_MESHES,
+  NEAR_STEP_M,
   TILE3D_KIND,
   type PaletteSource,
   type Tile3dMeta,
@@ -380,7 +382,7 @@ const nearBuilder: PoolBuilder<Ctx3d> = {
       return null;
     }
     const corner = { x: ctx.origin.x + i * ctx.tileM, z: ctx.origin.y + j * ctx.tileM };
-    const { bytes, meta } = encodeTile3d(
+    const { bytes, meta, decoded } = encodeTile3d(
       TILE3D_KIND,
       [i, j],
       corner,
@@ -390,13 +392,16 @@ const nearBuilder: PoolBuilder<Ctx3d> = {
       ids,
       // TASK-722: the building colours, the entries the written meshes use.
       palette,
+      // TASK-731: stored by steps.
+      NEAR_STEP_M,
     );
     for (const g of Object.values(meshes)) g.dispose();
     // TASK-712: on the global grid, the facts and footprints of what its z16 tiles own.
     const files = ctx.facts && blockFacts(ctx.source, ctx.facts, ctx.origin, i, j, ctx.tileM);
     return {
       raw: bytes,
-      summary: { sourceVertices, ...summary(meta) },
+      // TASK-728: a tile stored by steps lists its size as decoded (the budgets read it).
+      summary: { sourceVertices, ...summary(meta), raw: decoded },
       ...(files && Object.keys(files).length && { files }),
     };
   },
@@ -420,12 +425,22 @@ const farBuilder: PoolBuilder<Ctx3d> = {
     const cut = ctx.far!.get(`${c}-${r}`);
     if (!cut) return null;
     const corner = { x: ctx.origin.x + c * ctx.farM, z: ctx.origin.y + r * ctx.farM };
-    const { bytes, meta } = encodeTile3d(FAR3D_KIND, [c, r], corner, cut.meshes);
+    // TASK-731: stored by steps, as the far roofs' join stores them (bench/tiles-far-derive.ts).
+    const { bytes, meta, decoded } = encodeTile3d(
+      FAR3D_KIND,
+      [c, r],
+      corner,
+      cut.meshes,
+      [],
+      undefined,
+      undefined,
+      FAR_STEP_M,
+    );
     const sourceVertices = Object.values(cut.meshes).reduce(
       (s, m) => s + m.attributes.position!.array.length / 3,
       0,
     );
-    return { raw: bytes, summary: { sourceVertices, ...summary(meta) } };
+    return { raw: bytes, summary: { sourceVertices, ...summary(meta), raw: decoded } };
   },
 };
 

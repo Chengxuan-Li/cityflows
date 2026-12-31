@@ -14,6 +14,7 @@ import type { CreateCanvas } from '../../../render3d/stations';
 import { finish } from '../../../render3d/steps';
 import { buildStreet, signHeight } from '../../../render3d/street';
 import { buildWalkSignals } from '../../../render3d/walkers';
+import { NEAR_STEP_M } from '../../geometry3d';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { ByTile, cutTriangles, InstanceSets } from './instances';
 import { lightPlan, Plans } from './plans';
@@ -306,6 +307,9 @@ export const builders: LayerBuilder[] = [
   {
     name: 'street',
     grid: 'near',
+    // TASK-731: stored by steps (geometry3d.ts `NEAR_STEP_M`, format 3 files).
+    format: 2,
+    stepM: NEAR_STEP_M,
     prepare(ctx) {
       streetPrepared.set(ctx, prepareStreet(ctx));
     },
@@ -314,6 +318,9 @@ export const builders: LayerBuilder[] = [
   {
     name: 'footbridges',
     grid: 'near',
+    // TASK-731: stored by steps (geometry3d.ts `NEAR_STEP_M`, format 3 files).
+    format: 2,
+    stepM: NEAR_STEP_M,
     prepare(ctx) {
       const prepared = prepareFootbridges(ctx);
       footbridgesPrepared.set(ctx, prepared);

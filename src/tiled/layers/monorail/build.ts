@@ -7,6 +7,7 @@ import { buildMonorail, guideway } from '../../../render3d/monorail';
 import type { ContextFeature } from '../../../schema';
 import { ownTriangles } from '../tile-mesh';
 import { railOf } from '../transit/prepare';
+import { NEAR_STEP_M } from '../../geometry3d';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { MONORAIL, MONORAIL_MESHES } from './tile';
 
@@ -122,6 +123,9 @@ export function monorailTile(ctx: LayerBuildContext, i: number, j: number) {
 export const monorailBuilder: LayerBuilder = {
   name: MONORAIL,
   grid: 'near',
+  // TASK-731: stored by steps (geometry3d.ts `NEAR_STEP_M`, format 3 files).
+  format: 2,
+  stepM: NEAR_STEP_M,
   tile(ctx, i, j): LayerTileContent | null {
     const meshes = monorailTile(ctx, i, j);
     return meshes && { meshes };

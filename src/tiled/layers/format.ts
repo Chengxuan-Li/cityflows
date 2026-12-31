@@ -93,7 +93,7 @@ export function encodeLayerTile(
   }
   if (!any) return null;
   if (min[0] <= max[0]) meta.box = { min, max };
-  const bytes = encodeTiled(LAYER_KIND, meta, arrays);
+  const bytes = encodeTiled(LAYER_KIND, meta, arrays, stepM === undefined ? 2 : 3);
   // TASK-728: about its size as decoded (geometry3d.ts `encodeTile3d`).
   return { bytes, meta, decoded: bytes.length + decodedExtra };
 }
