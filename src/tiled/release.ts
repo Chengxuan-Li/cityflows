@@ -16,7 +16,7 @@ import {
 import { archiveGroup, decodeOpenBundle, type ArchiveGroup } from './pack-open';
 import type { PlaceName } from './place-names';
 import { openArchive, type Archive, type RangeReader } from './pmtiles';
-import { createFetchQueue, Skipped, type Bounds } from './tiles';
+import { createFetchQueue, Skipped, type Bounds, type Coalesce, type SpanRead } from './tiles';
 
 /** A notice the data ask for and its licence's address (src/importers/terrain-sources.ts). */
 export interface Credit {
@@ -548,6 +548,54 @@ function rangeReader(url: URL): RangeReader {
   };
 }
 
+/** TASK-737: a byte range of `file` read as it arrives (tiles.ts `SpanRead`; a host without ranges
+ * as `rangeReader`). */
+const readSpan: SpanRead = async (file, offset, length, signal, progress) => {
+  const url = new URL(file);
+  const response = await fetchOk(url, {
+    headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+    signal,
+  });
+  if (response.status !== 206 || !response.body) {
+    if (response.status !== 206) hostStats.wholeFile++;
+    const size = Number(response.headers.get('Content-Length'));
+    if (response.status !== 206 && size > WHOLE_FILE.most) {
+      void response.body?.cancel();
+      throw new HttpError(`${url.pathname}: ${response.status} without the range asked`, 503);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    hostStats.bytes += bytes.length;
+    return response.status === 206 ? bytes : bytes.subarray(offset, offset + length);
+  }
+  const out = new Uint8Array(length);
+  const reader = response.body.getReader();
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (received + value.length > length) {
+      void reader.cancel();
+      throw new Error(`${url.pathname}: more bytes than the range asked`);
+    }
+    out.set(value, received);
+    received += value.length;
+    hostStats.bytes += value.length;
+    progress(out, received);
+  }
+  if (received < length) throw new Error(`${url.pathname}: range cut short`);
+  return out;
+};
+/** TASK-737: tiles of one archive within 16 kB of each other in it, waiting together, go as one
+ * request of up to 4 MB (tiles.ts `Coalesce`): a view's tiles of a layer lie side by side in its
+ * archive, and a request's round trip (some 0.1-0.3 s from the Worker) costs more than the bytes
+ * between them. Those out of the camera's view do not go with those in it. */
+const COALESCE: Coalesce = {
+  read: readSpan,
+  gap: 16384,
+  within: OUT_OF_VIEW_M / 4,
+  most: 4e6,
+};
+
 /** A pack's archives open in three groups, each within its own reach of the camera: the near
  * layers' (the near tiles, wanted within 2 km), the coarse stand-ins' (seen from far) and the rest
  * (the far and ground-grid layers). */
@@ -582,7 +630,29 @@ function releaseSource(
   options: SourceOptions,
 ): TileSource {
   const { grid, view } = release;
-  const queue = createFetchQueue(REQUESTS, bytesFor);
+  const queue = createFetchQueue(REQUESTS, bytesFor, COALESCE);
+  /** Each archive's file (TASK-737: its tiles' ranges merge by file). */
+  const fileOf = new WeakMap<Archive, string>();
+  const located = (url: URL) => (archive: Archive) => (fileOf.set(archive, url.href), archive);
+  /** The ranges of an archive its pack's opening bundle holds (a few-kB layer's tiles). */
+  const heldOf = new WeakMap<Archive, (offset: number, length: number) => Uint8Array | null>();
+  /** A tile's bytes from its archive: a range the queue may merge with its neighbours' where its
+   * directory is at hand, else read with the directory it needs. */
+  const tileBytes = (
+    archive: Archive,
+    z: number,
+    x: number,
+    y: number,
+    priority: () => number,
+    size: number,
+  ) => {
+    const at = archive.locate(z, x, y);
+    if (at === null) return Promise.resolve(null);
+    const held = at && heldOf.get(archive)?.(at.offset, at.length);
+    if (held) return Promise.resolve(held);
+    if (at) return queue.runSpan(priority, { file: fileOf.get(archive)!, ...at });
+    return queue.run(priority, (signal) => archive.tile(z, x, y, signal), size);
+  };
   const everyLevel = new Set([
     COARSE_LAYER,
     ...(options.everyLevel ?? []),
@@ -688,7 +758,10 @@ function releaseSource(
     joinCoarse = queue
       .run(
         () => -5e8,
-        () => openArchive(rangeReader(new URL(coarsePath, base)), gunzip),
+        () =>
+          openArchive(rangeReader(new URL(coarsePath, base)), gunzip).then(
+            located(new URL(coarsePath, base)),
+          ),
         OPEN_BYTES,
       )
       .then((archive) => {
@@ -709,7 +782,10 @@ function releaseSource(
   for (const [name, entry] of Object.entries(release.join.layers ?? {})) {
     const opened = queue.run(
       () => -5e8,
-      () => openArchive(rangeReader(new URL(entry.path, base)), gunzip),
+      () =>
+        openArchive(rangeReader(new URL(entry.path, base)), gunzip).then(
+          located(new URL(entry.path, base)),
+        ),
       OPEN_BYTES,
     );
     joinLayers.set(
@@ -849,14 +925,20 @@ function releaseSource(
   /** One archive of a pack, opening (from its group's bundle if read, else by its own requests);
    * one that fails is forgotten, so a later tile opens it again. */
   function openOne(pack: Pack, name: string, file: string, bundle: OpenBundle | null = null) {
-    const read = rangeReader(new URL(`${pack.path}${file}`, base));
-    const archive = bundle?.archives.has(name)
-      ? openArchive(bundle.reader(name, read), gunzip)
-      : queue.run(
-          () => openPriority(name, pack),
-          () => openArchive(read, gunzip),
-          OPEN_BYTES,
-        );
+    const url = new URL(`${pack.path}${file}`, base);
+    const read = rangeReader(url);
+    const archive = (
+      bundle?.archives.has(name)
+        ? openArchive(bundle.reader(name, read), gunzip).then((opened) => {
+            heldOf.set(opened, (offset, length) => bundle.held(name, offset, length));
+            return opened;
+          })
+        : queue.run(
+            () => openPriority(name, pack),
+            () => openArchive(read, gunzip),
+            OPEN_BYTES,
+          )
+    ).then(located(url));
     pack.archives.set(name, archive);
     archive.then(
       (opened) => {
@@ -960,9 +1042,7 @@ function releaseSource(
           : await archiveOf(layer, t);
       const meta = archive?.metadata as ArchiveMeta | undefined;
       const size = meta ? sizeOf(meta, `${t.x}${meta.grid === 'near' ? '_' : '-'}${t.y}`) : 0;
-      const bytes =
-        archive &&
-        (await queue.run(priority, (signal) => archive.tile(t.z, t.x, t.y, signal), size));
+      const bytes = archive && (await tileBytes(archive, t.z, t.x, t.y, priority, size));
       if (!bytes)
         throw new HttpError(`${path}: 404 (no tile ${t.z}/${t.x}/${t.y} in its pack)`, 404);
       return bytes;
@@ -1008,8 +1088,7 @@ function releaseSource(
       const archive = joined ? await joinCoarse : await archiveOf(COARSE_LAYER, { z, x, y });
       const meta = archive?.metadata as ArchiveMeta | undefined;
       const size = meta ? sizeOf(meta, joined ? `${z}/${x}/${y}` : `${x}-${y}`) : 0;
-      const bytes =
-        archive && (await queue.run(priority, (signal) => archive.tile(z, x, y, signal), size));
+      const bytes = archive && (await tileBytes(archive, z, x, y, priority, size));
       if (!bytes) throw new Error(`coarse ${z}/${x}/${y}: 404`);
       return bytes;
     },

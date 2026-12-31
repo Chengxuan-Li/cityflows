@@ -91,18 +91,24 @@ export function decodeOpenBundle(bytes: Uint8Array) {
     throw new Error('Not a pack opening bundle this page reads');
   const data = bytes.subarray(4 + n);
   const archives = new Map<string, OpenEntry>(Object.entries(index.archives));
+  /** A range of `name`'s archive where a part of the bundle holds it (clamped to the archive's
+   * size, as a host answers a range past its end), else null. */
+  const held = (name: string, offset: number, length: number) => {
+    const entry = archives.get(name)!;
+    const end = Math.min(offset + length, entry.size);
+    for (const [o, l, at] of entry.parts)
+      if (offset >= o && end <= o + l) return data.subarray(at + offset - o, at + end - o);
+    return null;
+  };
   return {
     archives,
-    /** A reader of `name`'s archive: from the bundle where a part holds the range (clamped to the
-     * archive's size, as a host answers a range past its end), else from `fallback`. */
+    held,
+    /** A reader of `name`'s archive: from the bundle where it holds the range, else from
+     * `fallback`. */
     reader(name: string, fallback: RangeReader): RangeReader {
-      const entry = archives.get(name)!;
       return (offset, length, signal) => {
-        const end = Math.min(offset + length, entry.size);
-        for (const [o, l, at] of entry.parts)
-          if (offset >= o && end <= o + l)
-            return Promise.resolve(data.subarray(at + offset - o, at + end - o));
-        return fallback(offset, length, signal);
+        const bytes = held(name, offset, length);
+        return bytes ? Promise.resolve(bytes) : fallback(offset, length, signal);
       };
     },
   };

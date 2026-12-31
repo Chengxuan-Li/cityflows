@@ -51,6 +51,32 @@ export class Skipped extends Error {
   }
 }
 
+/** TASK-737: a byte range of a file, read by `SpanRead`. */
+export interface Span {
+  file: string;
+  offset: number;
+  length: number;
+}
+/** Reads `length` bytes of `file` from `offset`, calling `progress` with the bytes so far (into the
+ * one array the read fills) as they arrive. */
+export type SpanRead = (
+  file: string,
+  offset: number,
+  length: number,
+  signal: AbortSignal,
+  progress: (bytes: Uint8Array, received: number) => void,
+) => Promise<Uint8Array>;
+
+/** TASK-737: how the queue merges byte ranges (`runSpan`): those of one file within `gap` bytes of
+ * each other, waiting with a priority within `within` of the best one's, go as one request of at
+ * most `most` bytes (more only for the first range). */
+export interface Coalesce {
+  read: SpanRead;
+  gap: number;
+  within: number;
+  most: number;
+}
+
 /**
  * Large regions: one queue for the page's tile requests, at most `maxInFlight` at once. A request
  * waits with its priority (lower first), read again whenever a place frees, so a camera that
@@ -61,20 +87,115 @@ export class Skipped extends Error {
  * better requests still to come. A running task whose priority reads as Infinity when the queue
  * pumps is cancelled: its `signal` aborts, and if it then fails it ends as `Skipped`. Its place
  * frees when it settles, so the cap holds for tasks that do not heed the signal.
+ *
+ * TASK-737: a byte range (`runSpan`) that starts takes with it the ranges of the same file waiting
+ * next to it (`Coalesce`): one request for the run of a layer's tiles a view wants, which lie side
+ * by side in its archive (clustered by Hilbert order). The first range starts by the rules above;
+ * those it takes go with it whatever the bytes in flight (they are no worse wanted, and one
+ * request costs a round trip less than two). Each range's bytes are its own as soon as they
+ * arrive, and they count in flight only until then, so a large request no longer holds back the
+ * next ones once most of it is in. The request is cancelled only once none of its ranges is wanted.
  */
 export function createFetchQueue(
   maxInFlight: number,
   bytesFor: (priority: number) => number = () => Infinity,
+  coalesce?: Coalesce,
 ) {
-  const waiting: {
+  interface Waiting {
     priority: () => number;
     size: number;
-    start: () => void;
+    span?: Span;
+    /** A span's bytes, when it went with another's request. */
+    resolve?: (bytes: Uint8Array) => void;
+    reject?: (e: Error) => void;
+    /** A task's start (none for a span). */
+    start?: () => void;
     skip: () => void;
-  }[] = [];
+  }
+  const waiting: Waiting[] = [];
   const running = new Set<{ priority: () => number; cancel: AbortController }>();
   let active = 0,
-    activeBytes = 0;
+    activeBytes = 0,
+    merged = 0;
+  /** The ranges waiting that go with `first`'s (itself included), sorted by offset. */
+  function runOf(first: Waiting, bestP: number) {
+    const span = first.span!;
+    let lo = span.offset,
+      hi = span.offset + span.length;
+    const group = [first];
+    if (!coalesce) return { group, lo, hi };
+    const budget = Math.max(span.length, coalesce.most);
+    const near = waiting
+      .filter((w) => w !== first && w.span?.file === span.file)
+      .map((w) => ({ w, p: w.priority() }))
+      .filter(({ p }) => p <= bestP + coalesce.within)
+      .sort((a, b) => a.p - b.p);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (let k = 0; k < near.length; k++) {
+        const { offset, length } = near[k]!.w.span!;
+        if (offset > hi + coalesce.gap || offset + length < lo - coalesce.gap) continue;
+        const [a, b] = [Math.min(lo, offset), Math.max(hi, offset + length)];
+        if (b - a > budget) continue;
+        [lo, hi] = [a, b];
+        group.push(near[k]!.w);
+        near.splice(k--, 1);
+        grew = true;
+      }
+    }
+    group.sort((a, b) => a.span!.offset - b.span!.offset);
+    return { group, lo, hi };
+  }
+  function startRun(first: Waiting, bestP: number) {
+    const { group, lo, hi } = runOf(first, bestP);
+    for (const w of group) if (w !== first) waiting.splice(waiting.indexOf(w), 1);
+    merged += group.length - 1;
+    const size = hi - lo;
+    active++;
+    activeBytes += size;
+    const self = {
+      priority: () => Math.min(...group.map((w) => w.priority())),
+      cancel: new AbortController(),
+    };
+    running.add(self);
+    let next = 0;
+    /** The bytes it still counts in flight, and those received since the queue last pumped. */
+    let counted = size,
+      freed = 0;
+    const deliver = (bytes: Uint8Array, received: number) => {
+      if (received < size) {
+        freed += counted - (size - received);
+        activeBytes -= counted - (size - received);
+        counted = size - received;
+      }
+      for (; next < group.length; next++) {
+        const { offset, length } = group[next]!.span!;
+        if (offset + length - lo > received) break;
+        // A copy each: the decoder takes its tile's buffer for its worker.
+        group[next]!.resolve!(bytes.slice(offset - lo, offset - lo + length));
+      }
+      if (freed >= 262144) {
+        freed = 0;
+        pump();
+      }
+    };
+    void coalesce!
+      .read(first.span!.file, lo, size, self.cancel.signal, deliver)
+      .then((bytes) => {
+        deliver(bytes, size);
+        if (next < group.length) throw new Error(`${first.span!.file}: range cut short`);
+      })
+      .catch((e: unknown) => {
+        const error = self.cancel.signal.aborted ? new Skipped() : (e as Error);
+        for (; next < group.length; next++) group[next]!.reject!(error);
+      })
+      .finally(() => {
+        running.delete(self);
+        active--;
+        activeBytes -= counted;
+        pump();
+      });
+  }
   function pump() {
     for (const r of running)
       if (!r.cancel.signal.aborted && r.priority() === Infinity) r.cancel.abort();
@@ -91,51 +212,71 @@ export function createFetchQueue(
         if (p <= bestP) [best, bestP] = [k, p];
       }
       if (best < 0) return;
-      const { size } = waiting[best]!;
-      if (active > 0 && activeBytes + size > bytesFor(bestP)) return;
-      active++;
-      activeBytes += size;
-      waiting.splice(best, 1)[0]!.start();
+      const first = waiting[best]!;
+      if (active > 0 && activeBytes + first.size > bytesFor(bestP)) return;
+      waiting.splice(best, 1);
+      if (first.span && coalesce) startRun(first, bestP);
+      else {
+        active++;
+        activeBytes += first.size;
+        first.start!();
+      }
     }
   }
+  function run<T>(
+    priority: () => number,
+    task: (signal: AbortSignal) => Promise<T>,
+    size = 0,
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      waiting.push({
+        priority,
+        size,
+        skip: () => reject(new Skipped()),
+        start: () => {
+          const self = { priority, cancel: new AbortController() };
+          running.add(self);
+          let going: Promise<T>;
+          try {
+            going = task(self.cancel.signal);
+          } catch (e) {
+            going = Promise.reject(e as Error);
+          }
+          void going
+            .then(resolve, (e: unknown) =>
+              reject(self.cancel.signal.aborted ? new Skipped() : (e as Error)),
+            )
+            .finally(() => {
+              running.delete(self);
+              active--;
+              activeBytes -= size;
+              pump();
+            });
+        },
+      });
+      pump();
+    });
+  }
   return {
-    run<T>(
-      priority: () => number,
-      task: (signal: AbortSignal) => Promise<T>,
-      size = 0,
-    ): Promise<T> {
-      return new Promise<T>((resolve, reject) => {
+    run,
+    /** A byte range of a file (`Coalesce`; without it, a request of its own). */
+    runSpan(priority: () => number, span: Span): Promise<Uint8Array> {
+      if (!coalesce) throw new Error('runSpan: a queue made without Coalesce');
+      return new Promise<Uint8Array>((resolve, reject) => {
         waiting.push({
           priority,
-          size,
+          size: span.length,
+          span,
+          resolve,
+          reject,
           skip: () => reject(new Skipped()),
-          start: () => {
-            const self = { priority, cancel: new AbortController() };
-            running.add(self);
-            let going: Promise<T>;
-            try {
-              going = task(self.cancel.signal);
-            } catch (e) {
-              going = Promise.reject(e as Error);
-            }
-            void going
-              .then(resolve, (e: unknown) =>
-                reject(self.cancel.signal.aborted ? new Skipped() : (e as Error)),
-              )
-              .finally(() => {
-                running.delete(self);
-                active--;
-                activeBytes -= size;
-                pump();
-              });
-          },
         });
         pump();
       });
     },
     /** Reorders what waits (a frame's new priorities) and cancels what runs no longer wanted. */
     pump,
-    stats: () => ({ active, waiting: waiting.length, bytes: activeBytes }),
+    stats: () => ({ active, waiting: waiting.length, bytes: activeBytes, merged }),
   };
 }
 export type FetchQueue = ReturnType<typeof createFetchQueue>;

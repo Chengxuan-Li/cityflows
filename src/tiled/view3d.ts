@@ -228,8 +228,9 @@ const UPLOAD_BYTES = 6e6;
  * compiles (`standIn`), ms: a compile that never ends (its program deleted) gives it back then. */
 const STAND_IN_MS = 60_000;
 /** Requests a loader keeps waiting in the source's queue (release.ts: at most 8 in flight in all,
- * by priority). */
-const IN_FLIGHT = 16;
+ * by priority). TASK-737: enough that a layer's tiles round the view wait there together, so the
+ * queue reads neighbours in one request (tiles.ts `Coalesce`; 16 left most of them apart). */
+const IN_FLIGHT = 128;
 /** The tiles wanted are worked out again (`want`, some 3 ms at Frankfurt's centre) at most this
  * often while the camera moves, and while it stands this often (tiles join and leave, a release's
  * manifests fill in), ms. */

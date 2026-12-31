@@ -359,6 +359,10 @@ export interface Archive {
   /** A tile's bytes as stored, or null when the archive has none; `signal` cancels the tile's
    * read (not a leaf directory's, which is kept for the others). */
   tile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8Array | null>;
+  /** TASK-737: where a tile's bytes lie in the archive (from its start), when its directory is at
+   * hand (the root, or a leaf directory already read): null when the archive has no such tile,
+   * undefined when a leaf directory must be read first (`tile` reads it). */
+  locate(z: number, x: number, y: number): { offset: number; length: number } | null | undefined;
 }
 
 /**
@@ -391,9 +395,23 @@ export async function openArchive(
       )
     : {};
   const leaves = new Map<number, Promise<Entry[]>>();
+  const leavesRead = new Map<number, Entry[]>();
   return {
     header,
     metadata,
+    locate(z, x, y) {
+      const id = zxyToTileId(z, x, y);
+      let entries = root;
+      for (let depth = 0; depth < 4; depth++) {
+        const e = findEntry(entries, id);
+        if (!e) return null;
+        if (e.runLength > 0) return { offset: header.dataOffset + e.offset, length: e.length };
+        const leaf = leavesRead.get(header.leafOffset + e.offset);
+        if (!leaf) return undefined;
+        entries = leaf;
+      }
+      throw new Error('PMTiles: directories nested too deep');
+    },
     async tile(z, x, y, signal) {
       const id = zxyToTileId(z, x, y);
       let entries = root;
@@ -404,7 +422,10 @@ export async function openArchive(
         const at = header.leafOffset + e.offset;
         let leaf = leaves.get(at);
         if (!leaf) {
-          leaf = read(at, e.length).then(inflate).then(decodeDirectory);
+          leaf = read(at, e.length)
+            .then(inflate)
+            .then(decodeDirectory)
+            .then((read) => (leavesRead.set(at, read), read));
           leaves.set(at, leaf);
         }
         entries = await leaf;

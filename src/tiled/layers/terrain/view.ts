@@ -28,9 +28,10 @@ export interface TiledGround {
   readonly version: number;
 }
 
-/** The heights tiles kept at most, and fetched at once. */
+/** The heights tiles kept at most, and asked for at once (TASK-737: waiting together in the
+ * source's queue, which reads neighbours in one request; view3d.ts `IN_FLIGHT`). */
 const KEPT = 64;
-const IN_FLIGHT = 4;
+const IN_FLIGHT = 64;
 
 export interface TiledGroundSource extends TiledGround {
   /** Whether the place has terrain: null until the layer's manifest is read. */
