@@ -4,8 +4,9 @@ import type { CoreRecords } from './core-run';
 
 export type ToWorker =
   /** TASK-584: the core's file (gzipped), as the page read it from its one tile source (release.ts),
-   * transferred, and how long that read took; and the opening time. */
-  | { type: 'init'; core: ArrayBuffer; fetchMs: number; atS: number }
+   * transferred, and how long that read took; and the opening time. TASK-734: a day with parts
+   * sends its head (`parts/head.bin.gz`) and the blocks in view (day.ts `blockOfTile`). */
+  | { type: 'init'; core: ArrayBuffer; fetchMs: number; atS: number; view?: string[] }
   | { type: 'play' }
   | { type: 'pause' }
   | { type: 'speed'; speed: number }
@@ -18,7 +19,11 @@ export type ToWorker =
   | { type: 'hash'; id: number }
   /** TASK-587: a day's slice file (`day/<k>.bin.gz`, gzipped) the worker asked for, read by the
    * page from its source. */
-  | { type: 'slice'; slice: number; file: ArrayBuffer };
+  | { type: 'slice'; slice: number; file: ArrayBuffer }
+  /** TASK-734: a file the worker asked for (`want`'s `files`), read by the page from its source. */
+  | { type: 'file'; path: string; file: ArrayBuffer }
+  /** TASK-734: the blocks of the map tiles the view wants, nearest first. */
+  | { type: 'view'; blocks: string[] };
 
 export interface CoreLayoutMessage {
   type: 'core';
@@ -51,8 +56,9 @@ export interface SnapshotMessage {
   records: CoreRecords;
   /** TASK-577: the last seek made (its `id`; 0 before any). */
   seek: number;
-  /** TASK-587: a day's slices decoded in the worker and their size (MB of arrays), else null. */
-  slices: { loaded: number[]; decodedMB: number } | null;
+  /** TASK-587: a day's slices decoded in the worker and their size (MB of arrays), else null;
+   * TASK-734: and the parts read of the time's slice. */
+  slices: { loaded: number[]; decodedMB: number; parts: number } | null;
 }
 
 export type ToPage =
@@ -60,6 +66,7 @@ export type ToPage =
   | SnapshotMessage
   | { type: 'ready'; warmUpMs: number; timeS: number }
   | { type: 'hash'; id: number; hash: number; timeS: number }
-  /** TASK-587: the day's slices the worker needs, the most wanted first. */
-  | { type: 'want'; slices: number[] }
+  /** TASK-587: the day's slices the worker needs, the most wanted first; TASK-734: and other
+   * files of the traffic's (parts, the whole network), those first. */
+  | { type: 'want'; slices: number[]; files?: string[] }
   | { type: 'error'; message: string };

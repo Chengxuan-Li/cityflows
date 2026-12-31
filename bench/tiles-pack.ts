@@ -935,7 +935,8 @@ async function release(
         f === 'core.bin.gz' ||
         f.startsWith('map/') ||
         f.startsWith('cells/') ||
-        f.startsWith('day/'),
+        f.startsWith('day/') ||
+        f.startsWith('parts/'),
     );
     if (!list.includes('core.bin.gz')) throw new Error(`${trafficDir}: no core.bin.gz`);
     const hash = sha256(
