@@ -1,5 +1,7 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { CompiledCity } from '../../src/network';
 import type { City } from '../../src/schema';
@@ -146,6 +148,41 @@ export async function clockTimeS(page: Page) {
 
 export const city = (page: Page) => page.evaluate(() => window.cityflows!.city!());
 export const stateHash = (page: Page) => page.evaluate(() => window.cityflows!.hash());
+
+/** Serves a tiled release's root on disk (`dir`) to the page under `prefix` (`/x-tiles/`), ranges
+ * included (the packs are read by range): the A2 tiles are not in the repository (TASK-712). */
+export async function serveTilesRoot(page: Page, dir: string, prefix: string) {
+  // By path: the page's own URL names the root in its query.
+  await page.route(
+    (url) => url.pathname.startsWith(prefix),
+    async (route) => {
+      const url = new URL(route.request().url());
+      const path = join(dir, decodeURIComponent(url.pathname.slice(prefix.length)));
+      if (!existsSync(path)) return route.fulfill({ status: 404, body: 'Not found' });
+      const fd = openSync(path, 'r');
+      try {
+        const size = fstatSync(fd).size;
+        const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
+        const start = range ? Number(range[1]) : 0;
+        const end = range && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+        const body = Buffer.alloc(Math.max(0, end - start + 1));
+        readSync(fd, body, 0, body.length, start);
+        return route.fulfill({
+          status: range ? 206 : 200,
+          body,
+          headers: {
+            'content-type': path.endsWith('.json')
+              ? 'application/json'
+              : 'application/octet-stream',
+            ...(range && { 'content-range': `bytes ${start}-${end}/${size}` }),
+          },
+        });
+      } finally {
+        closeSync(fd);
+      }
+    },
+  );
+}
 
 /** Collects uncaught page errors; assert the array is empty at the end of a scenario. */
 export function pageErrors(page: Page) {

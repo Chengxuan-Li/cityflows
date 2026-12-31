@@ -108,7 +108,17 @@ export interface TiledStats {
   following: boolean;
   core: { bytes: number; fetchMs: number; decodeMs: number } | null;
   warmUpMs: number | null;
-  map: { loaded: number; bytes: number; requested: number; inFlight: number; total: number };
+  /** The map tiles (`wanted`: those the view asks for, `wantedIn`: of them, loaded or failed;
+   * TASK-732). */
+  map: {
+    loaded: number;
+    bytes: number;
+    requested: number;
+    inFlight: number;
+    total: number;
+    wanted: number;
+    wantedIn: number;
+  };
   cells: { loaded: number; bytes: number; requested: number; inFlight: number };
   heapMB: number | null;
   view: { centre: Vec2; zoom: number };
@@ -832,6 +842,8 @@ export function createTiledView(
 
   let dprNow = 1;
   let lastWanted = '';
+  /** TASK-732: the map tiles the view last asked for. */
+  let mapWanted: string[] = [];
   let lastCells = '';
   let animation = 0;
   function draw(now: number) {
@@ -867,6 +879,7 @@ export function createTiledView(
       const key = wanted.join();
       if (key !== lastWanted) {
         lastWanted = key;
+        mapWanted = wanted;
         mapLoader.want(wanted);
       }
     }
@@ -1031,7 +1044,12 @@ export function createTiledView(
         following: !!demo?.followBounds(),
         core: layout && { bytes: layout.bytes, fetchMs: layout.fetchMs, decodeMs: layout.decodeMs },
         warmUpMs,
-        map: { ...map, total: exists.size },
+        map: {
+          ...map,
+          total: exists.size,
+          wanted: mapWanted.length,
+          wantedIn: mapWanted.filter((k) => mapLoader.has(k) || mapLoader.failed(k)).length,
+        },
         cells: cellLoader.stats(),
         heapMB: memory ? Math.round(memory.usedJSHeapSize / 1e6) : null,
         view: { centre: { x: view.cx, y: view.cy }, zoom: view.scale },
