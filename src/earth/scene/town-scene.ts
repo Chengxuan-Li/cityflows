@@ -16,7 +16,8 @@ import { Around } from './around';
 import { clockS, lightWithin, type SceneLimits } from './light';
 import { sourceOf } from './meshes';
 import { extentOf } from './piece';
-import { overTheGround, sceneView } from './view';
+import { treePlace } from './trees';
+import { awayOf, overTheGround, sceneView } from './view';
 
 /** What a frame may spend on building the scene, ms. */
 const SLICE_MS = 12;
@@ -145,6 +146,7 @@ export class TownScene {
     const visual = this.lightNow();
     this.scene.setVisual(visual, clockS(visual, origin), origin);
     this.around.setWeather(this.scene.weather);
+    this.around.treesCast = visual.casters.trees;
   }
 
   private light(geo: GeoReference) {
@@ -181,6 +183,7 @@ export class TownScene {
     this.light(geo);
     this.look();
     scene.standsWithin = extentOf(city);
+    scene.treePlace = treePlace(geo);
     const source = sourceOf(city, rules);
     const painted = paintedCity(compiled);
     const { links } = painted.walk;
@@ -253,6 +256,7 @@ export class TownScene {
 
   private look() {
     const view = sceneView(this.geo!, this.instead ?? this.viewOf());
+    this.around.focus(view.centre, awayOf(view.zoom, this.canvas.clientHeight));
     if (!this.terrain) return this.scene.setView(view.centre, view.zoom, view.pitch, view.bearing);
     const heightAt = (p: Vec2) => this.around.heightAt(p);
     const heightM = heightAt(view.centre) + this.lift();

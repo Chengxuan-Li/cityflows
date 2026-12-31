@@ -354,6 +354,8 @@ export class Scene3D {
   extrasFollow = true;
   /** The programs of a precompiled build are asked for one part of the city at a time. */
   byPart = false;
+  /** What a tree's kit and tone are picked by (vegetation.ts); absent, its place in the city. */
+  treePlace: TreeLook['placeOf'];
   private selectedTrain: string | null = null;
   private railSelection: string | undefined;
   private source: CityGeometry | undefined;
@@ -1264,6 +1266,7 @@ export class Scene3D {
       variation: v.colourVariation,
       castShadow: v.casters.trees,
       seasonal: v.seasonalTrees,
+      ...(this.treePlace && { placeOf: this.treePlace }),
     };
   }
 

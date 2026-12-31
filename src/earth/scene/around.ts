@@ -5,20 +5,16 @@ import {
   BufferAttribute,
   type BufferGeometry,
   CircleGeometry,
-  ConeGeometry,
   DataTexture,
   DoubleSide,
-  Float32BufferAttribute,
   Group,
-  InstancedBufferAttribute,
-  InstancedMesh,
+  type InstancedMesh,
   LinearFilter,
   type Material,
   Mesh,
   MeshLambertMaterial,
   RedFormat,
   Sphere,
-  SphereGeometry,
   UnsignedByteType,
   Vector3,
   Vector4,
@@ -27,7 +23,6 @@ import { lonLatToLocal, type GeoReference } from '../../geo/projection';
 import type { Vec2 } from '../../geo/vec2';
 import { mapPalettes, style } from '../../render/style';
 import { buildingMaterial, groundMaterial } from '../../render3d/context';
-import { leafy } from '../../render3d/crowns';
 import { groundTier, setGroundTier } from '../../render3d/ground-depth';
 import type { Weather } from '../../render3d/effects';
 import { lightBreeze, setWaterWind, waterMaterial, waterWindOf } from '../../render3d/water-shader';
@@ -37,6 +32,7 @@ import { geometryOf } from './arrays';
 import { groundMesh, slopesAt } from './laid';
 import type { FarLand, Grid } from './land';
 import type { Drawing, Standing } from './outskirts';
+import { Trees, type Stand } from './trees';
 
 /** The ground of a piece in its city's frame. */
 export interface Ground {
@@ -64,8 +60,7 @@ interface Shown extends Standing {
   group: Group;
   water?: Mesh;
   buildings: Mesh;
-  /** The broadleaves and the conifers. */
-  trees: InstancedMesh[];
+  trees: Stand;
   terrain?: Terrain;
 }
 /** The land far off as it is drawn: the corners of its mesh's index for each of its tiles. */
@@ -88,15 +83,7 @@ export class Around implements Drawing {
     'ground' | 'water' | 'walks' | 'roads' | 'buildings',
     Material
   >;
-  /** Crown and conifer, one high on a radius of one, in the outline, the shades and the leaves of the
-   * app's (render3d/crowns.ts). */
-  private readonly crowns = [
-    shaded(new SphereGeometry(1, 7, 4).scale(1.4, 0.36, 1.4).translate(0, 0.64, 0)),
-    shaded(new ConeGeometry(1.05, 0.9, 7).translate(0, 0.55, 0)),
-  ] as const;
-  private readonly leaves = [false, true].map((needle) =>
-    leafy(new MeshLambertMaterial({ vertexColors: true }), needle, false),
-  );
+  private readonly trees: Trees;
   private readonly plain: Mesh;
   private far: Far | undefined;
   /** The piece's own ground, before the app levels it for the streets. */
@@ -114,6 +101,7 @@ export class Around implements Drawing {
     private readonly into: Group,
     private readonly onGrid: (grid: DataTexture, rect: [number, number, number, number]) => void,
   ) {
+    this.trees = new Trees(into);
     const flat = (color: number, tier: number) => {
       const material = new MeshLambertMaterial({ color, side: DoubleSide });
       if (tier) setGroundTier(material, tier);
@@ -250,6 +238,18 @@ export class Around implements Drawing {
     return heights[point((y - at.y) / k) * side + point((x - at.x) / k)]!;
   }
 
+  /** What the camera looks at, in the scene's frame, and from how far: there the trees are the app's. */
+  focus({ x, y }: Vec2, awayM: number) {
+    this.trees.focus(x, y, awayM);
+  }
+  /** Whether the trees throw a shadow. */
+  set treesCast(cast: boolean) {
+    this.trees.casting = cast;
+  }
+  get detailedTrees() {
+    return this.trees.detailed;
+  }
+
   /** The wind and the rain on the water. */
   setWeather(weather: Weather) {
     if (weather === this.weather) return;
@@ -294,13 +294,8 @@ export class Around implements Drawing {
     add(land ? geometryOf(land.roads) : flatOf(made.roads), roads, 'road', HEIGHT.roads);
     const houses = add(geometryOf(made.buildings), buildings, 'building');
     houses.castShadow = true;
-    const trees = this.crowns.map((crown, i) => {
-      const mesh = new InstancedMesh(crown, this.leaves[i], 0);
-      mesh.castShadow = mesh.receiveShadow = true;
-      mesh.userData.element = 'tree';
-      group.add(mesh);
-      return mesh;
-    });
+    const trees = this.trees.stand(made.trees);
+    if (trees.meshes.length) group.add(...trees.meshes);
     const shown = {
       ...{ made, frame, group, water: lake, buildings: houses, trees },
       ...(land && { terrain: createTerrain(land.grid) }),
@@ -326,12 +321,12 @@ export class Around implements Drawing {
 
   destroy() {
     for (const key of [...this.tiles.keys()]) this.remove(key);
+    this.trees.destroy();
     this.into.clear();
     this.plain.geometry.dispose();
     this.far?.mesh.geometry.dispose();
     (this.plain.material as Material).dispose();
-    for (const part of [...Object.values(this.materials), ...this.crowns, ...this.leaves])
-      part.dispose();
+    for (const material of Object.values(this.materials)) material.dispose();
     this.grid.dispose();
   }
 
@@ -341,9 +336,9 @@ export class Around implements Drawing {
     this.tiles.delete(key);
     const { group, trees } = shown;
     group.removeFromParent();
-    for (const mesh of trees) mesh.dispose();
+    this.trees.remove(trees);
     for (const child of group.children)
-      if (!trees.includes(child as InstancedMesh)) (child as Mesh).geometry.dispose();
+      if (!trees.meshes.includes(child as InstancedMesh)) (child as Mesh).geometry.dispose();
     this.clearFar();
   }
 
@@ -389,29 +384,7 @@ export class Around implements Drawing {
     buildings.geometry.setIndex(
       n === total ? null : new BufferAttribute(n ? index.slice(0, n) : new Uint32Array(3), 1),
     );
-    const { matrices, colours, conifers } = made.trees;
-    const count = matrices.length / 16;
-    const broad = count - conifers;
-    for (const [mesh, from, to] of [
-      [trees[0]!, 0, broad],
-      [trees[1]!, broad, count],
-    ] as const) {
-      const kept: number[] = [];
-      for (let i = from; i < to; i++)
-        if (!inside(matrices[16 * i + 12]!, matrices[16 * i + 14]!)) kept.push(i);
-      const some = (list: Float32Array, size: number) => {
-        if (kept.length === count) return list;
-        const out = new Float32Array(kept.length * size);
-        kept.forEach((i, at) => out.set(list.subarray(i * size, (i + 1) * size), at * size));
-        return out;
-      };
-      mesh.dispose();
-      mesh.instanceMatrix = new InstancedBufferAttribute(some(matrices, 16), 16);
-      mesh.instanceColor = new InstancedBufferAttribute(some(colours, 3), 3);
-      mesh.count = kept.length;
-      mesh.visible = kept.length > 0;
-      mesh.computeBoundingSphere();
-    }
+    this.trees.keep(trees, made.trees, { ...at, k }, (x, y) => !inside(x, y));
   }
 
   /** The tiles' grids of how built up the ground is, as one round the piece. */
@@ -485,14 +458,4 @@ function flatOf(positions: Float32Array) {
     position: { array: positions, itemSize: 3 },
     normal: { array: up, itemSize: 4, normalized: true },
   });
-}
-
-/** Darker underneath and light on top, as the app's crowns are. */
-function shaded(geometry: BufferGeometry) {
-  const position = geometry.getAttribute('position');
-  const colours = Array.from({ length: position.count }, (_, i) => {
-    const top = Math.min(1, Math.max(0, (position.getY(i) - 0.35) / 0.6));
-    return Array<number>(3).fill(0.55 + 0.55 * top);
-  });
-  return geometry.setAttribute('color', new Float32BufferAttribute(colours.flat(), 3));
 }

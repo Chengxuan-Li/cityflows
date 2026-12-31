@@ -16,6 +16,9 @@ export function fovAt(zoom: number) {
 /** How far the camera stands over the ground under it at least, metres; nearer the streets, half as high as
  * over what it looks at. */
 const CLEAR_M = 20;
+/** How far off the scene's camera stands from what it looks at, metres. */
+export const awayOf = (zoom: number, heightPx: number) =>
+  heightPx / (2 * Math.tan((SCENE_FOV * Math.PI) / 360) * zoom);
 /** The height of the camera over the horizon so that a slope behind it does not swallow it: what was
  * wanted, or as much more as it takes, degrees. */
 export function overTheGround(
@@ -24,7 +27,7 @@ export function overTheGround(
   heightM: number,
   heightAt: (p: Vec2) => number,
 ) {
-  const away = heightPx / (2 * Math.tan((SCENE_FOV * Math.PI) / 360) * zoom);
+  const away = awayOf(zoom, heightPx);
   const turn = (bearing * Math.PI) / 180;
   const clear = (degrees: number) => {
     const angle = (degrees * Math.PI) / 180;

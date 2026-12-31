@@ -155,13 +155,16 @@ describe('a tile of the plain town on ground with heights', () => {
           Math.abs(array[i + 1]! + offM - terrain.surfaceAt(array[i]!, array[i + 2]!)),
         ).toBeLessThan(0.01);
     }
-    const { matrices } = made.trees;
-    expect(matrices.length).toBe(flat.trees.matrices.length);
-    for (let i = 0; i < matrices.length; i += 16)
-      expect(matrices[i + 13]).toBeCloseTo(
-        flat.trees.matrices[i + 13]! + terrain.surfaceAt(matrices[i + 12]!, matrices[i + 14]!),
-        1,
-      );
+    expect(made.trees.length).toBe(flat.trees.length);
+    made.trees.forEach(({ matrices }, kit) => {
+      const level = flat.trees[kit]!.matrices;
+      expect(matrices.length).toBe(level.length);
+      for (let i = 0; i < matrices.length; i += 16)
+        expect(matrices[i + 13]).toBeCloseTo(
+          level[i + 13]! + terrain.surfaceAt(matrices[i + 12]!, matrices[i + 14]!),
+          1,
+        );
+    });
     const [low, high] = made.land!.range;
     const { array } = made.buildings.position!;
     for (let i = 1; i < array.length; i += 3) {

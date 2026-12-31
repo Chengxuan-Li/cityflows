@@ -86,7 +86,8 @@ describe('a tile of the plain town', () => {
     }
     expect(at).toBe(buildings.position!.array.length / 3);
     expect(roads.length).toBeGreaterThan(0);
-    expect(trees.matrices.length / 16).toBe(trees.colours.length / 3);
+    for (const { matrices, colours } of trees)
+      expect(matrices.length / 16).toBe(colours.length / 3);
   });
   it('stands where there is no building, as at sea', () => {
     const sea = plainTile({ ...houses, features: [] }, streets, rules);

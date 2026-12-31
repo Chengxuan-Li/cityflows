@@ -8,7 +8,13 @@ import { createGeoReference, lonLatToLocal } from '../../geo/projection';
 import { importContext } from '../../importers/osm/context';
 import type { OsmData } from '../../importers/osm/parse';
 import type { CompiledCity } from '../../network';
-import { firstVisual, foliageSeason, mixWeights, type VisualSettings } from '../../render/lighting';
+import {
+  firstVisual,
+  foliageSeason,
+  mixWeights,
+  treeKits,
+  type VisualSettings,
+} from '../../render/lighting';
 import { landCoverOf } from '../../render/land-cover';
 import { placeTrees, plantAt, type Tree } from '../../render/vegetation';
 import { createRandom } from '../../geo/random';
@@ -35,6 +41,7 @@ import { ruledBuildings } from '../rules/apply';
 import { arraysOf, buffersIn, packed, type Arrays } from './arrays';
 import { bareGround, draped, laid, sloped } from './laid';
 import { rangeOf, type Grid } from './land';
+import { shapeOf, treePlace, type Planting } from './trees';
 
 /** Whose the corners of the buildings' mesh are: for each stretch its first corner, how many, and the
  * middle of the building. */
@@ -51,9 +58,8 @@ export interface PlainTile {
   roads: Float32Array;
   buildings: Arrays;
   stretches: Stretches;
-  /** Trees and the shrubs of the banks: a matrix each, from a tree one high on a crown of radius one, and
-   * a colour. The conifers come last. */
-  trees: { matrices: Float32Array; colours: Float32Array; conifers: number };
+  /** Trees and the shrubs of the banks, by kit. */
+  trees: Planting[];
   /** How built up the ground is, a byte a cell, and where the cells lie (built-density.ts). */
   built?: {
     bytes: Uint8Array;
@@ -271,11 +277,10 @@ export function plainTile(
     ),
     ...(raised && { land: raised }),
   };
-  if (terrain) {
-    const { matrices } = made.trees;
-    for (let i = 0; i < matrices.length; i += 16)
-      matrices[i + 13]! += terrain.surfaceAt(matrices[i + 12]!, matrices[i + 14]!);
-  }
+  if (terrain)
+    for (const { matrices } of made.trees)
+      for (let i = 0; i < matrices.length; i += 16)
+        matrices[i + 13]! += terrain.surfaceAt(matrices[i + 12]!, matrices[i + 14]!);
   return { ...made, bytes: buffersOf(made).reduce((sum, { byteLength }) => sum + byteLength, 0) };
 }
 
@@ -396,10 +401,9 @@ function crownsOf(
     variation: look.colourVariation,
     castShadow: false,
     seasonal: look.seasonalTrees,
+    placeOf: treePlace(createGeoReference(at)),
   });
   const kits = group.children.flatMap((part) => part.children[0]!.children as InstancedMesh[]);
-  const conifer = ({ name }: InstancedMesh) => name === 'tree-cone' || name === 'tree-cypress';
-  const conifers = kits.filter(conifer);
   // The reeds and the lilies are too small to be seen from where the plain town is.
   const willows = buildWaterPlants({ ...banks, pads: [], reeds: [], shrubs: [] }, season).group
     .children as InstancedMesh[];
@@ -416,7 +420,6 @@ function crownsOf(
       .setPosition(pos.x, 0, pos.y)
       .toArray(),
   );
-  const all = [...kits.filter((kit) => !conifer(kit)), ...willows];
   const joined = (parts: (ArrayLike<number> | undefined)[]) => {
     const out = new Float32Array(parts.reduce((sum, part) => sum + (part?.length ?? 0), 0));
     let at = 0;
@@ -426,19 +429,22 @@ function crownsOf(
     }
     return out;
   };
-  return {
-    matrices: joined([
-      ...all.map((mesh) => mesh.instanceMatrix.array),
-      shrubMatrices,
-      ...conifers.map((mesh) => mesh.instanceMatrix.array),
-    ]),
-    colours: joined([
-      ...all.map((mesh) => mesh.instanceColor?.array),
-      shrubColours,
-      ...conifers.map((mesh) => mesh.instanceColor?.array),
-    ]),
-    conifers: conifers.reduce((sum, { count }) => sum + count, 0),
-  };
+  return treeKits.flatMap(({ kit }) => {
+    const mine = kits.filter(({ name }) => name === `tree-${kit}`);
+    // What stands on the banks is round.
+    const round = kit === 'round';
+    if (round) mine.push(...willows);
+    const matrices = joined([
+      ...mine.map((mesh) => mesh.instanceMatrix.array),
+      ...(round ? [shrubMatrices] : []),
+    ]);
+    if (!matrices.length) return [];
+    const colours = joined([
+      ...mine.map((mesh) => mesh.instanceColor?.array),
+      ...(round ? [shrubColours] : []),
+    ]);
+    return { ...shapeOf(kit, season === 'winter', look.seasonalTrees), matrices, colours };
+  });
 }
 
 /** The arrays of a tile, to transfer. */
@@ -451,8 +457,7 @@ export const buffersOf = (tile: Omit<PlainTile, 'bytes'>) => [
     tile.walks,
     tile.roads,
     tile.stretches,
-    tile.trees.matrices,
-    tile.trees.colours,
+    ...tile.trees.flatMap(({ matrices, colours }) => [matrices, colours]),
   ].map(({ buffer }) => buffer as ArrayBuffer),
   ...(tile.built ? [tile.built.bytes.buffer as ArrayBuffer] : []),
   ...(tile.land
