@@ -395,6 +395,8 @@ export interface Frame3d {
   dayTimeS: number;
   roadTile: readonly (MapTile | null)[];
   roadLine: ReadonlyMap<number, number>;
+  /** TASK-738: changes whenever `roadTile` and `roadLine` do. */
+  roadsVersion: number;
   details: ReadonlyMap<number, CellDetail>;
   demo: TiledDemoCamera | null;
   hulls: readonly (readonly Vec2[])[];
@@ -1287,6 +1289,10 @@ export function createView3d(
   const nearWantedAt = new Map<string, number>();
   const nearWaits: [number, number, number][] = [];
   let maskDirty = true;
+  /** TASK-738: changes whenever what the coarse levels and the traffic read of the view may have:
+   * the camera moved or its canvas resized, a tile joined, showed, hid or left, a load failed,
+   * the tiles wanted changed. A frame at the same version redoes none of their work. */
+  let viewVersion = 0;
 
   const loader = createLoader<Tile3d>({
     cap: Infinity,
@@ -1429,6 +1435,7 @@ export function createView3d(
     },
     onEvict: (key, tile) => {
       evicted++;
+      viewVersion++;
       for (const object of tile.meshes) quickMeshes.delete(object as Mesh);
       const at = pending.indexOf(tile);
       if (at >= 0) pending.splice(at, 1);
@@ -1445,7 +1452,10 @@ export function createView3d(
       inScene.delete(key);
       if (shown.delete(key.slice(2))) maskDirty = true;
     },
-    onError: (key, e) => (error = `${key}: ${String(e)}`),
+    onError: (key, e) => {
+      viewVersion++;
+      error = `${key}: ${String(e)}`;
+    },
   });
 
   // Traffic and the demo camera's marks. The cars cast shadows and draw as vehicles (scene.ts
@@ -1960,6 +1970,7 @@ export function createView3d(
     );
     const key = order.join();
     if (key !== lastWanted || loader.hasSkipped()) {
+      viewVersion++;
       lastWanted = key;
       loader.want(order);
     }
@@ -2161,8 +2172,57 @@ export function createView3d(
     }
     return true;
   };
+  /** TASK-738: whether two snapshots hold the same records at the same time. */
+  const sameSnapshot = (a: SnapshotMessage | null, b: SnapshotMessage | null) => {
+    if (a === b) return true;
+    if (!a || !b || a.timeS !== b.timeS || a.records.count !== b.records.count) return false;
+    const n = a.records.count;
+    const fields = ['id', 'road', 'along', 'next', 'cell', 'waiting', 'delayS'] as const;
+    return fields.every((f) => {
+      const x = a.records[f],
+        y = b.records[f];
+      // (By their bits: a float's NaN equals itself.)
+      const wide = x.BYTES_PER_ELEMENT === 4;
+      const u = wide ? new Int32Array(x.buffer, x.byteOffset, n) : x,
+        v = wide ? new Int32Array(y.buffer, y.byteOffset, n) : y;
+      for (let i = 0; i < n; i++) if (u[i] !== v[i]) return false;
+      return true;
+    });
+  };
+  /** TASK-738: what the traffic was last drawn from. */
+  let trafficOf: {
+    snapshot: SnapshotMessage | null;
+    roadTile: Frame3d['roadTile'];
+    roadsVersion: number;
+    details: ReadonlyMap<number, CellDetail>;
+    version: number;
+  } | null = null;
   function drawTraffic(input: Frame3d) {
     const snap = input.cars ? input.snapshot : null;
+    // The same snapshot (paused, or between two of them), cells, roads and view: drawn as it is
+    // (a few ms a frame at the street with the uploads). The worker posts its snapshot ten times a
+    // second while paused too, the same records in new arrays.
+    const last = trafficOf;
+    if (
+      last &&
+      sameSnapshot(last.snapshot, snap) &&
+      last.roadTile === input.roadTile &&
+      last.roadsVersion === input.roadsVersion &&
+      last.version === viewVersion &&
+      last.details.size === input.details.size &&
+      [...input.details].every(([c, detail]) => last.details.get(c) === detail)
+    ) {
+      // (Compared once: the next frame finds it the same snapshot.)
+      last.snapshot = snap;
+      return;
+    }
+    trafficOf = {
+      snapshot: snap,
+      roadTile: input.roadTile,
+      roadsVersion: input.roadsVersion,
+      details: new Map(input.details),
+      version: viewVersion,
+    };
     carCount = puppetCount = 0;
     const distance = camera.position.distanceTo(controls.target);
     // The camera's scale at its target, px a metre, as the app's 3D view gives its cars.
@@ -2478,6 +2538,7 @@ export function createView3d(
   /** Frames since the shadow map was drawn. */
   let shadowAge = 0;
   const lastPose: number[] = [];
+  let lastTargetY = NaN;
 
   return {
     toScreen,
@@ -2542,6 +2603,7 @@ export function createView3d(
         h = canvas.clientHeight;
       if (!w || !h) return;
       if (w !== size.w || h !== size.h) {
+        viewVersion++;
         size = { w, h };
         renderer.setSize(w, h, false);
         camera.aspect = w / h;
@@ -2582,12 +2644,16 @@ export function createView3d(
       const eye = camera.matrixWorld.elements;
       const moved = eye.some((v, k) => v !== lastPose[k]);
       if (moved) lastPose.splice(0, 16, ...eye);
+      // (The target's height too: the squares in view are measured from it.)
+      if (moved || controls.target.y !== lastTargetY) viewVersion++;
+      lastTargetY = controls.target.y;
       const wantNow = !lastWanted || now - wantedAt >= (moved ? WANT_MOVING_MS : WANT_STILL_MS);
       if (wantNow) ground.want(controls.target.x, controls.target.z, Math.max(2000, distance * 2));
       // A release's packs within the far tiles' reach (and a near tile's more); with coarse
       // levels, within the detailed and the coarse levels' reach of the camera.
       updateFrustum();
       coarse.frame(
+        viewVersion,
         lodCamera(),
         lodBudget.tauPx,
         (x, z) => {
@@ -2648,6 +2714,7 @@ export function createView3d(
         want();
       }
       const staged = stage();
+      if (staged) viewVersion++;
       // TASK-726: the traffic, trains and airport once the view is complete (or at the latest).
       firstFrameMs ??= now;
       if (wantNow && !extrasOpened && source) {

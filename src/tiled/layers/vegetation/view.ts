@@ -509,12 +509,12 @@ function coverView(ctx: LayerViewContext): LayerView {
         const near = shown && boxDistance(centre.x, centre.y, c.min, c.max) < COVER_M;
         // A build's own flowers (none in winter's) only while flowers bloom.
         for (const o of c.near) o.visible = near && (o.name !== 'tile-blooms' || flowers);
-        if (c.tufts) {
-          c.tufts.root.visible = shown;
-          // Shown whatever the season (their shader folds those not in bloom), so their program
-          // is compiled while the view loads rather than when the flowers come.
-          c.tufts.bloomRoot.visible = shown;
-        }
+        // (Their meshes, not their roots, which are the tile's and shown by the host: set here too,
+        // each frame undid the host's, and the view's tiles counted as changed every frame.)
+        if (c.tufts?.mesh) c.tufts.mesh.visible = shown;
+        // Shown whatever the season (their shader folds those not in bloom), so their program is
+        // compiled while the view loads rather than when the flowers come.
+        if (c.tufts?.blooms) c.tufts.blooms.visible = shown;
       }
       // The tufts round the target, the nearest first, built again once it has moved 200 m.
       if (shown) {

@@ -264,6 +264,8 @@ export function createTiledView(
   /** Where each road's line is: the loaded map tile holding it and its line there. */
   let roadTile: (MapTile | null)[] = [];
   const roadLine = new Map<number, number>();
+  /** TASK-738: changes as map tiles come and go (the lines above change in place). */
+  let roadsVersion = 0;
   let networkDirty = true;
 
   const mapLoader = createLoader<MapTile>({
@@ -278,10 +280,12 @@ export function createTiledView(
         roadTile[r] = tile;
         roadLine.set(r, l);
       });
+      roadsVersion++;
       networkDirty = true;
     },
     onEvict: (_, tile) => {
       for (const r of tile.road) if (roadTile[r] === tile) roadTile[r] = null;
+      roadsVersion++;
       paths.delete(tile);
       networkDirty = true;
     },
@@ -952,6 +956,7 @@ export function createTiledView(
         dayTimeS: day.timeS,
         roadTile,
         roadLine,
+        roadsVersion,
         details,
         demo,
         hulls,

@@ -110,6 +110,10 @@ export interface CoarseView {
    * to the detailed levels, its ground still fills each of its z14 squares whose detailed ground
    * does not show (`detailedGround`). */
   frame(
+    /** TASK-738: changes whenever what the callbacks read or the camera may have (view3d.ts
+     * `viewVersion`): with the same version, threshold and tiles as the last frame's, the frame
+     * has nothing to do. */
+    version: number,
     camera: LodCamera,
     /** The levels' threshold on screen, px (lod.ts `LodBudget`). */
     tauPx: number,
@@ -761,6 +765,7 @@ export function createCoarseView(options: {
       options.prepare([...loaded.root.children]).then(ready, ready);
     },
     onEvict: (key, loaded) => {
+      joined = true;
       inScene.delete(key);
       loaded.root.removeFromParent();
       for (const o of loaded.root.children) {
@@ -778,7 +783,12 @@ export function createCoarseView(options: {
     },
   });
 
+  /** TASK-738: what the last frame was worked out from, and whether a tile has joined or left
+   * since. */
+  let last = { version: NaN, tauPx: NaN, known: -1, reachM: NaN };
+  let joined = true;
   function root(key: string, loaded: Loaded) {
+    joined = true;
     inScene.set(key, loaded);
     loaded.root.visible = false;
     scene.add(loaded.root);
@@ -816,11 +826,23 @@ export function createCoarseView(options: {
     get active() {
       return !off && !!source && source.coarseKeys().size > 0;
     },
-    frame(camera, tauPx, ground, detailReady, visible, reachM) {
+    frame(version, camera, tauPx, ground, detailReady, visible, reachM) {
       detailedGround = ground;
       const grid = options.grid();
       const known = source?.coarseKeys();
       if (off || !grid || !known?.size) return;
+      // (A key the loader's queue dropped is asked for again by the next `want`.)
+      if (
+        !joined &&
+        !loader.hasSkipped() &&
+        version === last.version &&
+        tauPx === last.tauPx &&
+        reachM === last.reachM &&
+        known.size === last.known
+      )
+        return;
+      joined = false;
+      last = { version, tauPx, known: known.size, reachM };
       const zooms = [...new Set([...known].map((k) => Number(k.slice(0, k.indexOf('/')))))].sort(
         (a, b) => a - b,
       );
