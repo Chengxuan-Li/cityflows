@@ -1065,6 +1065,9 @@ export function createView3d(
   /** The levels by screen-space error (lod.ts): the far tier's squares refined to the near tier,
    * and the threshold under the budget. */
   const farLod = new LodState();
+  /** TASK-733: the ground squares the mesh ground draws in (the `lod` mode's share of the
+   * threshold, raster-format.ts `MESH_GROUND_SHARE`), with the levels' hysteresis. */
+  const meshLod = new LodState();
   /** The threshold for the coarse levels giving way to the far and ground tiles (under their
    * budgets) and for the far tier giving way to the near one (under the near budget). */
   const lodBudget = new LodBudget();
@@ -1760,7 +1763,7 @@ export function createView3d(
             (!raster ||
               !(s.key.slice(9) in raster) ||
               (GROUND_MODE.mode === 'lod'
-                ? nearError(s) > 0
+                ? meshLod.refine(s.key, nearError(s), GROUND_MODE.share * tau)
                 : distanceToSquare(s, target.x, target.z) <= GROUND_MODE.meshM)),
         );
         for (const key of tilesByPriority(squares, target, radius, inView))
@@ -1817,6 +1820,7 @@ export function createView3d(
     nearBudget.update(lodLoad.near, 1);
     lodBudget.update(Math.max(lodLoad.ground, lodLoad.far), 1);
     farLod.commit();
+    meshLod.commit();
     nearReachM = reachNear;
     const keptNear = budget([...near, ...layerNear.map(([k]) => k)], WANT_BYTES.near);
     // The ground itself first (the others' archives open later: they would push it out). And each

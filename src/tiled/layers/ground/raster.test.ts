@@ -1,7 +1,7 @@
 import { ShaderLib, type WebGLProgramParametersWithUniforms } from 'three';
 import { describe, expect, it } from 'vitest';
 import { groundMaterial } from '../../../render3d/context';
-import { groundMode, predictHeights, unpredictHeights } from './raster-format';
+import { groundMode, MESH_GROUND_SHARE, predictHeights, unpredictHeights } from './raster-format';
 import type { ContextFeature } from '../../../schema';
 import {
   BAND_STEPS,
@@ -158,11 +158,13 @@ describe('ground-raster', () => {
   });
 
   it('reads the mode from the address', () => {
-    expect(groundMode('')).toEqual({ mode: 'lod', meshM: Number.NaN });
-    expect(groundMode('?ground=mesh')).toEqual({ mode: 'mesh', meshM: Infinity });
+    const share = MESH_GROUND_SHARE;
+    expect(groundMode('')).toEqual({ mode: 'lod', meshM: Number.NaN, share });
+    expect(groundMode('?ground=lod:2.5')).toEqual({ mode: 'lod', meshM: Number.NaN, share: 2.5 });
+    expect(groundMode('?ground=mesh')).toEqual({ mode: 'mesh', meshM: Infinity, share });
     expect(groundMode('?ground=raster').mode).toBe('raster');
-    expect(groundMode('?ground=hybrid')).toEqual({ mode: 'hybrid', meshM: 1000 });
-    expect(groundMode('?ground=hybrid:600')).toEqual({ mode: 'hybrid', meshM: 600 });
+    expect(groundMode('?ground=hybrid')).toEqual({ mode: 'hybrid', meshM: 1000, share });
+    expect(groundMode('?ground=hybrid:600')).toEqual({ mode: 'hybrid', meshM: 600, share });
   });
 
   it('gives the shared grid normals, so three does not draw it flat-shaded', () => {
