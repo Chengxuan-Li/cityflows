@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Vec2 } from '../../src/geo/vec2';
-import { button, city, pageErrors } from './helpers';
+import { button, city, pageErrors, mapReady } from './helpers';
 
 // TASK-389 phase 3: the Roundabout tool shows the largest ring that fits while dragging, builds it
 // when the drag goes past, and builds compact rings down to 13 m outer radius.
@@ -40,8 +40,10 @@ test('drag past the limit, see why, and get the largest ring; then a compact one
   await expect(status).toBeHidden();
 
   // Remove it (a click on its centre), then drag a compact ring: 13 m to its outer edge.
+  await mapReady(page);
   await page.mouse.click(c.x, c.y);
   await expect.poll(async () => (await city(page)).nodes['n:13']!.roundabout).toBeUndefined();
+  await mapReady(page);
   await page.mouse.move(c.x, c.y);
   await page.mouse.down();
   const near = await screen(page, { x: 240 + 5, y: 240 });

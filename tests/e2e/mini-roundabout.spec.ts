@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Vec2 } from '../../src/geo/vec2';
-import { button, city, pageErrors } from './helpers';
+import { button, city, pageErrors, mapReady } from './helpers';
 
 // TASK-395: where no ring fits, the Roundabout tool's refusal offers a mini-roundabout in one
 // click; a click on a mini-roundabout's centre removes it. On the grid, a 52 m ring at the centre
@@ -35,6 +35,7 @@ test('a refused ring offers a mini-roundabout; a click on its centre removes it'
   await expect.poll(async () => (await city(page)).nodes['n:13']!.roundabout?.radiusM).toBe(52);
 
   await button(page, 'Roundabout').click();
+  await mapReady(page);
   const c = await screen(page, { x: 240, y: 120 });
   await page.mouse.move(c.x, c.y);
   await page.mouse.down();
@@ -59,6 +60,7 @@ test('a refused ring offers a mini-roundabout; a click on its centre removes it'
   await expect.poll(() => mini(page, 'n:8')).toBe(false);
   await button(page, 'Redo').click();
   await expect.poll(() => mini(page, 'n:8')).toBe(true);
+  await mapReady(page);
   await page.mouse.click(c.x, c.y);
   await expect.poll(() => mini(page, 'n:8')).toBe(false);
   const junction = (await city(page)).nodes['n:8']!;

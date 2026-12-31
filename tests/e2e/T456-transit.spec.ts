@@ -158,7 +158,7 @@ test('a line drawn, changed and given a depot by keyboard, and undone', async ({
 
   await button(page, 'Select').click();
   for (let i = 0; i < 3; i++) await (await toolbarAction(page, 'Undo')).click();
-  expect((await city(page)).transit).toEqual(before);
+  await expect.poll(async () => (await city(page)).transit).toEqual(before);
   expect(errors).toEqual([]);
 });
 
