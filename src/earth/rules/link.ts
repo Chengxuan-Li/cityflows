@@ -64,7 +64,9 @@ export function linkForEdit(link: string, rules: Rules): string {
   const bare = text.startsWith('r~') ? `r~${encodeValues(rules)}`.replace(/~+$/, '') : text;
   const { origin, pathname, hash } = new URL(link);
   const fields = hash.slice(1).split('&');
-  const ours = fields.filter((field) => /^(at|scene|time|weather|terrain)=(?:[\w.,-]|%3A)+$/.test(field));
+  const ours = fields.filter((field) =>
+    /^(at|scene|time|weather|terrain)=(?:[\w.,-]|%3A)+$/.test(field),
+  );
   return `${origin}${pathname}#${[...ours, `r=${encodeURIComponent(bare)}`].join('&')}`;
 }
 
