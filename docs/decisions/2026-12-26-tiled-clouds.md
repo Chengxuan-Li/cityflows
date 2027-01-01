@@ -123,3 +123,7 @@ and 5). The tiled view takes them as follows.
 - D19. Not done: the shadows, the rain and snow and the puddles' mirror read the low layer only
   (the layers aloft cast no shadow on the ground: the weather's light already counts them); the
   composite colours every layer alike (in an overcast the altocumulus takes the deck's blue-grey).
+  A camera inside the low layer (now 1 to 3.5 km on a partly cloudy day) sees the far horizon
+  through it in long far steps, as before: a band of broken streaks near the horizon, over more
+  of the view than with the 700 m layer; reading the cover as coarse as a third of a far step did
+  not remove it.
