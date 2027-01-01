@@ -57,12 +57,15 @@ export function encodeRules(rules: Rules): string {
 }
 
 /** The page's address `link`, with the view it has and these rules, for an edit in JSON to be added
- * at its end: `decodeRules` reads both. It has no text of a stranger's, neither the place's name nor
- * the names in the rules. */
+ * at its end: `decodeRules` reads both. It has no text of a stranger's: of the address it keeps the
+ * view and the light alone, and of the rules the values. */
 export function linkForEdit(link: string, rules: Rules): string {
   const text = encodeRules(rules);
   const bare = text.startsWith('r~') ? `r~${encodeValues(rules)}`.replace(/~+$/, '') : text;
-  return `${link.replace(/&(name|in|region|r)=[^&]*/g, '')}&r=${encodeURIComponent(bare)}`;
+  const { origin, pathname, hash } = new URL(link);
+  const fields = hash.slice(1).split('&');
+  const ours = fields.filter((field) => /^(at|scene|time|weather|terrain)=(?:[\w.,-]|%3A)+$/.test(field));
+  return `${origin}${pathname}#${[...ours, `r=${encodeURIComponent(bare)}`].join('&')}`;
 }
 
 /** The rules of such a text, with an edit in JSON made to them where one follows; null where either

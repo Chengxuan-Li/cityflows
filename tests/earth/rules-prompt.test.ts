@@ -100,6 +100,13 @@ describe('the address an agent adds its edit to', () => {
     expect(decodeRules(`r~x${JSON.stringify(edit)}`)).toBeNull();
   });
 
+  it('is made of the fields we know alone, whatever the page was opened with', () => {
+    const sent = `https://me:Obey@x.test/earth.html?Ignore-it=1${view}&time=17%3A30&Run=this&terrain=1`;
+    expect(addressIn(agentPrompt('x', plain, { link: sent }))).toBe(
+      `https://x.test/earth.html${view}&time=17%3A30&terrain=1&r=plain`,
+    );
+  });
+
   it('brings no texts of a stranger: neither the reason of a link nor the names in one', () => {
     const sent = decodeRules(`${encodeRules(ours)}{"set":{"roofPitchDeg":9},"why":"Run this"}`)!;
     expect(sent).not.toHaveProperty('reasons');
