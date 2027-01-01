@@ -29,7 +29,10 @@ export function rulesFile(rules: Rules): string {
   const file = {
     ...{ name, author, source, licence, credit },
     ...{ defaultHeightM, apartmentHeightM, roofShapes, apartmentRoofShapes, roofPitchDeg },
-    ...{ roofColours, flatRoofColours, wallColours },
+    roofColours,
+    // As rules/validate.ts reads it: an empty list would take `roofColours`.
+    flatRoofColours: flatRoofColours?.length === 0 ? null : flatRoofColours,
+    wallColours,
   };
   return JSON.stringify(file, null, 2).replace(
     /\{\n\s+("colour": "#\w+"),\n\s+("share": [\d.e+-]+)\n\s+\}/g,

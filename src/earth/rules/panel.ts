@@ -1,6 +1,7 @@
 import './panel.css';
 import { roofOrder } from '../../render3d/building-look';
-import type { RuleColour, RuleRoof, Rules } from '../contract';
+import type { RuleColour, RuleName, RuleRoof, Rules } from '../contract';
+import { changedName } from './edit';
 import { named } from './index';
 import { limits } from './validate';
 
@@ -79,11 +80,14 @@ export function mountRulesPanel(
   }
   function change(values: Partial<Rules>, atOnce = false) {
     const next = named({ ...now, ...values });
+    if (now.reasons) {
+      // What was said for a value does not hold for the visitor's own.
+      const kept = Object.entries(now.reasons) as [RuleName, object][];
+      const still = kept.filter(([key]) => JSON.stringify(next[key]) === JSON.stringify(now[key]));
+      next.reasons = Object.fromEntries(still);
+    }
     // Back at the first values, it is the first set again, with its name and credit.
-    now =
-      next.version === first.version
-        ? first
-        : { ...next, name: first.name.replace(/( \(changed\))?$/, ' (changed)') };
+    now = next.version === first.version ? first : { ...next, name: changedName(first.name) };
     reset.disabled = now === first;
     tell(atOnce);
   }
