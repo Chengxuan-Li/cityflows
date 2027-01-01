@@ -1,0 +1,67 @@
+import { expect, it } from 'vitest';
+import { linesOf } from '../../src/earth/page/building-card';
+import { noteOf, placeLines } from '../../src/earth/places/card';
+import { PlacesOnPage } from '../../src/earth/places/on-page';
+import type { Entry } from '../../src/earth/places/types';
+import { explainBuilding } from '../../src/earth/rules/explain';
+import { rulesFor } from '../../src/earth/rules/regional';
+import { pack } from '../../src/earth/tiles/packed';
+import { street } from './made-up';
+import { area, made, one, place } from './places-made-up';
+
+const rules = rulesFor('DE', 'DE-BW');
+const tile = { ...made, features: street.map((f) => ({ ...f, ref: `made:${f.ref}` })) };
+const { z, x, y } = tile.tile;
+
+/** The card of a building as the page makes it, from a tile as the page's worker sends it. */
+async function card(ref: string, ...entries: Entry[]) {
+  const places = new PlacesOnPage(Promise.resolve([place(...entries)]));
+  await places.on(() => Promise.resolve(pack(tile).value))(z, x, y);
+  const placed = places.of(tile.tile, `made:${ref}`);
+  if (!placed) return undefined;
+  const { building, standing } = placed;
+  const said = explainBuilding(building, placed.rules(rules), placed.tile);
+  const made = placeLines(linesOf(said, building, 'Baden'), said, standing, building);
+  const line = (name: string) => made.lines.find((l) => l.name === name)!;
+  return { ...made, line };
+}
+
+it('says of each value whether it is the map’s, a rule’s, an area’s or the building’s own', async () => {
+  const walls = area('walls', { set: { wallColours: [{ colour: '#224466', share: 1 }] } });
+  const roof = one('roof', 'b', { set: { roof: { shape: 'hipped' } } }, { author: 'Agent Three' });
+  const { line, entries } = (await card('b', walls, roof))!;
+  expect(line('Height')).toMatchObject({ value: '14 m', from: 'mapped' });
+  expect(line('Roof shape')).toMatchObject({
+    ...{ value: 'Hipped', from: 'this building alone, with evidence: Agent Three' },
+  });
+  expect(line('Wall colour')).toMatchObject({ value: '#224466', from: 'area rule: Agent One' });
+  expect(line('Roof colour').from).toBe('rule: Baden');
+  expect(entries.map(({ history }) => history.id).sort()).toEqual(['roof', 'walls']);
+});
+
+it('shows a conflict, and what the map overruled', async () => {
+  const shape = (id: string, shape: 'gabled' | 'mansard', accepted: string) =>
+    one(id, 'a', { set: { roof: { shape } } }, { accepted, author: `Agent of ${id}` });
+  const both = await card(
+    'a',
+    shape('r1', 'gabled', '2027-01-02'),
+    shape('r2', 'mansard', '2027-01-03'),
+  );
+  const line = both!.line('Roof shape');
+  expect(line).toMatchObject({ value: 'Gabled', conflict: true });
+  expect(line.from).toMatch(/mansard \(Agent of r2\)\. A person has to decide/);
+  expect(both!.entries).toHaveLength(2);
+
+  const guess = one('g', 'b', { set: { levels: 9 } }, { evidence: 'estimate' });
+  expect((await card('b', guess))!.line('Height').from).toBe(
+    'mapped\nNot taken: 9 storeys (Agent One)',
+  );
+  expect(noteOf(guess)).toMatchObject({ why: 'Because of g', evidence: 'an estimate' });
+});
+
+it('leaves a building without an entry, and a tile without a place, as they are', async () => {
+  expect(await card('a', one('b', 'b', { set: { heightM: 3 } }))).toBeUndefined();
+  const sent = pack(tile).value;
+  const none = new PlacesOnPage(Promise.resolve([]));
+  expect(await none.on(() => Promise.resolve(sent))(z, x, y)).toBe(sent);
+});

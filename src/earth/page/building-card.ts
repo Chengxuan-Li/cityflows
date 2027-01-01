@@ -4,6 +4,7 @@ import './building-card.css';
 import type { Map as GlMap } from 'maplibre-gl';
 import type { AreaSourced, ContextAreaFeature } from '../../schema/city';
 import type { Rules, TileFeatures } from '../contract';
+import type { PlacedBuilding } from '../places/on-page';
 import type { Explained, From } from '../rules/explain';
 import type { BuildingAt, TownLayer } from './town-layer';
 import type { Whose } from './whose';
@@ -15,6 +16,8 @@ export interface Line {
   /** To be shown beside it. */
   colour?: string;
   from: string;
+  /** Two entries of a place file differ on it (../places). */
+  conflict?: true;
 }
 
 /** What the sources that Overture names for its buildings are; the page asked sixteen towns round the
@@ -132,6 +135,8 @@ interface Parts {
   featureOf(at: BuildingAt): Promise<TileFeatures>;
   /** The rules on screen or the place's own, and whose they are. */
   told(before: boolean): { rules: Rules; whose: Whose } | undefined;
+  /** What place files say of it (../places); undefined where they are off or say nothing. */
+  placed(at: BuildingAt): Promise<PlacedBuilding | undefined>;
   /** The rules panel, on a phone a sheet that is closed for the card. */
   panel: HTMLElement;
   /** Below this zoom no building stands. */
@@ -143,6 +148,7 @@ interface Chosen {
   tile: TileFeatures;
   /** It was clicked on the side "before". */
   before: boolean;
+  placed?: PlacedBuilding & { say: typeof import('../places/card') };
 }
 
 const make = <K extends keyof HTMLElementTagNameMap>(
@@ -159,7 +165,8 @@ const make = <K extends keyof HTMLElementTagNameMap>(
 /** Between the card and a building that would lie under it, CSS pixels. */
 const CLEAR_PX = 50;
 
-export function wireCard({ map, town, compare, featureOf, told, panel, minZoom }: Parts) {
+export function wireCard(parts: Parts) {
+  const { map, town, compare, featureOf, told, placed: placedOf, panel, minZoom } = parts;
   const card = make('section', 'card');
   card.ariaLabel = 'The chosen building';
   card.hidden = true;
@@ -193,17 +200,20 @@ export function wireCard({ map, town, compare, featureOf, told, panel, minZoom }
     if (mine !== turn) return;
     if (!at) return close();
     choose(at);
-    const [tile, read] = await Promise.all([
-      featureOf(at).catch(() => undefined),
+    const placed = await placedOf(at);
+    const [tile, read, say] = await Promise.all([
+      placed?.tile ?? featureOf(at).catch(() => undefined),
       import('../rules/explain').catch(() => undefined),
+      placed && import('../places/card').catch(() => undefined),
     ]);
     if (mine !== turn) return;
-    const building = tile?.features.find(
-      (f): f is ContextAreaFeature => f.kind === 'area' && f.ref === at.id,
-    );
+    const building =
+      placed?.building ??
+      tile?.features.find((f): f is ContextAreaFeature => f.kind === 'area' && f.ref === at.id);
     if (!building || !read) return close();
     explain = read.explainBuilding;
     chosen = { building, tile: tile!, before: !!before };
+    if (placed && say) chosen.placed = { ...placed, say };
     if (panel.hasAttribute('data-open')) panel.querySelector<HTMLElement>('.side-open')!.click();
     show();
     uncover(x, y);
@@ -222,14 +232,18 @@ export function wireCard({ map, town, compare, featureOf, told, panel, minZoom }
   function show() {
     if (!chosen || !explain) return;
     if (!compare.on) chosen.before = false;
-    const { building, tile, before } = chosen;
+    const { building, tile, before, placed } = chosen;
     const now = told(before);
     if (!now) return close();
-    const said = explain(building, now.rules, tile);
+    const said = explain(building, placed?.rules(now.rules) ?? now.rules, tile);
     title.textContent = building.sub ? words(building.sub) : 'Building';
     const list = make('dl');
-    const lines = linesOf(said, building, now.whose.name);
-    for (const { name, value, colour, from } of lines) {
+    const usual = linesOf(said, building, now.whose.name);
+    const { lines, entries } = placed?.say.placeLines(usual, said, placed.standing, building) ?? {
+      lines: usual,
+      entries: [],
+    };
+    for (const { name, value, colour, from, conflict } of lines) {
       const what = make('dd');
       if (colour) {
         const patch = make('i', 'card-colour');
@@ -237,7 +251,7 @@ export function wireCard({ map, town, compare, featureOf, told, panel, minZoom }
         what.append(patch);
       }
       if (value) what.append(value);
-      what.append(make('span', 'card-from', from));
+      what.append(make('span', conflict ? 'card-from card-conflict' : 'card-from', from));
       list.append(make('dt', '', name), what);
     }
     const notes = [];
@@ -245,6 +259,7 @@ export function wireCard({ map, town, compare, featureOf, told, panel, minZoom }
     notes.push(list);
     if (building.parts?.length)
       notes.push(make('p', '', `Mapped in ${building.parts.length} parts; this is the largest.`));
+    if (placed) notes.push(...placed.say.notesOf(entries));
     const { line } = now.whose;
     if (line && lines.some(({ from }) => from.startsWith('rule'))) notes.push(make('p', '', line));
     const { overture, osm, dataset } = sourceOf(building);
@@ -255,7 +270,13 @@ export function wireCard({ map, town, compare, featureOf, told, panel, minZoom }
     } else if (dataset) notes.push(make('p', '', `Outline: ${origin(dataset)}`));
     if (overture) notes.push(make('p', 'card-id', `Overture: ${overture}`));
     notes.push(
-      make('p', 'card-end', 'Mapped values always win. Edit the map, or change the rules.'),
+      make(
+        'p',
+        'card-end',
+        placed
+          ? 'An entry for this building with evidence wins over the map, and the map over the rest.'
+          : 'Mapped values always win. Edit the map, or change the rules.',
+      ),
     );
     body.replaceChildren(...notes);
     card.hidden = false;

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readAddress, wantsScene, wantsTerrain, writeAddress } from '../../src/earth/page/address';
+import {
+  readAddress,
+  wantsPlaces,
+  wantsScene,
+  wantsTerrain,
+  writeAddress,
+} from '../../src/earth/page/address';
 import { keepOwn, withOwn } from '../../src/earth/page/own-place';
 
 const view = { lat: 47.9959, lon: 7.85222, zoom: 15.6, bearing: -20, pitch: 60 };
@@ -20,6 +26,13 @@ describe('the page address', () => {
     expect(readAddress(link)).toEqual({ view });
     for (const hash of ['', writeAddress({ view }), '#terrain=0'])
       expect(wantsTerrain(hash)).toBe(false);
+  });
+  it('keeps the place files switched on in a copied link, and off without the switch', () => {
+    const link = writeAddress({ view, places: true });
+    expect(wantsPlaces(link)).toBe(true);
+    expect(readAddress(link)).toEqual({ view });
+    for (const hash of ['', writeAddress({ view }), '#places=0'])
+      expect(wantsPlaces(hash)).toBe(false);
   });
   it('opens the view and the place it was written for', () => {
     const place = {

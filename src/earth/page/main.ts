@@ -35,6 +35,7 @@ import {
   MAX_ZOOM,
   lightOf,
   readAddress,
+  wantsPlaces,
   wantsScene,
   wantsTerrain,
   writeAddress,
@@ -125,6 +126,13 @@ const inApp = wantsScene(location.hash);
 const startLight = lightOf(location.hash);
 /** The other one: the ground has its heights, in either drawing. */
 const wantsHeights = wantsTerrain(location.hash);
+/** And the third: what is said of single places (../places) is drawn, in this page's own drawing. */
+const wantsEntries = wantsPlaces(location.hash);
+const places = wantsEntries
+  ? Promise.all([import('../places/on-page'), import('../places/files')]).then(
+      ([{ PlacesOnPage }, { allPlaces }]) => new PlacesOnPage(allPlaces()),
+    )
+  : undefined;
 /** The town in the app's scene, or this page's own. */
 const draws = new WhoDraws<AppView, { camera: Camera; soon?: Camera }>(
   inApp,
@@ -235,10 +243,12 @@ const inCountry = (features: TileFeatures): TileFeatures =>
   features.country || !place?.country
     ? features
     : { ...features, country: place.country, subdivision: place.subdivision };
+const withPlaces = (fetchIt: FetchTile): FetchTile =>
+  places ? async (...asked) => (await places).on(fetchIt)(...asked) : fetchIt;
 const withCountry =
   (fetchIt: FetchTile): FetchTile =>
   async (z, x, y, signal) => {
-    const features = await fetchIt(z, x, y, signal);
+    const features = await withPlaces(fetchIt)(z, x, y, signal);
     times.features.push({ at: performance.now(), tile: tileKey({ z, x, y }) });
     return inCountry(features);
   };
@@ -340,6 +350,7 @@ const card = wireCard({
   ...{ map, town, compare, panel: element('rules'), minZoom: MIN_ZOOM },
   featureOf: ({ tile, id }) => fetchBuilding(tile, id).then(inCountry),
   told: rules.told,
+  placed: async ({ tile, id }) => (await places)?.of(tile, id),
 });
 
 /** While the page itself ends a movement: a flight that gives way to the next one, say. */
@@ -508,6 +519,7 @@ const addressOf = (view: View) =>
     rules: rules.inAddress(),
     ...(inApp && { scene: 'app', light: draws.app ? draws.app.light() : startLight }),
     ...(wantsHeights && { terrain: true }),
+    ...(wantsEntries && { places: true }),
   });
 /** What the globe turns to the front. */
 const middleOf = ({ lon }: View) => ({ lon });
@@ -732,7 +744,9 @@ map.once('load', () => {
 window.addEventListener('hashchange', () => {
   // The switches are read once, as the page opens.
   const switched =
-    wantsScene(location.hash) !== inApp || wantsTerrain(location.hash) !== wantsHeights;
+    wantsScene(location.hash) !== inApp ||
+    wantsTerrain(location.hash) !== wantsHeights ||
+    wantsPlaces(location.hash) !== wantsEntries;
   const lit =
     JSON.stringify(lightOf(location.hash)) !== JSON.stringify(lightOf(addressOf(viewOf())));
   if (switched || (inApp && lit)) return location.reload();
