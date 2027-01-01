@@ -54,6 +54,12 @@ const homes = new Set([
 /** An untagged building with an outline this large counts as a block, m². */
 export const BLOCK_M2 = 250;
 
+/** What the `heightM` of a building or a part reaches, where src/earth/rules/apply.ts has said so:
+ * `eaves`, with the mapped roof on top of it, or `ridge`, with a guessed roof in it too. Unsaid, as in
+ * the app's own cities, a mapped roof is in the height and a guessed one on top of it. */
+export type HeightTo = 'eaves' | 'ridge';
+export const heightTo = (piece: object) => (piece as { heightTo?: HeightTo }).heightTo;
+
 type Outlined = Tagged & { rings: readonly (readonly { x: number; y: number }[])[] };
 
 /** The area within the outer ring, m². */
