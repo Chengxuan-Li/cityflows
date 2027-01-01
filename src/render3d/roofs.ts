@@ -14,7 +14,12 @@ import { BufferGeometry, Float32BufferAttribute, ShapeUtils, Vector2 } from 'thr
 import { straightSkeleton, type StraightSkeleton } from '../geo/straight-skeleton';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature, RoofShape } from '../schema';
-import { DEFAULT_BUILDING_M, mappedHeightM, outbuildings } from '../render/building-height';
+import {
+  DEFAULT_BUILDING_M,
+  heightTo,
+  mappedHeightM,
+  outbuildings,
+} from '../render/building-height';
 
 type Area = Extract<ContextFeature, { kind: 'area' }>;
 type Vertex = Vec2 & { h: number };
@@ -637,11 +642,13 @@ export function buildingHeights(feature: Area) {
  * With a height (or neither tag: 10 m) the roof fits under it; with levels alone it sits on the
  * levels' walls. A piece with walls keeps a storey of them above its min_height: under a height
  * the roof gives way (to none: a flat top), and a height or levels too low for a storey are
- * raised to one. Canopies and carports (`unwalled`) keep their heights. */
+ * raised to one. Canopies and carports (`unwalled`) keep their heights. A height that is said to be
+ * to the eaves (`heightTo`) carries the roof as levels do. */
 function roofPlan(feature: Area) {
   const floor = floorOf(feature);
   const onTop =
-    feature.heightM === undefined && (feature.levels !== undefined || oneStorey(feature));
+    heightTo(feature) === 'eaves' ||
+    (feature.heightM === undefined && (feature.levels !== undefined || oneStorey(feature)));
   const height = tagTopM(feature);
   const requested = feature.roof?.shape ?? 'flat';
   const rings = feature.rings.map(openRing);
