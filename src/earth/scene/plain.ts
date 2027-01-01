@@ -76,6 +76,9 @@ export interface PlainTile {
   pitches?: Arrays;
   /** The buildings with their roofs. */
   buildings: Arrays;
+  /** So many of their corners, the first, are of what is mapped; the rest are the roofs the app guesses,
+   * which only some styles have. */
+  walls: number;
   stretches: Stretches;
   roofs: RoofDetails;
   /** Trees and the shrubs of the banks, by kit. */
@@ -333,6 +336,7 @@ export function plainTile(
     roads: raised ? new Float32Array() : roads.done(),
     ...pitchesOf(features, half, terrain),
     buildings: packed(roofs ? joinedArrays(walls, roofs.arrays) : walls),
+    walls: corners,
     ...(density && { built: { bytes: data as Uint8Array, width, height, rect: density.rect } }),
     stretches: stretchesOf(
       [
@@ -346,7 +350,8 @@ export function plainTile(
       blocks: details.blocks.map((block) => ({ ...block, arrays: packed(block.arrays) })),
     },
     trees: crownsOf(
-      [...stand, ...groves],
+      stand,
+      groves,
       // As the app plants the banks. A cut at the tile's edge is no bank.
       waterPlantSpots(
         waterLevels(features),
@@ -497,24 +502,27 @@ const areaM2 = (ring: readonly Vec2[]) =>
     return sum + (a.x * b.y - b.x * a.y) / 2;
   }, 0);
 
-/** The trees and the plants of the banks, in the kits and colours of the place and the season. */
+/** The trees and then the groves and the plants of the banks, in the kits and colours of the place and the
+ * season. */
 function crownsOf(
   trees: readonly Tree[],
+  groves: readonly Tree[],
   banks: WaterPlantSpots,
   at: { lon: number; lat: number },
   look: VisualSettings,
 ): PlainTile['trees'] {
   const season = foliageSeason(look, at);
-  const { group } = buildVegetation(trees, undefined, {
-    weights: mixWeights(look, at),
-    season,
-    colour: look.foliageColour,
-    variation: look.colourVariation,
-    castShadow: false,
-    seasonal: look.seasonalTrees,
-    placeOf: treePlace(createGeoReference(at)),
-  });
-  const kits = group.children.flatMap((part) => part.children[0]!.children as InstancedMesh[]);
+  const kitsOf = (some: readonly Tree[]) =>
+    buildVegetation(some, undefined, {
+      weights: mixWeights(look, at),
+      season,
+      colour: look.foliageColour,
+      variation: look.colourVariation,
+      castShadow: false,
+      seasonal: look.seasonalTrees,
+      placeOf: treePlace(createGeoReference(at)),
+    }).group.children.flatMap((part) => part.children[0]!.children as InstancedMesh[]);
+  const [own, added] = [kitsOf(trees), kitsOf(groves)];
   // The reeds and the lilies are too small to be seen from where the plain town is.
   const willows = buildWaterPlants({ ...banks, pads: [], reeds: [], shrubs: [] }, season).group
     .children as InstancedMesh[];
@@ -541,7 +549,9 @@ function crownsOf(
     return out;
   };
   return treeKits.flatMap(({ kit }) => {
-    const mine = kits.filter(({ name }) => name === `tree-${kit}`);
+    const ofKit = ({ name }: InstancedMesh) => name === `tree-${kit}`;
+    const first = own.filter(ofKit);
+    const mine = [...first, ...added.filter(ofKit)];
     // What stands on the banks is round.
     const round = kit === 'round';
     if (round) mine.push(...willows);
@@ -554,7 +564,11 @@ function crownsOf(
       ...mine.map((mesh) => mesh.instanceColor?.array),
       ...(round ? [shrubColours] : []),
     ]);
-    return { ...shapeOf(kit, season === 'winter', look.seasonalTrees), matrices, colours };
+    return {
+      ...shapeOf(kit, season === 'winter', look.seasonalTrees),
+      own: first.reduce((sum, { count }) => sum + count, 0),
+      ...{ matrices, colours },
+    };
   });
 }
 

@@ -29,6 +29,7 @@ const row = (count: number, stepM: number): Planting => ({
     ).flat(),
   ),
   colours: new Float32Array(3 * count).fill(0.5),
+  own: count,
 });
 
 describe('the trees of the plain town', () => {

@@ -52,9 +52,12 @@ export function clockS(visual: VisualSettings, origin: LonLat, now = Date.now())
 }
 
 /** Whether the scene looks as the map under it does, whose blocks and ground have one light, that of a clear
- * day, and the colours of the Model city. Only then may one be seen beside the other. */
-export const likeTheMap = ({ mode, weather, style, allWhite }: VisualSettings) =>
-  style === 'model' && !allWhite && mode === 'day' && ['clear', 'partlyCloudy'].includes(weather);
+ * day, the colours of the Model city, and a sky without a cloud. Only then may one be seen beside the other. */
+export const likeTheMap = ({ mode, weather, clouds, style, allWhite }: VisualSettings) =>
+  style === 'model' &&
+  !allWhite &&
+  mode === 'day' &&
+  (weather === 'clear' || (weather === 'partlyCloudy' && !clouds));
 
 /** What the plain town's trees are planted and coloured by. */
 export const treesKey = (visual: VisualSettings) =>
