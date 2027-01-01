@@ -121,76 +121,6 @@
     {
       "affects": {
         "area": [
-          [-76.4922, 42.43897],
-          [-76.4898, 42.43897],
-          [-76.4888, 42.43844],
-          [-76.4885, 42.43844],
-          [-76.4885, 42.4394],
-          [-76.48985, 42.43969],
-          [-76.4922, 42.43969]
-        ],
-        "only": {
-          "kinds": ["house", "residential", "detached", "untagged"],
-          "groundM2": [80, 220]
-        }
-      },
-      "edit": {
-        "set": {
-          "defaultHeightM": 11
-        }
-      },
-      "why": "10 measured East State houses average 10.95 m to the ridge. Nine have two full storeys. Use 11 m where a comparable street house lacks a height or storey count.",
-      "evidence": [
-        {
-          "what": "Street photographs recorded in the supplied observers' notes. Ground-to-ridge measurements in metres are 32 12.5, 35 11, 36 12, 38 10.5, 39 9.5, 41 9.5, 42 9, 45 11.5, 47 11.5 and 50 12.5. All except 50 have two full storeys. The notes identify individual photo numbers but give no public provider, URLs or dates.",
-          "credit": "Street photograph observers, as recorded in learnt.json. Original photographic attribution unavailable."
-        },
-        {
-          "what": "The numbered East State aerial identifies these houses as map buildings 13, 24, 26, 2, 5, 33, 35, 17, 12 and 38 respectively. The street corridor excludes the unmeasured rear structures at map numbers 4, 11, 20 and 22. Acquisition date unspecified.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
-        }
-      ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
-      "source": "Street photograph measurements in the supplied building observations, checked against Overture building outlines and New York State orthoimagery.",
-      "licence": "CC0 1.0",
-      "date": "2027-01-01",
-      "history": {
-        "id": "east-state-heights-learnt",
-        "basedOn": null,
-        "rejected": [
-          {
-            "tried": "Use the regional 5.9 m or the Microsoft mean as the ridge height",
-            "why": "The ten measured East State ridges exceed the Microsoft heights by 3.86 m on average. The machine heights are appreciably closer to the eaves."
-          },
-          {
-            "tried": "Apply 11 m to every building without a height",
-            "why": "Map building 3 covers 527 m². Buildings 4, 11, 20 and 22 stand behind the street houses. None has a comparable measured example."
-          },
-          {
-            "tried": "Set apartmentHeightM too",
-            "why": "No photographed building establishes a representative height for large apartment buildings."
-          }
-        ],
-        "state": "accepted",
-        "log": [
-          {
-            "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
-            "date": "2027-01-01"
-          },
-          {
-            "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
-            "date": "2027-01-01",
-            "why": "Values recomputed from the named buildings; held-out houses looked at with it"
-          }
-        ]
-      }
-    },
-    {
-      "affects": {
-        "area": [
           [-76.4922, 42.4383],
           [-76.4882, 42.4383],
           [-76.4882, 42.43995],
@@ -243,21 +173,25 @@
       "why": "11 measured roof rises give a median outline pitch of 33.8°. The 13 photographed houses have 9 gables and 4 hips. Keep the wider aerial counts and colours, adding a 34° pitch.",
       "evidence": [
         {
-          "what": "Street photographs documented in the observers' notes. Seen gables are 32, 35, 36, 38, 41, 45, 47, 48 and 50. Seen hips are 33, 39, 42 and 44. The main roof of 39 is hipped despite its conspicuous front gable. Photo numbers are recorded individually, without provider, public links or dates.",
-          "credit": "Street photograph observers, as recorded in learnt.json. Original photographic attribution unavailable."
+          "what": "Street photographs documented in the observers' notes. Seen gables are 32, 35, 36, 38, 41, 45, 47, 48 and 50. Seen hips are 33, 39, 42 and 44. The main roof of 39 is hipped despite its conspicuous front gable.",
+          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
         },
         {
           "what": "Measured rise in metres and calculated pitch in degrees, using the full outline perpendicular to the recorded ridge. 32 5/42.2°, 35 2.5/22.0°, 36 4/37.0°, 38 4/36.8°, 39 3.5/39.9°, 41 3/24.2°, 42 2.5/26.4°, 45 3/27.9°, 47 4/42.2°, 48 4/33.8°, 50 3/32.5°. Guessed rises on 33 and 44 are excluded.",
-          "credit": "Street photograph measurements and Overture building outlines from OpenStreetMap contributors"
+          "credit": "quickness805 on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0"
         },
         {
           "what": "The observed coverings are grey on 32, 33, 35, 36, 38, 41, 42, 44, 45 and 47, grey-brown on 39 and red on 48. The pale roof on 35 and red roof on 48 correspond to aerial numbers 24 and 9. The precise colour on 50 was guessed.",
-          "credit": "Street photograph observations in learnt.json"
+          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
         },
         {
           "what": "East State north-up orthoimagery, acquisition date unspecified. The accepted east-state-roofs count identifies 18 gabled, 11 hipped and 1 flat among 40 eligible roofs, with 10 unclear. Its 29 pitched coverings give 18 greys, 7 tan or brown, 3 red and 1 white. Map 31 is the sole likely flat. These counts and grouped colours are carried forward unchanged.",
           "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
           "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
+        },
+        {
+          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 32 = east-state-32, 33 = east-state-33, 35 = east-state-35, 36 = east-state-36, 38 = east-state-38, 39 = east-state-39, 41 = east-state-41, 42 = east-state-42, 44 = east-state-44, 45 = east-state-45, 47 = east-state-47, 48 = east-state-48, 50 = east-state-50.",
+          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
         }
       ],
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
@@ -358,21 +292,25 @@
       "why": "Of 13 street houses, 11 show siding or shingles and 2 brick. Three have contrasting storeys. Count both finishes and group the daylight colours into eight shades.",
       "evidence": [
         {
-          "what": "Street photographs recorded by the observers. Brown or dark grey-brown occurs on 32 upstairs, 39 upstairs, 41 throughout and 42 upstairs. Pale butter or off-white occurs downstairs on 32 and 39. Tan or cream occurs on 35 and downstairs on 42. Warm grey occurs on 33. The source notes give photo numbers but no provider, public links or dates.",
-          "credit": "Street photograph observers, as recorded in learnt.json. Original photographic attribution unavailable."
+          "what": "Street photographs recorded by the observers. Brown or dark grey-brown occurs on 32 upstairs, 39 upstairs, 41 throughout and 42 upstairs. Pale butter or off-white occurs downstairs on 32 and 39. Tan or cream occurs on 35 and downstairs on 42. Warm grey occurs on 33.",
+          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
         },
         {
           "what": "The daylight siding colours are muted blue-green on 38 and forest green on 47, navy on 36 and medium blue on 50, light blue on 44. Deep red brick occurs on 45 and reddish-brown brick on 48. Each complete house receives two units, each contrasting storey one. Trim, foundations, porches and shaded patches are excluded.",
-          "credit": "Street photograph observations and material descriptions in learnt.json"
+          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
         },
         {
           "what": "East State aerial, date unspecified. The photographed street houses correspond to map numbers 2, 5, 9, 12, 13, 15, 17, 21, 24, 26, 33, 35 and 38. Comparable unphotographed houses inside the corridor are map numbers 7, 10, 14, 16, 27, 34, 36 and 37. The aerial establishes location and scale.",
           "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
           "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
+        },
+        {
+          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 32 = east-state-32, 33 = east-state-33, 35 = east-state-35, 36 = east-state-36, 38 = east-state-38, 39 = east-state-39, 41 = east-state-41, 42 = east-state-42, 44 = east-state-44, 45 = east-state-45, 47 = east-state-47, 48 = east-state-48, 50 = east-state-50.",
+          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
         }
       ],
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
-      "source": "Daylight wall finishes described in the supplied street photograph observations, located with New York State orthoimagery and Overture outlines.",
+      "source": "Daylight wall finishes described in the street photograph observations, located with New York State orthoimagery and Overture outlines.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
       "history": {
@@ -3683,7 +3621,8 @@
         },
         {
           "what": "Supplied aerial.png and aerial-marked.png, undated. The light roof has a long central ridge and transverse slopes over the projecting sides of the mapped footprint. The marked image identifies the building.",
-          "credit": "Supplied aerial imagery. Provider and licence unspecified in the supplied files."
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
+          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
         }
       ],
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
@@ -3763,7 +3702,8 @@
         },
         {
           "what": "Supplied aerial and marked aerial show a stepped street-facing footprint and a predominantly grey roof surface without a distinct ridge. The imagery date was not supplied.",
-          "credit": "Aerial imagery supplied with the building record. Provider and licence were not specified."
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
+          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
         }
       ],
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
@@ -4007,6 +3947,92 @@
             "by": "claude-opus-5-6 (Claude Code), for CityFlows",
             "date": "2027-01-01",
             "why": "Crossings over both Quarry Streets seen; the stop signs are the map's, one is seen from behind"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [-76.4922, 42.43897],
+          [-76.4898, 42.43897],
+          [-76.4888, 42.43844],
+          [-76.4885, 42.43844],
+          [-76.4885, 42.4394],
+          [-76.48985, 42.43969],
+          [-76.4922, 42.43969]
+        ],
+        "only": {
+          "kinds": ["house", "residential", "detached", "untagged"],
+          "groundM2": [80, 220]
+        }
+      },
+      "edit": {
+        "set": {
+          "defaultHeightM": 7.5
+        }
+      },
+      "why": "10 East State houses with measured total heights and roof rises average 7.5 m to the eaves. The median is also 7.5 m. Nine have two full storeys.",
+      "evidence": [
+        {
+          "what": "Street photographs recorded in the observers' notes. Total height minus roof rise gives these eaves heights in metres. Building 32 12.5−5 = 7.5, 35 11−2.5 = 8.5, 36 12−4 = 8, 38 10.5−4 = 6.5, 39 9.5−3.5 = 6. Both measurements are recorded as seen for each house.",
+          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Further measured eaves heights in metres. Building 41 9.5−3 = 6.5, 42 9−2.5 = 6.5, 45 11.5−3 = 8.5, 47 11.5−4 = 7.5, 50 12.5−3 = 9.5. Both measurements are recorded as seen for each house. The ten eaves heights sum to 75 m.",
+          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The numbered East State aerial identifies the ten measured houses as map buildings 13, 24, 26, 2, 5, 33, 35, 17, 12 and 38 respectively. The street corridor excludes the unmeasured rear structures at map numbers 4, 11, 20 and 22. Acquisition date unspecified.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
+          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
+        },
+        {
+          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 32 = east-state-32, 33 = east-state-33, 35 = east-state-35, 36 = east-state-36, 38 = east-state-38, 39 = east-state-39, 41 = east-state-41, 42 = east-state-42, 44 = east-state-44, 45 = east-state-45, 47 = east-state-47, 48 = east-state-48, 50 = east-state-50.",
+          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "source": "Street photograph measurements in the building observations, checked against Overture building outlines and New York State orthoimagery. Eaves heights calculated by subtracting observed roof rises from observed total heights.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "east-state-heights-learnt",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "defaultHeightM 11",
+            "why": "The earlier value was measured to the ridge. An area's defaultHeightM is measured to the eaves. The generator adds the roof above that height, so 11 m would count the roof twice."
+          },
+          {
+            "tried": "Keep the regional defaultHeightM of 5.9",
+            "why": "The ten measured eaves heights average 7.5 m. Even the nine two-storey houses alone average 7.28 m."
+          },
+          {
+            "tried": "Use the Microsoft ML Buildings mean of 7.09 m",
+            "why": "The machine estimates come reasonably close to the measured eaves, but the ten photographic measurements establish the local wall height more directly."
+          },
+          {
+            "tried": "Apply the house height to every building without a height",
+            "why": "Map building 3 covers 527 m². Buildings 4, 11, 20 and 22 stand behind the street houses. None has a comparable measured example."
+          },
+          {
+            "tried": "Set apartmentHeightM too",
+            "why": "No photographed building establishes a representative wall height for large apartment buildings."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Heights to the eaves recomputed from the named houses, each total less its roof. An earlier 11 m was to the ridge and was withdrawn before publication"
           }
         ]
       }

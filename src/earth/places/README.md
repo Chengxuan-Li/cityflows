@@ -78,6 +78,10 @@ kind, colour and material are. The app's own scene (`scene=app`) shows no entrie
 
 ## Heights and roofs
 
+**An area's `defaultHeightM` and `apartmentHeightM` are to the eaves**, as a region's are: the roof of the
+area's shapes and pitch is set on top. From houses measured to the ridge, take the roof off first. Only
+where the map itself gives a roof's shape and no height is the roof cut out of the rule's height.
+
 A roof whose shape you give stands on the storeys you counted, or on a machine's height, with the area's
 pitch (35 degrees without one). A `heightM` that you measured is to the ridge: the roof is cut out of it,
 so give `roof.heightM` too if you know it. Where the map has no height at all, give `levels` with the

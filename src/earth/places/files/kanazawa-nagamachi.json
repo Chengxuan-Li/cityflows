@@ -1,0 +1,3960 @@
+{
+  "format": "earth-place-draft-2",
+  "name": "Kanazawa: a street west of Nagamachi",
+  "area": [
+    [136.6461, 36.5635],
+    [136.6487, 36.5635],
+    [136.6487, 36.5652],
+    [136.6461, 36.5652]
+  ],
+  "entries": [
+    {
+      "affects": {
+        "area": [
+          [136.6461, 36.5635],
+          [136.6487, 36.5635],
+          [136.6487, 36.5652],
+          [136.6461, 36.5652]
+        ],
+        "only": {
+          "kinds": ["house", "residential", "untagged"],
+          "groundM2": [30, 250]
+        }
+      },
+      "edit": {
+        "set": {
+          "roofShapes": {
+            "gabled": 17,
+            "hipped": 3,
+            "flat": 6
+          },
+          "roofColours": [
+            {
+              "colour": "#494f5b",
+              "share": 22
+            },
+            {
+              "colour": "#5c616c",
+              "share": 16
+            },
+            {
+              "colour": "#777b85",
+              "share": 13
+            },
+            {
+              "colour": "#836364",
+              "share": 10
+            },
+            {
+              "colour": "#b2b6bf",
+              "share": 6
+            },
+            {
+              "colour": "#9499a2",
+              "share": 4
+            },
+            {
+              "colour": "#dde0e3",
+              "share": 2
+            },
+            {
+              "colour": "#ae7f6c",
+              "share": 1
+            }
+          ],
+          "flatRoofColours": [
+            {
+              "colour": "#777b85",
+              "share": 3
+            },
+            {
+              "colour": "#494f5b",
+              "share": 1
+            },
+            {
+              "colour": "#5c616c",
+              "share": 1
+            },
+            {
+              "colour": "#9499a2",
+              "share": 1
+            }
+          ]
+        }
+      },
+      "why": "Of 121 eligible buildings, 80 had readable roof colours. I distinguished 17 gabled, 3 hipped and 6 flat roofs. The 74 general colour readings favour dark grey and slate.",
+      "evidence": [
+        {
+          "what": "North-up aerial photograph of the block, 232 by 189 m. Paired roof faces are visible on 18, 50, 79 and 108, diagonal roof edges on 23 and 65, and raised perimeter edges on 14, 104 and 142. Capture date unavailable.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI), https://maps.gsi.go.jp/development/ichiran.html"
+        },
+        {
+          "what": "Roof interiors sampled across both halves of the photograph. Of 74 general readings, 51 fall in three darker grey groups, 10 are muted red, 12 are lighter grey or white and one is orange-brown. Six identified flat roofs were counted separately.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI), https://maps.gsi.go.jp/development/ichiran.html"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "GSI seamless aerial photograph and supplied building outlines and mapped attributes. Roof colours grouped from interior pixel medians with a conservative correction for blue haze.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-roofs",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Apply the same roof distribution to every building.",
+            "why": "Large footprints 31, 35, 81 and 98 have broad, compound or deck-like roofs. Apartments and identified public, commercial and other specialist buildings also differ from the ordinary sample. The filter retains 121 footprints."
+          },
+          {
+            "tried": "Classify every uniformly coloured roof as flat or skillion.",
+            "why": "The photograph often loses the contrast between opposing slopes. A featureless surface alone cannot establish either shape. I excluded 54 ambiguous shapes from the shape counts."
+          },
+          {
+            "tried": "Carry over the regional skillion share of 14%.",
+            "why": "I could not distinguish single slopes reliably from shallow paired slopes or flat decks. No local count supports a separate skillion weight."
+          },
+          {
+            "tried": "Use the photograph's uncorrected RGB values.",
+            "why": "Even deep shadows have a substantial blue-grey cast. I used a partial haze correction and grouped similar roof interiors into eight colours to avoid reproducing that cast at full strength."
+          },
+          {
+            "tried": "Use only roofs with identifiable shapes for the general colour mix.",
+            "why": "This would discard 54 readable colours and favour roofs with contrasting faces. I retained those colour observations and separated the six identified flat roofs."
+          },
+          {
+            "tried": "Infer pitch, building height or wall appearance.",
+            "why": "The overhead photograph does not provide measurements or sufficiently clear views of those properties."
+          }
+        ],
+        "state": "replaced",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Shapes and colours compared with the enlarged aerial image, roof by roof"
+          },
+          {
+            "state": "replaced",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Replaced by nagamachi-roofs-learnt"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [136.6461, 36.5635],
+          [136.6487, 36.5635],
+          [136.6487, 36.5652],
+          [136.6461, 36.5652]
+        ],
+        "only": {
+          "kinds": ["house", "residential", "untagged"],
+          "groundM2": [60, 220]
+        }
+      },
+      "edit": {
+        "set": {
+          "defaultHeightM": 6.4
+        }
+      },
+      "why": "Eight photographed two-storey homes average 6.43 m to the eaves after subtracting roof rises from surveyed heights. The median is 6.45 m. Use 6.4 m for comparable buildings.",
+      "evidence": [
+        {
+          "what": "Surveyed total height minus photograph-derived roof rise gives the following heights to the eaves. Building 45: 8.3 − 1.5 = 6.8 m. Building 47: 8.7 − 2.0 = 6.7 m. Building 51: 8.2 − 2.0 = 6.2 m. Building 56: 6.9 − 2.0 = 4.9 m.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0"
+        },
+        {
+          "what": "Building 61: 8.6 − 0 = 8.6 m. Building 66: 6.8 − 0 = 6.8 m. Building 73: 9.9 − 4.0 = 5.9 m. Building 75: 7.5 − 2.0 = 5.5 m. Buildings 61 and 66 have flat roofs, so their surveyed top heights supply the wall heights directly.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0"
+        },
+        {
+          "what": "All eight residential buildings have two photographed storeys, surveyed total heights and roof rises recorded as seen. Their wall heights sum to 51.4 m, giving a mean of 6.425 m and a median of 6.45 m. No guessed roof heights or unverified total heights enter this calculation.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0"
+        },
+        {
+          "what": "Excluded from the residential mean are retail building 42 at 6.9 m, carport 46 at 4.0 m, commercial building 60 at 11.7 m, retail building 76 at 5.3 m and pharmacy 78 at 4.2 m to the eaves. Building 95 has a photographed flat top of 9.0 m but no surveyed height.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0"
+        },
+        {
+          "what": "The numbered aerial photograph establishes the positions and footprint sizes of the eight homes. Small detached structures including 43 and carport 46, and large compound buildings 31, 35, 81 and 98 support retaining the restricted footprint range.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI). Capture date unavailable."
+        },
+        {
+          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 42 = nagamachi-21, 45 = nagamachi-11, 46 = nagamachi-23, 47 = nagamachi-12, 51 = nagamachi-24, 56 = nagamachi-26, 60 = nagamachi-14, 61 = nagamachi-27, 66 = nagamachi-15, 73 = nagamachi-17, 75 = nagamachi-18, 76 = nagamachi-29, 78 = nagamachi-30, 95 = nagamachi-20.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "source": "Mapped survey heights and street-photograph roof measurements and all.json, with the GSI seamless aerial photograph for footprint context. Wall height calculated by subtracting roof rise from total height.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-heights-learnt",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "defaultHeightM of 8.0 m in the earlier proposal.",
+            "why": "The earlier value was measured to the ridge. The area rule's height is to the eaves, and the generator adds the pitched roof above it. Using 8.0 m would count the roof rise twice."
+          },
+          {
+            "tried": "Use the mapped heights of 50 additional comparable buildings to determine wall height.",
+            "why": "Their surveyed total heights lack corresponding evidence for roof rise. They cannot independently establish the height to the eaves."
+          },
+          {
+            "tried": "Use all 14 photographed buildings to determine the residential mean.",
+            "why": "The sample includes commercial premises, a carport and a single-storey pharmacy. Their wall heights are unsuitable for an ordinary two-storey residential default."
+          },
+          {
+            "tried": "Extend the residential height rule down to 30 m².",
+            "why": "Small houses overlap in footprint size with parking shelters and ancillary buildings. The photographed 53 m² carport 46 has a wall height of only 4 m."
+          },
+          {
+            "tried": "Set apartmentHeightM or adjust existing mapped heights.",
+            "why": "No photographed apartment sample supports a separate wall-height default. Existing mapped heights and storeys retain precedence."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Values recomputed from the named buildings; held-out houses looked at with it"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [136.6461, 36.5635],
+          [136.6487, 36.5635],
+          [136.6487, 36.5652],
+          [136.6461, 36.5652]
+        ],
+        "only": {
+          "kinds": ["house", "residential", "untagged"],
+          "groundM2": [30, 250]
+        }
+      },
+      "edit": {
+        "set": {
+          "roofShapes": {
+            "gabled": 17,
+            "hipped": 3,
+            "flat": 6
+          },
+          "roofPitchDeg": 22,
+          "roofColours": [
+            {
+              "colour": "#3f4145",
+              "share": 22
+            },
+            {
+              "colour": "#5c616c",
+              "share": 16
+            },
+            {
+              "colour": "#777b85",
+              "share": 13
+            },
+            {
+              "colour": "#836364",
+              "share": 10
+            },
+            {
+              "colour": "#b2b6bf",
+              "share": 6
+            },
+            {
+              "colour": "#9499a2",
+              "share": 4
+            },
+            {
+              "colour": "#dde0e3",
+              "share": 2
+            },
+            {
+              "colour": "#ae7f6c",
+              "share": 1
+            }
+          ],
+          "flatRoofColours": [
+            {
+              "colour": "#777b85",
+              "share": 3
+            },
+            {
+              "colour": "#494f5b",
+              "share": 1
+            },
+            {
+              "colour": "#5c616c",
+              "share": 1
+            },
+            {
+              "colour": "#9499a2",
+              "share": 1
+            },
+            {
+              "colour": "#b7bec4",
+              "share": 1
+            }
+          ]
+        }
+      },
+      "why": "Six photographed gables give a median pitch of 22.3°. Retain 26 aerial shape readings and 74 general colour weights. Three tile colours support darker charcoal and one house adds pale flat roofing.",
+      "evidence": [
+        {
+          "what": "Street photographs show gables at 47, 51, 56, 73, 75 and 76. Their estimated rises are 2, 2, 2, 4, 2 and 3 m respectively. The ridge runs along the outline at 47 and across it at the other five. Building 76 is a tiled shop used only as an additional pitch comparison.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0"
+        },
+        {
+          "what": "Across-ridge spans from oriented outline rectangles and calculated pitches are 47: 14.28 m, 15.6°; 51: 7.97 m, 26.7°; 56: 8.28 m, 25.8°; 73: 19.07 m, 22.8°; 75: 15.68 m, 14.3°; 76: 15.04 m, 21.8°. The median is 22.3°. Each angle uses atan(2 × rise / span).",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0"
+        },
+        {
+          "what": "Building 45 has a single slope falling 1.5 m across 10.51 m, giving 8.1° using the full run. Flat roofs at 42, 46, 60, 61, 66, 78 and 95 have zero recorded rise and 0° model pitch. Of eight ordinary homes, five are gabled, two flat and one single-slope.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Seen charcoal roof colours at 51 (#414348), 73 (#383a3c) and 75 (#45474b) average #3f4145. The notes also describe charcoal tiles at 47 and 56, whose guessed colour codes are excluded. The single-slope roof at 45 is medium grey #898b91.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Flat house roofs are dark blue-grey at 61 (#555e6b) and pale silver-grey at 66 (#b7bec4). The latter adds one pale weight. Light roofs at 60 (#bbc1c4) and 95 (#a6adb5) corroborate the finish. Their commercial uses exclude them from the residential weights.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Retained nagamachi-roofs shape counts from the aerial photograph. Paired roof faces occur at 18, 50, 79 and 108, diagonal hip edges at 23 and 65, and raised flat-roof edges at 14, 104 and 142. The accepted count was 17 gabled, 3 hipped and 6 flat among 26 readable shapes.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI). Capture date unavailable."
+        },
+        {
+          "what": "Retained the aerial distribution of 74 general roof colours. Examples include dark roofs 51, 71 and 119, slate 50, 53 and 79, middle grey 45 and 93, muted red 54, 77, 82, 110 and 111, pale grey 40 and 41, lighter grey 69 and 108, near-white 124 and 133, and orange-brown 144.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "GSI seamless aerial photograph and accepted nagamachi-roofs entry. The original individual colour assignments were not supplied."
+        },
+        {
+          "what": "The accepted six flat-roof readings supply the original four grey weights. Raised edges at 14, 104 and 142 illustrate that sample. The present revision preserves those weights and adds the pale finish seen at 66.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI), and the accepted nagamachi-roofs entry."
+        },
+        {
+          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 42 = nagamachi-21, 45 = nagamachi-11, 46 = nagamachi-23, 47 = nagamachi-12, 51 = nagamachi-24, 56 = nagamachi-26, 60 = nagamachi-14, 61 = nagamachi-27, 66 = nagamachi-15, 73 = nagamachi-17, 75 = nagamachi-18, 76 = nagamachi-29, 78 = nagamachi-30, 95 = nagamachi-20.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "source": "Revision of nagamachi-roofs using building reviewers' street-photograph observations, oriented footprint dimensions from all.json and the GSI seamless aerial photograph. Retains the accepted shape mix and general colour weights.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-roofs-learnt",
+        "basedOn": "nagamachi-roofs",
+        "rejected": [
+          {
+            "tried": "Use the 14 street observations as the area shape distribution of 6 gabled, 7 flat and 1 skillion.",
+            "why": "Five of the seven flat roofs belong to a shop, commercial premises or a carport. The wider aerial count better represents the other buildings."
+          },
+          {
+            "tried": "Add a general skillion share from building 45.",
+            "why": "Only one modern box-like house has a confirmed single slope. Its 8.1° pitch differs substantially from the tiled gables. The aerial sample cannot establish a frequency."
+          },
+          {
+            "tried": "Remove hipped roofs because none appears in the street sample.",
+            "why": "The aerial observations include hip edges at 23 and 65 away from the photographed frontage."
+          },
+          {
+            "tried": "Replace all roof colours with the street sample or increase the general flat-roof weight.",
+            "why": "The aerial image establishes a much wider palette, including red and white roofs. The street sample supports adjusting the darkest finish and representing pale flat roofing, but supplies no reliable replacement frequencies."
+          },
+          {
+            "tried": "Use the short outline dimension for every gabled roof.",
+            "why": "The recorded across orientation at 51, 56, 73, 75 and 76 puts the roof run along the longer outline dimension. Using the short dimension would make the narrow houses excessively steep."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Values recomputed from the named buildings; held-out houses looked at with it"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [136.64679, 36.56446],
+          [136.64769, 36.56406],
+          [136.64794, 36.56448],
+          [136.64691, 36.56494]
+        ],
+        "only": {
+          "kinds": ["house", "residential", "untagged"],
+          "groundM2": [35, 220],
+          "heightM": [6, 10]
+        }
+      },
+      "edit": {
+        "set": {
+          "wallColours": [
+            {
+              "colour": "#594538",
+              "share": 3
+            },
+            {
+              "colour": "#956f4c",
+              "share": 1
+            },
+            {
+              "colour": "#bbbcb6",
+              "share": 2
+            },
+            {
+              "colour": "#beac90",
+              "share": 1
+            },
+            {
+              "colour": "#969678",
+              "share": 1
+            }
+          ]
+        }
+      },
+      "why": "Of eight two-storey homes along this street, three have dark timber fronts, one warm brown boarding, two light grey walls, one buff and one olive-grey. Limit the mix to comparable frontages.",
+      "evidence": [
+        {
+          "what": "Building 51 supplies the observed dark brown timber colour #594538. The photographs of 47 and 56 describe the same dark brown framing, screens or boarding. These provide two further observations of the colour family. Their guessed hexadecimal values are excluded.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Building 45 has warm medium-brown horizontal timber boarding across both floors (#956f4c). Its charcoal side walls and recessed black garage door are secondary finishes.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Buildings 66 and 75 have light grey wall finishes, respectively #c5c5b8 and #b1b2b4. Their rounded mean gives #bbbcb6. Building 73 supplies warm buff #beac90 and 61 supplies matt olive-grey #969678. The readings describe exposed wall faces, excluding dark openings and shaded sides.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The numbered aerial photograph locates the observed buildings on both sides of the diagonal main street. The same frontage contains unreviewed 53, 54, 69 and 71 within the size and mapped-height limits. The photograph establishes proximity and street alignment only.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI), with supplied numbered building outlines. Capture date unavailable."
+        },
+        {
+          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 42 = nagamachi-21, 45 = nagamachi-11, 46 = nagamachi-23, 47 = nagamachi-12, 51 = nagamachi-24, 56 = nagamachi-26, 60 = nagamachi-14, 61 = nagamachi-27, 66 = nagamachi-15, 73 = nagamachi-17, 75 = nagamachi-18, 76 = nagamachi-29, 78 = nagamachi-30, 95 = nagamachi-20.",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "source": "Daylight wall descriptions and directly observed colours in the building reviewers' street-photograph notes. The GSI aerial photograph and outlines establish the extent of the street frontage.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-walls-learnt",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Apply the street palette to the entire block.",
+            "why": "All eight residential observations face the main street. The aerial photograph cannot establish the wall finishes of the back streets, courtyard buildings or eastern residential cluster."
+          },
+          {
+            "tried": "Include the carport, pharmacy and commercial frontages.",
+            "why": "Building 46 has exposed structural framing. Buildings 42, 60, 76, 78 and 95 have commercial or mixed-use fronts. Their glazing and pale panels would distort the residential distribution."
+          },
+          {
+            "tried": "Count guessed colour codes at 47 and 56 as measured colours.",
+            "why": "The notes establish dark brown timber at both buildings. The representative colour comes from the directly observed boarding at 51."
+          },
+          {
+            "tried": "Use the darkest visible sides, shutters and recessed entrance colours.",
+            "why": "These surfaces are often shaded or made of contrasting materials. The palette follows the exposed daylight wall finishes."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Values recomputed from the named buildings; held-out houses looked at with it"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/51ed88f7-2f5b-4513-9257-d0463d93e903",
+          "osm": "osm:way/1558545947",
+          "outline": [
+            [136.6469622, 36.5647371],
+            [136.6468441, 36.5647888],
+            [136.6469032, 36.5648707],
+            [136.6470212, 36.564819]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "colour": "#956f4c",
+          "material": "wood",
+          "roof": {
+            "shape": "skillion",
+            "heightM": 1.5,
+            "colour": "#898b91",
+            "orientation": "along",
+            "directionDeg": 29
+          }
+        }
+      },
+      "why": "The house has horizontal brown timber cladding and a shallow single-slope roof. The high edge runs parallel to the street, falling about 1.5 m towards the northeast. The two visible storeys and frontage proportions agree with the mapped two levels and surveyed height of 8.3 m.",
+      "evidence": [
+        {
+          "what": "2026-10-22. The first house beyond the open corner has two recessed upper openings, timber boards, a stepped entrance and a garage. Its proportions against the 12 m frontage agree with the surveyed height.",
+          "url": "https://www.mapillary.com/app/?pKey=1440141794849369",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22. Opposite oblique view shows the dark southeast wall, individual upper windows and a straight roof edge descending towards the rear. Its fall exceeds the perspective convergence of the window heads.",
+          "url": "https://www.mapillary.com/app/?pKey=1098203536340435",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22. A further view confirms the two-storey timber frontage, high street roof edge, dark side wall and position between the intersection and the older neighbouring house.",
+          "url": "https://www.mapillary.com/app/?pKey=1009335728852199",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The aerial shows a nearly rectangular, uniform medium-grey roof beside the intersection, with no discernible central ridge or separate roof wings. Capture date unavailable.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 1440141794849369, 1098203536340435 and 1009335728852199 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-11-house",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Override the mapped height with 8.5 m",
+            "why": "The photographic measurement agrees with the surveyed 8.3 m within rounding and perspective uncertainty. The survey should stand."
+          },
+          {
+            "tried": "Set levels to 2",
+            "why": "The two visible storeys already match the mapped count."
+          },
+          {
+            "tried": "Gabled roof",
+            "why": "Neither side view shows a gable or a change of roof slope. The aerial lacks a corresponding ridge."
+          },
+          {
+            "tried": "Flat roof with zero rise",
+            "why": "The southeast roof edge falls more steeply towards the rear than perspective alone accounts for when compared with the side windows and mapped depth."
+          },
+          {
+            "tried": "Charcoal walls throughout",
+            "why": "The sides are charcoal, but the entire principal frontage is brown timber. The renderer only allows one wall finish."
+          },
+          {
+            "tried": "Generic residential building with ribbon windows",
+            "why": "The private entrance, integral garage and two distinct upper openings support the mapped house classification."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/51ed88f7-2f5b-4513-9257-d0463d93e903",
+          "osm": "osm:way/1558545947",
+          "outline": [
+            [136.6469622, 36.5647371],
+            [136.6468441, 36.5647888],
+            [136.6469032, 36.5648707],
+            [136.6470212, 36.564819]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "roof": {
+            "material": "metal"
+          }
+        }
+      },
+      "why": "The shallow pitch, thin edge flashing and continuous grey aerial surface suggest sheet metal. The covering itself is too distant to identify directly.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 1440141794849369, 1098203536340435 and 1009335728852199 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-11-roof-covering",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "roof_tiles",
+            "why": "The shallow roof has a thin straight edge without the projecting tile courses visible on the neighbouring house."
+          },
+          {
+            "tried": "zinc",
+            "why": "The images do not distinguish zinc from other grey sheet metals."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/8c4ed0aa-fd61-441b-ada8-45496af9902a",
+          "osm": "osm:way/1558545948",
+          "outline": [
+            [136.6471446, 36.5647328],
+            [136.647166, 36.564763],
+            [136.6472143, 36.5647414],
+            [136.6472304, 36.564763],
+            [136.6472518, 36.5647544],
+            [136.6472465, 36.5647414],
+            [136.6472733, 36.5647285],
+            [136.6472465, 36.5646897],
+            [136.6472679, 36.5646811],
+            [136.6472304, 36.5646165],
+            [136.6470212, 36.5647113],
+            [136.6470641, 36.5647716]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "wood",
+          "roof": {
+            "shape": "gabled",
+            "heightM": 2,
+            "material": "roof_tiles",
+            "orientation": "along"
+          }
+        }
+      },
+      "why": "The timber frontage has two storeys matching the map and a tiled gable at the southeast end. The visible gable rise is approximately 23% of the surveyed 8.7 m building height, giving a roof height of 2 m.",
+      "evidence": [
+        {
+          "what": "22 October 2026. The long dark timber frontage has two rows of openings, projecting eaves and a low shuttered section adjoining the pale modern house.",
+          "url": "https://www.mapillary.com/app/?pKey=1009335728852199",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. The exposed southeast gable establishes the ridge direction. The ridge is about 65 image pixels above the projected eaves line at its position, approximately 23% of the corresponding total height.",
+          "url": "https://www.mapillary.com/app/?pKey=1587884489273358",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Broad view of the two-storey elevation, dark wooden screens, grouped upper windows, intervening plaster and long street-parallel eaves.",
+          "url": "https://www.mapillary.com/app/?pKey=1845194303385117",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The elongated grey roof follows the southwest street frontage, with additional roof areas behind it and a contrasting neighbouring roof to the southeast. Aerial acquisition date is not supplied.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, GSI Seamless aerial photo, aerial.png and aerial-marked.png, and mapped survey height in facts.json.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-12-observed-2",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "heightM 7.5",
+            "why": "The photographic measurement differs from the aerial survey by only 1.2 m. Perspective and obscured corners introduce enough uncertainty to retain the surveyed 8.7 m."
+          },
+          {
+            "tried": "levels 2",
+            "why": "The two visible storeys already agree with the map, so an override is unnecessary."
+          },
+          {
+            "tried": "roof.heightM 1.5",
+            "why": "The initial value was scaled to the lower photographic height. The visible gable proportions applied to the surveyed height support a 2 m rise."
+          },
+          {
+            "tried": "Hipped roof or gabled roof across the frontage",
+            "why": "Photo-2 shows a complete triangular end gable facing southeast and an uninterrupted eaves line along the street."
+          },
+          {
+            "tried": "Plaster as the sole wall material",
+            "why": "Plaster is visible in the upper infill and lower base, but dark timber framing, screens and shutters dominate the street elevation."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/8c4ed0aa-fd61-441b-ada8-45496af9902a",
+          "osm": "osm:way/1558545948",
+          "outline": [
+            [136.6471446, 36.5647328],
+            [136.647166, 36.564763],
+            [136.6472143, 36.5647414],
+            [136.6472304, 36.564763],
+            [136.6472518, 36.5647544],
+            [136.6472465, 36.5647414],
+            [136.6472733, 36.5647285],
+            [136.6472465, 36.5646897],
+            [136.6472679, 36.5646811],
+            [136.6472304, 36.5646165],
+            [136.6470212, 36.5647113],
+            [136.6470641, 36.5647716]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "colour": "#51433a",
+          "roof": {
+            "colour": "#414246"
+          }
+        }
+      },
+      "why": "The residential mapping, screened domestic entrance and divided upper windows suggest a house. The colours approximate the weathered dark brown timber and charcoal tiles in daylight, allowing for the deep shade in the photographs.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-12-estimate",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "sub residential or yes",
+            "why": "The resulting shopfront and continuous glazing would poorly represent the enclosed ground floor and grouped domestic windows."
+          },
+          {
+            "tried": "sub apartments",
+            "why": "There is no clear repetition of separate dwelling entrances, balconies or apartment units."
+          },
+          {
+            "tried": "Nearly black walls and roof",
+            "why": "The evening light and deep projecting eaves make the timber and tiles appear darker than their likely daylight colours. The renderer also lightens dark wall colours."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/97dee22c-99e0-44e1-8047-442d67fcdc41",
+          "osm": "osm:way/1558545943",
+          "outline": [
+            [136.6473055, 36.564582],
+            [136.6472465, 36.5646079],
+            [136.6472465, 36.5646165],
+            [136.6472411, 36.5646251],
+            [136.6472787, 36.5646941],
+            [136.647284, 36.5647199],
+            [136.6473109, 36.5647242],
+            [136.6473109, 36.5646682],
+            [136.647343, 36.564651]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "colour": "#ede9dc",
+          "roof": {
+            "shape": "gabled",
+            "heightM": 1.5,
+            "colour": "#9e6b5c",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "The ivory house has a street-parallel ridge and a gable facing the lane. The visible gable accounts for around one fifth of the total height, giving a 1.5 m roof when scaled to the surveyed 8.1 m. The aerial shows a reddish-brown covering. The photographs confirm the mapped two storeys.",
+      "evidence": [
+        {
+          "what": "22 October 2026. The pale two-storey house follows the long dark timber frontage and precedes the taller building across the lane. Two separate upper windows, a single entrance and a garage identify the house.",
+          "url": "https://www.mapillary.com/app/?pKey=1587884489273358",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Nearly frontal view showing the warm off-white walls, continuous front eaves and two storeys. Approximately 425 pixels from ground to eaves against 505 pixels across the full frontage.",
+          "url": "https://www.mapillary.com/app/?pKey=1647575147381867",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. The lane-facing wall ends in a triangular gable. Its ridge rises about 95 pixels above the line joining the eaves, against approximately 482 pixels from ground to ridge at the same position.",
+          "url": "https://www.mapillary.com/app/?pKey=1886394239025427",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Undated aerial. The marked footprint covers the reddish-brown roof immediately beside the dark roof on the left and the narrow lane on the right. The building extends considerably farther inland than its street frontage.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-10-22, by kukuri, including the panorama in strip.jpg. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-13-observed-2",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "The taller three-storey building to the right",
+            "why": "The strip and aerial put building 13 on the near side of the narrow lane. The taller building stands beyond it."
+          },
+          {
+            "tried": "Hipped roof as drawn originally",
+            "why": "Photo 3 shows the lane-facing wall continuing upward to a ridge between two sloping roof edges."
+          },
+          {
+            "tried": "Ridge along the long axis of the footprint",
+            "why": "The front has continuous eaves and the gable faces the side lane, placing the ridge across the depth of the building."
+          },
+          {
+            "tried": "Use the 6 m straight front segment as the entire width",
+            "why": "The stepped corner adds frontage. The perpendicular distance between the long side walls is approximately 7.2 m."
+          },
+          {
+            "tried": "Override the surveyed height with 7.5 m",
+            "why": "The photographic measurement differs from the surveyed 8.1 m by only 0.6 m, readily explained by perspective and the recessed upper facade. The survey should stand."
+          },
+          {
+            "tried": "Explicitly set levels to 2",
+            "why": "The mapped two storeys agree with the photographs and need no override."
+          },
+          {
+            "tried": "Increase the roof rise to 2 m",
+            "why": "The gable occupies approximately 20 percent of the photographed total height. Applied to 8.1 m, this gives 1.6 m, which rounds to 1.5 m."
+          },
+          {
+            "tried": "Dark blue-grey roof",
+            "why": "The street photographs chiefly expose the shaded eaves. The aerial shows a distinctly warmer roof within the marked outline than on the adjoining timber building."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/97dee22c-99e0-44e1-8047-442d67fcdc41",
+          "osm": "osm:way/1558545943",
+          "outline": [
+            [136.6473055, 36.564582],
+            [136.6472465, 36.5646079],
+            [136.6472465, 36.5646165],
+            [136.6472411, 36.5646251],
+            [136.6472787, 36.5646941],
+            [136.647284, 36.5647199],
+            [136.6473109, 36.5647242],
+            [136.6473109, 36.5646682],
+            [136.647343, 36.564651]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "plaster",
+          "roof": {
+            "material": "roof_tiles"
+          }
+        }
+      },
+      "why": "The smooth, nearly seamless painted exterior looks closest to plaster. The regularly rippled eaves, raised ridge end and reddish aerial appearance suggest a tiled covering. The photographs lack sufficient detail to establish either material conclusively.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-10-22, by kukuri, including the panorama in strip.jpg. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-13-materials",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Concrete walls",
+            "why": "The exterior has a uniform painted finish with no visible formwork pattern or exposed concrete texture."
+          },
+          {
+            "tried": "Metal roofing",
+            "why": "The repeated undulations along the eaves and the capped ridge end favour tiles, although the covering is only visible at a shallow angle."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/54d6d6cd-b373-474d-8e80-b4288807d2d2",
+          "osm": "osm:way/1558545945",
+          "outline": [
+            [136.6474235, 36.5646467],
+            [136.6474235, 36.564651],
+            [136.6474664, 36.5646337],
+            [136.647402, 36.5645389],
+            [136.6473484, 36.5645605],
+            [136.6474128, 36.5646553]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "colour": "#ded9c6",
+          "roof": {
+            "shape": "flat",
+            "heightM": 0,
+            "colour": "#bbc1c4"
+          }
+        }
+      },
+      "why": "The warm ivory frontage and straight parapet match the pale, apparently flat roof in the aerial. Two enclosed floors above parking agree with the mapped three storeys. The photos do not establish a sufficiently large error in the surveyed 11.7 m height to replace it.",
+      "evidence": [
+        {
+          "what": "22 October 2026. The street sequence identifies the tall narrow building between a shutter-fronted neighbour and a lower grey house. Its open parking level, ivory facing and straight roof edge are visible.",
+          "url": "https://www.mapillary.com/app/?pKey=1108179558674436",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Oblique view of the northwest wall and southwest frontage showing horizontal facing panels, dark corner posts, a straight parapet and two continuous window bands above parking.",
+          "url": "https://www.mapillary.com/app/?pKey=1647575147381867",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Near-frontal view shows two cars beneath two enclosed storeys, pale ivory horizontal cladding and dark-framed glazing. The upper left roof corner is cropped.",
+          "url": "https://www.mapillary.com/app/?pKey=1886394239025427",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The narrow pale grey roof beside the access gap corresponds to the marked outline. There is no clear ridge or division into pitched roof planes. The aerial capture date was not supplied.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 1108179558674436, 1647575147381867 and 1886394239025427 by kukuri, 2026-10-22, and the GSI Seamless aerial photo.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-14-facade-and-roof",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Override the surveyed height with 8.5 m",
+            "why": "The first drawing looks too squat beside the neighbouring houses. The photographic scale is affected by perspective and cropping and does not demonstrate an error exceeding a full storey in the surveyed height."
+          },
+          {
+            "tried": "Set levels to 3",
+            "why": "The three observed storeys already agree with the map."
+          },
+          {
+            "tried": "Set sub to yes",
+            "why": "This supplies no specific building classification. The photographs do not establish a more precise use than the existing commercial classification."
+          },
+          {
+            "tried": "house, detached or apartments",
+            "why": "The continuous glazing and open parking level provide insufficient evidence of a particular residential use."
+          },
+          {
+            "tried": "Gabled or hipped roof",
+            "why": "Neither street elevation shows a substantial pitched roof, and the aerial lacks a convincing ridge or hips."
+          },
+          {
+            "tried": "Increase roof height to account for the surveyed height",
+            "why": "The parapet conceals no visible substantial roof rise. The full surveyed height belongs to the flat-roofed building envelope."
+          },
+          {
+            "tried": "Dark brown as the main wall colour",
+            "why": "The dark finish is confined mainly to the window frames and edge posts. Most opaque wall surfaces are pale ivory."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/54d6d6cd-b373-474d-8e80-b4288807d2d2",
+          "osm": "osm:way/1558545945",
+          "outline": [
+            [136.6474235, 36.5646467],
+            [136.6474235, 36.564651],
+            [136.6474664, 36.5646337],
+            [136.647402, 36.5645389],
+            [136.6473484, 36.5645605],
+            [136.6474128, 36.5646553]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "metal",
+          "roof": {
+            "material": "metal"
+          }
+        }
+      },
+      "why": "The regular narrow horizontal joints across the frontage suggest painted metal siding. The light grey roof with a brighter lengthwise strip could be sheet metal laid at a shallow fall. Both material identifications are estimates.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 1108179558674436, 1647575147381867 and 1886394239025427 by kukuri, 2026-10-22, and the GSI Seamless aerial photo.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-14-materials",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Plaster throughout",
+            "why": "The smooth side walls could be plaster, but the principal frontage has distinctly repeated horizontal joints. Metal siding better approximates this feature."
+          },
+          {
+            "tried": "Glass as the wall material",
+            "why": "The glazing occupies two separate bands with substantial opaque panels above, between and below them."
+          },
+          {
+            "tried": "Dark asphalt or roof tiles",
+            "why": "The roof is pale in the aerial and lacks visible tile texture or a substantial pitch."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/e5076130-0725-4ab1-8a81-2c3226a896b9",
+          "osm": "osm:way/1558545946",
+          "outline": [
+            [136.6475201, 36.564526],
+            [136.6474825, 36.5645433],
+            [136.6474718, 36.564526],
+            [136.6474235, 36.5645476],
+            [136.6474932, 36.5646553],
+            [136.6475469, 36.5646337],
+            [136.6475308, 36.5646079],
+            [136.647563, 36.564595]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "colour": "#c5c5b8",
+          "roof": {
+            "shape": "flat",
+            "heightM": 0,
+            "colour": "#b7bec4"
+          }
+        }
+      },
+      "why": "The stepped house has pale warm-grey walls, nearly level eaves and a pale grey roof without a discernible ridge. The two visible storeys and photographic height of about 7.0 m agree with the mapped two storeys and surveyed 6.8 m.",
+      "evidence": [
+        {
+          "what": "22 October 2026. Frontal view and wider panorama show two storeys, a single recessed entrance, light grey walls, horizontal eaves and the adjoining taller building on the left. The projecting front provides the height scale.",
+          "url": "https://www.mapillary.com/app/?pKey=1108179558674436",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Oblique view shows the broad projecting upper room, shallow roof edge and setback balcony beside the brown neighbouring house.",
+          "url": "https://www.mapillary.com/app/?pKey=2210453573211658",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Opposite oblique view confirms the two-part frontage, residential gate, lower window, balcony and absence of a visible gable.",
+          "url": "https://www.mapillary.com/app/?pKey=4472839046290563",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The pale grey roof follows the stepped footprint between the neighbouring roofs. No clear ridge or contrasting pitched roof planes are visible. Capture date unspecified.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-15-observed",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "heightM 7",
+            "why": "The photographic measurement agrees within 0.2 m with the surveyed 6.8 m. The survey is more precise and should remain authoritative."
+          },
+          {
+            "tried": "levels 2",
+            "why": "The two counted storeys already agree with the map, so an override is unnecessary."
+          },
+          {
+            "tried": "Hipped or gabled roof",
+            "why": "Neither the street views nor the aerial shows the prominent ridge or sloping planes of the original generated roof."
+          },
+          {
+            "tried": "Dark tiled roof",
+            "why": "The dark projecting tiled eaves belong to the brown neighbour on the right. The marked roof is considerably lighter."
+          },
+          {
+            "tried": "Roof orientation along or across",
+            "why": "The flat approximation has no identifiable ridge to orient."
+          },
+          {
+            "tried": "Three storeys",
+            "why": "The third row of windows belongs to the taller neighbouring building on the left. The target has only two occupied levels."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/e5076130-0725-4ab1-8a81-2c3226a896b9",
+          "osm": "osm:way/1558545946",
+          "outline": [
+            [136.6475201, 36.564526],
+            [136.6474825, 36.5645433],
+            [136.6474718, 36.564526],
+            [136.6474235, 36.5645476],
+            [136.6474932, 36.5646553],
+            [136.6475469, 36.5646337],
+            [136.6475308, 36.5646079],
+            [136.647563, 36.564595]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "plaster",
+          "roof": {
+            "material": "metal"
+          }
+        }
+      },
+      "why": "Plaster best approximates the smooth, uniformly coloured exterior visible in the photographs. A light metal covering is plausible from the shallow roof profile, thin fascia and pale grey aerial appearance. Neither material can be identified conclusively.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-15-materials",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Concrete walls",
+            "why": "The uniform painted finish gives no clear evidence of exposed concrete, formwork marks or concrete joints."
+          },
+          {
+            "tried": "Wood walls",
+            "why": "No distinct boards or wood grain are visible across the broad front wall."
+          },
+          {
+            "tried": "Tar paper roof",
+            "why": "A waterproof membrane remains possible, but the pale surface and thin projecting eaves favour metal as a visual approximation."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/00293062-44d6-4539-8509-303488e25b36",
+          "osm": "osm:way/1558545929",
+          "outline": [
+            [136.647563, 36.56447],
+            [136.6475093, 36.5644915],
+            [136.6475952, 36.5646337],
+            [136.6476488, 36.5646122]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "levels": 2,
+          "colour": "#b39b83",
+          "roof": {
+            "shape": "gabled",
+            "colour": "#49494a",
+            "material": "roof_tiles",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "The narrow brown house has two residential floors, a railed upper window and tiled eaves facing the street. The exposed side roof edge and the transverse change in roof tone in the aerial support a ridge across the long footprint.",
+      "evidence": [
+        {
+          "what": "22 October 2026. Frontal view showing two floors, warm brown wall finish, broad upper window with dark railing, continuous tiled eaves and a separate lower canopy.",
+          "url": "https://www.mapillary.com/app/?pKey=2407589303383494",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Oblique view confirms the narrow residential frontage, the recessed entrance and the boundary between this house and the pale balcony house to its left.",
+          "url": "https://www.mapillary.com/app/?pKey=992906956476044",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. The exposed upper edge of the left side rises towards the back from the street eave. The wider building with covered parking is a separate neighbour.",
+          "url": "https://www.mapillary.com/app/?pKey=4472839046290563",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Aerial image, capture date unspecified. The long narrow roof lies between a pale roof and a much broader dark roof. Its tone changes across the footprint near mid-depth, consistent with the street-facing roof slope.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 2407589303383494, 992906956476044 and 4472839046290563 by kukuri, 2026-10-22, CC BY-SA 4.0. Seamless aerial photo, Geospatial Information Authority of Japan (GSI).",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-16-observed",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Three storeys with ribbon windows",
+            "why": "Only two full floors are visible. The upper opening has a domestic railing and the ground floor has a recessed entrance."
+          },
+          {
+            "tried": "Gabled roof with orientation along",
+            "why": "This would put a triangular gable above the street facade, where the photos show a continuous projecting tiled eave."
+          },
+          {
+            "tried": "Include the covered parking bay on the right",
+            "why": "The strip and aerial place it under the wider neighbouring building beyond the narrow target frontage."
+          },
+          {
+            "tried": "Darken the wall and roof colours to match the rendered appearance",
+            "why": "The supplied colours already describe the approximate daylight finishes. The renderer lightens dark materials, and the street photographs are heavily shaded."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/00293062-44d6-4539-8509-303488e25b36",
+          "osm": "osm:way/1558545929",
+          "outline": [
+            [136.647563, 36.56447],
+            [136.6475093, 36.5644915],
+            [136.6475952, 36.5646337],
+            [136.6476488, 36.5646122]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "plaster",
+          "roof": {
+            "heightM": 3.5
+          }
+        }
+      },
+      "why": "The surveyed height is 9.1 m. Scaling the facade against its 5.4 m width gives approximately 5.5 m to the eaves, leaving 3.6 m for the roof, rounded to 3.5 m. This gives a plausible 22 degree pitch over an 8.8 m run. The smooth brown wall surface appears consistent with painted plaster.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 2407589303383494, 992906956476044 and 4472839046290563 by kukuri, 2026-10-22, CC BY-SA 4.0. Seamless aerial photo, Geospatial Information Authority of Japan (GSI). Mapped survey height from facts.json.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-16-roof-and-finish",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Override the surveyed total height with a photographic estimate of 9 m",
+            "why": "The surveyed 9.1 m agrees closely with the photographic estimate. There is no evidence of an error large enough to justify replacing it."
+          },
+          {
+            "tried": "A 35 degree roof pitch across the full depth",
+            "why": "It would require approximately 6 m of roof rise, leaving only 3.1 m below the eaves for two full storeys."
+          },
+          {
+            "tried": "Exposed wood cladding",
+            "why": "The visible wall surfaces are uniformly coloured and lack discernible board joints or grain."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/9737e7aa-2f1f-41bd-85f6-e9de39a8e7b1",
+          "osm": "osm:way/1558545928",
+          "outline": [
+            [136.6476649, 36.5644269],
+            [136.647563, 36.5644657],
+            [136.6476595, 36.5646165],
+            [136.6477293, 36.5645906],
+            [136.6476703, 36.5644872],
+            [136.6476971, 36.5644786]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "colour": "#beac90",
+          "roof": {
+            "shape": "gabled",
+            "heightM": 4,
+            "colour": "#383a3c",
+            "material": "roof_tiles",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "The beige house has paired domestic windows and a tiled ridge parallel to the street. Its two storeys agree with the map. The 10.1 m frontage gives an eaves height near 5.8 m, leaving approximately 4 m of roof rise within the surveyed 9.9 m total.",
+      "evidence": [
+        {
+          "what": "22 October 2026. Frontal view of two storeys, warm beige walls, paired upper windows, dark railings, projecting tiled eaves and a lower canopy. The frontage gives the scale for the eaves height.",
+          "url": "https://www.mapillary.com/app/?pKey=2286147425515444",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Oblique view showing two cars beneath the upper storey, the lower entrance roof to the left, and the main ridge set behind the projecting front eaves.",
+          "url": "https://www.mapillary.com/app/?pKey=992906956476044",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Opposite oblique view showing the long raised ridge, tiled edge and deep overhang. The changing displacement of the ridge relative to the eaves confirms that the roof extends well behind the facade.",
+          "url": "https://www.mapillary.com/app/?pKey=2043424649690151",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Aerial view, capture date unspecified. The broad street end and narrower rear identify the stepped building between its neighbours. The dark roof has a transverse division approximately parallel to the street.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 2286147425515444, 992906956476044 and 2043424649690151 by kukuri, 2026-10-22, GSI Seamless aerial photo, and the supplied mapped survey height.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-17-observed",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Photographic total height of 8 m",
+            "why": "The difference from the surveyed 9.9 m is less than a storey. The photographs do not establish that the survey is wrong, particularly given the concealed rear roof."
+          },
+          {
+            "tried": "Roof rise of 2 m",
+            "why": "Within the surveyed height this would place the eaves at 7.9 m, substantially above the approximately 5.8 m measured against the frontage."
+          },
+          {
+            "tried": "Explicitly setting levels to 2",
+            "why": "The two visible storeys already agree with the mapped count."
+          },
+          {
+            "tried": "Flat roof and continuous ribbon windows",
+            "why": "The raised tiled ridge and two distinct groups of domestic windows are visible in the street photographs."
+          },
+          {
+            "tried": "Gabled roof oriented along the footprint",
+            "why": "The ridge runs parallel to the short street frontage, across the long axis of the building."
+          },
+          {
+            "tried": "Hipped roof",
+            "why": "The long ridge and projecting, nearly parallel eave edges in the oblique views favour a gable. No clear diagonal hip edges are visible."
+          },
+          {
+            "tried": "The narrow grey building immediately to the right",
+            "why": "Its flat parapet and narrower frontage belong to the next building in the street sequence, before the KUMON premises."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/9737e7aa-2f1f-41bd-85f6-e9de39a8e7b1",
+          "osm": "osm:way/1558545928",
+          "outline": [
+            [136.6476649, 36.5644269],
+            [136.647563, 36.5644657],
+            [136.6476595, 36.5646165],
+            [136.6477293, 36.5645906],
+            [136.6476703, 36.5644872],
+            [136.6476971, 36.5644786]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "plaster"
+        }
+      },
+      "why": "The broad beige panels appear smooth and matte, with no clearly visible masonry joints or horizontal boards. Plaster is a plausible approximation of the exposed finish.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 2286147425515444, 992906956476044 and 2043424649690151 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-17-wall-finish",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Wood",
+            "why": "The dark framing could be timber, but the predominant beige wall surface has no identifiable exposed boards or grain."
+          },
+          {
+            "tried": "Concrete",
+            "why": "The photographs do not resolve any characteristic exposed concrete texture or formwork marks."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/4389f12d-4276-460f-a30b-6d37c13ab233",
+          "osm": "osm:way/1558545927",
+          "outline": [
+            [136.6477025, 36.5643968],
+            [136.6476595, 36.5644183],
+            [136.6477507, 36.5645389],
+            [136.647799, 36.5645088]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "colour": "#b1b2b4",
+          "roof": {
+            "shape": "gabled",
+            "heightM": 2,
+            "colour": "#45474b",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "The narrow grey two-storey house beside the driveway has a transverse ridge visible above its southeast wall. Its photographed roof rise is about two-sevenths of the total height, giving a rounded 2 m rise at the surveyed height of 7.5 m.",
+      "evidence": [
+        {
+          "what": "Mapillary, 2026-10-22. The frontal view shows the grey upper facade, four-light window, straight parapet and recessed ground floor. The wider panorama places it immediately left of the driveway beside KUMON.",
+          "url": "https://www.mapillary.com/app/?pKey=1112077395129316",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Mapillary, 2026-10-22. The opposite approach confirms the narrow two-storey frontage, pale grey finish and separate entrance and shutter beneath the upper floor.",
+          "url": "https://www.mapillary.com/app/?pKey=2043424649690151",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Mapillary, 2026-10-22. The exposed southeast wall reveals the high point behind the parapet, the roof descending towards the rear and a second lower dark tiled gable. The side profile provides the ridge and eaves proportions.",
+          "url": "https://www.mapillary.com/app/?pKey=2183813605531592",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "GSI seamless aerial photograph, acquisition date unspecified. The long narrow roof occupies the last frontage before the open driveway, with a dark street-end roof and a change in covering farther back.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photographs 1112077395129316, 2043424649690151 and 2183813605531592 by kukuri, 2026-10-22, including the first panorama strip. GSI seamless aerial photograph and marked outline.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-18-observed",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Flat roof",
+            "why": "The straight street parapet gives this impression from the front, but photo 3 exposes a pitched roof behind it."
+          },
+          {
+            "tried": "Gabled roof with orientation along",
+            "why": "The visible gable is on the long southeast side, placing its ridge across the long axis of the outline."
+          },
+          {
+            "tried": "Override the surveyed height with 7 m",
+            "why": "The photographic measurement differs from the surveyed 7.5 m by only half a metre, well within the uncertainty of the photographs."
+          },
+          {
+            "tried": "Override levels with 2",
+            "why": "Both visible storeys agree with the mapped count, so the existing value stands."
+          },
+          {
+            "tried": "Increase the roof rise to make the rendered roof steeper",
+            "why": "The renderer spreads one roof over the entire building depth. Increasing the measured rise would lower the eaves and exaggerate the roof's share of the surveyed height."
+          },
+          {
+            "tried": "The wider brown house to the left",
+            "why": "Its frontage spans substantially more than 4.5 m. The narrow grey house matches the aerial outline and the position immediately beside the driveway."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/4389f12d-4276-460f-a30b-6d37c13ab233",
+          "osm": "osm:way/1558545927",
+          "outline": [
+            [136.6477025, 36.5643968],
+            [136.6476595, 36.5644183],
+            [136.6477507, 36.5645389],
+            [136.647799, 36.5645088]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "plaster",
+          "roof": {
+            "material": "roof_tiles"
+          }
+        }
+      },
+      "why": "The smooth uninterrupted grey finish looks like painted render. The exposed rear roof has distinct rows of dark tiles, making tiles a reasonable choice for the combined roof, although the front covering is mostly hidden.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photographs 1112077395129316, 2043424649690151 and 2183813605531592 by kukuri, 2026-10-22, including the first panorama strip. GSI seamless aerial photograph and marked outline.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-18-materials",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Concrete walls",
+            "why": "The pale painted surface shows no clear exposed concrete texture, formwork marks or joints."
+          },
+          {
+            "tried": "Metal roofing throughout",
+            "why": "The lighter patch in the aerial could be metal, but the rear roof is visibly tiled and the front covering cannot be resolved closely."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/4ae156ed-a5fb-45a8-beef-f9ea34f12c12",
+          "osm": "osm:way/1558545926",
+          "outline": [
+            [136.6478741, 36.5644269],
+            [136.6478688, 36.5644312],
+            [136.6478527, 36.5644183],
+            [136.6478848, 36.5643709],
+            [136.6478312, 36.5643407],
+            [136.6477668, 36.5643666],
+            [136.6478527, 36.5644657],
+            [136.6478902, 36.5644442]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "apartments",
+          "levels": 4,
+          "colour": "#d2ad99",
+          "roof": {
+            "shape": "flat",
+            "heightM": 0,
+            "colour": "#bcbdbd"
+          }
+        }
+      },
+      "why": "Four full storeys are visible beneath a flat parapet, correcting the mapped two. The repeated upper balconies support the mapped apartment kind. Peach-pink walls cover most of the exterior. The surveyed 12.6 m height accommodates all four floors without a pitched roof.",
+      "evidence": [
+        {
+          "what": "2026-10-22. Frontal view and wider panorama show the KUMON frontage, recessed ground floor, two matching upper floors and flat parapet. The panorama provides the frontage and height comparison.",
+          "url": "https://www.mapillary.com/app/?pKey=994469956285838",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22. Oblique view from the parking-lot side shows four storeys, stacked recessed balconies, smooth peach-pink walls and the straight roof edge at the side.",
+          "url": "https://www.mapillary.com/app/?pKey=1111845155143143",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22. Opposite oblique view confirms the projecting upper floors, mostly plain side wall, dark lower frontage and position beside the lower houses.",
+          "url": "https://www.mapillary.com/app/?pKey=2183813605531592",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Seamless aerial photograph, capture date unspecified. The irregular footprint beside the parking spaces has a pale grey roof without a visible ridge or distinct pitched faces.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png. Building dimensions and mapped kind from facts.json.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-19-observed-v2",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Keep the mapped two storeys",
+            "why": "The shopfront, glazed teaching floor and two separate rows of upper windows and balconies make four full storeys."
+          },
+          {
+            "tried": "Override the surveyed height with 14.0 m",
+            "why": "The photographic measurement exceeds the surveyed 12.6 m by only 1.4 m. Panorama distortion and the cropped roof edge make that insufficient evidence to override the survey."
+          },
+          {
+            "tried": "Dark reddish-brown walls throughout",
+            "why": "The dark cladding is concentrated on the lower street frontage. The upper block and exposed sides are predominantly peach-pink."
+          },
+          {
+            "tried": "Gabled or hipped roof with an orientation",
+            "why": "The street silhouette and aerial show no appreciable ridge. A flat roof has no meaningful ridge orientation."
+          },
+          {
+            "tried": "Change the building kind to alter the rendered window bands",
+            "why": "The mapped apartment kind fits the repeated upper balconies. The continuous window bands are a rendering limitation."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/4ae156ed-a5fb-45a8-beef-f9ea34f12c12",
+          "osm": "osm:way/1558545926",
+          "outline": [
+            [136.6478741, 36.5644269],
+            [136.6478688, 36.5644312],
+            [136.6478527, 36.5644183],
+            [136.6478848, 36.5643709],
+            [136.6478312, 36.5643407],
+            [136.6477668, 36.5643666],
+            [136.6478527, 36.5644657],
+            [136.6478902, 36.5644442]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "plaster"
+        }
+      },
+      "why": "Plaster is the closest available finish for the broad, smooth painted upper and side walls. The photographs do not resolve the underlying construction or exact coating.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-19-finish",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "brick",
+            "why": "The masonry-like finish is confined mainly to the lower frontage and would misrepresent the larger upper and side surfaces."
+          },
+          {
+            "tried": "concrete",
+            "why": "Concrete construction is possible, but the visible walls have a smooth coloured coating without clear exposed concrete texture."
+          },
+          {
+            "tried": "Assign a metal or tar_paper roof covering",
+            "why": "The aerial resolves the approximate roof colour but provides too little surface detail to distinguish the covering."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/b44962d1-6ea1-4978-8018-d8bff90d27b1",
+          "osm": "osm:way/655268481",
+          "outline": [
+            [136.6480887, 36.5643364],
+            [136.6480887, 36.5643407],
+            [136.6481262, 36.5643623],
+            [136.6481906, 36.5642934],
+            [136.648137, 36.5642589],
+            [136.6481316, 36.5642675],
+            [136.6480082, 36.5641943],
+            [136.6479546, 36.5642546]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 9,
+          "levels": 3,
+          "colour": "#d9cba8",
+          "roof": {
+            "shape": "flat",
+            "heightM": 0,
+            "colour": "#a6adb5"
+          }
+        }
+      },
+      "why": "The building beside the parking lot has a glazed shopfront and two upper storeys of cream walls and broad windows. Its 8.2 m frontage gives a measured height of about 9 m. The map lacks both height and storeys. The level parapet and aerial roof surface agree on a flat roof.",
+      "evidence": [
+        {
+          "what": "2026-10-22, photo-1. Nearly frontal view of the DOLCE CAMPAGNE shop, two complete upper window rows, pale beige walls and level roofline. The mapped southwest frontage provides the scale for the height measurement.",
+          "url": "https://www.mapillary.com/app/?pKey=1610732614405563",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22, photo-2. Oblique view confirms three storeys, recessed ground-floor glazing, round columns, broad upper windows and a shallow curved feature in the parapet.",
+          "url": "https://www.mapillary.com/app/?pKey=1467767045226765",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22, photo-3. The same red storefront stands beside the parking lot. The upper wall has regular horizontal courses, recessed side balconies and a flat-topped parapet.",
+          "url": "https://www.mapillary.com/app/?pKey=1771556220803646",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The long footprint immediately southeast of the parking spaces has a uniform pale grey roof with no discernible ridge or division into pitched planes. The aerial capture date was not supplied.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-20-observed",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Two storeys and a dark gabled roof as in the original rendering",
+            "why": "The photographs show three complete floors, and the aerial shows a light, uninterrupted roof surface."
+          },
+          {
+            "tried": "sub yes",
+            "why": "This supplies no information about the building's kind. The ground-floor shop is identifiable, but the use of the whole building remains uncertain."
+          },
+          {
+            "tried": "sub apartments",
+            "why": "The upper balconies suggest possible residential use, but the photographs do not establish that the upper rooms are flats."
+          },
+          {
+            "tried": "Red wall colour",
+            "why": "Red is confined to the shop fascia. Cream-beige facing covers most of the visible exterior."
+          },
+          {
+            "tried": "Roof orientation along or across",
+            "why": "The flat roof has no visible ridge to orient."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/b44962d1-6ea1-4978-8018-d8bff90d27b1",
+          "osm": "osm:way/655268481",
+          "outline": [
+            [136.6480887, 36.5643364],
+            [136.6480887, 36.5643407],
+            [136.6481262, 36.5643623],
+            [136.6481906, 36.5642934],
+            [136.648137, 36.5642589],
+            [136.6481316, 36.5642675],
+            [136.6480082, 36.5641943],
+            [136.6479546, 36.5642546]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "brick"
+        }
+      },
+      "why": "The small, regularly coursed cream facing resembles rectangular ceramic tiles. Brick is the closest available material for representing their visible joint pattern. The underlying construction cannot be identified.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-20-facing-estimate",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Smooth plaster or exposed concrete",
+            "why": "Both would lose the repeated small rectangular joints visible particularly clearly on the parapet in photo-3."
+          },
+          {
+            "tried": "Metal or tar_paper roof material",
+            "why": "The aerial resolves the roof colour and overall form, but lacks enough detail to distinguish a metal covering from waterproof membrane or another finish."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/f0241fe5-11e8-4742-ad29-553e3362e3ef",
+          "osm": "osm:way/1558218559",
+          "outline": [
+            [136.6468817, 36.5644528],
+            [136.6468173, 36.5644829],
+            [136.6468441, 36.5645217],
+            [136.6468227, 36.5645303],
+            [136.6468549, 36.564582],
+            [136.6469461, 36.5645389]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "retail",
+          "colour": "#bdb6ad",
+          "roof": {
+            "shape": "flat",
+            "heightM": 0,
+            "colour": "#858e99"
+          }
+        }
+      },
+      "why": "The shop has a broad glazed frontage, pale warm-grey panelled walls and a level parapet. The aerial shows a blue-grey roof with no visible ridge. The two observed storeys and photographic height measurement agree with the mapped two storeys and surveyed 6.9 m height.",
+      "evidence": [
+        {
+          "what": "22 October 2026. Nearly frontal view shows both storeys, the level parapet and the green-awning shopfront. The visible height is about 493 pixels against a mean frontage width of 681 pixels.",
+          "url": "https://www.mapillary.com/app/?pKey=1009335728852199",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. The unobstructed upper facade shows two window groups, horizontal panel joints and a weathered parapet. The ground floor has six tall glazed sections and a separate dark right-hand opening.",
+          "url": "https://www.mapillary.com/app/?pKey=1098203536340435",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Oblique view shows the pale panelled side wall adjoining the parking area and the boundary with the taller building on the right.",
+          "url": "https://www.mapillary.com/app/?pKey=1845194303385117",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The aerial shows a continuous muted blue-grey roof over the stepped outline, with no distinct ridge or hips. The parking area borders its southeast side. Imagery date unavailable.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, and the GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-21-frontage-and-roof",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "heightM 7",
+            "why": "The photographic measurement of 6.88 m agrees with the surveyed 6.9 m. Rounding the photographic measurement would unnecessarily override the more precise map value."
+          },
+          {
+            "tried": "levels 2",
+            "why": "The photographs confirm the existing mapped count of two storeys, so an override is unnecessary."
+          },
+          {
+            "tried": "Three storeys",
+            "why": "The third row of windows belongs to the narrower neighbouring shop on the right. The target has only one window row above its shopfront."
+          },
+          {
+            "tried": "Gabled or hipped roof",
+            "why": "No raised ridge or distinct sloping faces are visible in the aerial, and the street views show a continuous level parapet. The conspicuous tiled gables stand beyond the parking area."
+          },
+          {
+            "tried": "Red-brown wall colour",
+            "why": "The original rendering used red-brown walls, but the exposed front and side panels are predominantly pale warm grey."
+          },
+          {
+            "tried": "Green wall colour",
+            "why": "The strong green belongs to the projecting awning and the glazing beneath it. The surrounding wall panels are grey."
+          },
+          {
+            "tried": "House or detached subtype",
+            "why": "The broad continuous display glazing and awning support the mapped retail subtype. Domestic single windows would misrepresent the ground floor."
+          },
+          {
+            "tried": "Roof orientation along or across",
+            "why": "The flat roof has no identifiable ridge to orient."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/f0241fe5-11e8-4742-ad29-553e3362e3ef",
+          "osm": "osm:way/1558218559",
+          "outline": [
+            [136.6468817, 36.5644528],
+            [136.6468173, 36.5644829],
+            [136.6468441, 36.5645217],
+            [136.6468227, 36.5645303],
+            [136.6468549, 36.564582],
+            [136.6469461, 36.5645389]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "concrete"
+        }
+      },
+      "why": "The broad, regularly jointed panels on the front and exposed side, with dark runoff staining at the parapet, suggest painted precast or lightweight concrete panels. Their composition cannot be confirmed from the photographs.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, and the GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-21-wall-material",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Plaster",
+            "why": "The repeated horizontal joints continuing around the exposed corner suggest individual panels rather than a continuous rendered surface."
+          },
+          {
+            "tried": "Metal wall cladding",
+            "why": "Possible, but the broad matte panels and irregular weather staining favour concrete. No characteristic sheet ribs are apparent."
+          },
+          {
+            "tried": "Metal or tar_paper roof covering",
+            "why": "The parapet conceals the covering from street level. The aerial lacks enough detail to distinguish sheet metal from a waterproof membrane."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/f767eba9-9262-4df4-99c4-4e6ddab54516",
+          "osm": "osm:way/1558218560",
+          "outline": [
+            [136.6468173, 36.5645389],
+            [136.6467583, 36.5645777],
+            [136.6467905, 36.5646122],
+            [136.6468495, 36.5645777]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "colour": "#d1cfc5",
+          "material": "plaster",
+          "roof": {
+            "shape": "flat",
+            "heightM": 0,
+            "colour": "#bfc1c2"
+          }
+        }
+      },
+      "why": "The three-storey frontage beside the parking area has pale warm grey textured render. Its thin horizontal roof edge and uniformly pale aerial roof support a flat roof without a measurable ridge rise. The mapped 9.3 m height and three storeys agree with the photographs.",
+      "evidence": [
+        {
+          "what": "22 October 2026. Nearly frontal view of the three-storey building, pale roughcast walls, two upper window rows, green shopfront and thin roof edge.",
+          "url": "https://www.mapillary.com/app/?pKey=1757368052219024",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Oblique view showing both upper window bays, the shallow projecting roof edge, striped entrance awning and open ground immediately to the right.",
+          "url": "https://www.mapillary.com/app/?pKey=1098203536340435",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. The taller shop is directly beside the wider two-storey building with a green awning. Its separate frontage, ground-floor glazing and two upper floors are visible.",
+          "url": "https://www.mapillary.com/app/?pKey=1417060070561999",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The marked footprint covers the compact pale grey roof between the larger darker roof to the southeast and open space to the northwest. No distinct ridge or contrasting roof slopes are visible. Image date unavailable.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 1757368052219024, 1098203536340435 and 1417060070561999 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-22-facade-and-roof",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "The two-storey building with the large green awning",
+            "why": "It is the wider neighbour labelled 21 in the strip. The marked pale roof and the parking area identify 22 as the taller shop immediately to its right."
+          },
+          {
+            "tried": "Gabled or hipped dark tiled roof",
+            "why": "The street views show a thin horizontal roof edge, and the aerial shows a pale surface without a visible ridge or hips."
+          },
+          {
+            "tried": "heightM 9 and levels 3",
+            "why": "The photographic measurement agrees with the surveyed 9.3 m height, and the three visible storeys match the map. Neither mapped value needs overriding."
+          },
+          {
+            "tried": "sub yes, house, detached or retail",
+            "why": "The generic yes adds no information. The shopfront is visible, but the use of the upper floors is uncertain, so a more specific whole-building classification is unsupported."
+          },
+          {
+            "tried": "Green wall colour",
+            "why": "Green paint is confined to the shopfront. The much larger upper facade is pale warm grey."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/f767eba9-9262-4df4-99c4-4e6ddab54516",
+          "osm": "osm:way/1558218560",
+          "outline": [
+            [136.6468173, 36.5645389],
+            [136.6467583, 36.5645777],
+            [136.6467905, 36.5646122],
+            [136.6468495, 36.5645777]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "roof": {
+            "material": "metal"
+          }
+        }
+      },
+      "why": "The thin projecting edge and light grey, apparently continuous roof surface suggest a shallow sheet-metal covering. The aerial resolution is insufficient to distinguish seams.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 1757368052219024, 1098203536340435 and 1417060070561999 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-22-roof-covering",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "roof_tiles",
+            "why": "The pale, low-profile roof lacks the pronounced edge and visible pitched surfaces expected of a tiled roof."
+          },
+          {
+            "tried": "zinc",
+            "why": "The images do not distinguish a particular metal or finish."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/0cea41b7-ff43-4565-8bdc-136c665edfba",
+          "osm": "osm:way/1558218537",
+          "outline": [
+            [136.6470695, 36.5644011],
+            [136.6469997, 36.5644355],
+            [136.647048, 36.5644915],
+            [136.6471124, 36.5644614]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "carport",
+          "colour": "#51453c",
+          "roof": {
+            "shape": "flat",
+            "heightM": 0,
+            "colour": "#a4a5aa"
+          }
+        }
+      },
+      "why": "The marked footprint matches the flat parking canopy between uncovered bays. Its frame and side screen are dark brown, and the aerial shows a pale grey roof. The single visible level agrees with the map.",
+      "evidence": [
+        {
+          "what": "22 October 2026. Front view of the open parking canopy, brown fascia, corner posts and side screen. The roof edge is nearly horizontal with no visible ridge.",
+          "url": "https://www.mapillary.com/app/?pKey=2204767147050316",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Oblique view shows the parking spaces under the flat canopy, horizontal right-hand screen and separate tiled buildings beyond the boundary wall.",
+          "url": "https://www.mapillary.com/app/?pKey=1587884489273358",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Opposite oblique view confirms the open frontage, shallow roof edge and uncovered parking alongside the white vehicle.",
+          "url": "https://www.mapillary.com/app/?pKey=2403159593835339",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Seamless aerial photo, capture date unspecified. A light grey rectangular canopy fills the marked footprint at the street edge, with uncovered parking on either side and no visible roof ridge.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 2204767147050316, 1587884489273358 and 2403159593835339 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-23-carport",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "house with a pitched tiled roof",
+            "why": "The tiled building is set farther back beyond the parking lot wall. The marked aerial rectangle coincides with the parking canopy."
+          },
+          {
+            "tried": "heightM 3",
+            "why": "The photographic measurement differs from the surveyed 4 m by approximately 1 m. This is insufficient evidence to override the aerial survey."
+          },
+          {
+            "tried": "levels 1",
+            "why": "The observed single level is already recorded on the map."
+          },
+          {
+            "tried": "gabled or hipped roof",
+            "why": "The street views show a continuous shallow roof edge and the aerial shows no ridge or hip lines."
+          },
+          {
+            "tried": "roof.orientation along or across",
+            "why": "There is no visible ridge to orient on this flat canopy."
+          },
+          {
+            "tried": "Darker wall colour to compensate for the rendered appearance",
+            "why": "The supplied brown represents the visible finish. The renderer lightens dark walls, so further darkening would misrepresent the actual colour."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/0cea41b7-ff43-4565-8bdc-136c665edfba",
+          "osm": "osm:way/1558218537",
+          "outline": [
+            [136.6470695, 36.5644011],
+            [136.6469997, 36.5644355],
+            [136.647048, 36.5644915],
+            [136.6471124, 36.5644614]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "metal",
+          "roof": {
+            "material": "metal"
+          }
+        }
+      },
+      "why": "The slim straight posts, uniform brown framing, horizontal screen and shallow pale roof suggest a prefabricated metal carport with sheet roofing. The photographs do not resolve the surface textures.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 2204767147050316, 1587884489273358 and 2403159593835339 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-23-materials",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "wood",
+            "why": "The brown finish could resemble timber, but the narrow sections and regular panel framing suggest coated metal. No wood grain is discernible."
+          },
+          {
+            "tried": "roof_tiles",
+            "why": "The shallow canopy lacks the thick eaves and tile courses visible on the buildings behind it."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/e3d72d6a-f3c7-4665-bb0f-aa4cd68e9766",
+          "osm": "osm:way/1558218534",
+          "outline": [
+            [136.647225, 36.5643278],
+            [136.647166, 36.5643623],
+            [136.6472036, 36.5644183],
+            [136.6472733, 36.5643881]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "colour": "#594538",
+          "material": "wood",
+          "roof": {
+            "shape": "gabled",
+            "heightM": 2,
+            "colour": "#414348",
+            "material": "roof_tiles",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "The house adjoining the parking lot has a dark timber frontage and a tiled gable roof with its ridge parallel to the 7.1 m northeast frontage. The photographed roof occupies about a quarter of the total height, giving a 2 m rise at the surveyed height of 8.2 m.",
+      "evidence": [
+        {
+          "what": "22 October 2026. Nearly frontal view of the taller house beside the parking lot, showing two storeys, brown timber framing, tiled eaves and the full ridge. The frontage and ridge spans provide the separate photographic scales used to measure the roof proportion.",
+          "url": "https://www.mapillary.com/app/?pKey=1886394239025427",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. The change in roof height and the downpipe separate this house from the white-shuttered neighbour. The upper window groups and entrance are visible.",
+          "url": "https://www.mapillary.com/app/?pKey=2210453573211658",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Oblique view from the parking-lot end showing the projecting tiled roof, long street-parallel ridge, timber frontage and ground-floor canopy.",
+          "url": "https://www.mapillary.com/app/?pKey=1647575147381867",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The dark roof at the northwest end of the attached street row borders marked parking spaces. Its street edge matches the northeast side of the supplied outline. Aerial capture date unspecified.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photographs photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the panorama in strip.jpg, and GSI Seamless aerial photo in aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-24-timber-house-revised",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Override the mapped height with 8 m",
+            "why": "The surveyed 8.2 m height agrees closely with the photographic measurement and is more precise."
+          },
+          {
+            "tried": "Set levels to 2",
+            "why": "The mapped two levels already agree with the photographs and produce the correct number of window rows."
+          },
+          {
+            "tried": "Include the white roller shutter in this frontage",
+            "why": "The shutter sits under the adjoining lower roof. The parking-lot boundary and the 7.1 m frontage isolate the taller house."
+          },
+          {
+            "tried": "Flat roof and pale plaster walls",
+            "why": "All three street views show a pitched tiled roof and extensive dark brown timber."
+          },
+          {
+            "tried": "Hipped roof",
+            "why": "The ridge appears to extend nearly the full width of the house after allowing for perspective, with distinct raised ends and no clear hip facets."
+          },
+          {
+            "tried": "Roof orientation along",
+            "why": "The longer footprint dimension runs back from the street. The drawn across orientation correctly places the ridge parallel to the frontage."
+          },
+          {
+            "tried": "Darken the wall colour further",
+            "why": "The supplied brown represents the timber in daylight. The lighter appearance in the drawing is a known rendering effect."
+          },
+          {
+            "tried": "Increase the roof rise to 2.5 m",
+            "why": "Scaling the photographed roof proportion to the surveyed height gives approximately 2.1 m. The existing 2 m rise remains the closest half-metre value."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/a2d83b28-306c-4650-aa17-2dc28880b270",
+          "osm": "osm:way/1558218535",
+          "outline": [
+            [136.6472948, 36.5642977],
+            [136.6472304, 36.5643278],
+            [136.6472733, 36.5643881],
+            [136.6473377, 36.564358]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "colour": "#594638",
+          "material": "wood",
+          "roof": {
+            "shape": "gabled",
+            "heightM": 2,
+            "colour": "#45474a",
+            "material": "roof_tiles",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "The middle frontage has dark timber walls and grey tiles. The exposed left gable and continuous street-facing eaves establish the ridge direction. The measured eaves height of about 5.8 m and surveyed overall height of 7.6 m give a roof rise of approximately 2 m.",
+      "evidence": [
+        {
+          "what": "22 October 2026. Nearly frontal view of the middle timber building, its two window levels, dark tiled roof and pale ground-floor shutter. The 6.7 m frontage provides the eaves-height scale.",
+          "url": "https://www.mapillary.com/app/?pKey=1108179558674436",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. The tree clears much of the upper frontage in this view, revealing the divided windows, pale infill, dark timber and continuous rows of tiles above.",
+          "url": "https://www.mapillary.com/app/?pKey=2210453573211658",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Oblique view exposes the left gable above the lower neighbour and shows the tiled slope descending towards the street.",
+          "url": "https://www.mapillary.com/app/?pKey=4472839046290563",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The aerial shows the middle roof of the adjoining row, with its shorter side facing the road and the building extending back towards the southwest. It confirms the frontage order and footprint proportions. Image date unavailable.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 1108179558674436, 2210453573211658 and 4472839046290563 by kukuri, 2026-10-22, including the street panorama strip. GSI Seamless aerial photo, supplied footprint dimensions and mapped survey height.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-25-timber-and-roof",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "The lower house with the green awning",
+            "why": "The strip places that frontage immediately to the left of number 25. The middle roof and shuttered frontage match the marked aerial footprint."
+          },
+          {
+            "tried": "The wider timber frontage on the right",
+            "why": "It has a separate higher roof, a distinct downpipe at the boundary and a much longer uninterrupted upper window."
+          },
+          {
+            "tried": "heightM 8",
+            "why": "The photographic measurement agrees within half a metre with the surveyed 7.6 m. The survey provides the more precise overall height."
+          },
+          {
+            "tried": "levels 2",
+            "why": "Both visible storeys agree with the mapped count. An override would duplicate the existing value."
+          },
+          {
+            "tried": "sub house",
+            "why": "The map already identifies a house. The closed shutter leaves its precise ground-floor use uncertain and provides no reason to override that classification."
+          },
+          {
+            "tried": "roof.orientation along",
+            "why": "The footprint is 7.7 m deep and 6.7 m wide. A ridge along its longer axis would put a gable towards the street, contrary to the observed eaves."
+          },
+          {
+            "tried": "Hipped roof",
+            "why": "Photo 3 shows a raised gable end and the tiled slope descending towards the street."
+          },
+          {
+            "tried": "Pale plaster or metal as the main wall material",
+            "why": "The pale infill occupies only short sections of the upper facade. The corrugated metal belongs to the shutter. Dark timber dominates the building."
+          },
+          {
+            "tried": "A roof rise below 1 m",
+            "why": "The ridge setback compresses the visible roof slope in the frontal photograph. The surveyed height minus the measured eaves height supports approximately 2 m."
+          },
+          {
+            "tried": "Darkening the wall colour further",
+            "why": "The supplied dark brown represents the visible timber in daylight. The renderer's lightening of dark walls does not justify changing the underlying colour."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/579e492b-7e00-448b-aa5b-89f289acb833",
+          "osm": "osm:way/1558218536",
+          "outline": [
+            [136.647343, 36.5642804],
+            [136.6473377, 36.5642804],
+            [136.6473323, 36.5642761],
+            [136.6473055, 36.564289],
+            [136.6473109, 36.5642977],
+            [136.6473001, 36.564302],
+            [136.647343, 36.564358],
+            [136.647386, 36.5643364]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "material": "wood",
+          "roof": {
+            "shape": "gabled",
+            "heightM": 2,
+            "material": "roof_tiles",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "The timber house beside the gated passage has a tiled ridge parallel to its 4.5 m street front. The photographed frontage gives approximately 4.9 m to the eaves, leaving a 2 m roof rise within the surveyed 6.9 m height.",
+      "evidence": [
+        {
+          "what": "22 October 2026. The gated passage immediately left of the green-awning house establishes its position in the street. The adjoining building to the right has a higher, separate ridge.",
+          "url": "https://www.mapillary.com/app/?pKey=2407589303383494",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Near-frontal view shows two storeys, exposed wooden boarding, a broad divided upper window and a tiled roof. The main eaves span approximately 345 pixels against about 375 pixels from pavement to eaves.",
+          "url": "https://www.mapillary.com/app/?pKey=4472839046290563",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. The oblique view exposes the sloping left roof edge, the raised street-parallel ridge and the lower canopy. Its change in perspective from the frontal view helps establish the ridge setback and roof pitch.",
+          "url": "https://www.mapillary.com/app/?pKey=1108179558674436",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The aerial shows a narrow, deep roof beside an open passage, consistent with the marked 4.5 m northeast frontage and 7.3 m principal side walls. The passage separates this row from the building opposite it.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, CC BY-SA 4.0; strip.jpg from photo 1; GSI Seamless aerial photo, aerial.png and aerial-marked.png; supplied building measurements in facts.json.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-26-building",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Overriding the surveyed height with 6.5 m",
+            "why": "The photographic measurement differs from the surveyed 6.9 m by only 0.4 m, within the uncertainty of the photographic method."
+          },
+          {
+            "tried": "Setting levels to 2",
+            "why": "Both photographed storeys agree with the existing mapped count, so an override is unnecessary."
+          },
+          {
+            "tried": "The taller facade immediately to the right",
+            "why": "The passage and the order of footprints in the strip and aerial identify the green-awning house as number 26. The taller facade starts beyond its right-hand downpipe."
+          },
+          {
+            "tried": "A gabled roof with orientation along",
+            "why": "That would face the street with a triangular gable. The photographs show a continuous horizontal eave and a ridge running across the long axis of the footprint."
+          },
+          {
+            "tried": "Using the apparent 60-pixel roof depth as the entire roof rise",
+            "why": "The ridge is farther from the camera than the eaves. Directly scaling that visible strip would substantially underestimate the vertical rise."
+          },
+          {
+            "tried": "A shopfront or apartment classification",
+            "why": "The wide curtained sliding panels and single entrance are consistent with the mapped house. There is no clear commercial signage or evidence of separate flats."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/579e492b-7e00-448b-aa5b-89f289acb833",
+          "osm": "osm:way/1558218536",
+          "outline": [
+            [136.647343, 36.5642804],
+            [136.6473377, 36.5642804],
+            [136.6473323, 36.5642761],
+            [136.6473055, 36.564289],
+            [136.6473109, 36.5642977],
+            [136.6473001, 36.564302],
+            [136.647343, 36.564358],
+            [136.647386, 36.5643364]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "colour": "#594236",
+          "roof": {
+            "colour": "#45474a"
+          }
+        }
+      },
+      "why": "The visible timber is deep warm brown and the tiles are charcoal grey. These daylight colours compensate approximately for the heavy shade on the street facade.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, CC BY-SA 4.0; strip.jpg from photo 1; GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-26-colours",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Nearly black walls sampled directly from the photographs",
+            "why": "The facade is strongly shaded beneath projecting eaves. The exposed boarding retains a visible brown tone."
+          },
+          {
+            "tried": "Green as the wall colour",
+            "why": "Green belongs to the narrow ground-floor awning. The principal wall covering is dark timber."
+          },
+          {
+            "tried": "Darkening the wall colour further after reviewing drawn.png",
+            "why": "The renderer lightens dark wall colours. The existing deep brown remains a reasonable estimate of the actual timber in daylight."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/1c2d293c-8974-4517-9655-a986a1cf62d2",
+          "osm": "osm:way/1558218531",
+          "outline": [
+            [136.647445, 36.5641899],
+            [136.6474181, 36.5642158],
+            [136.6473967, 36.5641943],
+            [136.6473806, 36.5642029],
+            [136.6474718, 36.5642977],
+            [136.6475201, 36.5642718]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "colour": "#969678",
+          "roof": {
+            "shape": "flat",
+            "heightM": 0,
+            "colour": "#555e6b"
+          }
+        }
+      },
+      "why": "The olive-grey frontage has a level parapet and no visible ridge. The aerial supports a dark blue-grey flat roof. Its modelled rise remains zero at the surveyed height of 8.6 m. The two observed storeys agree with the map.",
+      "evidence": [
+        {
+          "what": "22 October 2026. Nearly frontal view showing the olive-grey facade, long upstairs window, dark ground-floor closure and level parapet.",
+          "url": "https://www.mapillary.com/app/?pKey=2286147425515444",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Oblique view showing the uninterrupted rectangular front, four-pane upper window, narrow side clearance and separate tiled gateway immediately to the right.",
+          "url": "https://www.mapillary.com/app/?pKey=992906956476044",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Opposite oblique view showing the dark side wall, adjacent parking space with a white car and the straight upper edge of the front.",
+          "url": "https://www.mapillary.com/app/?pKey=2043424649690151",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The narrow, deep, dark blue-grey roof beside the white car matches the marked outline and street sequence. No pronounced longitudinal ridge or paired roof slopes are apparent. Capture date unavailable.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri, CC BY-SA 4.0. GSI Seamless aerial photo, aerial.png and aerial-marked.png. Surveyed height and frontage from facts.json.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-27-observed-v2",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "heightM 6",
+            "why": "The photographic calculation differs from the aerial survey by 2.6 m. This is insufficient to establish an error exceeding a storey, so the surveyed 8.6 m stands."
+          },
+          {
+            "tried": "levels 2",
+            "why": "The counted storeys already agree with the mapped two levels."
+          },
+          {
+            "tried": "Gabled roof with a ridge along the long axis",
+            "why": "The original rendering shows a prominent street-facing gable. All three photographs show a level rectangular silhouette, and the aerial lacks a clear longitudinal ridge."
+          },
+          {
+            "tried": "A positive roof height to absorb part of the surveyed height",
+            "why": "The photographs show no corresponding roof rise. A flat roof retains zero rise regardless of the total building height."
+          },
+          {
+            "tried": "Assigning the tiled roof on the right to building 27",
+            "why": "The oblique views separate that gateway from the olive-grey building. Its position is beyond the marked frontage."
+          },
+          {
+            "tried": "roof.orientation along or across",
+            "why": "The flat representation has no ridge to orient."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/1c2d293c-8974-4517-9655-a986a1cf62d2",
+          "osm": "osm:way/1558218531",
+          "outline": [
+            [136.647445, 36.5641899],
+            [136.6474181, 36.5642158],
+            [136.6473967, 36.5641943],
+            [136.6473806, 36.5642029],
+            [136.6474718, 36.5642977],
+            [136.6475201, 36.5642718]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "plaster"
+        }
+      },
+      "why": "The smooth, apparently jointless painted frontage suggests plaster. The rendered olive-grey finish is a reasonable approximation of the photographed facade.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri, CC BY-SA 4.0. GSI Seamless aerial photo, aerial.png and aerial-marked.png. Mapped kind from facts.json.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-27-estimated-v2",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "sub residential",
+            "why": "The map already supplies this classification. The photographs do not establish a more specific use."
+          },
+          {
+            "tried": "sub house or detached",
+            "why": "A single household cannot be established from the broad upper window and enclosed ground floor."
+          },
+          {
+            "tried": "sub apartments",
+            "why": "There are no visible repeated dwelling entrances, balconies or separate groups of windows."
+          },
+          {
+            "tried": "Wall material concrete or metal",
+            "why": "Neither exposed concrete texture nor distinct metal panel seams can be identified. Painted plaster is the closer visual approximation."
+          },
+          {
+            "tried": "Roof material metal, tar_paper or roof_tiles",
+            "why": "The parapet hides the covering from the street and the aerial is too blurred to distinguish these materials reliably."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/78f553dc-6d45-4bb9-a491-f11edfc8484e",
+          "osm": "osm:way/1558218530",
+          "outline": [
+            [136.647622, 36.5642201],
+            [136.6476274, 36.5642244],
+            [136.6476649, 36.5642029],
+            [136.6475791, 36.5641038],
+            [136.6474986, 36.5641598],
+            [136.6475791, 36.5642503]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "colour": "#60483d",
+          "roof": {
+            "shape": "gabled",
+            "heightM": 3.5,
+            "colour": "#414449",
+            "material": "roof_tiles",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "The brown two-storey frontage has dark tiled roofs with street-parallel ridges. The mapped two storeys agree with the photographs. The surveyed height of 8.8 m and measured eaves near 5.5 m give a roof rise of about 3.5 m.",
+      "evidence": [
+        {
+          "what": "22 October 2026. Oblique view shows the dark brown upper wall, two adjacent air-conditioning units, curved tile courses and the raised end of the adjoining roof section.",
+          "url": "https://www.mapillary.com/app/?pKey=1112077395129316",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Nearly frontal view shows the two-storey facade, shuttered ground floor and full frontage between the narrow neighbour and the driveway. Scaling the eaves against the 9.2 m frontage gives approximately 5.5 m.",
+          "url": "https://www.mapillary.com/app/?pKey=2183813605531592",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. Opposite oblique view exposes the left upper windows, capped ridge and sloping tiled roof. The change in viewpoint confirms that the ridges run parallel to the street.",
+          "url": "https://www.mapillary.com/app/?pKey=994469956285838",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The north-up aerial shows a dark roof on the deep, slightly stepped footprint beside the parking gap with a white vehicle. The long footprint axis runs inland from the street. Capture date was not supplied.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 1112077395129316, 2183813605531592 and 994469956285838 by kukuri, 2026-10-22, GSI Seamless aerial photo and the supplied mapped survey height.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-28-observed-v2",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Flat roof and three visible storeys as in the original rendering",
+            "why": "The photographs show two full storeys beneath clearly pitched tiled roofs."
+          },
+          {
+            "tried": "Roof orientation along",
+            "why": "The ridges run parallel to the shorter street frontage, across the longer axis of the footprint."
+          },
+          {
+            "tried": "Hipped roof",
+            "why": "The oblique views show separate capped ridge ends and a projecting sloping verge at the junction of the roof sections. A single gable better represents their shared street-facing slopes."
+          },
+          {
+            "tried": "Overall height of 9.5 m",
+            "why": "The photo-derived height differs from the surveyed 8.8 m by only 0.7 m, within the uncertainty of the photographic measurement. Retain the survey."
+          },
+          {
+            "tried": "Roof rise of 4 m",
+            "why": "With the surveyed height this would leave only 4.8 m below the eaves. The frontage measurement supports about 5.5 m below the eaves and a slightly shallower roof."
+          },
+          {
+            "tried": "Explicit levels of 2",
+            "why": "The mapped count already agrees with the two storeys visible in the photographs."
+          },
+          {
+            "tried": "Darker colour values to compensate for the rendering",
+            "why": "The sunlit surfaces already convey the brown wall and charcoal roof hues. The renderer's lightening of dark surfaces does not justify changing the underlying colours."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/78f553dc-6d45-4bb9-a491-f11edfc8484e",
+          "osm": "osm:way/1558218530",
+          "outline": [
+            [136.647622, 36.5642201],
+            [136.6476274, 36.5642244],
+            [136.6476649, 36.5642029],
+            [136.6475791, 36.5641038],
+            [136.6474986, 36.5641598],
+            [136.6475791, 36.5642503]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "material": "metal"
+        }
+      },
+      "why": "The separate domestic-scale upper windows favour the house window pattern. The fine, regular horizontal ribs and reflective brown surface suggest metal siding, although the photographs do not resolve its construction.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 1112077395129316, 2183813605531592 and 994469956285838 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-28-estimated",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "apartments",
+            "why": "There is no clear repeated arrangement of apartment entrances, balconies or identical dwelling bays."
+          },
+          {
+            "tried": "residential with ribbon windows",
+            "why": "The upper facade has individually framed windows separated by substantial brown wall sections."
+          },
+          {
+            "tried": "wood or brick",
+            "why": "The fine horizontal courses could be another cladding, but neither wood grain nor distinct brick joints can be identified. Metal siding is a tentative choice."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/c863cdca-68e5-498a-8df7-4ef9393988c7",
+          "osm": "osm:way/1558218529",
+          "outline": [
+            [136.6477078, 36.5641856],
+            [136.6477132, 36.5641856],
+            [136.6477346, 36.5641684],
+            [136.6476434, 36.5640995],
+            [136.647622, 36.5641167],
+            [136.6475952, 36.5640865],
+            [136.6475791, 36.5640995],
+            [136.6476703, 36.5642072]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "retail",
+          "colour": "#d2cbbd",
+          "roof": {
+            "shape": "gabled",
+            "heightM": 3,
+            "colour": "#484744",
+            "material": "roof_tiles",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "The two shop-house fronts have pale siding, broad glazing and dark tiled roofing with a ridge parallel to the street. The measured eaves are about 5.5 m high, giving a 3 m roof rise against the surveyed 8.3 m total. Both visible storeys agree with the map.",
+      "evidence": [
+        {
+          "what": "22 October 2026. The frontal view shows both storeys, cream horizontal siding, a glazed shopfront, the adjoining brown panels and turquoise upper glazing, and dark tiled roofing.",
+          "url": "https://www.mapillary.com/app/?pKey=1111845155143143",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. The oblique view from the left shows the tiled slope above the cream front, the ridge set back from the eaves and the boundary with the shuttered premises.",
+          "url": "https://www.mapillary.com/app/?pKey=1680294860476065",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "22 October 2026. The opposite oblique view exposes the triangular gable, ridge end and tiled roof slope. The cream and brown fronts stand immediately beside the low modern shop and its parking space.",
+          "url": "https://www.mapillary.com/app/?pKey=994469956285838",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The aerial shows the narrow, deep site between adjoining roofs, the kink in its street edge and a pair of light objects near the front corresponding to the rooftop units. The supplied image has no acquisition date.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-29-front-and-roof",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Matching only the brown frontage with turquoise windows",
+            "why": "That frontage accounts for roughly half the mapped street width. The cream shopfront and brown frontage together fit the outline and the sequence of neighbouring buildings."
+          },
+          {
+            "tried": "Including the dark shuttered frontage to the right",
+            "why": "It has a distinct dark facade and its own tiled roof. The strip and aerial place it on the neighbouring site."
+          },
+          {
+            "tried": "Flat roof as originally drawn",
+            "why": "The street views show tile courses, a pitched slope and a visible gable end."
+          },
+          {
+            "tried": "Ridge along the long axis of the outline",
+            "why": "The eaves face the street and the triangular gable faces sideways, placing the ridge across the deep footprint."
+          },
+          {
+            "tried": "A roof rise of only 0.5 m from the frontal pixel difference",
+            "why": "The ridge is substantially behind the eaves. Its displacement between the oblique views shows why the frontal image understates the rise."
+          },
+          {
+            "tried": "House or detached",
+            "why": "The broad framed display glazing supports retaining the mapped retail classification. Single domestic windows would lose the prominent shopfront."
+          },
+          {
+            "tried": "Overriding the surveyed height with 8.5 m",
+            "why": "The photographic measurement agrees closely with the surveyed 8.3 m. There is no evidence of a substantial survey error."
+          },
+          {
+            "tried": "Setting levels to 2",
+            "why": "The two visible storeys already agree with the mapped count."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/c863cdca-68e5-498a-8df7-4ef9393988c7",
+          "osm": "osm:way/1558218529",
+          "outline": [
+            [136.6477078, 36.5641856],
+            [136.6477132, 36.5641856],
+            [136.6477346, 36.5641684],
+            [136.6476434, 36.5640995],
+            [136.647622, 36.5641167],
+            [136.6475952, 36.5640865],
+            [136.6475791, 36.5640995],
+            [136.6476703, 36.5642072]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "metal"
+        }
+      },
+      "why": "The cream frontage has closely spaced horizontal laps, narrow corner coverings and a smooth painted finish consistent with lightweight metal siding. The photographs do not resolve the underlying material.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-29-siding",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Wood",
+            "why": "Possible on either frontage, particularly the brown panels, but no clear grain or exposed board ends are visible. The cream siding has very regular narrow profiles."
+          },
+          {
+            "tried": "Plaster",
+            "why": "The regular horizontal laps on the larger pale upper wall suggest applied siding."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/9890dc29-8efa-4b54-b77b-5d97ab2ebff6",
+          "osm": "osm:way/1558218528",
+          "outline": [
+            [136.6477615, 36.5640865],
+            [136.6477937, 36.5641081],
+            [136.6478312, 36.5640779],
+            [136.6477293, 36.564009],
+            [136.6476542, 36.5640822],
+            [136.6477185, 36.5641296]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "retail",
+          "levels": 1,
+          "colour": "#e1e2e4",
+          "roof": {
+            "shape": "flat",
+            "heightM": 0,
+            "colour": "#747b85"
+          }
+        }
+      },
+      "why": "The pharmacy has one glazed retail storey beneath a flat grey roof, with pale grey-white walls. The mapped two storeys conflict with all three street views. The surveyed 4.2 m height agrees with the photographic proportions and is retained.",
+      "evidence": [
+        {
+          "what": "2026-10-22. Nearly frontal view of the pharmacy, with one glazed storey beneath a straight parapet. The projecting frontage is approximately 390 pixels wide and 320 pixels high, giving 3.86 m against its mapped width of 4.7 m.",
+          "url": "https://www.mapillary.com/app/?pKey=1610732614405563",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22. Oblique view shows the pharmacy sign, full-height glazing, pale wall panels, flat roofline and deep setback beside the entrance. The taller clinic immediately to the left is a separate building.",
+          "url": "https://www.mapillary.com/app/?pKey=1855689255599246",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22. The projecting entrance and recessed wall share the same pale finish and horizontal lighting. There is no second row of windows. The pitched tiled roof on the right belongs to the neighbour.",
+          "url": "https://www.mapillary.com/app/?pKey=3756070721214996",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The aerial shows a predominantly uniform blue-grey roof over the L-shaped footprint, with the street-facing notch corresponding to the parking space. No substantial pitched roof or ridge is apparent. Capture date unavailable.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photographs 1610732614405563, 1855689255599246 and 3756070721214996 by kukuri, 2026-10-22, including the panoramic strip, and GSI seamless aerial photography.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-30-pharmacy",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Retain mapped levels 2",
+            "why": "All three photographs show one commercial storey with a fascia above the glazing. There is no upper floor visible."
+          },
+          {
+            "tried": "Override the surveyed height with 4.0 m",
+            "why": "The photographic measurement agrees closely with the surveyed 4.2 m. The small difference does not justify replacing the survey."
+          },
+          {
+            "tried": "sub yes",
+            "why": "The illuminated pharmacy sign and glazed customer entrance identify a retail use more specifically."
+          },
+          {
+            "tried": "house or detached",
+            "why": "The illuminated pharmacy sign, customer entrance and display glazing establish a commercial frontage."
+          },
+          {
+            "tried": "Gabled tiled roof",
+            "why": "The visible pitched roof belongs to the next building on the right. The pharmacy has straight parapets and a uniform roof in the aerial."
+          },
+          {
+            "tried": "Dark charcoal wall colour",
+            "why": "The dark finish is confined to the recessed entrance surround and sign fascia. Most exterior wall surfaces are pale grey-white."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/9890dc29-8efa-4b54-b77b-5d97ab2ebff6",
+          "osm": "osm:way/1558218528",
+          "outline": [
+            [136.6477615, 36.5640865],
+            [136.6477937, 36.5641081],
+            [136.6478312, 36.5640779],
+            [136.6477293, 36.564009],
+            [136.6476542, 36.5640822],
+            [136.6477185, 36.5641296]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "metal"
+        }
+      },
+      "why": "The broad smooth panels, straight horizontal joints and sharply folded-looking edges suggest painted metal cladding. The photographs do not resolve the panel material closely enough to confirm it.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photographs 1610732614405563, 1855689255599246 and 3756070721214996 by kukuri, 2026-10-22, including the panoramic strip, and GSI seamless aerial photography.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-30-cladding-estimate",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "plaster",
+            "why": "The regular horizontal joints and sharply defined panel edges favour a sheet or panel finish, although painted cement panels remain possible."
+          },
+          {
+            "tried": "glass",
+            "why": "Glazing occupies the main entrance bay, while most of the exterior envelope is opaque."
+          },
+          {
+            "tried": "Metal roof covering",
+            "why": "The aerial lacks sufficient detail to distinguish sheet metal from a grey waterproof membrane."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/8c4ed0aa-fd61-441b-ada8-45496af9902a",
+          "osm": "osm:way/1558545948",
+          "outline": [
+            [136.6471446, 36.5647328],
+            [136.647166, 36.564763],
+            [136.6472143, 36.5647414],
+            [136.6472304, 36.564763],
+            [136.6472518, 36.5647544],
+            [136.6472465, 36.5647414],
+            [136.6472733, 36.5647285],
+            [136.6472465, 36.5646897],
+            [136.6472679, 36.5646811],
+            [136.6472304, 36.5646165],
+            [136.6470212, 36.5647113],
+            [136.6470641, 36.5647716]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "nagamachi-merchant-house.glb",
+          "sha256": "72580330c65a539ba224f90f25ca1f9ac0ea80651eeb73e827a28ccc340dd581",
+          "heightM": 8.7
+        }
+      },
+      "why": "The tiled lean-to, grouped sliding windows, timber latticework and lower shuttered bay require separate geometry. The surveyed height is 8.7 m.",
+      "evidence": [
+        {
+          "what": "Air survey measuring 8.7 m above ground, recorded on OpenStreetMap way 1558545948.",
+          "url": "https://www.openstreetmap.org/way/1558545948",
+          "credit": "Height 8.7 m: OpenStreetMap contributors, ODbL 1.0"
+        },
+        {
+          "what": "2026-10-22. Oblique view along the timber frontage showing the long dark screens, pale rendered base, narrow transom lights and continuous projecting roof between the storeys.",
+          "url": "https://www.mapillary.com/app/?pKey=1009335728852199",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22. Right-hand view showing the shallow tiled gable, projecting verge, upper corner windows, two window groups, recessed entrance and lower pale rolling-shutter bay.",
+          "url": "https://www.mapillary.com/app/?pKey=1587884489273358",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22. Broad frontal view showing the relative storey heights, deep eaves, contrasting plaster, shuttered and curtained openings, entrance position and extent of the single-storey extension.",
+          "url": "https://www.mapillary.com/app/?pKey=1845194303385117",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "The supplied aerial image and marked outline show the long street-facing building and stepped rear footprint. The image is too blurred to establish individual rear roof slopes. Capture date and imagery credit were not supplied."
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Original geometry from the supplied Mapillary photographs, aerial imagery and OpenStreetMap outline through Overture Maps. Relative dimensions from photographs. Air survey. Height 8.7 m: OpenStreetMap contributors, ODbL 1.0",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-merchant-house-model",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "A single two-storey body and gabled roof across the full frontage.",
+            "why": "The right-hand photograph shows a separate lower roof over the rolling shutter."
+          },
+          {
+            "tried": "A 7.5 m ridge height estimated from photographs.",
+            "why": "The air survey establishes a total height of 8.7 m."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Scaled the photographed vertical proportions to the surveyed height of 8.7 m."
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/4ae156ed-a5fb-45a8-beef-f9ea34f12c12",
+          "osm": "osm:way/1558545926",
+          "outline": [
+            [136.6478741, 36.5644269],
+            [136.6478688, 36.5644312],
+            [136.6478527, 36.5644183],
+            [136.6478848, 36.5643709],
+            [136.6478312, 36.5643407],
+            [136.6477668, 36.5643666],
+            [136.6478527, 36.5644657],
+            [136.6478902, 36.5644442]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "nagamachi-stepped-block.glb",
+          "sha256": "3d56f006c8ade9a05a536c64041d5ca5433a72613d66e11769893c9d17743218",
+          "heightM": 12.6
+        }
+      },
+      "why": "The photographs show four stepped storeys, recessed corner balconies and a curved shop opening. The surveyed height is 12.6 m.",
+      "evidence": [
+        {
+          "what": "2026-10-22. The nearly straight-on view shows the recessed shop, shallow arch, dark piers, turquoise fascia, wide second-floor glazing and the unequal window and balcony bays above.",
+          "url": "https://www.mapillary.com/app/?pKey=994469956285838",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22. The parking-side view shows the four storeys, stacked balcony recesses, stepped right corner, projecting upper wall, separate narrow entrance and small side windows.",
+          "url": "https://www.mapillary.com/app/?pKey=1111845155143143",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22. The opposite oblique view shows the depth of the upper overhang, pale left wall, dark shop surround, curved opening and solid pink balcony fronts.",
+          "url": "https://www.mapillary.com/app/?pKey=2183813605531592",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Supplied aerial.png and aerial-marked.png show the irregular plan beside the parking area and a pale roof without a discernible ridge. Acquisition date and image attribution were not supplied."
+        },
+        {
+          "what": "Mapped height above ground of 12.6 m, identified by the reviewer as an air survey measurement.",
+          "url": "https://www.openstreetmap.org/way/1558545926",
+          "credit": "Height 12.6 m: OpenStreetMap contributors, ODbL 1.0"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Original simplified geometry from the three cited Mapillary photographs, supplied aerial views, mapped outline and photographic proportions and colours. Height 12.6 m: OpenStreetMap contributors, ODbL 1.0",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-stepped-block-model",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Two storeys as recorded in the map.",
+            "why": "The street photographs show a shop, a glazed second storey and two residential storeys."
+          },
+          {
+            "tried": "A single extrusion with flush windows.",
+            "why": "It loses the projecting upper floors, stacked corner recesses, recessed entrances and curved shop opening."
+          },
+          {
+            "tried": "14 m overall height estimated from photographs.",
+            "why": "The mapped air survey height is 12.6 m."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Modelled the four visible storeys at the surveyed height of 12.6 m."
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "junction": {
+          "osm": "osm:node/1590197023",
+          "at": [136.6466811, 36.5647754]
+        }
+      },
+      "edit": {
+        "set": {
+          "control": "signal",
+          "crossings": [
+            {
+              "way": "osm:way/145654307",
+              "crossing": true
+            },
+            {
+              "way": "osm:way/1169383627",
+              "crossing": true
+            }
+          ]
+        }
+      },
+      "why": "Vehicle signals control the junction. Zebra crossings span the northeast side street and the southeast arm of Chūō-dōri. The supplied map has no junction control or crossing tags to confirm or contradict these observations.",
+      "evidence": [
+        {
+          "what": "2026-10-22, photo-1.jpg, looking 290°. Green vehicle signal above the road on the right, red pedestrian signals on both sides, zebra crossing across the foreground and another across the side street on the right.",
+          "url": "https://www.mapillary.com/app/?pKey=1417060070561999",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22, photo-2.jpg, looking 134°. Green vehicle signal at upper left, red side-facing vehicle signal near centre-right and green pedestrian signal on the left. Zebra stripes cross the side street at lower left and the main road ahead.",
+          "url": "https://www.mapillary.com/app/?pKey=1463436129000737",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22, photo-3.jpg, looking 130°. The side street opens on the left. A zebra crossing spans Chūō-dōri beyond that opening. There is no corresponding band of stripes on the nearer northwest approach.",
+          "url": "https://www.mapillary.com/app/?pKey=2052127062154737",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "2026-10-22, photo-4.jpg, looking 279°. Broad zebra stripes fill the foreground across Chūō-dōri. The side-street crossing is visible at the right edge beneath a green pedestrian signal.",
+          "url": "https://www.mapillary.com/app/?pKey=1440141794849369",
+          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "North-up aerial.png, 44 m across, capture date unspecified. Two zebra crossings form an angle northeast and southeast of the junction centre. The northwest stretch of Chūō-dōri has no zebra crossing.",
+          "url": "https://maps.gsi.go.jp/development/ichiran.html",
+          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Supplied Mapillary photographs by kukuri (CC BY-SA 4.0), GSI seamless aerial photograph and facts.json. OpenStreetMap node and way IDs and junction coordinates © OpenStreetMap contributors, ODbL 1.0.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "nagamachi-chuo-dori-junction",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Stop or yield control with the northeast side street as a minor way",
+            "why": "Photo-2.jpg shows a red side-facing signal while Chūō-dōri has green. The visible signals govern movement through the junction. No stop or give-way sign establishes a separate fixed priority."
+          },
+          {
+            "tried": "Uncontrolled junction",
+            "why": "Photos 1 and 2 show illuminated vehicle and pedestrian signals at the junction from opposite directions."
+          },
+          {
+            "tried": "A second zebra crossing across the northwest arm of Chūō-dōri",
+            "why": "The north-up aerial and photo-3.jpg show only one crossing across Chūō-dōri, southeast of the side-street opening."
+          },
+          {
+            "tried": "Separate true and false crossing records for osm:way/1169383627",
+            "why": "Both main-street arms share the same way ID. The format cannot associate either record with a direction, so one true record captures the observed crossing."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Signals and both zebra crossings seen on the photographs; the map has neither"
+          }
+        ]
+      }
+    }
+  ]
+}

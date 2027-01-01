@@ -995,77 +995,6 @@
         ],
         "only": {
           "kinds": ["house", "untagged"],
-          "groundM2": [80, 220]
-        }
-      },
-      "edit": {
-        "set": {
-          "defaultHeightM": 11
-        }
-      },
-      "why": "Both measured Cook houses reach 11 m at the ridge. All 4 have two full storeys. Ten measured East State houses average 10.95 m. Limit this fallback to comparable house sizes.",
-      "evidence": [
-        {
-          "what": "Cook Street photographs. Building 17 measures 11 m overall with 3.5 m of roof using its 8.4 m frontage in photo-1.jpg. Building 20 measures 11 m with 3.5 m of roof from two views. Buildings 18 and 22 have two visible storeys, with guessed totals of 9 and 9.5 m. The notes supply no public photo provider, dates or links.",
-          "credit": "Street photograph observers, as recorded in learnt.json. Original photographic attribution unavailable."
-        },
-        {
-          "what": "Supporting East State street photographs give measured totals of 12.5, 11, 12, 10.5, 9.5, 9.5, 9, 11.5, 11.5 and 12.5 m on 32, 35, 36, 38, 39, 41, 42, 45, 47 and 50 respectively. Their mean is 10.95 m.",
-          "credit": "Street photograph measurements in learnt.json"
-        },
-        {
-          "what": "Spring 2023 Catherine and Cook aerial and the earlier footprint review cover 22 houses or untagged buildings. The existing proposal identifies the sole missing height as a 234 m² building, 69f5e044, with a flat roof. It falls outside this narrower house sample.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "New York State orthoimagery, NYS ITS Geospatial Services, and Overture building outlines"
-        }
-      ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
-      "source": "Cook and East State street photograph measurements and the supplied Collegetown area review of spring 2023 New York State orthoimagery.",
-      "licence": "CC0 1.0",
-      "date": "2027-01-01",
-      "history": {
-        "id": "collegetown-heights-learnt",
-        "basedOn": "collegetown-catherine-cook-heights",
-        "rejected": [
-          {
-            "tried": "Adopt 9.5 m as the common ridge height",
-            "why": "It is plausible for individual houses, including the estimate for 22. Both measured Cook ridges reach 11 m and the larger neighbouring sample agrees."
-          },
-          {
-            "tried": "Apply 11 m to the sole heightless 234 m² flat-roofed building",
-            "why": "The Cook photographs show gabled houses of 100–196 m². Their attic rise cannot establish the height of that flat-roofed building."
-          },
-          {
-            "tried": "Set apartmentHeightM to either 9.5 or 11",
-            "why": "No large apartment block has a measured height in these observations."
-          }
-        ],
-        "state": "accepted",
-        "log": [
-          {
-            "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
-            "date": "2027-01-01"
-          },
-          {
-            "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
-            "date": "2027-01-01",
-            "why": "Values recomputed from the named buildings; held-out houses looked at with it"
-          }
-        ]
-      }
-    },
-    {
-      "affects": {
-        "area": [
-          [-76.48726, 42.43961],
-          [-76.48581, 42.43961],
-          [-76.48581, 42.4407],
-          [-76.48726, 42.4407]
-        ],
-        "only": {
-          "kinds": ["house", "untagged"],
           "groundM2": [45, 280]
         }
       },
@@ -1115,12 +1044,12 @@
       "why": "All 4 Cook houses have gables. Two measured rises are 3.5 m. Together with 11 East State rises they support about 34°. Retain the accepted aerial shapes and colours.",
       "evidence": [
         {
-          "what": "Cook Street photographs show gables on 17, 18, 20 and 22. Roofs are light grey on 17, dark grey on 18, brown on 20 and medium grey on 22. Building 17 gives 39.8° from a 3.5 m rise and 8.4 m span. Building 20 has 3.5 m rise across an east-west ridge. Its north-south span is unavailable. Public photo attribution and dates are absent.",
-          "credit": "Street photograph observers, as recorded in learnt.json. Original photographic attribution unavailable."
+          "what": "Cook Street photographs show gables on 17, 18, 20 and 22. Roofs are light grey on 17, dark grey on 18, brown on 20 and medium grey on 22. Building 17 gives 39.8° from a 3.5 m rise and 8.4 m span. Building 20 has 3.5 m rise across an east-west ridge. Its north-south span is unavailable.",
+          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
         },
         {
           "what": "East State measurements across mapped outlines give pitches of 42.2°, 22.0°, 37.0°, 36.8°, 39.9°, 24.2°, 26.4°, 27.9°, 42.2°, 33.8° and 32.5° on 32, 35, 36, 38, 39, 41, 42, 45, 47, 48 and 50. Their mean with Cook 17 is 33.7°.",
-          "credit": "Street photograph measurements and Overture building outlines from OpenStreetMap contributors"
+          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0"
         },
         {
           "what": "Spring 2023 aerial. The accepted count has gables on c1eedee3, 8be59169, 433011d2, 5d4b45ed, 89ca7d48, 2d0a0291, 646c88c1 and 9b13491c. Hips occur on 95507ab6, 52f8bcbc, 1a9f01aa, a2029e0f and 4ed775ad. The pyramid is 5a18d0f1 and the flat roof is 69f5e044. These are Overture ID prefixes.",
@@ -1131,6 +1060,10 @@
           "what": "The accepted spring 2023 aerial review counts 19 ordinary pitched coverings, comprising 3 neutral greys, 3 warm greys, 1 tan, 3 light cool greys, 4 darker cool greys and 5 pale greys. The blue-grey flat covering is near 42.44057, -76.48639. Carry forward these colours and the exclusion of the exceptional green roof.",
           "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
           "credit": "New York State orthoimagery, NYS ITS Geospatial Services"
+        },
+        {
+          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: collegetown-… 17, 18, 20, 22; east-state-… 32, 33, 35, 36, 38, 39, 41, 42, 44, 45, 47, 48, 50.",
+          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
         }
       ],
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
@@ -1224,12 +1157,12 @@
       "why": "3 of 4 Cook houses are nearly white and 1 is sage. Give these four and the 13 nearby East State houses equal total weight to retain local light colours and plausible variation.",
       "evidence": [
         {
-          "what": "Cook Street photographs show white clapboards on 17, very pale blue-grey siding on 18, muted sage shingles on 20 and warm off-white siding on 22. These support the earlier proposal's emphasis on painted walls. Each Cook house contributes 13 units. The observers give no public photo provider, URLs or dates.",
-          "credit": "Street photograph observers, as recorded in learnt.json. Original photographic attribution unavailable."
+          "what": "Cook Street photographs show white clapboards on 17, very pale blue-grey siding on 18, muted sage shingles on 20 and warm off-white siding on 22. These support the earlier proposal's emphasis on painted walls. Each Cook house contributes 13 units.",
+          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
         },
         {
           "what": "East State comparison, four units per house and two per contrasting storey. Pale lower walls on 32 and 39 join Cook 17, 18 and 22. Warm grey 33 joins sage 20. Buff comes from 35 and lower 42. Brown-grey comes from 41 and upper 32, 39 and 42. Green comes from 38 and 47, dark blue from 36 and 50, light blue from 44 and brick from 45 and 48.",
-          "credit": "Street photograph colour and material observations in learnt.json"
+          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
         },
         {
           "what": "Spring 2023 aerial of Catherine and Cook and the previous review identify 22 house or untagged outlines of 47–273 m². The four photographed Cook houses cover 100–196 m². The proposed filter limits transfer to houses close to the observed sizes. The image provides footprint context only.",
@@ -1240,10 +1173,14 @@
           "what": "The East State aerial places the comparison houses along the same type of residential street, at map numbers 2, 5, 9, 12, 13, 15, 17, 21, 24, 26, 33, 35 and 38. Wall colours come from the street observations.",
           "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
           "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
+        },
+        {
+          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: collegetown-… 17, 18, 20, 22; east-state-… 32, 33, 35, 36, 38, 39, 41, 42, 44, 45, 47, 48, 50.",
+          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
         }
       ],
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
-      "source": "Daylight wall finishes described in the Cook and East State street photograph observations, with the supplied aerial reviews for location and building size.",
+      "source": "Daylight wall finishes described in the Cook and East State street photograph observations, with the aerial reviews for location and building size.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
       "history": {
@@ -2032,6 +1969,85 @@
             "by": "claude-opus-5-6 (Claude Code), for CityFlows",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [-76.48726, 42.43961],
+          [-76.48581, 42.43961],
+          [-76.48581, 42.4407],
+          [-76.48726, 42.4407]
+        ],
+        "only": {
+          "kinds": ["house", "untagged"],
+          "groundM2": [80, 220]
+        }
+      },
+      "edit": {
+        "set": {
+          "defaultHeightM": 7.5
+        }
+      },
+      "why": "Both measured Cook houses reach 7.5 m to the eaves. All 4 have two full storeys. The 10 independently measured East State houses also average 7.5 m to the eaves.",
+      "evidence": [
+        {
+          "what": "Cook Street photographs. Building 17 measures 11 m overall with 3.5 m of roof, giving 7.5 m to the eaves. The observer scaled photo-1.jpg against its 8.4 m frontage. Building 20 measures 11 m overall with 3.5 m of roof, giving 7.5 m to the eaves from two views. Both measurements on both houses are recorded as seen.",
+          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Independent East State comparison from street photographs. Measured eaves heights in metres are 32 7.5, 35 8.5, 36 8, 38 6.5, 39 6, 41 6.5, 42 6.5, 45 8.5, 47 7.5 and 50 9.5. The mean and median are both 7.5 m.",
+          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Spring 2023 Catherine and Cook aerial and the earlier footprint review cover 22 houses or untagged buildings. The earlier height proposal identifies the sole missing height as a 234 m² building, 69f5e044, with a flat roof. It falls outside this narrower house sample.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
+          "credit": "New York State orthoimagery, NYS ITS Geospatial Services, and Overture building outlines"
+        },
+        {
+          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: collegetown-… 17, 18, 20, 22; east-state-… 32, 33, 35, 36, 38, 39, 41, 42, 44, 45, 47, 48, 50.",
+          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "source": "Cook and East State street photograph measurements and the Collegetown area review of spring 2023 New York State orthoimagery. Eaves heights calculated by subtracting observed roof rises from observed total heights.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-heights-learnt",
+        "basedOn": "collegetown-catherine-cook-heights",
+        "rejected": [
+          {
+            "tried": "defaultHeightM 11",
+            "why": "The earlier value was measured to the ridge. An area's defaultHeightM is measured to the eaves. The generator adds the roof above that height, so 11 m would count the roof twice."
+          },
+          {
+            "tried": "Adopt the earlier proposal's 9.5 m as the common wall height",
+            "why": "Both measured Cook houses have 7.5 m walls. The earlier 9.5 m estimate came from floor area and footprint on a larger flat-roofed building."
+          },
+          {
+            "tried": "Apply 7.5 m to the sole heightless 234 m² flat-roofed building",
+            "why": "The Cook photographs show gabled houses of 100–196 m². Their measured wall heights cannot establish the total height of that larger flat-roofed building."
+          },
+          {
+            "tried": "Set apartmentHeightM",
+            "why": "No large apartment block has a measured wall height in these observations."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Heights to the eaves recomputed from the named houses, each total less its roof. An earlier 11 m was to the ridge and was withdrawn before publication"
           }
         ]
       }
