@@ -3,6 +3,10 @@ import { drivesLeft } from '../../src/earth/scene/driving-side';
 import type { Props, RawFeature, Unit } from '../../src/earth/scene/streets/facts';
 import { laneTags } from '../../src/earth/scene/streets/lanes';
 import { osmOf, type Facts } from '../../src/earth/scene/streets/osm';
+import { unitToLonLat } from '../../src/earth/scene/streets/facts';
+import { createGeoReference, lonLatToLocal } from '../../src/geo/projection';
+import { pointInPolygon } from '../../src/geo/polyline';
+import { importContext } from '../../src/importers/osm/context';
 
 const road = (kind: string, more: Props = {}): Props => ({ subtype: 'road', class: kind, ...more });
 const oneWay = {
@@ -119,5 +123,37 @@ describe('Overture’s streets as the importer reads them', () => {
   it('leaves out what does not reach the box', () => {
     const away = { minX: 2000, minY: 2000, maxX: 3000, maxY: 3000 };
     expect(osmOf(facts({ segments }), away, 0.6).way).toEqual([]);
+  });
+  it('keeps the land dry round an islet, which is mapped as a coastline', () => {
+    const area = (id: string, props: Props, geometry: Unit[][]): RawFeature => ({
+      ...{ id, type: 3, props, geometry, crosses: false },
+    });
+    const islet: Unit[] = [[700, 400], [800, 400], [800, 500], [700, 500]]; // prettier-ignore
+    const sea = area('sea', { subtype: 'ocean', class: 'ocean' }, [
+      [[500, 0], [1000, 0], [1000, 1000], [500, 1000]], // prettier-ignore
+      [...islet].reverse(),
+    ]);
+    const tags = JSON.stringify({ natural: 'coastline', place: 'islet' });
+    for (const ring of [islet, [...islet].reverse()]) {
+      const land = area('islet', { source_tags: tags }, [ring]);
+      const osm = osmOf(facts({ segments, land: [land], water: [sea] }), box, 0.6);
+      expect(osm.way.filter(({ tag }) => tag.natural === 'coastline')).toEqual([]);
+      expect(osm.way.filter(({ tag }) => tag.place === 'islet')).toHaveLength(1);
+      // As the plain town reads a tile (plain.ts).
+      const geo = createGeoReference(unitToLonLat(500, 500));
+      const positions = new Map(osm.node.map((node) => [node.id, lonLatToLocal(geo, node)]));
+      const bounds = { min: { x: -300, y: -300 }, max: { x: 300, y: 300 } };
+      const wet = (ux: number, uy: number) => {
+        const p = lonLatToLocal(geo, unitToLonLat(ux, uy));
+        return importContext(osm, positions, bounds, [], false).some(
+          (f) =>
+            f.kind === 'area' &&
+            f.class === 'water' &&
+            pointInPolygon(p, f.rings[0]!) &&
+            !f.rings.slice(1).some((hole) => pointInPolygon(p, hole)),
+        );
+      };
+      expect([wet(250, 500), wet(750, 450), wet(900, 800)]).toEqual([false, false, true]);
+    }
   });
 });
