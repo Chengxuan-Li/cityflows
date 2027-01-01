@@ -90,7 +90,7 @@ export class Around implements Drawing {
   /** The box that is cut out, in the scene's x and z: min, max. */
   private readonly cut = { value: new Vector4() };
   private readonly materials: Record<
-    'ground' | 'water' | 'walks' | 'roads' | 'pitches',
+    'ground' | 'water' | 'deep' | 'walks' | 'roads' | 'pitches' | 'banks' | 'docks',
     Material
   > & { buildings: ReturnType<typeof buildingMaterial> };
   private readonly trees: Trees;
@@ -122,12 +122,18 @@ export class Around implements Drawing {
     const { background, walk, buildings } = mapPalettes.light;
     const walls = buildingMaterial(buildings.window);
     walls.side = DoubleSide;
-    const water = waterMaterial(mapPalettes.light.context.water);
-    water.defines = { CF_OPEN_WATER: '' };
-    setGroundTier(water, groundTier.places);
+    const water = (tier: number) => {
+      const material = waterMaterial(mapPalettes.light.context.water);
+      material.defines = { CF_OPEN_WATER: '' };
+      setGroundTier(material, tier);
+      return this.cutOut(material);
+    };
     this.materials = {
       ground: this.cutOut(groundMaterial()),
-      water: this.cutOut(water),
+      water: water(groundTier.places),
+      // On ground with heights no ground lies over it, and it is as high as the piece's, which goes on
+      // over its edge (open-water.ts) and is dark where that ends: this one is drawn before it.
+      deep: water(-1),
       walks: this.cutOut(flat(walk.sidewalk, groundTier.runway)),
       roads: this.cutOut(flat(style.asphalt, 0)),
       pitches: this.cutOut(
@@ -136,6 +142,8 @@ export class Around implements Drawing {
           ...{ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 },
         }),
       ),
+      banks: this.cutOut(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })),
+      docks: this.cutOut(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })),
       buildings: walls,
     };
     this.grid.magFilter = this.grid.minFilter = LinearFilter;
@@ -347,13 +355,18 @@ export class Around implements Drawing {
       group.add(mesh);
       return mesh;
     };
-    const { ground, water, walks, roads, pitches, buildings } = this.materials;
+    const { ground, water, deep, walks, roads, pitches, banks, docks, buildings } = this.materials;
     if (land)
       add(geometryOf(land.bare), this.plain.material as Material, 'ground', HEIGHT.plain, 2);
     add(geometryOf(made.ground), ground, 'surroundings', 0, 3);
     const lake =
       made.water.fetch.length > 0
-        ? add(waterOf(made.water, this.wind), water, 'water', HEIGHT.water)
+        ? add(
+            waterOf(made.water, this.wind),
+            land ? deep : water,
+            'water',
+            land ? -HEIGHT.water : HEIGHT.water,
+          )
         : undefined;
     const paths = add(
       land ? geometryOf(land.walks) : flatOf(made.walks),
@@ -363,6 +376,9 @@ export class Around implements Drawing {
     );
     add(land ? geometryOf(land.roads) : flatOf(made.roads), roads, 'road', HEIGHT.roads);
     if (made.pitches) add(geometryOf(made.pitches), pitches, 'marking');
+    // As the piece's own (scene.ts): its banks take the colours of the style's ground.
+    if (made.banks) add(geometryOf(made.banks), banks, 'surroundings');
+    if (made.docks) add(geometryOf(made.docks), docks, 'deck').castShadow = true;
     const houses = add(geometryOf(made.buildings), buildings, 'building');
     houses.castShadow = this.housesCast;
     const roofs = this.roofs.stand(made.roofs, buildings);
@@ -506,10 +522,17 @@ export class Around implements Drawing {
   }
 }
 
-/** Still water: no current. */
-function waterOf({ corners, fetch }: Standing['made']['water'], wind: typeof lightBreeze) {
+/** Without `flow` it is still: no current. */
+function waterOf(
+  { corners, fetch, flow, index }: Standing['made']['water'],
+  wind: typeof lightBreeze,
+) {
   const geometry = flatOf(corners);
-  geometry.setAttribute('flow', new BufferAttribute(new Int8Array(fetch.length * 4), 4));
+  if (index) geometry.setIndex(new BufferAttribute(index, 1));
+  geometry.setAttribute(
+    'flow',
+    flow ? new BufferAttribute(flow, 3) : new BufferAttribute(new Int8Array(fetch.length * 4), 4),
+  );
   geometry.setAttribute('wave', new BufferAttribute(new Float32Array(fetch.length * 2), 2));
   geometry.userData.fetch = fetch;
   setWaterWind(geometry, wind);

@@ -6,9 +6,10 @@ import { createTiles } from '../tiles';
 import { Elevation } from '../tiles/elevation';
 import { readTown, tileLand } from './land';
 import { buffersOf, plainTile, type PlainTile } from './plain';
-import { EARTH_M, EXTENT, WORLD } from './streets/facts';
+import { EARTH_M, EXTENT, WORLD, type Unit } from './streets/facts';
 import { osmOf } from './streets/osm';
 import { readFacts, warmStreets } from './streets/read';
+import { watersOf, WATER_OVER } from './water-level';
 
 export interface PlainRequest {
   tile: TileId;
@@ -63,7 +64,7 @@ async function build({ tile, version, rules, place, look, fine, terrain }: Plain
   };
   const asked = performance.now();
   const [facts, read, heights] = await Promise.all([
-    readFacts(box),
+    readFacts(box, terrain ? WATER_OVER : 0),
     tiles.fetchTile(TILE_Z, x, y),
     terrain ? readTown(elevation, box) : undefined,
   ]);
@@ -72,6 +73,8 @@ async function build({ tile, version, rules, place, look, fine, terrain }: Plain
   const features = read.country ? read : { ...read, ...regionOf(place) };
   const { lon, lat } = features.frame;
   const metres = (EARTH_M / WORLD) * Math.cos((lat * Math.PI) / 180);
+  const waters = heights && watersOf(facts.water, box, heights);
+  const middle: Unit = [(x + 0.5) * EXTENT, (y + 0.5) * EXTENT];
   const made = plainTile(
     features,
     osmOf(facts, box, metres),
@@ -85,7 +88,8 @@ async function build({ tile, version, rules, place, look, fine, terrain }: Plain
       ),
     look,
     fine,
-    heights && tileLand(tile, heights),
+    heights && tileLand(tile, waters?.ground ?? heights),
+    waters?.gridIn(middle, metres),
   );
   scope.postMessage(
     {

@@ -1,7 +1,7 @@
 /** Reads the streets and the land of a piece of ground from Overture's published archives. */
 import { Host, netDefaults } from '../../tiles/net';
 import { Archive, archiveUrl } from '../../tiles/overture';
-import { decodeLayer, parentsOf, readTile, tilesOn, type Box, type TileId } from './facts';
+import { decodeLayer, parentsOf, readTile, tilesOn, WORLD, type Box, type TileId } from './facts';
 import { joinLand, joinStreets } from './join';
 import type { Facts } from './osm';
 
@@ -13,9 +13,14 @@ const base = new Archive(host, archiveUrl('base'));
 export const warmStreets = () => Promise.allSettled([streets.warm(), base.warm()]);
 
 /** What the archives say of the ground in a box of units, each street and area once and whole as far
- * as the tiles there hold it. */
-export async function readFacts(box: Box, signal?: AbortSignal): Promise<Facts> {
+ * as the tiles there hold it. Its water `over` units further round it, too. */
+export async function readFacts(box: Box, over = 0, signal?: AbortSignal): Promise<Facts> {
   const tiles = tilesOn(box);
+  const parents = parentsOf(tiles);
+  const wide = tilesOn({
+    ...{ minX: Math.max(0, box.minX - over), minY: Math.max(0, box.minY - over) },
+    ...{ maxX: Math.min(WORLD, box.maxX + over), maxY: Math.min(WORLD, box.maxY + over) },
+  });
   const read = (archive: Archive, list: TileId[]) =>
     Promise.all(
       list.map(async (tile) => {
@@ -24,10 +29,14 @@ export async function readFacts(box: Box, signal?: AbortSignal): Promise<Facts> 
       }),
     );
   // The base has no zoom 14.
-  const [roads, land] = await Promise.all([read(streets, tiles), read(base, parentsOf(tiles))]);
-  const layer = (name: string) =>
+  const [roads, land] = await Promise.all([
+    read(streets, tiles),
+    read(base, parentsOf([...tiles, ...wide])),
+  ]);
+  // The box's own come first.
+  const layer = (name: string, of = land.slice(0, parents.length)) =>
     joinLand(
-      land.map(({ tile, data }) => ({ tile, list: data ? decodeLayer(data, name, tile) : [] })),
+      of.map(({ tile, data }) => ({ tile, list: data ? decodeLayer(data, name, tile) : [] })),
     );
   return {
     ...joinStreets(
@@ -39,7 +48,7 @@ export async function readFacts(box: Box, signal?: AbortSignal): Promise<Facts> 
     ),
     land: layer('land'),
     landUse: layer('land_use'),
-    water: layer('water'),
+    water: layer('water', land),
     infrastructure: layer('infrastructure'),
   };
 }

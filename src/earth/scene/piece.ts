@@ -16,6 +16,7 @@ import { overTheEdge, type Extent } from './open-water';
 import { PIECE_M } from './piece-size';
 import { EARTH_M, lonLatToUnit, unitToLonLat, WORLD, type Box, type Unit } from './streets/facts';
 import { madeId } from './streets/osm';
+import type { WaterGrid, Waters } from './water-level';
 
 /** The ground of a piece round a place: its box in units (streets/facts.ts), and the metres to one. At
  * 180 degrees it ends: the importer takes no box over that line. */
@@ -40,6 +41,8 @@ export interface PieceInput {
   country?: string;
   /** How high the ground lies; absent, it is level. */
   heights?: HeightAt;
+  /** And the water on it, where there is some. */
+  waters?: Waters | undefined;
   /** What the importer made of these very streets, by what was left out. It is the longest step, and the
    * same under any rules: whoever keeps this for the next build of the piece has it done once. */
   imports?: Map<string, ImportResult>;
@@ -49,6 +52,8 @@ export interface Piece {
   compiled: CompiledCity;
   /** What had to be left out for the importer or the compiler to take the rest. */
   without: string[];
+  /** How high the water lies, in the city's frame. */
+  water?: WaterGrid;
 }
 
 /** Told as each step ends. */
@@ -129,7 +134,7 @@ function insideOf([ax, ay]: Unit, [bx, by]: Unit, { minX, minY, maxX, maxY }: Bo
 }
 
 export function pieceOf(
-  { box, streets: given, tiles, rules, country: known, heights, imports }: PieceInput,
+  { box, streets: given, tiles, rules, country: known, heights, waters, imports }: PieceInput,
   told: Told = () => {},
 ): Piece {
   const [first] = tiles;
@@ -190,7 +195,12 @@ export function pieceOf(
       };
       if (first) city.geo!.source.snapshotDate = null;
       if (left) without.push(`${left}: ${String(failed)}`);
-      return { city, compiled: result.compiled, without };
+      const { lon, lat } = city.geo!.origin;
+      const water = waters?.gridIn(
+        lonLatToUnit(lon, lat),
+        (EARTH_M / WORLD) * Math.cos((lat * Math.PI) / 180),
+      );
+      return { city, compiled: result.compiled, without, ...(water && { water }) };
     } catch (error) {
       failed ??= error;
     }

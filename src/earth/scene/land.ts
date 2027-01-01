@@ -8,6 +8,7 @@
 import type { City } from '../../schema/city';
 import { ELEVATION, Elevation, type Heights } from '../tiles/elevation';
 import type { Extent } from './open-water';
+import { WATER_OVER } from './water-level';
 import {
   EARTH_M,
   EXTENT,
@@ -75,11 +76,11 @@ const wider = ({ minX, minY, maxX, maxY }: Box, by: number): Box => ({
   ...{ maxX: maxX + by, maxY: maxY + by },
 });
 /** The ground is read so far past a box, units: round a tile, and round a piece, whose own cells reach
- * further the further from the equator it lies (`pieceLand`). */
+ * further the further from the equator it lies (`pieceLand`); and by what the water's level is found. */
 const overOf = ({ minY, maxY }: Box) => {
   const { lat } = unitToLonLat(0, (minY + maxY) / 2);
   const unitM = (EARTH_M / WORLD) * Math.cos((lat * Math.PI) / 180);
-  return Math.max((OVER + 1) * STEP, ((ROUND + 1) * CELL_M) / unitM + 2 * STEP);
+  return WATER_OVER + Math.max((OVER + 1) * STEP, ((ROUND + 1) * CELL_M) / unitM + 2 * STEP);
 };
 export const readTown = (elevation: Elevation, box: Box) =>
   readGround(elevation, wider(box, overOf(box)), TOWN_Z);

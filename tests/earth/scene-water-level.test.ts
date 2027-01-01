@@ -1,0 +1,217 @@
+import { describe, expect, it } from 'vitest';
+import { rulesFor } from '../../src/earth/rules/regional';
+import { deckMesh, decksOf } from '../../src/earth/scene/decks';
+import { tileLand } from '../../src/earth/scene/land';
+import { plainTile, type PlainTile } from '../../src/earth/scene/plain';
+import { specimenHouses } from '../../src/earth/scene/specimen';
+import {
+  EXTENT,
+  tileFrame,
+  unitToLonLat,
+  type RawFeature,
+  type Unit,
+} from '../../src/earth/scene/streets/facts';
+import { levelIn, watersOf } from '../../src/earth/scene/water-level';
+import type { OsmData } from '../../src/importers/osm/parse';
+
+const { tile } = specimenHouses();
+const boxOf = (x: number) => ({
+  ...{ minX: x * EXTENT, minY: tile.y * EXTENT },
+  ...{ maxX: (x + 1) * EXTENT, maxY: (tile.y + 1) * EXTENT },
+});
+const [left, top] = [tile.x * EXTENT, tile.y * EXTENT];
+const middle = top + EXTENT / 2;
+/** A river of 300 units, some 110 m, from west to east through two tiles and on. */
+const HALF = 150;
+const ring: Unit[] = [
+  [left - 2 * EXTENT, middle - HALF],
+  [left + 4 * EXTENT, middle - HALF],
+  [left + 4 * EXTENT, middle + HALF],
+  [left - 2 * EXTENT, middle + HALF],
+  [left - 2 * EXTENT, middle - HALF],
+];
+const river = (subtype: string): RawFeature[] => [
+  {
+    ...{ type: 3, geometry: [ring] },
+    props: { subtype, source_tags: JSON.stringify({ natural: 'water', water: subtype }) },
+  } as unknown as RawFeature,
+];
+/** The valley falls by 4 m a tile to the east; its sides rise by a tenth. */
+const fall = (x: number) => 50 - (4 * (x - left)) / EXTENT;
+const valley = (x: number, y: number) =>
+  fall(x) + Math.max(0, Math.abs(y - middle) - HALF + 60) / 25;
+/** What lies over the river in the heights: as wide as `wide` units at the middle of the tile. */
+const across = (wide: number, high: number) => (x: number, y: number) =>
+  Math.abs(x - left - EXTENT / 2) < wide / 2 && Math.abs(y - middle) < HALF
+    ? Math.max(valley(x, y), fall(x) + high)
+    : valley(x, y);
+
+describe('the level of the water', () => {
+  const waters = (subtype: string, raw: (x: number, y: number) => number, x = tile.x) =>
+    watersOf(river(subtype), boxOf(x), raw)!;
+
+  it('is one across a river, also where a ridge crosses it, and falls along it', () => {
+    // One side of the river lies higher, and half of it is a ridge.
+    const ridge = (x: number, y: number) =>
+      across(70, 9)(x, y) + (y > middle ? (y - middle) / 200 : 0);
+    const { level } = waters('river', ridge);
+    for (let x = left; x <= left + EXTENT; x += 97) {
+      const over = [-0.9, -0.5, 0, 0.5, 0.9].map((k) => level(x, middle + k * HALF)!);
+      expect(Math.max(...over) - Math.min(...over)).toBeLessThan(0.5);
+      expect(Math.abs(over[2]! - fall(x))).toBeLessThan(1.6);
+    }
+  });
+
+  it('is not lifted by a bridge in the heights', () => {
+    const [plain, bridged] = [valley, across(70, 12)].map((raw) => waters('river', raw).level);
+    for (let x = left; x <= left + EXTENT; x += 53)
+      expect(Math.abs(bridged!(x, middle)! - plain!(x, middle)!)).toBeLessThan(0.15);
+    // A wide one, over water that does not run.
+    const calm = waters('lake', (x, y) => across(400, 4)(x, y) - fall(x) + 50).level;
+    for (let x = left; x <= left + EXTENT; x += 53)
+      expect(Math.abs(calm(x, middle)! - 49)).toBeLessThan(0.15);
+  });
+
+  it('has the ground over it by the water and no ridge in it', () => {
+    const { level, ground } = waters('river', across(70, 12));
+    for (let x = left; x <= left + EXTENT; x += 97)
+      for (let y = middle - HALF - 60; y <= middle + HALF + 60; y += 15) {
+        expect(ground(x, y)).toBeGreaterThan(level(x, y)! + 0.25);
+        if (Math.abs(y - middle) < HALF - 30) expect(ground(x, y)).toBeLessThan(fall(x) + 6);
+      }
+    expect(ground(left + 100, middle + 1500)).toBe(valley(left + 100, middle + 1500));
+  });
+
+  it('is the same from two tiles at their edge', () => {
+    const wild = (x: number, y: number) =>
+      across(70, 12)(x + EXTENT / 2 - 40, y) + 2 * Math.sin(x / 90) * Math.cos(y / 70);
+    const [here, there] = [0, 1].map((n) => waters('river', wild, tile.x + n));
+    for (let y = top; y <= top + EXTENT; y += 31) {
+      const x = left + EXTENT;
+      expect(here!.level(x, y)).toBe(there!.level(x, y));
+      expect(here!.ground(x, y)).toBe(there!.ground(x, y));
+    }
+  });
+
+  it('crosses over as a grid in metres', () => {
+    const { level, gridIn } = waters('river', valley);
+    const at = levelIn(gridIn([left, middle], 0.4));
+    expect(at(400, 10)).toBeCloseTo(level(left + 1000, middle + 25)!, 4);
+    expect(at(400, 900)).toBeUndefined();
+  });
+});
+
+describe('the water of a tile of the plain town', () => {
+  const raw = across(70, 12);
+  const made = (x: number): PlainTile => {
+    const one = { ...tile, x };
+    const { mPerUnit, cx, cy, origin, sideM } = tileFrame(one);
+    const waters = watersOf(river('river'), boxOf(x), raw)!;
+    const line: Unit[] = [0, 1].map((n) => [left + (6 * n - 2) * EXTENT, middle]);
+    const weir: Unit[] = [-HALF, HALF].map((y) => [left + 1000, middle + y]);
+    const node = [...ring.slice(0, 4), ...line, ...weir].map(([u, v], i) => ({
+      ...{ id: i + 1, tag: {} },
+      ...unitToLonLat(u, v),
+    }));
+    const osm = {
+      ...{ node, relation: [] },
+      way: [
+        { id: 9, nd: [1, 2, 3, 4, 1], tag: { natural: 'water', water: 'river' } },
+        { id: 10, nd: [5, 6], tag: { waterway: 'river' } },
+        { id: 11, nd: [7, 8], tag: { waterway: 'weir' } },
+      ],
+    } as unknown as OsmData;
+    return plainTile(
+      { ...specimenHouses(), tile: one, frame: { ...origin, tile: one, sideM }, features: [] },
+      osm,
+      rulesFor('DE'),
+      ...([undefined, true, tileLand(one, waters.ground)] as const),
+      waters.gridIn([cx, cy], mPerUnit),
+    );
+  };
+  const [here, there] = [made(tile.x), made(tile.x + 1)];
+  const half = tileFrame(tile).sideM / 2;
+
+  it('is level across, has banks beside it, and no ground over it', () => {
+    const { corners, flow } = here.water;
+    expect(corners.length).toBeGreaterThan(1000);
+    expect(flow!.some((v) => v !== 0)).toBe(true);
+    expect(here.banks!.position!.array.length).toBeGreaterThan(1000);
+    const waters = watersOf(river('river'), boxOf(tile.x), raw)!;
+    const { mPerUnit, cx, cy } = tileFrame(tile);
+    const level = levelIn(waters.gridIn([cx, cy], mPerUnit));
+    for (let i = 0; i < corners.length; i += 3)
+      expect(Math.abs(corners[i + 1]! - level(corners[i]!, corners[i + 2]!)!)).toBeLessThan(0.3);
+    // No triangle of the bare ground has its middle in the river, but the walls at the tile's edges.
+    const { position, index } = here.land!.bare;
+    const at = (n: number) => [0, 1, 2].map((k) => position!.array[3 * index!.array[n]! + k]!);
+    for (let n = 0; n < index!.array.length; n += 3) {
+      const [a, b, c] = [at(n), at(n + 1), at(n + 2)];
+      const [x, , y] = [0, 1, 2].map((k) => (a[k]! + b[k]! + c[k]!) / 3);
+      if (Math.abs(y!) > HALF * mPerUnit - 1 || Math.abs(x!) > half - 1) continue;
+      throw new Error(`ground in the water at ${x} ${y}`);
+    }
+  });
+
+  it('has the weirs in it, each in the tile it lies in', () => {
+    expect(here.docks!.position!.array.length).toBeGreaterThan(0);
+    expect(there.docks).toBeUndefined();
+  });
+
+  it('meets that of the next tile at their edge, and so do its banks', () => {
+    const edge = (list: ArrayLike<number>, x: number) => {
+      const out = new Map<string, number[]>();
+      for (let i = 0; i < list.length; i += 3)
+        if (Math.abs(list[i]! - x) < 0.02) {
+          const y = list[i + 2]!.toFixed(1);
+          out.set(y, [...(out.get(y) ?? []), list[i + 1]!]);
+        }
+      return out;
+    };
+    // The water goes on over the edge a little: nothing shows between.
+    const reach = Math.max(...here.water.corners.filter((_, i) => i % 3 === 0));
+    expect(reach).toBeGreaterThan(half + 0.2);
+    expect(reach).toBeLessThan(half + 1);
+    const [a, b] = [
+      edge(here.banks!.position!.array, half),
+      edge(there.banks!.position!.array, -half),
+    ];
+    const both = [...a.keys()].filter((y) => b.has(y));
+    // One bank on each side.
+    expect(both.length).toBeGreaterThan(1);
+    for (const y of both)
+      for (const most of [Math.min, Math.max])
+        expect(Math.abs(most(...a.get(y)!) - most(...b.get(y)!))).toBeLessThan(0.15);
+  });
+});
+
+describe('a bridge over the water of the plain town', () => {
+  const places = [-60, -20, 20, 60, 200].map((x) => ({ x, y: 0 }));
+  const site = {
+    at: (node: number) => places[node],
+    ground: ({ x }: { x: number }) => (x < 0 ? 10 : 14),
+    isWater: ({ x }: { x: number }) => Math.abs(x) < 30,
+  };
+  const way = (bridge: boolean, ...nodes: number[]) => ({ bridge, nodes });
+  it('goes straight from bank to bank', () => {
+    const decks = decksOf([way(true, 0, 1, 2, 3), way(false, 3, 4)], site, 500);
+    expect(decks.map(({ line }) => line.map(({ h }) => +h.toFixed(1)))).toEqual([
+      [10, 11.3, 12.7, 14],
+    ]);
+    const { position, normal } = deckMesh(decks[0]!.line, 8);
+    expect(position.length).toBe(normal.length);
+    expect(position.length).toBe(3 * 3 * 6 * 3);
+  });
+  it('ends on the ground at the edge of its tile, as it does in the next', () => {
+    const [deck] = decksOf([way(true, 0, 1, 2, 3)], site, 40);
+    expect(deck!.line.map(({ x, h }) => [x, +h.toFixed(1)])).toEqual([
+      [-40, 10],
+      [-20, 11],
+      [20, 13],
+      [40, 14],
+    ]);
+  });
+  it('is the ground’s where it crosses no water', () => {
+    expect(decksOf([way(true, 3, 4)], site, 500)).toEqual([]);
+  });
+});

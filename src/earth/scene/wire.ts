@@ -9,6 +9,7 @@ import type { City } from '../../schema/city';
 import type { Rules } from '../contract';
 import { arraysOf, buffersIn, geometryOf, type Arrays } from './arrays';
 import type { PlainTile } from './plain';
+import type { WaterGrid } from './water-level';
 
 export interface PieceRequest {
   id: number;
@@ -52,6 +53,8 @@ export interface BuiltPiece {
   walks: (Omit<WalkShape, 'link'> & { link: number })[];
   /** What had to be left out, with the reason. */
   without: string[];
+  /** How high the water lies, where the ground has heights (water-level.ts). */
+  water?: WaterGrid;
   /** How long each step took in the worker, ms. */
   ms: Record<string, number>;
   /** The specimen as a tile of the surroundings too. */
@@ -165,12 +168,13 @@ export function pieceReceiver() {
       ...network
     } = parts.network as unknown as Omit<WireCompiled, 'walk'>;
     network.nodes.forEach((node, i) => restoreNodeExtras(node, extras[i]!));
-    const { city, rules, without, ms, plain, ripples, made } = message;
+    const { city, rules, without, ms, plain, ripples, water, made } = message;
     const { context, markings } = made;
     return {
       ...{ city, rules, without, ms, walks },
       ...(plain && { plain }),
       ...(ripples && { ripples }),
+      ...(water && { water }),
       compiled: {
         ...network,
         laneSpatial: Flatbush.from(laneSpatial.data, laneSpatial.byteOffset),
