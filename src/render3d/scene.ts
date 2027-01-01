@@ -3530,6 +3530,15 @@ export class Scene3D {
       this.canvas.dataset.waterReflections = String(this.reflection.draws);
   }
 
+  /** For a scene that is seen again after a while (the globe preview's): what lies on its surfaces is what
+   * lies in `other`, which it takes the place of, or else settles at once as in a view just opened. Its own
+   * may be the snow of a weather long gone. */
+  takeSurfaces(other?: Scene3D) {
+    this.surfaces = other?.surfaces;
+    this.surfaceMs = other?.surfaceMs ?? 0;
+    this.invalidate();
+  }
+
   /** TASK-524: the water and snow lying on the city's surfaces this frame (wet-snow.ts). They move
    * toward the weather's in real time, and settle at once in a view that has just opened, for a
    * viewer who prefers reduced motion, and in tests unless the view draws continuously, so pictures

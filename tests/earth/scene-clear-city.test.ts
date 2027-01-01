@@ -128,6 +128,17 @@ describe('a scene that is cleared', () => {
     expect(densityOf(given)).toBe(grid);
   });
 
+  it('has the snow of the scene it takes the place of, or none of its own', () => {
+    const [gone, next] = [made(), made()];
+    const lying = (scene: Scene3D) => (scene as unknown as Fields).surfaces;
+    Object.assign(gone, { surfaces: { wet: 0, puddles: 0, snow: 0.4 } });
+    Object.assign(next, { surfaces: { wet: 0, puddles: 0, snow: 1 } });
+    next.takeSurfaces(gone);
+    expect(lying(next)).toEqual(lying(gone));
+    next.takeSurfaces();
+    expect(lying(next)).toBeUndefined();
+  });
+
   it.each(['clearCity', 'shelveCity'] as const)('holds nothing of its city (%s)', (clear) => {
     const [fresh, used] = [made(), made()];
     const before = fieldsOf(fresh);

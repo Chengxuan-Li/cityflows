@@ -362,10 +362,11 @@ export class TownScene {
   };
 
   /** Shows it over whatever is shown, in a fade of the whole picture, or `atOnce`: then what hides the map
-   * comes in `rising`'s time. */
-  show(atOnce = false) {
+   * comes in `rising`'s time. `gone`: the scene it takes the place of. */
+  show(atOnce = false, gone?: TownScene) {
     if (this.shown || !this.geo) return;
     this.shown = true;
+    this.scene.takeSurfaces(gone?.shown ? gone.scene : undefined);
     this.canvas.style.transition = atOnce ? 'none' : '';
     this.keepClear();
     this.canvas.parentElement!.append(this.canvas);
