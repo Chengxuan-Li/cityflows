@@ -88,6 +88,28 @@ describe('who wins', () => {
     expect(tall).toMatchObject({ heightM: 13, levels: 4 });
   });
 
+  it('puts metres that one entry guessed beside the storeys that another counted', () => {
+    const counted = one('s', 'b', { set: { levels: 2, roof: { shape: 'gabled' } } });
+    const set = { heightM: 9.5, roof: { heightM: 3 } };
+    const guess = one('h', 'b', { set }, { evidence: 'estimate' });
+    for (const order of [
+      [counted, guess],
+      [guess, counted],
+    ]) {
+      const applied = after(...order);
+      expect(building(applied, 'b')).toMatchObject({
+        ...{ heightM: 9.5, levels: 2, roof: { shape: 'gabled', heightM: 3 } },
+      });
+      const { height } = applied.standings.get('made:b')!.values;
+      expect(height).toMatchObject({ layer: 'correction', besides: { layer: 'exception' } });
+      expect(height!.overruled).toBeUndefined();
+    }
+    // What it says otherwise is still not taken.
+    const other = one('o', 'b', { set: { levels: 3, heightM: 12 } }, { evidence: 'estimate' });
+    const { height } = after(counted, other).standings.get('made:b')!.values;
+    expect(height).toMatchObject({ value: { heightM: 12, levels: 2 }, overruled: [{}] });
+  });
+
   it('keeps both of two that differ, draws the one that was accepted first, and says so', () => {
     const [first, second] = [
       one('r1', 'a', { set: { roof: { shape: 'gabled' } } }, { accepted: '2027-01-02' }),

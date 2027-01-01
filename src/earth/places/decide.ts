@@ -24,6 +24,9 @@ export interface Decided<V = unknown> extends Claim<V> {
   conflict?: Claim<V>[];
   /** Entries that a stronger layer overrules. */
   overruled?: Claim<V>[];
+  /** Of a height: another entry for the building that gave what this one left open, the metres beside
+   * the storeys or the storeys beside the metres. */
+  besides?: Claim<V>;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -50,6 +53,29 @@ export function decide<V>(claims: readonly Claim<V>[]): Decided<V> | undefined {
     ...won!,
     ...(conflict.length && { conflict }),
     ...(overruled.length && { overruled }),
+  };
+}
+
+type Measured = { heightM?: number; levels?: number };
+/** Metres and storeys are decided as one thing, but one who counted the storeys said nothing against
+ * another who measured the metres: the value takes in what it lacks from the next entry that has it. */
+function completed(decided: Decided, claims: readonly Claim[]): Decided {
+  const value = decided.value as Measured | undefined;
+  if (!decided.entry || !value) return decided;
+  const open = (['heightM', 'levels'] as const).filter((key) => value[key] === undefined);
+  const has = (claim: Claim) => !!claim.entry && open.some((key) => key in Object(claim.value));
+  const besides = decide(claims.filter((claim) => claim.entry !== decided.entry && has(claim)));
+  if (!besides) return decided;
+  const whole: Measured = { ...(besides.value as Measured), ...value };
+  const against = ({ value }: Claim) =>
+    !value || Object.entries(value).some(([key, one]) => whole[key as keyof Measured] !== one);
+  const conflict = decided.conflict?.filter(against);
+  const overruled = decided.overruled?.filter(against);
+  return {
+    ...{ layer: decided.layer, entry: decided.entry, value: whole },
+    ...(conflict?.length && { conflict }),
+    ...(overruled?.length && { overruled }),
+    ...{ besides: { layer: besides.layer, entry: besides.entry, value: besides.value } },
   };
 }
 
@@ -142,6 +168,8 @@ export function standingOf(
         claims.push({ layer: hasEvidence(entry) ? 'correction' : 'exception', value, entry });
     }
     let decided = decide(claims);
+    if (decided && (part === 'height' || part === 'roof.height'))
+      decided = completed(decided, claims);
     // Given back to the map, which says something.
     if (decided && decided.value === undefined && mapped !== undefined)
       decided = {

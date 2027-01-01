@@ -24,7 +24,8 @@ for an area's `why` once it becomes a rule's reason.
 - **`clear`** gives a field back to the map or, where the map says nothing, to the generator. No rule
   fills it. It cannot say "the map is wrong and I do not know better".
 - **Coordinates** are `[longitude, latitude]`. Do not repeat the first corner of an outline.
-- **Storeys or metres:** give `levels` if you counted storeys, `heightM` only if it was measured.
+- **Storeys or metres:** give `levels` if you counted storeys, `heightM` only if it was measured. If you
+  counted the one and guess the other, put the guess into an entry of its own: both are drawn.
 
 ## Which building
 

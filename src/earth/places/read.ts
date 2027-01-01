@@ -37,7 +37,7 @@ const shapes = [
   ...(['flat', 'gabled', 'hipped', 'pyramidal', 'skillion', 'mansard', 'gambrel'] as const),
   ...(['half-hipped', 'round', 'dome', 'onion'] as const),
 ] satisfies RoofShape[];
-/** Those that the generator draws (facade-style.ts `mappedMaterial`, style.ts `roofs`): another word
+/** Those that the generator draws (facade-style.ts `mappedMaterial`, roof-finish.ts `mappedFinish`): another word
  * would be taken and change nothing. */
 const wallMaterials = [
   ...['brick', 'bricks', 'clay', 'plaster', 'render', 'stucco', 'cement_block', 'stone'],
@@ -46,6 +46,7 @@ const wallMaterials = [
 ];
 const roofMaterials = [
   ...['tile', 'tiles', 'roof_tiles', 'metal', 'concrete', 'slate', 'glass', 'gravel'],
+  ...['copper', 'zinc', 'asphalt', 'asphalt_shingle', 'tar_paper', 'bitumen', 'wood', 'grass'],
 ];
 
 export type ReadPlace = { ok: true; place: Place } | { ok: false; errors: string[] };

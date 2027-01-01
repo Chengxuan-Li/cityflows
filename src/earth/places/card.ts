@@ -74,9 +74,9 @@ export function placeLines(
         : line;
     const decided = part && decidedBy(standing, part, from!, building, flat);
     if (!decided) return shown;
-    const { layer, entry, conflict = [], overruled = [] } = decided;
-    for (const claim of [decided, ...conflict, ...overruled])
-      if (claim.entry) entries.add(claim.entry);
+    const { layer, entry, conflict = [], overruled = [], besides } = decided;
+    for (const claim of [decided, besides, ...conflict, ...overruled])
+      if (claim?.entry) entries.add(claim.entry);
     return {
       ...shown,
       from: [
@@ -84,6 +84,7 @@ export function placeLines(
         ...(conflict.length
           ? [`In conflict: ${conflict.map(named).join('; ')}. A person has to decide.`]
           : []),
+        ...(besides ? [`With ${layerWords[besides.layer]}: ${named(besides)}`] : []),
         ...overruled.map((claim) => `Not taken: ${named(claim)}`),
       ].join('\n'),
       ...(conflict.length && { conflict: true }),
