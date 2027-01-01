@@ -90,10 +90,7 @@ const colourOf = (list: readonly RuleColour[] | undefined, u: number) => {
 export const ruledWall = (look: BuildingLook | undefined, seed: number) =>
   colourOf(look?.wallColours, roll(seed, 2));
 export const ruledRoof = (look: BuildingLook | undefined, flat: boolean, seed: number) =>
-  colourOf(
-    flat && look?.flatRoofColours?.length ? look.flatRoofColours : look?.roofColours,
-    roll(seed, 3),
-  );
+  colourOf(flat ? (look?.flatRoofColours ?? look?.roofColours) : look?.roofColours, roll(seed, 3));
 
 /** What the facades (facade-style.ts `facadeLayout`) need for one storey with windows and for two, m. */
 export const storeysM = (storeys: number) => storeys * 2.8 + 0.3;
