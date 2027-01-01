@@ -32,6 +32,7 @@ import {
   type Comparison,
 } from '../../importers/reference/targets';
 import { parseVisual, restyle } from '../../render/lighting';
+import { siteName } from '../../site/pages';
 import { useAppearance } from '../appearance-store';
 import { useVisual } from '../lighting-store';
 import type { ImportResult } from '../../importers/types';
@@ -292,7 +293,7 @@ function GenerationLab() {
   const patch: Patch = (change) => setSettings((s) => change(s));
 
   useEffect(() => {
-    document.title = 'Generation lab · CityFlows';
+    document.title = `Generation lab · ${siteName}`;
     useAppStore.setState({ viewMode: '3d' });
     const own = planReader();
     reader.current = own;
@@ -431,7 +432,7 @@ function GenerationLab() {
     <div className="app lab genlab">
       <header className="toolbar">
         <a className="back-link" href={import.meta.env.BASE_URL} title="All cities">
-          CityFlows
+          {siteName}
         </a>
         <div className="toolbar-title">
           <h1>Generation lab</h1>
