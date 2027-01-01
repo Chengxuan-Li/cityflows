@@ -1,7 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildTile } from '../../src/earth/build';
-import { changedBetween, type Rules, type TileFeatures } from '../../src/earth/contract';
-import { current, named, plain } from '../../src/earth/rules';
+import {
+  changedBetween,
+  type RuleEdit,
+  type Rules,
+  type TileFeatures,
+} from '../../src/earth/contract';
+import { applyEdit, current, named, plain } from '../../src/earth/rules';
 import { explainBuilding } from '../../src/earth/rules/explain';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { freiburgTile } from './freiburg-tile';
@@ -40,6 +45,54 @@ it('agrees with what is drawn: a rule it does not name changes nothing', () => {
   // One wall in twenty is drawn as glass, whatever its colour.
   expect(changed).toBeLessThanOrEqual(ruled.length);
   expect(changed).toBeGreaterThan(ruled.length * 0.9);
+});
+
+describe('the reason of a rule', () => {
+  const edited = (edit: RuleEdit, b: ContextAreaFeature) =>
+    explainBuilding(b, applyEdit(plain, edit), tile);
+  const reason = { why: 'Steep slate roofs', evidence: 'estimate' };
+  /** A plain building of which nothing is mapped but its outline and its kind. */
+  const corners = [
+    [0, 0],
+    [10, 0],
+    [10, 12],
+    [0, 12],
+    [0, 0],
+  ] as const;
+  const bare = (sub: string): ContextAreaFeature => ({
+    ...{ kind: 'area', class: 'building', ref: 'bare', sub },
+    rings: [corners.map(([x, y]) => ({ x, y }))],
+  });
+
+  it('is told of each value it drew, and of no other', () => {
+    const set = { defaultHeightM: 7, roofShapes: { gabled: 1 }, roofPitchDeg: 40 };
+    const said = edited({ set, ...reason }, bare('house'));
+    expect(said.heightM).toEqual({ value: 7, from: 'rule', reason });
+    expect(said.roofShape).toEqual({ value: 'gabled', from: 'rule', reason });
+    expect(said.roofPitchDeg).toEqual({ value: 40, from: 'rule', reason });
+    expect(said.wallColour).not.toHaveProperty('reason');
+  });
+
+  it('is that of the blocks for a block, and of flat roofs for a flat one', () => {
+    const houses = { set: { defaultHeightM: 7, roofShapes: { gabled: 1 } }, ...reason };
+    expect(edited(houses, bare('apartments')).heightM).not.toHaveProperty('reason');
+    const flat = [{ colour: '#aaaaaa', share: 1 }];
+    const set = { apartmentRoofShapes: { flat: 1 }, apartmentHeightM: 20, flatRoofColours: flat };
+    const said = edited({ set, ...reason }, bare('apartments'));
+    expect(said.heightM).toEqual({ value: 20, from: 'rule', reason });
+    expect(said.roofShape).toEqual({ value: 'flat', from: 'rule', reason });
+    expect(said.roofColour).toEqual({ value: '#aaaaaa', from: 'rule', reason });
+  });
+
+  it('is none of a mapped value, nor where a rule was cleared', () => {
+    const tall = { ...bare('house'), heightM: 31 };
+    expect(edited({ set: { defaultHeightM: 7 }, ...reason }, tall).heightM).toEqual({
+      ...{ value: 31, from: 'mapped' },
+    });
+    const cleared = edited({ clear: ['defaultHeightM', 'wallColours'], ...reason }, bare('house'));
+    expect(cleared.heightM).toEqual({ value: 10, from: 'generator' });
+    expect(cleared.wallColour).toEqual({ from: 'generator' });
+  });
 });
 
 describe('a roof whose shape was filled in', () => {
