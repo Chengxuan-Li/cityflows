@@ -58,7 +58,13 @@ export function rulesIssue({ place, at, rules, basis, link }: Proposal): {
   const where = coordinates(at);
   const name = nameToTell(place);
   const title = `Rules for ${name ?? where}`;
-  const codes = [place?.country, place?.subdivision].filter(Boolean).join(', ');
+  const land =
+    place?.country && /^[A-Z]{2}$/.test(place.country)
+      ? new Intl.DisplayNames('en', { type: 'region', fallback: 'none' }).of(place.country)
+      : undefined;
+  const codes = [land && `${land} (${place!.country})`, !land && place?.country, place?.subdivision]
+    .filter(Boolean)
+    .join(', ');
   const body = [
     `Place: ${name ? inert(name) : 'not named'}`,
     `Country and subdivision: ${codes || 'not known'}`,

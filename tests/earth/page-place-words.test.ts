@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rulesIssue } from '../../src/earth/invite/issue';
 import { readAddress, writeAddress } from '../../src/earth/page/address';
-import { cleanName, placeToTell, placeWords } from '../../src/earth/page/place-words';
+import { cleanName, placeToTell, placeWords, withCodes } from '../../src/earth/page/place-words';
 import { agentPrompt, plain } from '../../src/earth/rules';
 
 const sent = (name: string, region?: string) =>
@@ -32,8 +32,31 @@ describe('a link that someone sent', () => {
     expect(prompt).not.toContain('The place is named');
     expect(placeToTell(place, at)).toEqual({ ...at, country: 'DE' });
     expect(issue.get('title')).toBe('Rules for 47.996, 7.852');
-    expect(issue.get('body')).toContain('DE, DE-BW');
+    expect(issue.get('body')).toContain('Germany (DE), DE-BW');
     expect(issue.get('body')).toMatch(/#at=47.99590,7.85220,15.70,-20,60&r=r~7>/);
+  });
+
+  it('tells the country of a view that no one named, as the page found it', () => {
+    const address = readAddress('#at=47.2790,11.3900,16.2,30,62')!;
+    expect(address.place).toBeUndefined();
+    const view = { lat: address.view.lat, lon: address.view.lon };
+    const place = withCodes(address.place, { country: 'AT', subdivision: 'AT-7' });
+    const prompt = agentPrompt(placeToTell(place, view), plain);
+    expect(prompt).toContain(
+      'The place is at latitude 47.279, longitude 11.390 (country: Austria).',
+    );
+    const link = `https://x.test/earth.html${writeAddress({ ...address, rules: 'r~7' })}`;
+    const issue = new URL(rulesIssue({ place, at: view, rules: plain, link }).url).searchParams;
+    expect(issue.get('title')).toBe('Rules for 47.279, 11.390');
+    expect(issue.get('body')).toContain('Place: not named');
+    expect(issue.get('body')).toContain('Country and subdivision: Austria (AT), AT-7');
+    // A place keeps the country it has; where none was found, nothing is told.
+    const named = { name: 'Kehl', country: 'DE' };
+    expect(withCodes(named, { country: 'FR' })).toBe(named);
+    expect(withCodes(undefined, {})).toBeUndefined();
+    expect(withCodes({ name: 'Kehl' }, { country: 'DE', subdivision: 'DE-BW' })).toEqual({
+      ...{ name: 'Kehl', country: 'DE', subdivision: 'DE-BW' },
+    });
   });
 
   it('names the page only where it is a name', () => {

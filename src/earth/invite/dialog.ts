@@ -5,7 +5,7 @@ import type { Rules } from '../contract';
 import type { Place } from '../page/address';
 import { AWAY_KM, awayKm } from '../page/arrival';
 import { copied } from '../page/copy';
-import { nameToTell, placeToTell } from '../page/place-words';
+import { nameToTell, placeToTell, withCodes } from '../page/place-words';
 import type { Whose } from '../page/whose';
 import { agentPrompt } from '../rules';
 import { basisOf } from '../rules/origin';
@@ -33,6 +33,8 @@ interface Parts {
   rules: PageRules;
   /** The place, if one was chosen by name. */
   place(): Place | undefined;
+  /** The country and subdivision the page found for the view, named or not. */
+  codes(): Pick<Place, 'country' | 'subdivision'> | undefined;
   /** The middle of the view. */
   at(): { lon: number; lat: number };
   /** The address as it would be now, whole. */
@@ -99,7 +101,7 @@ export async function copy(
   }, 2500);
 }
 
-export function wireInvitations({ panel, rules, place, at, link }: Parts) {
+export function wireInvitations({ panel, rules, place, codes, at, link }: Parts) {
   const invitations = document.createElement('div');
   invitations.className = 'invites';
   invitations.innerHTML = foot;
@@ -132,10 +134,10 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
   function open() {
     const now = rules.shown();
     if (!now) return;
-    const chosen = place();
+    const chosen = withCodes(place(), codes());
     // Opened again over an answer, the prompt still goes back to what that was made from.
     basis = basisOf(now) ?? (isElsewhere() ? undefined : basis);
-    opened = { name: chosen?.name, at: at() };
+    opened = { name: place()?.name, at: at() };
     prompt.value = agentPrompt(placeToTell(chosen, at()), now);
     paste.value = '';
     part('refusal').replaceChildren();
@@ -183,7 +185,7 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
     // On a phone it stands on the credits, not over them.
     const credits = document.querySelector<HTMLElement>('.credits')?.offsetHeight ?? 0;
     dialog.style.setProperty('--credits', `${credits}px`);
-    const chosen = place();
+    const chosen = withCodes(place(), codes());
     const now = rules.shown();
     // Back at the place's own rules there is nothing to propose.
     if (part('done').hidden || !now || !rules.inAddress()) return setDone(false);
