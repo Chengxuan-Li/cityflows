@@ -73,11 +73,13 @@ describe('the level of the water', () => {
   });
 
   it('has the ground over it by the water and no ridge in it', () => {
-    const { level, ground } = waters('river', across(70, 12));
+    const { level, ground, bed } = waters('river', across(70, 12));
     for (let x = left; x <= left + EXTENT; x += 97)
       for (let y = middle - HALF - 60; y <= middle + HALF + 60; y += 15) {
         expect(ground(x, y)).toBeGreaterThan(level(x, y)! + 0.25);
         if (Math.abs(y - middle) < HALF - 30) expect(ground(x, y)).toBeLessThan(fall(x) + 6);
+        if (Math.abs(y - middle) < HALF - 30) expect(bed(x, y)).toBeLessThan(level(x, y)! + 1.01);
+        expect(bed(x, y)).toBeGreaterThan(level(x, y)! + 0.25);
       }
     expect(ground(left + 100, middle + 1500)).toBe(valley(left + 100, middle + 1500));
   });

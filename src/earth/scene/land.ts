@@ -151,11 +151,12 @@ const ROUND = 10;
 export const EDGE_M = 40;
 
 /** The ground of the full piece in its city's frame. Its edge lies on the grid's lines: they are whole
- * parts of a metre, so that this holds to the last digit. */
+ * parts of a metre, so that this holds to the last digit. `around`: what the plain town's is made from. */
 export function pieceLand(
   origin: { lon: number; lat: number },
   { min, max }: Extent,
   raw: HeightAt,
+  around: HeightAt = raw,
 ): Grid {
   const whole = (n: number) => Math.round(n * 1024) / 1024;
   const cells = Math.round((max.x - min.x) / CELL_M);
@@ -163,7 +164,7 @@ export function pieceLand(
   const [x, y] = [whole(min.x) - ROUND * cellM, whole(min.y) - ROUND * cellM];
   const [originX, originY] = lonLatToUnit(origin.lon, origin.lat);
   const unitM = (EARTH_M / WORLD) * Math.cos((origin.lat * Math.PI) / 180);
-  const town = townGround(raw);
+  const town = townGround(around);
   return gridOf({ x, y }, cellM, cells + 2 * ROUND + 1, (col, row) => {
     const at = [originX + (x + col * cellM) / unitM, originY + (y + row * cellM) / unitM] as const;
     const inside = Math.min(col - ROUND, row - ROUND, cells + ROUND - col, cells + ROUND - row);

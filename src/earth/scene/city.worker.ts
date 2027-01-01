@@ -65,7 +65,7 @@ async function build({ id, lon, lat, sideM, rules: given, place, terrain }: Piec
   const { city, compiled, without, water } = pieceOf(
     {
       ...{ box, streets, tiles: buildings, rules, country, imports },
-      ...(heights && { heights: waters?.ground ?? heights, waters }),
+      ...(heights && { heights, waters }),
     },
     lap,
   );

@@ -26,10 +26,15 @@ const LONG_MOST_M = 5;
 const PASSES = 16;
 /** So far from the water its level is still known, cells. */
 const AROUND = 6;
+/** So far out from the shore the piece's ground is still the banks', cells: further than its points lie from
+ * one to the next, so that the top of a quay does not go down to the water. */
+const QUAY = 3;
 /** The ground beside the water counts for the ground in it from so far, cells. */
 const ACROSS = 24;
+/** And what rises from the bank for less than twice so many cells does not: a bridge goes on over it. */
+const STUB = 3;
 /** What lies further from a box than this does not count for it, units: read so far round it. */
-export const WATER_OVER = 2 * (SPAN + 2 * LONG_SPAN + PASSES / 2 + AROUND + 4) * CELL;
+export const WATER_OVER = (2 * (SPAN + 2 * LONG_SPAN + STUB) + PASSES + AROUND + ACROSS + 8) * CELL;
 
 /** The water's surface lies so far under what the elevation has, metres, where it is wider than two cells
  * and where it is not: the elevation does not see a brook, nor the low water of a canal. */
@@ -101,6 +106,9 @@ export interface Waters {
   /** The ground without the water: in it the height of the banks goes on from one to the other, so that
    * they are even up to the shore, and beside it no ground is lower than the water. */
   ground: HeightAt;
+  /** The same, but far enough from the shore as low as the elevation has the water, without what rises from
+   * it: the full piece's bridges find their height over it. */
+  bed: HeightAt;
 }
 
 /** `facts`: the base's water for `WATER_OVER` round the box, as the heights must be. Undefined where there
@@ -193,23 +201,35 @@ export function watersOf(
     ...{ cellM: CELL, cols, rows, heights },
   });
   // What the elevation has one and two cells from the water is the bank; nearer it is half water.
-  const bank = new Map<number, number>();
-  const bankAt = (i: number) => {
-    let h = bank.get(i);
-    if (h === undefined) bank.set(i, (h = Math.max(rawAt(i), heights[i]! + BANK_M)));
-    return h;
-  };
-  /** The bank's cells by row, in order. */
+  const beside = new Uint8Array(off.length);
+  /** The bank's cells, and by row, in order. */
+  const list: number[] = [];
   const banks: number[][] = Array.from({ length: rows }, () => []);
+  let bank = new Float32Array(off.length);
   off.forEach((n, i) => {
-    if (n === 1 || n === 2) banks[Math.floor(i / cols)]!.push(i % cols);
+    if (n !== 1 && n !== 2) return;
+    const [c, r] = [i % cols, Math.floor(i / cols)];
+    if (!c || !r || c === cols - 1 || r === rows - 1) return;
+    beside[i] = 1;
+    list.push(i);
+    banks[r]!.push(c);
+    bank[i] = Math.max(rawAt(i), heights[i]! + BANK_M);
   });
-  const ground: HeightAt = (x, y) => {
+  bank = spread(
+    spread(bank, list, beside, cols, STUB, low),
+    ...([list, beside, cols, STUB, high] as const),
+  );
+  const cellOf = (x: number, y: number) => {
     const col = Math.floor(x / CELL) - col0,
       row = Math.floor(y / CELL) - row0;
     const from = col < 0 || row < 0 || col >= cols || row >= rows ? 255 : off[row * cols + col]!;
+    return { col, row, from };
+  };
+  const leastAt = (x: number, y: number) => (level(x, y) ?? -Infinity) + BANK_M;
+  const ground: HeightAt = (x, y) => {
+    const { col, row, from } = cellOf(x, y);
     if (from > AROUND) return raw(x, y);
-    const least = (level(x, y) ?? -Infinity) + BANK_M;
+    const least = leastAt(x, y);
     if (from > 1) return Math.max(raw(x, y), least);
     // The nearest cells of the bank count most. Far out on the water none does.
     let weight = 1e-5,
@@ -220,14 +240,22 @@ export function watersOf(
         const fade = 1 - d2 / ACROSS ** 2;
         if (fade <= 0) continue;
         const w = (fade / (d2 + 1)) ** 2;
-        sum += w * bankAt(r * cols + c);
+        sum += w * bank[r * cols + c]!;
         weight += w;
       }
     return Math.max(sum / weight, least);
   };
+  /** The cells of the water that have no shore within `QUAY`. */
+  const far = spread(open.map(Number), cells, wet, cols, QUAY - 1, low);
+  const bed: HeightAt = (x, y) => {
+    const { col, row } = cellOf(x, y);
+    const i = row * cols + col;
+    if (!far[i]) return ground(x, y);
+    const least = leastAt(x, y);
+    return Math.min(Math.max(raw(x, y), least), least + DEPTH.wideM - BANK_M);
+  };
   return {
-    level,
-    ground,
+    ...{ level, ground, bed },
     gridIn: ([ox, oy], unitM) => ({
       originM: { x: ((col0 + 0.5) * CELL - ox) * unitM, y: ((row0 + 0.5) * CELL - oy) * unitM },
       ...{ cellM: CELL * unitM, cols, rows, heights },

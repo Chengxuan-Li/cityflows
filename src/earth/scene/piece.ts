@@ -175,7 +175,11 @@ export function pieceOf(
       // What is kept stays as the importer left it.
       const city = imports ? structuredClone(imported.city) : imported.city;
       if (country) city.country = country.toLowerCase();
-      if (heights) city.terrain = pieceLand(city.geo!.origin, extentOf(city), heights);
+      if (heights)
+        city.terrain = pieceLand(
+          ...([city.geo!.origin, extentOf(city)] as const),
+          ...([waters?.bed ?? heights, waters?.ground ?? heights] as const),
+        );
       dropDemand(city);
       const others = (city.context?.features ?? []).filter((f) => f.class !== 'building');
       city.context = { ...city.context, features: [...others, ...buildingsOf(city, tiles, rules)] };
