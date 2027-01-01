@@ -1522,6 +1522,8 @@ const FALL_M = 1.5;
 const BARRIER_FALL_M = 0.1;
 /** A triangle within this of a barrier's line on both sides is cut along it. */
 const STEP_REACH_M = 12;
+/** The cells of a body whose level is told and has no step. */
+const EVEN_CELL_M = 20;
 /** Foam below a fall reaches this far downstream. */
 const FOAM_M = 8;
 /** Bank tops lie on the draped ground (the ground mesh 4 cm down, the context ground 1.5 cm
@@ -1651,6 +1653,9 @@ export function terrainWater(features: readonly ContextFeature[], terrain: Terra
 
 function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
   const ground = (p: Vec2) => terrain.surfaceAt(p.x, p.y);
+  // Where the level is told (`Terrain.waterAt`), the courses only add the steps at their barriers.
+  const { waterAt } = terrain;
+  const told = waterAt && ((p: Vec2) => waterAt(p.x, p.y) ?? ground(p));
   const bodies: TerrainBody[] = waterBodies(features).map(({ outer, holes, widthM }) => ({
     outer,
     holes,
@@ -1703,7 +1708,7 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
       return { line, cum, s, points };
     };
     let sampled = sample([...f.line]);
-    const heights = sampled.points.map(ground);
+    const heights = sampled.points.map(told ?? ground);
     const third = Math.max(1, Math.floor(heights.length / 3));
     const mean = (h: number[]) => h.reduce((a, b) => a + b, 0) / h.length;
     if (mean(heights.slice(-third)) > mean(heights.slice(0, third)) + 0.5)
@@ -1714,7 +1719,7 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
     for (const b of inBodies) bodies[b]!.still = false;
     caps.push(
       sampled.points.map(
-        (p, i) => ground(p) - bodies[at[i]! >= 0 ? at[i]! : [...inBodies][0]!]!.depthM,
+        told ?? ((p, i) => ground(p) - bodies[at[i]! >= 0 ? at[i]! : [...inBodies][0]!]!.depthM),
       ),
     );
     shores.push(sampled.points.map(() => Infinity));
@@ -1848,18 +1853,21 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
     );
 
   // Each body's shore: a still body's level, a flowing body's caps.
+  const toldKnots = told && courses.map((c, k) => c.s.map((s, i) => ({ s, y: caps[k]![i]! })));
   bodies.forEach((body, b) => {
-    for (const ring of [body.outer, ...body.holes])
-      for (const q of densify(ring, SAMPLE_M)) {
-        const cap = ground(q) - body.depthM;
-        if (body.still) body.level = Math.min(body.level, cap);
-        else {
-          const near = nearest(b, q);
-          if (!near) continue;
-          const i = sampleOf(near.course, sided(near.course, near.s, q));
-          shores[near.course]![i] = Math.min(shores[near.course]![i]!, cap);
+    if (told) for (const q of body.outer) body.level = Math.min(body.level, told(q));
+    else
+      for (const ring of [body.outer, ...body.holes])
+        for (const q of densify(ring, SAMPLE_M)) {
+          const cap = ground(q) - body.depthM;
+          if (body.still) body.level = Math.min(body.level, cap);
+          else {
+            const near = nearest(b, q);
+            if (!near) continue;
+            const i = sampleOf(near.course, sided(near.course, near.s, q));
+            shores[near.course]![i] = Math.min(shores[near.course]![i]!, cap);
+          }
         }
-      }
   });
 
   // The running minimum from each source, each course starting no higher than the ends of the
@@ -1883,7 +1891,7 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
       visiting.delete(c);
       return (levels[c] = out);
     };
-    return courses.map((_, c) => run(c));
+    return told ? limits : courses.map((_, c) => run(c));
   };
   // Each sample's cap is the lower of its own ground's and its shore's, but at a barrier: in the
   // window above it the shore's alone (the DEM smears the step over the water upstream), a sample
@@ -1907,7 +1915,7 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
   let smooth = flow(caps);
   // Each barrier's least drop (a weir's height, else 0.4 m): where the water steps less, the
   // window below it is lowered, never the water above it raised.
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 3 && !told; pass++) {
     let lowered = false;
     courses.forEach((course, k) => {
       for (const b of course.barriers) {
@@ -1933,7 +1941,7 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
   // Still water in a flowing body: the lowest level its courses reach in it, flattened.
   const stillAreas = features.filter(
     (f): f is Extract<ContextFeature, { kind: 'area' }> =>
-      f.kind === 'area' && f.class === 'water' && STILL.has(f.sub ?? ''),
+      !told && f.kind === 'area' && f.class === 'water' && STILL.has(f.sub ?? ''),
   );
   const pools: { pool: TerrainBody['pools'][number]; hits: [number, number][] }[] = [];
   for (const area of stillAreas) {
@@ -1988,7 +1996,7 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
       const limit = stop ? stop.i - 1 : c.s.length - 1;
       let j = i + 1;
       while (j < limit && c.s[j]! - c.s[i]! < POOL_M) j++;
-      if (level[i]! - level[j]! >= FALL_M) {
+      if (!told && level[i]! - level[j]! >= FALL_M) {
         knots.push({ s: c.s[i]!, y: level[j]! }, { s: c.s[j]!, y: level[j]! });
         c.falls.push({ s: c.s[i]!, top: level[i]!, foot: level[j]! });
         i = j;
@@ -2001,17 +2009,24 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
   /** The water at a point of body `b`. */
   const at = (b: number, p: Vec2): WaterPoint => {
     const body = bodies[b]!;
-    if (body.still) return { level: body.level };
+    if (body.still) return { level: told ? told(p) : body.level };
     const pool = body.pools.find((pool) => pool.inside(p));
     if (pool) return { level: pool.level };
     const near = nearest(b, p, true);
-    if (!near) return { level: body.level };
+    if (!near) return { level: told ? told(p) : body.level };
     const s = sided(near.course, near.s, p);
-    return { level: knotLevel(courses[near.course]!.knots, s), course: near.course, s };
+    const level = knotLevel(courses[near.course]!.knots, s);
+    return {
+      level: told ? told(p) + level - knotLevel(toldKnots![near.course]!, near.s) : level,
+      course: near.course,
+      s,
+    };
   };
   return {
     bodies,
     courses,
+    /** A still body may still rise and fall a little from place to place. */
+    told: !!told,
     bodyAt,
     at,
     /** The weirs, dams and lock gates, each as one line. */
@@ -2219,13 +2234,16 @@ function terrainSurfaces(
           weights.map((w) => 0.95 * w),
         );
     };
-    if (body.still) {
+    if (body.still && !model.told) {
       for (const t of triangulate([body.outer, ...body.holes]))
         lay(t.map((p) => ({ p, level: body.level })));
       return;
     }
     const area = areaD(body.outer) + body.holes.reduce((s, h) => s + areaD(h), 0);
-    const cellM = Math.min(6, Math.max(2, Math.sqrt(area / 20000)));
+    const stepped = model.courses.some((c) => c.barriers.length && c.bodies.has(b));
+    const most = model.told ? 8 : 6;
+    const cellM =
+      model.told && !stepped ? EVEN_CELL_M : Math.min(most, Math.max(2, Math.sqrt(area / 20000)));
     const known = new Map<string, SurfacePoint>();
     const pointAt = (p: Vec2) => {
       const key = `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`;

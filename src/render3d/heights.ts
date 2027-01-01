@@ -170,6 +170,7 @@ export function* heightParts(city: CompiledCity, source: CityGeometry) {
         )
       : raw,
   );
+  if (source.waterAt) terrain.waterAt = source.waterAt;
   yield;
   const water = waterUnder(features, !source.terrain, source.terrain ? terrain : undefined);
   const spans = source.terrain

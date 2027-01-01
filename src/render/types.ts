@@ -285,4 +285,6 @@ export type CityGeometry = {
   /** On terrain, a box at whose edge the ground is not graded for the roads: another scene's ground goes
    * on there (src/earth); no project has it. */
   groundMeets?: { min: Vec2; max: Vec2 };
+  /** On terrain, the level of the water (terrain.ts `waterAt`, src/earth); no project has it. */
+  waterAt?: (x: number, y: number) => number | undefined;
 };
