@@ -25,8 +25,15 @@ const { positionals, values } = parseArgs({
     commit: { type: 'boolean' },
   },
 });
+/** Of a text with a stranger's words, what is safe to print: no escape or other unseen character. */
+const printable = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => line.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '))
+    .join('\n');
+const say = (...lines: string[]) => console.log(lines.map(printable).join('\n'));
 function stop(...why: string[]): never {
-  console.error(why.join('\n'));
+  console.error(why.map(printable).join('\n'));
   process.exit(1);
 }
 const run = (program: string, ...args: string[]) =>
@@ -107,19 +114,17 @@ if (what === 'propose') {
   await write(file, { ...place, entries: [...place.entries, ...proposal.entries] });
   for (const entry of proposal.entries) {
     const { title, why, evidence, terms } = noteOf(entry);
-    console.log(`\n${entry.history.id}: ${JSON.stringify(entry.edit)}`);
-    console.log(
-      `  by ${title}\n  why: ${why}\n  evidence: ${JSON.stringify(evidence)}\n  ${terms}`,
-    );
+    say(`\n${entry.history.id}: ${JSON.stringify(entry.edit)}`);
+    say(`  by ${title}\n  why: ${why}\n  evidence: ${JSON.stringify(evidence)}\n  ${terms}`);
   }
-  for (const note of proposal.notes) console.log(`\nLook at this: ${note}`);
+  for (const note of proposal.notes) say(`\nLook at this: ${note}`);
   if (values.commit) {
     run('git', 'add', file);
     run('git', 'commit', '-m', `feat(earth): the proposal of issue ${issue.number}, not accepted`);
-    console.log(`\nCommitted on ${branch}, nothing pushed.`);
+    say(`\nCommitted on ${branch}, nothing pushed.`);
   }
-  console.log(`\nProposed in ${file}, not accepted and not drawn. To accept an entry:`);
-  console.log(`  earth-place.ts decide ${name} <id> accepted --person "Your name"`);
+  say(`\nProposed in ${file}, not accepted and not drawn. To accept an entry:`);
+  say(`  earth-place.ts decide ${name} <id> accepted --person "Your name"`);
 } else if (what === 'decide') {
   const [name, id, to] = rest;
   const file = fileOf(name);
@@ -132,5 +137,5 @@ if (what === 'propose') {
   });
   if (!moved.ok) stop(moved.reason);
   await write(file, moved.place);
-  console.log(`${id} is ${to}, in ${file}.`);
+  say(`${id} is ${to}, in ${file}.`);
 } else stop('Say propose or decide; the head of bench/earth-place.ts has the rest.');

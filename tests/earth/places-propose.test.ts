@@ -43,8 +43,14 @@ describe('an issue as the page writes it', () => {
       ['issue-7-walls', { set: { wallColours: walls } }],
     ]);
     for (const entry of entries) {
-      expect(entry).toMatchObject({ author: 'Zoë', licence: 'CC BY 4.0', evidence: 'estimate' });
-      expect(entry.history.log).toEqual([{ state: 'proposed', by: 'Zoë', date: '2027-01-02' }]);
+      expect(entry).toMatchObject({
+        author: 'Zoë (GitHub: zoe)',
+        licence: 'CC BY 4.0',
+        evidence: 'estimate',
+      });
+      expect(entry.history.log).toEqual([
+        { state: 'proposed', by: entry.author, date: '2027-01-02' },
+      ]);
     }
   });
   it('needs the blocks it is for, and a change', () => {
@@ -77,7 +83,12 @@ describe('an entry in an issue', () => {
       ...{ id: 'roof', state: 'proposed' },
       log: [{ state: 'proposed', by: 'zoe (GitHub)', date: '2027-01-02' }],
     });
-    expect(notes.join(' ')).toMatch(/called itself "accepted".*claims evidence/);
+    expect(notes.join(' ')).toMatch(/called itself.*claims evidence/);
+    // The name and the source it gives for itself do not hide where it came from.
+    expect(entries[0]!.author).toBe('zoe (GitHub)');
+    expect(entries[0]!.source).toBe(
+      'Proposal https://github.com/Chengxuan-Li/cityflows/issues/7. A photo',
+    );
   });
   it('is refused as a place file would be: a script, an id that is taken, another town', () => {
     const errors = (json: object, more = {}) => {

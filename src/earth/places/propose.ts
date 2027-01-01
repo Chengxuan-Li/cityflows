@@ -89,8 +89,11 @@ export function proposalOf(
   }
   if (!isObject(json)) return failed('The issue holds no JSON object.');
   const notes: string[] = [];
-  const author =
-    fieldOf(issue.body, 'Your name (as it should be credited)') ?? `${issue.login} (GitHub)`;
+  // The name to credit is only claimed; the login is GitHub's, and stands beside it.
+  const claimed = fieldOf(issue.body, 'Your name (as it should be credited)');
+  const author = claimed
+    ? `${claimed.slice(0, 200)} (GitHub: ${issue.login})`
+    : `${issue.login} (GitHub)`;
   const common = { author, source: `Proposal ${issue.url}`, licence: 'CC BY 4.0' };
   const log: Step[] = [{ state: 'proposed', by: author, date: issue.date }];
   const historyOf = (id: string, more: object = {}) => ({
@@ -103,14 +106,15 @@ export function proposalOf(
     const { history, ...said } = json;
     const own = isObject(history) ? history : {};
     if (own.state !== undefined && own.state !== 'proposed')
-      notes.push(`It called itself "${String(own.state).slice(0, 20)}"; it begins as proposed.`);
+      notes.push('It called itself something else than proposed; it begins as proposed.');
     const id = typeof own.id === 'string' ? own.id : `issue-${issue.number}`;
     if (said.evidence !== 'estimate' && isObject(said.affects) && 'building' in said.affects)
       notes.push('It claims evidence, and would win over the map: look at the evidence itself.');
     const entry = {
       ...said,
-      // What it was made from is the author's to say; who and when, the issue's.
-      ...{ author, licence: said.licence ?? common.licence, source: said.source ?? common.source },
+      // What it was made from is the author's to say; who, where and when, the issue's.
+      ...{ author, licence: said.licence ?? common.licence },
+      source: typeof said.source === 'string' ? `${common.source}. ${said.source}` : common.source,
       date: issue.date,
       history: historyOf(id, {
         ...(own.basedOn !== undefined && { basedOn: own.basedOn }),
