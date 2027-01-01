@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest';
+import { buildTile } from '../../src/earth/build';
+import { changedBetween } from '../../src/earth/contract';
+import { applyPlaces } from '../../src/earth/places/apply';
+import { decide, standingOf, type Claim } from '../../src/earth/places/decide';
+import { rulesByBuilding } from '../../src/earth/places/ruled';
+import { rulesFor } from '../../src/earth/rules/regional';
+import type { ContextAreaFeature } from '../../src/schema/city';
+import { pictureHash } from './freiburg-tile';
+import { street } from './made-up';
+import { area, box, made, one, place } from './places-made-up';
+
+const rules = rulesFor('DE', 'DE-BW');
+const tile = {
+  ...made,
+  features: street.map((f) => ({ ...f, ref: `made:${f.ref}` })),
+};
+const after = (...entries: Parameters<typeof place>) => applyPlaces(tile, [place(...entries)]);
+const building = (applied: ReturnType<typeof after>, ref: string) =>
+  applied.tile.features.find((f) => f.ref === `made:${ref}`) as ContextAreaFeature;
+const changed = (...entries: Parameters<typeof place>) => {
+  const [was, is] = [buildTile(tile, rules), buildTile(after(...entries).tile, rules)];
+  return was.ids.filter((_, i) => was.drawn[i] !== is.drawn[i]).map((id) => id.slice(5));
+};
+
+describe('who wins', () => {
+  const entry = one('x', 'a', { set: { heightM: 9 } });
+  const claims: Claim<number>[] = [
+    { layer: 'generator', value: 1 },
+    { layer: 'region', value: 2 },
+    { layer: 'area', value: 3, entry },
+    { layer: 'exception', value: 4, entry },
+    { layer: 'mapped', value: 5 },
+    { layer: 'correction', value: 6, entry },
+  ];
+  it('goes down the order, whatever order the claims come in', () => {
+    for (let n = claims.length; n; n--) {
+      const some = claims.slice(0, n);
+      expect(decide(some)?.value).toBe(n);
+      expect(decide([...some].reverse())?.value).toBe(n);
+    }
+    expect(decide([])).toBeUndefined();
+  });
+
+  it('with evidence an entry wins over the map, without it loses', () => {
+    const proven = after(one('h', 'b', { set: { heightM: 20 } }));
+    expect(building(proven, 'b').heightM).toBe(20);
+    const guessed = after(one('h', 'b', { set: { heightM: 20 } }, { evidence: 'estimate' }));
+    expect(building(guessed, 'b').heightM).toBe(14);
+    const { height } = guessed.standings.get('made:b')!.values;
+    expect(height).toMatchObject({ layer: 'mapped', overruled: [{ value: { heightM: 20 } }] });
+  });
+
+  it('storeys counted on a photo win over a mapped height, and are not lost beside it', () => {
+    const b = building(after(one('s', 'b', { set: { levels: 2 } })), 'b');
+    expect(b).toMatchObject({ levels: 2 });
+    expect(b).not.toHaveProperty('heightM');
+    // The other way round the map's storeys stay, for the windows.
+    const tall = building(after(one('s', 'b', { set: { heightM: 13 } })), 'b');
+    expect(tall).toMatchObject({ heightM: 13, levels: 4 });
+  });
+
+  it('keeps both of two that differ, draws the one that was accepted first, and says so', () => {
+    const [first, second] = [
+      one('r1', 'a', { set: { roof: { shape: 'gabled' } } }, { accepted: '2027-01-02' }),
+      one('r2', 'a', { set: { roof: { shape: 'mansard' } } }, { accepted: '2027-01-05' }),
+    ];
+    for (const entries of [
+      [first, second],
+      [second, first],
+    ] as const) {
+      const applied = after(...entries);
+      expect(building(applied, 'a').roof?.shape).toBe('gabled');
+      const shape = applied.standings.get('made:a')!.values['roof.shape']!;
+      expect(shape.entry?.history.id).toBe('r1');
+      expect(shape.conflict?.map(({ entry }) => entry?.history.id)).toEqual(['r2']);
+    }
+    // The same said twice is no conflict, nor are two different fields.
+    const agreed = after(first, one('r3', 'a', { set: { roof: { shape: 'gabled' } } }));
+    expect(agreed.standings.get('made:a')!.values['roof.shape']).not.toHaveProperty('conflict');
+    const apart = after(first, one('r4', 'a', { set: { colour: '#aabbcc' } }));
+    for (const value of Object.values(apart.standings.get('made:a')!.values))
+      expect(value).not.toHaveProperty('conflict');
+  });
+
+  it('draws no entry that is only proposed, or was replaced', () => {
+    const edit = { set: { heightM: 30 } };
+    for (const state of ['proposed', 'replaced'] as const)
+      expect(after(one('p', 'a', edit, { state })).tile).toBe(tile);
+    expect(building(after(one('p', 'a', edit, { state: 'locked' })), 'a').heightM).toBe(30);
+  });
+
+  it('gives a cleared field back to the map, else to the generator, over every rule', () => {
+    const roofs = area('roofs', { set: { roofShapes: { mansard: 1 }, roofPitchDeg: 50 } });
+    const clear = one('c', 'a', { clear: ['roof.shape', 'heightM'] });
+    const applied = after(roofs, clear);
+    const own = rulesByBuilding(applied.tile, rules)('made:a');
+    expect(own).toMatchObject({ roofShapes: {}, apartmentRoofShapes: {}, roofPitchDeg: 50 });
+    expect(own.defaultHeightM).toBe(10);
+    // `b` has a mapped height, and keeps it.
+    expect(building(after(one('c', 'b', { clear: ['heightM'] })), 'b').heightM).toBe(14);
+  });
+});
+
+describe('an area', () => {
+  it('changes the buildings within it and no other', () => {
+    const walls = { set: { wallColours: [{ colour: '#224466', share: 1 }] } };
+    // `a`, `b` and `c` stand in the box, `d` has its middle outside.
+    expect(changed(area('walls', walls, { where: box(-5, -5, 75, 20) }))).toEqual(['a', 'b', 'c']);
+  });
+
+  it('lets through only what its filter does', () => {
+    const edit = { set: { wallColours: [{ colour: '#224466', share: 1 }] } };
+    const reached = (only: object) => [...after(area('f', edit, { only })).standings.keys()].sort();
+    expect(reached({ kinds: ['office'] })).toEqual(['made:d']);
+    expect(reached({ groundM2: [0, 130] })).toEqual(['made:a', 'made:b', 'made:c']);
+    // By the map's height; what has none is not let through.
+    expect(reached({ heightM: [13, 20] })).toEqual(['made:b', 'made:d']);
+    expect(reached({ kinds: ['untagged'], heightM: [13, 20] })).toEqual(['made:b']);
+  });
+
+  it('leaves a building its own entries when its rule is revised', () => {
+    const own = one('own', 'a', { set: { colour: '#aa3311', roof: { shape: 'hipped' } } });
+    const rule = (colour: string) =>
+      area('rule', { set: { wallColours: [{ colour, share: 1 }], roofShapes: { gabled: 1 } } });
+    const [v1, v2] = ['#224466', '#99aa55'].map((colour) => after(rule(colour), own));
+    expect(building(v1!, 'a')).toEqual(building(v2!, 'a'));
+    const [one1, two] = [v1!, v2!].map(({ tile }) => buildTile(tile, rules));
+    const followed = one1!.ids.filter((_, i) => one1!.drawn[i] !== two!.drawn[i]);
+    expect(followed).toContain('made:c');
+    expect(followed).not.toContain('made:a');
+  });
+
+  it('is in conflict with another area for a building in both, for the same rule alone', () => {
+    const [a, b] = [30, 45].map((roofPitchDeg, i) =>
+      area(`p${i}`, { set: { roofPitchDeg } }, { accepted: `2027-01-0${i + 2}` }),
+    );
+    const standing = after(a!, b!).standings.get('made:a')!;
+    expect(standing.rules.roofPitchDeg).toMatchObject({ value: 30, conflict: [{ value: 45 }] });
+    const c = area('c', { set: { roofColours: [] } });
+    expect(after(a!, c).standings.get('made:a')!.rules.roofPitchDeg).not.toHaveProperty('conflict');
+  });
+});
+
+describe('the tile that is built', () => {
+  it('is the same to the byte without entries, and the one that was given is never changed', () => {
+    const before = structuredClone(tile);
+    const applied = after(one('h', 'b', { set: { heightM: 20, roof: { colour: '#883322' } } }));
+    expect(tile).toEqual(before);
+    expect(pictureHash(buildTile(after().tile, rules))).toBe(pictureHash(buildTile(tile, rules)));
+    expect(changedBetween(buildTile(tile, rules), buildTile(applied.tile, rules))).toBe(1);
+  });
+
+  it('with one edit for every building is what the edited rules give', () => {
+    const edit = { set: { roofPitchDeg: 50, wallColours: [{ colour: '#224466', share: 1 }] } };
+    const all = { ...tile, edits: [{ edit, refs: tile.features.map(({ ref }) => ref!) }] };
+    const edited = rulesByBuilding(all, rules)('made:a');
+    expect(pictureHash(buildTile(all, rules))).toBe(pictureHash(buildTile(tile, edited)));
+  });
+
+  it('leaves the roof shape open where an entry gives a roof only a colour', () => {
+    const applied = after(one('c', 'a', { set: { roof: { colour: '#883322' } } }));
+    expect(applied.tile.roofShapeUnmapped).toEqual(['made:a']);
+    const shaped = after(one('c', 'a', { set: { roof: { shape: 'flat' } } }));
+    expect(shaped.tile.roofShapeUnmapped).toBeUndefined();
+  });
+});
+
+it('a shape that was only filled in is no claim of the map', () => {
+  const roofed = { ...street[0]!, roof: { shape: 'flat' as const, colour: '#111111' } };
+  expect(standingOf(roofed, [], true).values['roof.shape']).toBeUndefined();
+  expect(standingOf(roofed, [], false).values['roof.shape']?.layer).toBe('mapped');
+});

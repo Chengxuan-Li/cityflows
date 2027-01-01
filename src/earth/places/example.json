@@ -1,0 +1,156 @@
+{
+  "format": "earth-place-draft-1",
+  "name": "Exampleton (made up: no such buildings, nothing of this is drawn)",
+  "area": [
+    [10.0, 50.0],
+    [10.01, 50.0],
+    [10.01, 50.006],
+    [10.0, 50.006]
+  ],
+  "entries": [
+    {
+      "affects": {
+        "area": [
+          [10.001, 50.001],
+          [10.005, 50.001],
+          [10.005, 50.003],
+          [10.001, 50.003]
+        ],
+        "only": { "kinds": ["house", "untagged"], "groundM2": [50, 300] }
+      },
+      "edit": {
+        "set": { "roofShapes": { "gabled": 0.8, "hipped": 0.2 }, "roofPitchDeg": 42 },
+        "clear": ["wallColours"]
+      },
+      "why": "Steep gables on nearly all houses of these blocks; the walls have no common colour",
+      "evidence": [
+        {
+          "what": "Aerial image of 2024: 31 of 38 houses have gables",
+          "url": "https://example.org/aerial/2024",
+          "credit": "State survey, dl-de/by-2-0"
+        }
+      ],
+      "author": "Ada Example with gpt-0.0-example",
+      "source": "Official aerial image, 2024",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "mill-lane-rule",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "roofPitchDeg 50",
+            "why": "Ridges came out a storey higher than in the photos"
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          { "state": "proposed", "by": "Ada Example with gpt-0.0-example", "date": "2027-01-02" },
+          { "state": "accepted", "by": "Ben Example", "person": true, "date": "2027-01-03" }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/00000000-0000-0000-0000-000000000001",
+          "osm": "osm:way/1",
+          "outline": [
+            [10.002, 50.002],
+            [10.00214, 50.002],
+            [10.00214, 50.00209],
+            [10.002, 50.00209]
+          ]
+        }
+      },
+      "edit": {
+        "set": {
+          "levels": 3,
+          "colour": "#8a4b3a",
+          "roof": { "shape": "hipped", "colour": "#50545a" }
+        }
+      },
+      "why": "Three storeys of red brick under a hipped slate roof, unlike its neighbours",
+      "evidence": [
+        {
+          "what": "Street side in May 2023: three rows of windows, no gable",
+          "url": "https://commons.wikimedia.org/wiki/File:Example.jpg",
+          "credit": "C. Example, CC BY-SA 4.0"
+        }
+      ],
+      "author": "Ada Example with gpt-0.0-example",
+      "source": "Photo on Wikimedia Commons",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "mill-lane-4",
+        "basedOn": null,
+        "rejected": [],
+        "state": "proposed",
+        "log": [
+          { "state": "proposed", "by": "Ada Example with gpt-0.0-example", "date": "2027-01-02" }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/00000000-0000-0000-0000-000000000002",
+          "outline": [
+            [10.003, 50.002],
+            [10.0032, 50.002],
+            [10.0032, 50.0022],
+            [10.003, 50.0022]
+          ]
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "round-tower.glb",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "heightM": 24
+        }
+      },
+      "why": "A round tower with a spiral stair outside: no field says that",
+      "evidence": "estimate",
+      "author": "Ada Example with gpt-0.0-example",
+      "source": "Own model after a description",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "round-tower",
+        "basedOn": null,
+        "rejected": [{ "tried": "a dome by values", "why": "The stair was lost" }],
+        "state": "proposed",
+        "log": [
+          { "state": "proposed", "by": "Ada Example with gpt-0.0-example", "date": "2027-01-02" }
+        ]
+      }
+    },
+    {
+      "affects": { "junction": { "osm": "osm:node/1", "at": [10.004, 50.0025] } },
+      "edit": {
+        "set": {
+          "control": "stop",
+          "minorWays": ["osm:way/2"],
+          "crossings": [{ "way": "osm:way/3", "crossing": true }]
+        }
+      },
+      "why": "Stop signs on the side street only, and a marked crossing over the main one",
+      "evidence": "estimate",
+      "author": "Ada Example with gpt-0.0-example",
+      "source": "Remembered from a visit",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "mill-lane-high-street",
+        "basedOn": null,
+        "rejected": [],
+        "state": "proposed",
+        "log": [
+          { "state": "proposed", "by": "Ada Example with gpt-0.0-example", "date": "2027-01-02" }
+        ]
+      }
+    }
+  ]
+}

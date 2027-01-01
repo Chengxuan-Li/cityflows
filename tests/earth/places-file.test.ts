@@ -1,0 +1,223 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { frameOf } from '../../src/earth/contract';
+import { applyPlaces } from '../../src/earth/places/apply';
+import { matchBuilding, overlap } from '../../src/earth/places/match';
+import { move, reversals } from '../../src/earth/places/move';
+import { readPlace } from '../../src/earth/places/read';
+import type { Place } from '../../src/earth/places/types';
+import type { ContextAreaFeature } from '../../src/schema/city';
+import { building, tile } from './made-up';
+import { area, box, one, place } from './places-made-up';
+
+const example = readFileSync(
+  new URL('../../src/earth/places/example.json', import.meta.url),
+  'utf8',
+);
+const errorsOf = (json: unknown) => {
+  const read = readPlace(json);
+  return read.ok ? [] : read.errors;
+};
+
+describe('a place file', () => {
+  it('is read as it was written: the example holds each kind of entry', () => {
+    const read = readPlace(example);
+    expect(errorsOf(example)).toEqual([]);
+    expect(read.ok && read.place).toEqual(JSON.parse(example));
+    const kinds = (read as { place: Place }).place.entries.map(({ affects, edit }) =>
+      'model' in edit ? 'model' : Object.keys(affects)[0],
+    );
+    expect(new Set(kinds)).toEqual(new Set(['area', 'building', 'model', 'junction']));
+  });
+
+  const good = () =>
+    JSON.parse(
+      JSON.stringify(
+        place(
+          area('rule', { set: { roofPitchDeg: 30 } }),
+          one('roof', 'a', { set: { roof: { shape: 'gabled' } } }),
+        ),
+      ),
+    ) as { entries: Record<string, never>[] } & Record<string, unknown>;
+  type Any = Record<string, Record<string, unknown>>;
+  const broken = (change: (rule: Any, roof: Any, file: Record<string, unknown>) => void) => {
+    const file = good();
+    change(file.entries[0] as unknown as Any, file.entries[1] as unknown as Any, file);
+    return errorsOf(file).join(' ');
+  };
+  it.each<[string, Parameters<typeof broken>[0], RegExp]>([
+    ['another format', (_, __, file) => (file.format = 'x'), /format/],
+    ['an unknown field', (rule) => (rule.script = {}), /script/],
+    ['an unknown rule', (rule) => (rule.edit = { set: { chimneys: 2 } }), /chimneys/],
+    ['a field of a building in an area', (rule) => (rule.edit = { set: { colour: 1 } }), /colour/],
+    [
+      'a rule in a building',
+      (_, roof) => (roof.edit = { set: { wallColours: [] } }),
+      /wallColours/,
+    ],
+    ['an edit that changes nothing', (_, roof) => (roof.edit = { set: {} }), /nothing/],
+    [
+      'a field both set and cleared',
+      (_, roof) => (roof.edit = { set: { heightM: 9 }, clear: ['heightM'] }),
+      /both/,
+    ],
+    ['a colour that is CSS', (_, roof) => (roof.edit = { set: { colour: 'url(//x)' } }), /colour/],
+    ['a material nobody draws', (_, r) => (r.edit = { set: { material: 'cheese' } }), /material/],
+    ['a height over the limit', (_, roof) => (roof.edit = { set: { heightM: 999 } }), /heightM/],
+    [
+      'a model from elsewhere',
+      (_, r) => (r.edit = { model: { file: '../x.glb', sha256: 'a'.repeat(64), heightM: 9 } }),
+      /file/,
+    ],
+    ['evidence in other words', (_, r) => Object.assign(r, { evidence: 'trust me' }), /estimate/],
+    [
+      'a script as evidence',
+      (_, r) => Object.assign(r, { evidence: [{ what: 'x', url: 'javascript:1' }] }),
+      /https/,
+    ],
+    ['two entries with one id', (rule) => (rule.history!.id = 'roof'), /twice/],
+    ['a base that is not there', (_, roof) => (roof.history!.basedOn = 'gone'), /gone/],
+    [
+      'a state the log does not end in',
+      (r) => (r.history!.state = 'locked'),
+      /last one of the log/,
+    ],
+    [
+      'one who accepts their own',
+      (rule) => ((rule.history!.log as { by: string }[])[1]!.by = 'Agent One'),
+      /accepted by the run/,
+    ],
+    [
+      'an area as large as a country',
+      (r) =>
+        (r.affects!.area = [
+          [0, 0],
+          [9, 0],
+          [9, 9],
+        ]),
+      /large/,
+    ],
+  ])('is refused with a reason: %s', (_, change, reason) => {
+    expect(broken(() => {})).toBe('');
+    expect(broken(change)).toMatch(reason);
+  });
+});
+
+describe('finding a building again', () => {
+  const square = (ref: string, x: number, more: Partial<ContextAreaFeature> = {}) =>
+    building(ref, x, 0, 10, 10, more);
+  const ring = square('', 0).rings[0]!;
+  const mark = { ref: 'overture:building/1', osm: 'osm:way/7', outline: [] };
+  const osm = { sources: { rings: { source: 'osm:way/7' } } };
+
+  it('goes by the id first, then by the map object, then by where it stands', () => {
+    const [byRef, byOsm, there] = [square(mark.ref, 1), square('new', 1, osm), square('near', 0)];
+    expect(matchBuilding(mark, ring, [there, byOsm, byRef])).toMatchObject({ by: 'ref' });
+    expect(matchBuilding(mark, ring, [there, byOsm])).toMatchObject({ by: 'osm', found: byOsm });
+    const last = matchBuilding(mark, ring, [there]);
+    expect(last).toMatchObject({ by: 'overlap', found: there });
+    expect(last.note).toMatch(/now near/);
+  });
+  it('tells that it is not sure, and takes none', () => {
+    for (const [buildings, note] of [
+      [[], /no building/],
+      // Split into two halves; one that stands half aside; an id that went elsewhere.
+      [[building('l', 0, 0, 5, 10), building('r', 5, 0, 5, 10)], /surely/],
+      [[square('aside', 4)], /surely/],
+      [[square(mark.ref, 400), square('near', 0)], /elsewhere/],
+    ] as const)
+      expect(matchBuilding(mark, ring, buildings)).toEqual({
+        note: expect.stringMatching(note) as string,
+      });
+  });
+  it('tells of an outline that was drawn anew', () => {
+    const wider = building(mark.ref, 0, 0, 16, 10);
+    expect(overlap(ring, wider.rings[0]!)).toBeCloseTo(0.625, 3);
+    expect(matchBuilding(mark, ring, [wider])).toMatchObject({ found: wider, note: /62%|63%/ });
+  });
+  it('of an entry that fits no building, none is drawn and it is told', () => {
+    const { told, tile: made } = applyPlaces(tile([building('made:z', 500, 500, 10, 10)]), [
+      place(one('lost', 'a', { set: { heightM: 30 } })),
+    ]);
+    expect(told).toEqual([{ entry: 'lost', what: 'missing', note: 'no building stands there' }]);
+    expect(made.features[0]).not.toHaveProperty('heightM');
+  });
+});
+
+describe('the way of an entry', () => {
+  const start = place(
+    area('rule', { set: { roofPitchDeg: 30 } }, { state: 'proposed' }),
+    area('rule-2', { set: { roofPitchDeg: 40 } }, { state: 'proposed', basedOn: 'rule' }),
+    one('roof', 'a', { set: { roof: { shape: 'gabled' } } }),
+    one('rival', 'a', { set: { roof: { shape: 'hipped' } } }, { basedOn: 'roof' }),
+  );
+  const day = (n: number) => `2027-02-0${n}`;
+  const go = (
+    place: Place,
+    ...step: Parameters<typeof move> extends [Place, ...infer R] ? R : never
+  ) => {
+    const moved = move(place, ...step);
+    if (!moved.ok) throw new Error(moved.reason);
+    return moved.place;
+  };
+  const stateOf = (place: Place, id: string) =>
+    place.entries.find(({ history }) => history.id === id)!.history.state;
+
+  it('needs another than its author to be accepted', () => {
+    expect(move(start, 'rule', 'accepted', { by: 'Agent One', date: day(1) })).toMatchObject({
+      ok: false,
+    });
+    const taken = go(start, 'rule', 'accepted', { by: 'Agent Two', date: day(1) });
+    expect(stateOf(taken, 'rule')).toBe('accepted');
+    expect(stateOf(start, 'rule')).toBe('proposed');
+    expect(errorsOf(JSON.stringify(taken))).toEqual([]);
+  });
+  it('lets a revision take the place of an area rule, and no rival that of a building’s entry', () => {
+    const taken = go(start, 'rule', 'accepted', { by: 'Agent Two', date: day(1) });
+    const by = { by: 'Agent Two', date: day(2) };
+    expect(move(taken, 'rule', 'replaced', by)).toMatchObject({ ok: false });
+    expect(stateOf(go(taken, 'rule', 'replaced', { ...by, for: 'rule-2' }), 'rule')).toBe(
+      'replaced',
+    );
+    expect(move(start, 'roof', 'replaced', { ...by, for: 'rival' })).toMatchObject({ ok: false });
+    expect(stateOf(go(start, 'roof', 'replaced', { ...by, person: true }), 'roof')).toBe(
+      'replaced',
+    );
+  });
+  it('locks an entry at its second reversal, still drawn, until a person decides', () => {
+    const to = (place: Place, state: 'accepted' | 'replaced', n: number) =>
+      go(place, 'rule', state, { by: 'Agent Two', date: day(n), for: 'rule-2' });
+    const back = to(to(to(start, 'accepted', 1), 'replaced', 2), 'accepted', 3);
+    expect(reversals(back.entries[0]!)).toBe(1);
+    const locked = to(back, 'replaced', 4);
+    expect(stateOf(locked, 'rule')).toBe('locked');
+    const again = { by: 'Agent Two', date: day(5) };
+    expect(move(locked, 'rule', 'replaced', again)).toMatchObject({ ok: false });
+    expect(stateOf(go(locked, 'rule', 'replaced', { ...again, person: true }), 'rule')).toBe(
+      'replaced',
+    );
+  });
+});
+
+it('an area over the edge of a tile reaches the buildings on both sides', () => {
+  const here = tile([building('made:w', 0, 0, 10, 10)]);
+  const { sideM } = here.frame;
+  const id = { ...here.tile, x: here.tile.x + 1 };
+  const next = {
+    ...{ ...here, tile: id, frame: frameOf(id) },
+    features: [building('made:e', -sideM / 2 + 5, 0, 10, 10)],
+  };
+  const over = area(
+    'over',
+    { set: { roofPitchDeg: 40 } },
+    { where: box(-50, -50, sideM / 2 + 50, 50) },
+  );
+  const town = { ...place(over), area: box(-50, -50, sideM / 2 + 50, 50) };
+  for (const [of, ref] of [
+    [here, 'made:w'],
+    [next, 'made:e'],
+  ] as const)
+    expect(applyPlaces(of, [town]).tile.edits).toEqual([
+      { edit: { set: { roofPitchDeg: 40 } }, refs: [ref] },
+    ]);
+});
