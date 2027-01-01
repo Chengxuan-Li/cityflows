@@ -58,11 +58,11 @@ export function takeSwitch(hash: string): Kept | undefined {
 
 const sentences: Record<keyof (Left & Lacks), string> = {
   comparing: 'Compare works in the editor only.',
-  card: 'A click on a building explains it in the editor only.',
-  model: 'Your model is not kept: drop its file again in the editor.',
+  card: 'Building cards are in the editor only.',
+  model: 'Drop your model again in the editor.',
   look: 'Look and Show work in the detailed view only.',
   plain: 'On this device the streets stay plain.',
-  white: 'All white, under Look, hides the colours of your rules.',
+  white: 'All white hides your rules’ colours.',
 };
 export const REFUSED = 'The detailed view cannot be shown here.';
 

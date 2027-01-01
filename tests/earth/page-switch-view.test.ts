@@ -65,11 +65,11 @@ describe('what goes along', () => {
 describe('the line after a switch', () => {
   it.each([
     ['comparing', /^Compare .*editor only\.$/],
-    ['card', /^A click on a building .*editor only\.$/],
-    ['model', /^Your model is not kept/],
+    ['card', /^Building cards .*editor only\.$/],
+    ['model', /^Drop your model again/],
     ['look', /^Look and Show .*detailed view only\.$/],
     ['plain', /^On this device the streets stay plain\.$/],
-    ['white', /colours of your rules\.$/],
+    ['white', /^All white hides .*colours\.$/],
   ] as const)('names %s', (what, line) => expect(notShown({ [what]: true })).toMatch(line));
 
   it('is empty where nothing is missing, and one line for more', () => {
