@@ -74,6 +74,7 @@ import { RULES_ZOOM, wireRules } from './rules-wire';
 import { turnGlobe, type Turning } from './idle-turn';
 import { bindSearch, remembering } from './search';
 import { keepSwitch, notShown, REFUSED, SWITCHED, takeSwitch, wireSwitch } from './switch-view';
+import { showSimulated } from './simulated';
 import { LEVELS, nearOnly, sparing } from './tile-levels';
 import { wireTerrain } from './terrain';
 import { atItsCentre } from './town-centre';
@@ -464,6 +465,7 @@ function tell() {
   element('retry').hidden = !givenUp || nextMs !== undefined || waits || !!bound;
   wait.waiting = opens || ((waits || nextMs !== undefined) && !town.report().tiles);
   element('slow').hidden = !wait.isLong;
+  showSimulated(element('simulated'), bound ?? viewOf());
 }
 
 const discNow = () =>
