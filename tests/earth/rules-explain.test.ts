@@ -7,7 +7,7 @@ import {
   type TileFeatures,
 } from '../../src/earth/contract';
 import { applyEdit, current, named, plain } from '../../src/earth/rules';
-import { explainBuilding } from '../../src/earth/rules/explain';
+import { explainBuilding, type By } from '../../src/earth/rules/explain';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { freiburgTile } from './freiburg-tile';
 
@@ -24,8 +24,8 @@ it('says of each value whether the map, the rules or the generator gave it', () 
   for (const [b, { heightM, roofShape, wallColour }] of said) {
     expect(heightM.from === 'mapped').toBe((b.heightM ?? b.levels) !== undefined);
     if (b.roof && b.roof.shape !== 'flat')
-      expect(roofShape).toEqual({ value: b.roof.shape, from: 'mapped' });
-    if (b.colour) expect(wallColour).toEqual({ value: b.colour, from: 'mapped' });
+      expect(roofShape).toMatchObject({ value: b.roof.shape, from: 'mapped' });
+    if (b.colour) expect(wallColour).toMatchObject({ value: b.colour, from: 'mapped' });
     if (wallColour.from === 'rule')
       expect(plain.wallColours.map(({ colour }) => colour)).toContain(wallColour.value);
   }
@@ -64,34 +64,58 @@ describe('the reason of a rule', () => {
     rings: [corners.map(([x, y]) => ({ x, y }))],
   });
 
+  const by = { layer: 'region', ...reason };
+
   it('is told of each value it drew, and of no other', () => {
     const set = { defaultHeightM: 7, roofShapes: { gabled: 1 }, roofPitchDeg: 40 };
     const said = edited({ set, ...reason }, bare('house'));
-    expect(said.heightM).toEqual({ value: 7, from: 'rule', reason });
-    expect(said.roofShape).toEqual({ value: 'gabled', from: 'rule', reason });
-    expect(said.roofPitchDeg).toEqual({ value: 40, from: 'rule', reason });
-    expect(said.wallColour).not.toHaveProperty('reason');
+    expect(said.heightM).toEqual({ value: 7, from: 'rule', by });
+    expect(said.roofShape).toEqual({ value: 'gabled', from: 'rule', by });
+    expect(said.roofPitchDeg).toEqual({ value: 40, from: 'rule', by });
+    // The set's own author made this one, and gave no reason.
+    expect(said.wallColour.by).toEqual({ layer: 'region', author: plain.author });
   });
 
   it('is that of the blocks for a block, and of flat roofs for a flat one', () => {
     const houses = { set: { defaultHeightM: 7, roofShapes: { gabled: 1 } }, ...reason };
-    expect(edited(houses, bare('apartments')).heightM).not.toHaveProperty('reason');
+    expect(edited(houses, bare('apartments')).heightM.by).not.toHaveProperty('why');
     const flat = [{ colour: '#aaaaaa', share: 1 }];
     const set = { apartmentRoofShapes: { flat: 1 }, apartmentHeightM: 20, flatRoofColours: flat };
     const said = edited({ set, ...reason }, bare('apartments'));
-    expect(said.heightM).toEqual({ value: 20, from: 'rule', reason });
-    expect(said.roofShape).toEqual({ value: 'flat', from: 'rule', reason });
-    expect(said.roofColour).toEqual({ value: '#aaaaaa', from: 'rule', reason });
+    expect(said.heightM).toEqual({ value: 20, from: 'rule', by });
+    expect(said.roofShape).toEqual({ value: 'flat', from: 'rule', by });
+    expect(said.roofColour).toEqual({ value: '#aaaaaa', from: 'rule', by });
   });
 
   it('is none of a mapped value, nor where a rule was cleared', () => {
     const tall = { ...bare('house'), heightM: 31 };
     expect(edited({ set: { defaultHeightM: 7 }, ...reason }, tall).heightM).toEqual({
-      ...{ value: 31, from: 'mapped' },
+      ...{ value: 31, from: 'mapped', by: { layer: 'mapped' } },
     });
     const cleared = edited({ clear: ['defaultHeightM', 'wallColours'], ...reason }, bare('house'));
-    expect(cleared.heightM).toEqual({ value: 10, from: 'generator' });
-    expect(cleared.wallColour).toEqual({ from: 'generator' });
+    const own = { from: 'generator', by: { layer: 'generator' } };
+    expect(cleared.heightM).toEqual({ value: 10, ...own });
+    expect(cleared.wallColour).toEqual(own);
+  });
+
+  it('is asked of who decided, once for each value, where someone knows', () => {
+    const asked: unknown[][] = [];
+    const area: By = { layer: 'area', author: 'Zoë', why: 'Slate', evidence: 'estimate' };
+    const house = { ...bare('house'), heightM: 31 };
+    const rules = named({ ...plain, roofShapes: { flat: 1 } });
+    const said = explainBuilding(house, rules, tile, (...value) => {
+      asked.push(value);
+      return value[0] === 'roofColour' ? area : undefined;
+    });
+    expect(asked).toEqual([
+      ['heightM', 'mapped', true],
+      ['roofShape', 'rule', true],
+      ['roofPitchDeg', said.roofPitchDeg.from, true],
+      ['roofColour', 'rule', true],
+      ['wallColour', said.wallColour.from, true],
+    ]);
+    expect(said.roofColour.by).toBe(area);
+    expect(said.roofShape.by).toEqual({ layer: 'region', author: plain.author });
   });
 });
 
@@ -117,7 +141,7 @@ describe('a roof whose shape was filled in', () => {
 
   it('in a part, is the mapped one of the building, whatever the rules say', () => {
     for (const rules of [flat, gabled, current])
-      expect(shapeOf(building({ shape: 'hipped' }), rules, ['p'])).toEqual({
+      expect(shapeOf(building({ shape: 'hipped' }), rules, ['p'])).toMatchObject({
         ...{ value: 'hipped', from: 'mapped' },
       });
   });
@@ -129,8 +153,8 @@ describe('a roof whose shape was filled in', () => {
       [outline, ['o', 'p']],
       [{ ...outline, parts: undefined }, ['o']],
     ] as const) {
-      expect(shapeOf(b, gabled, [...open])).toEqual({ value: 'gabled', from: 'rule' });
-      expect(shapeOf(b, flat, [...open])).toEqual({ value: 'flat', from: 'rule' });
+      expect(shapeOf(b, gabled, [...open])).toMatchObject({ value: 'gabled', from: 'rule' });
+      expect(shapeOf(b, flat, [...open])).toMatchObject({ value: 'flat', from: 'rule' });
       expect(shapeOf(b, current, [...open]).from).toBe('generator');
     }
   });
@@ -138,9 +162,9 @@ describe('a roof whose shape was filled in', () => {
   it('leaves a mapped part alone, whatever its outline lacks', () => {
     const b = building({ shape: 'flat', colour: '#334455' });
     b.parts![0]!.roof = { shape: 'pyramidal' };
-    expect(shapeOf(b, flat, ['o'])).toEqual({ value: 'pyramidal', from: 'mapped' });
+    expect(shapeOf(b, flat, ['o'])).toMatchObject({ value: 'pyramidal', from: 'mapped' });
     // Mapped as flat, and so not listed.
     b.parts![0]!.roof = { shape: 'flat' };
-    expect(shapeOf(b, gabled, ['o'])).toEqual({ value: 'flat', from: 'mapped' });
+    expect(shapeOf(b, gabled, ['o'])).toMatchObject({ value: 'flat', from: 'mapped' });
   });
 });
