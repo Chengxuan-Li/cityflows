@@ -329,6 +329,20 @@ float bodyAt(bool heaped, float depth, float c, float T, float h, float s) {
   return clamp(ramp, 0.0, 1.0) * (0.5 + 0.5 * deckAt(c, s));
 }`;
 
+/** Cirrus filaments (`fibresAt`), from the noise `cloudNoise`. TASK-744's tiled clouds draw the same
+ * cirrus. */
+export const cloudFibresGlsl = `// Cirrus filaments: the noise stretched some ten times along the wind's heading, so the streaks
+// lie along the shear, as fallstreaks do. Two readings whose tiles across the wind (2.3 km and
+// 830 m) do not divide, so the filaments do not repeat as a comb; lod is the mip level for the
+// finer one.
+float fibresAt(vec2 xz, float y, float heading, float lod) {
+  vec2 a = vec2(cos(heading), sin(heading));
+  float along = dot(xz, a), across = a.x * xz.y - a.y * xz.x;
+  float broad = textureLod(cloudNoise, vec3(along / 21000.0, y / 2400.0, across / 2300.0), lod - 1.5).r;
+  float fine = textureLod(cloudNoise, vec3(along / 7900.0 + 0.37, y / 1700.0, across / 830.0), lod).g;
+  return smoothstep(0.38, 0.6, broad) * smoothstep(0.25, 0.65, fine);
+}`;
+
 // The weather map: the plane round the camera mapped onto a disc, d / (|d| + WEATHER_REACH), so a
 // texel is fine near the camera and coarser with distance, as a pixel's footprint grows. Its
 // channels: each layer's coverage (red, green, blue: layers 0 to 2, 0 to 1) and the low layer's
@@ -412,17 +426,7 @@ float shapeAt(vec3 q, float tile, float lod) {
   return clamp((m - 0.348) / 0.284, 0.0, 1.0);
 }
 ${cloudBodyGlsl}
-// Cirrus filaments: the noise stretched some ten times along the wind's heading, so the streaks
-// lie along the shear, as fallstreaks do. Two readings whose tiles across the wind (2.3 km and
-// 830 m) do not divide, so the filaments do not repeat as a comb; lod is the mip level for the
-// finer one.
-float fibresAt(vec2 xz, float y, float heading, float lod) {
-  vec2 a = vec2(cos(heading), sin(heading));
-  float along = dot(xz, a), across = a.x * xz.y - a.y * xz.x;
-  float broad = textureLod(cloudNoise, vec3(along / 21000.0, y / 2400.0, across / 2300.0), lod - 1.5).r;
-  float fine = textureLod(cloudNoise, vec3(along / 7900.0 + 0.37, y / 1700.0, across / 830.0), lod).g;
-  return smoothstep(0.38, 0.6, broad) * smoothstep(0.25, 0.65, fine);
-}
+${cloudFibresGlsl}
 // The share of the sun's light the layers above layer i leave at p: each one's coverage where the
 // sun's ray crosses its middle, through its depth at a third of its extinction (the light scattered
 // many times goes further, as in the march toward the sun below).
