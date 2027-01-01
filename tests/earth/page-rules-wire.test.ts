@@ -34,6 +34,7 @@ class Part extends EventTarget {
   textContent = '';
   innerHTML = '';
   ariaBusy = '';
+  ariaExpanded = '';
   disabled = false;
   private readonly parts = new Map<string, Part>();
   querySelector(name: string) {
@@ -42,7 +43,15 @@ class Part extends EventTarget {
   querySelectorAll() {
     return [];
   }
-  toggleAttribute() {}
+  private readonly attributes = new Set<string>();
+  hasAttribute(name: string) {
+    return this.attributes.has(name);
+  }
+  toggleAttribute(name: string, on = !this.attributes.has(name)) {
+    if (on) this.attributes.add(name);
+    else this.attributes.delete(name);
+    return on;
+  }
   focus() {}
 }
 
@@ -244,6 +253,16 @@ const claim = `says: by ${packTerms.author}; ${given}`;
 const theirs = `${own.name} (a visitor’s)`;
 const regional = `Regional style: ${own.name}`;
 
+it('opens and closes what a phone keeps behind "Details"', async () => {
+  const { element } = await setUp();
+  const details = element.querySelector('.side-details');
+  for (const open of [true, false]) {
+    details.dispatchEvent(new Event('click'));
+    expect(element.hasAttribute('data-details')).toBe(open);
+    expect(details.ariaExpanded).toBe(`${open}`);
+  }
+});
+
 it('titles rules by where they came from, whatever they claim', async () => {
   const { wire, element } = await setUp();
   const said = () =>
@@ -386,6 +405,18 @@ describe('undo and redo', () => {
     expect(said()).toBe('Redone: house height');
     drag(higher(30));
     expect([can(), said()]).toEqual([[true, false], '']);
+  });
+
+  it('gives its buttons a row of a phone once there is something to take back', async () => {
+    const { wire, element } = await setUp();
+    const empty = () => element.querySelector('.side-history').hasAttribute('data-none');
+    expect(empty()).toBe(true);
+    panel.change!(higher(20));
+    expect(empty()).toBe(false);
+    element.querySelector('.side-undo').dispatchEvent(new Event('click'));
+    expect(empty()).toBe(false);
+    wire.choose({ lon: 139.7, lat: 35.7 });
+    expect(empty()).toBe(true);
   });
 
   it('takes a key that is held on a slider for one change', async () => {
