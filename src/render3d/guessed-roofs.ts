@@ -3,8 +3,15 @@ import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Materi
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City, RoofShape } from '../schema';
-import { isBlock, outlineM2 } from '../render/building-height';
-import { hasShapes, ruledKind, ruledShape, ruledSlope, type BuildingLook } from './building-look';
+import { heightTo, isBlock, outlineM2 } from '../render/building-height';
+import {
+  hasShapes,
+  ruledKind,
+  ruledShape,
+  ruledSlope,
+  storeysM,
+  type BuildingLook,
+} from './building-look';
 import { addRange, type RoofSource, type SourceRange } from './context';
 import {
   ageOfStyle,
@@ -27,7 +34,7 @@ import {
   type RoofRegion,
 } from './roof-finish';
 import { roofPlanKey, type ModelRoofInfo } from './rooftops';
-import { buildRoof, tagTopM } from './roofs';
+import { buildingHeights, buildRoof, tagTopM } from './roofs';
 import { themes } from './themes';
 import { finish } from './steps';
 
@@ -324,10 +331,39 @@ function weighted<T extends string>(weights: Partial<Record<T, number>>, u: numb
   return entries[entries.length - 1]![0];
 }
 
+type Guess = NonNullable<ReturnType<typeof guessRoof>>;
+/** The least rise that is still drawn as a roof, m: a low lean-to's (`lowRoof`). */
+const LEAST_RISE_M = 0.3;
+/** The guessed roof of a piece whose height is said to have the roof in it (`heightTo`): its
+ * `heightM` is where the walls end, a storey over the piece's base at least, and over its mapped levels
+ * as long as half the roof stands. Null where that leaves no room for a roof, or none fits the outline:
+ * the piece is flat. Undefined where the guess is left to `guessedRoof`, on top of the height. */
+export function guessWithin(
+  piece: Area,
+  region: RoofRegion,
+  verdict: BuildingVerdict,
+  look?: BuildingLook,
+): Guess | null | undefined {
+  if (heightTo(piece) !== 'ridge' || sawtoothOf(piece, 1, verdict.age)) return undefined;
+  const guess = guessRoof(piece, region, verdict, look);
+  if (!guess) return undefined;
+  // What is left over so many storeys with their windows.
+  const over = (storeys: number) => guess.heightM - (piece.minHeightM ?? 0) - storeysM(storeys);
+  const levels = piece.levels === undefined ? Infinity : Math.max(over(piece.levels), 0);
+  const roofM = Math.min(guess.roofM, over(1), Math.max(levels, guess.roofM / 2));
+  if (roofM < LEAST_RISE_M) return null;
+  const roof = { ...piece.roof, shape: guess.shape, heightM: roofM };
+  if (!buildingHeights({ ...piece, roof }).roofM) return null;
+  return { ...guess, roofM, heightM: guess.heightM - roofM };
+}
+
 /** The guessed roof over `source`'s piece, as the model city draws it (and lays snow on it), on
  * the piece's base: its roof and gable walls, or undefined where the piece keeps its flat roof. */
 export function guessedRoof(source: RoofSource, region: RoofRegion) {
-  const guess = guessRoof(source.piece, region, source.verdict, source.look);
+  const guess =
+    source.guess === undefined
+      ? guessRoof(source.piece, region, source.verdict, source.look)
+      : source.guess;
   if (!guess) return undefined;
   const built = buildRoof({
     ...source.piece,
