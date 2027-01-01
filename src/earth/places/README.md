@@ -60,6 +60,13 @@ the one accepted first stays drawn, the card shows both, and a person decides.
   entry for a building is replaced by its author or a person only.
 - An entry turned back twice is `locked`: it stays as drawn until a person decides.
 
+## From an issue to an entry
+
+`bench/earth-place.ts propose <issue> <place>` reads a GitHub issue: an entry, an edit of the rules or a
+whole set of them. It checks what it finds, writes it into the place file as `proposed` and names what
+to look at. An issue about rules tells only where the view was, so the reviewer gives the blocks. What an
+issue says of its own state is ignored. `decide <place> <id> accepted --person "Name"` is a person's.
+
 ## Not drawn yet
 
 Models and junctions are checked and kept, but not drawn. For a building that is mapped in parts, only
