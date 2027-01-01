@@ -1,5 +1,5 @@
 {
-  "format": "earth-place-draft-1",
+  "format": "earth-place-draft-2",
   "name": "Ithaca, Collegetown: Catherine and Cook Streets",
   "area": [
     [-76.48745, 42.4395],
@@ -164,7 +164,9 @@
             [-76.4862424, 42.4403393],
             [-76.4862531, 42.4405451],
             [-76.4861083, 42.4405491]
-          ]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
         }
       },
       "edit": {
@@ -239,7 +241,9 @@
             [-76.4867413, 42.4403353],
             [-76.4868969, 42.4403274],
             [-76.4869022, 42.4404343]
-          ]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
         }
       },
       "edit": {
@@ -326,7 +330,9 @@
             [-76.4858401, 42.4401255],
             [-76.4859688, 42.4401215],
             [-76.4859742, 42.4402165]
-          ]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
         }
       },
       "edit": {
@@ -408,7 +414,9 @@
             [-76.4868325, 42.4400819],
             [-76.4868325, 42.4402007],
             [-76.4867252, 42.4402007]
-          ]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
         }
       },
       "edit": {
@@ -479,7 +487,9 @@
             [-76.4868325, 42.4400819],
             [-76.4868325, 42.4402007],
             [-76.4867252, 42.4402007]
-          ]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
         }
       },
       "edit": {
@@ -536,7 +546,9 @@
             [-76.486457, 42.440074],
             [-76.4864677, 42.4401967],
             [-76.4863282, 42.4402007]
-          ]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
         }
       },
       "edit": {
@@ -619,7 +631,9 @@
             [-76.486457, 42.440074],
             [-76.4864677, 42.4401967],
             [-76.4863282, 42.4402007]
-          ]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
         }
       },
       "edit": {
@@ -686,46 +700,110 @@
       "edit": {
         "set": {
           "defaultHeightM": 9.5,
-          "apartmentHeightM": 9.5,
-          "roofPitchDeg": 23,
-          "roofShapes": {
-            "gabled": 0.5333,
-            "flat": 0.0667,
-            "hipped": 0.3333,
-            "pyramidal": 0.0667
+          "apartmentHeightM": 9.5
+        }
+      },
+      "why": "The sole building without a height suggests three floors: about 743 m² of gross floor area over 234 m² of ground.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+      "source": "NYS Tax Parcels Public, 2025 roll, https://gis.ny.gov/parcels. Microsoft ML Buildings heights and Overture footprints.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-catherine-cook-heights",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Raise the default height alone",
+            "why": "Twenty-one of the 22 buildings already have mapped heights. Changing the fallback alone leaves the compressed elevations on those buildings untouched."
           },
-          "roofColours": [
-            {
-              "colour": "#949493",
-              "share": 0.1579
-            },
-            {
-              "colour": "#8f898a",
-              "share": 0.1579
-            },
-            {
-              "colour": "#a39492",
-              "share": 0.0526
-            },
-            {
-              "colour": "#a5abab",
-              "share": 0.1579
-            },
-            {
-              "colour": "#70808c",
-              "share": 0.2105
-            },
-            {
-              "colour": "#b4b5b3",
-              "share": 0.2632
-            }
-          ],
-          "flatRoofColours": [
-            {
-              "colour": "#546a7c",
-              "share": 1
-            }
-          ],
+          {
+            "tried": "Use the regional 13.8 m large-building fallback",
+            "why": "The sole building without a height has approximately 743 m² of gross floor area over 234 m² of ground. About three floors are a better starting estimate than a substantially taller apartment block."
+          },
+          {
+            "tried": "Apply the rule to smaller outbuildings",
+            "why": "The tax-roll comparisons and aerial roof counts cover the 22 larger buildings. They do not establish suitable proportions for sheds and small accessory buildings."
+          }
+        ],
+        "state": "proposed",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+            "date": "2027-01-01",
+            "why": "One of three parts of its entry on the proportions of these houses, parted by claude-opus-5-6 (Claude Code) for draft 2 of the format. The values are unchanged."
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [-76.48726, 42.43961],
+          [-76.48581, 42.43961],
+          [-76.48581, 42.4407],
+          [-76.48726, 42.4407]
+        ],
+        "only": {
+          "kinds": ["house", "untagged"],
+          "groundM2": [45, 280]
+        }
+      },
+      "edit": {
+        "set": {
+          "roofPitchDeg": 23
+        }
+      },
+      "why": "Estimate a shallower pitch to expose more wall under mapped heights.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+      "source": "Design estimate from the current rendering. Microsoft ML Buildings heights and Overture footprints. Roofs seen in NYS ITS Geospatial Services, spring 2023, https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-catherine-cook-roof-pitch",
+        "basedOn": "collegetown-catherine-cook-roofs",
+        "rejected": [
+          {
+            "tried": "Keep the regional 31 degree pitch",
+            "why": "Across a 10 m span, a simple symmetrical roof would rise about 3.0 m. That consumes half a typical 6 m mapped height before allowing for any renderer limits."
+          },
+          {
+            "tried": "Reduce the pitch to 15 degrees",
+            "why": "Although this would expose still more wall, it would make the pronounced intersecting slopes visible in the aerial difficult to represent."
+          },
+          {
+            "tried": "Apply the rule to smaller outbuildings",
+            "why": "The tax-roll comparisons and aerial roof counts cover the 22 larger buildings. They do not establish suitable proportions for sheds and small accessory buildings."
+          }
+        ],
+        "state": "proposed",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+            "date": "2027-01-01",
+            "why": "One of three parts of its entry on the proportions of these houses, parted by claude-opus-5-6 (Claude Code) for draft 2 of the format. The values are unchanged."
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [-76.48726, 42.43961],
+          [-76.48581, 42.43961],
+          [-76.48581, 42.4407],
+          [-76.48726, 42.4407]
+        ],
+        "only": {
+          "kinds": ["house", "untagged"],
+          "groundM2": [45, 280]
+        }
+      },
+      "edit": {
+        "set": {
           "wallColours": [
             {
               "colour": "#eeeae0",
@@ -762,15 +840,15 @@
           ]
         }
       },
-      "why": "18 of 21 parcels are rooming houses or converted apartments. Estimate painted walls and a shallower pitch to expose more wall under mapped heights. The sole missing height suggests three floors.",
+      "why": "18 of 21 parcels are rooming houses or converted apartments. Estimate painted walls.",
       "evidence": "estimate",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
-      "source": "NYS Tax Parcels Public, 2025 roll, https://gis.ny.gov/parcels. Microsoft ML Buildings heights and Overture footprints. Roof counts from collegetown-catherine-cook-roofs, NYS ITS Geospatial Services, spring 2023, https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer. Wall palette and proportions are design estimates from the requested period and current rendering.",
+      "source": "NYS Tax Parcels Public, 2025 roll, https://gis.ny.gov/parcels. Wall palette is a design estimate from the requested period and current rendering.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
       "history": {
-        "id": "collegetown-catherine-cook-house-proportions",
-        "basedOn": "collegetown-catherine-cook-roofs",
+        "id": "collegetown-catherine-cook-walls",
+        "basedOn": null,
         "rejected": [
           {
             "tried": "Keep the regional wall palette",
@@ -779,22 +857,6 @@
           {
             "tried": "Give every house white walls",
             "why": "That would replace one conspicuous repetition with another. Muted paint colours and occasional masonry tones allow individual houses to remain distinguishable."
-          },
-          {
-            "tried": "Raise the default height alone",
-            "why": "Twenty-one of the 22 buildings already have mapped heights. Changing the fallback alone leaves the compressed elevations on those buildings untouched."
-          },
-          {
-            "tried": "Keep the regional 31 degree pitch",
-            "why": "Across a 10 m span, a simple symmetrical roof would rise about 3.0 m. That consumes half a typical 6 m mapped height before allowing for any renderer limits."
-          },
-          {
-            "tried": "Reduce the pitch to 15 degrees",
-            "why": "Although this would expose still more wall, it would make the pronounced intersecting slopes visible in the aerial difficult to represent."
-          },
-          {
-            "tried": "Use the regional 13.8 m large-building fallback",
-            "why": "The sole building without a height has approximately 743 m² of gross floor area over 234 m² of ground. About three floors are a better starting estimate than a substantially taller apartment block."
           },
           {
             "tried": "Apply the rule to smaller outbuildings",
@@ -806,7 +868,8 @@
           {
             "state": "proposed",
             "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
-            "date": "2027-01-01"
+            "date": "2027-01-01",
+            "why": "One of three parts of its entry on the proportions of these houses, parted by claude-opus-5-6 (Claude Code) for draft 2 of the format. The values are unchanged."
           }
         ]
       }
@@ -821,7 +884,9 @@
             [-76.4867413, 42.4403353],
             [-76.4868969, 42.4403274],
             [-76.4869022, 42.4404343]
-          ]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
         }
       },
       "edit": {

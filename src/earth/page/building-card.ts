@@ -4,6 +4,7 @@ import './building-card.css';
 import type { Map as GlMap } from 'maplibre-gl';
 import type { AreaSourced, ContextAreaFeature } from '../../schema/city';
 import type { Rules, TileFeatures } from '../contract';
+import { machineSources } from '../places/machine';
 import type { PlacedBuilding } from '../places/on-page';
 import type { Explained, From } from '../rules/explain';
 import type { BuildingAt, TownLayer } from './town-layer';
@@ -21,13 +22,9 @@ export interface Line {
 }
 
 /** What the sources that Overture names for its buildings are; the page asked sixteen towns round the
- * world for them. `estimated`: worked out by a machine, mostly from pictures taken from above. */
-const SOURCES: Record<string, 'mapped' | 'estimated' | 'from'> = {
+ * world for them. Those that a machine worked out are in ../places/machine.ts. */
+const SOURCES: Record<string, 'mapped' | 'from'> = {
   OpenStreetMap: 'mapped',
-  'Microsoft ML Buildings': 'estimated',
-  'Google Open Buildings': 'estimated',
-  // Buildings of East Asia, from satellite pictures.
-  'doi:10.5281/zenodo.8174931': 'estimated',
   // Measured, or drawn by an office or a community.
   'USGS Lidar': 'from',
   'Esri Community Maps': 'from',
@@ -38,6 +35,7 @@ const SOURCES: Record<string, 'mapped' | 'estimated' | 'from'> = {
 /** Where a value of the map is from, and of which kind that is. */
 export function origin(source: string) {
   const name = source.startsWith('osm:') ? 'OpenStreetMap' : source;
+  if (machineSources.has(name)) return `estimated (${name})`;
   const kind = Object.hasOwn(SOURCES, name) ? SOURCES[name]! : 'from';
   return kind === 'from' ? `from ${name}` : `${kind} (${name})`;
 }
@@ -274,7 +272,7 @@ export function wireCard(parts: Parts) {
         'p',
         'card-end',
         placed
-          ? 'An entry for this building with evidence wins over the map, and the map over the rest.'
+          ? 'An entry for this building with evidence wins over the map, and the map over the rest. Only a height that a machine estimated gives way to an accepted estimate.'
           : 'Mapped values always win. Edit the map, or change the rules.',
       ),
     );

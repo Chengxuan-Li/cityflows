@@ -60,6 +60,16 @@ describe('a place file', () => {
       (_, roof) => (roof.edit = { set: { wallColours: [] } }),
       /wallColours/,
     ],
+    [
+      'an area rule about walls and roofs',
+      (rule) => (rule.edit = { set: { roofPitchDeg: 30 }, clear: ['wallColours'] }),
+      /rule: says something of roofs and walls: make an entry of each/,
+    ],
+    [
+      'an outline without its own terms',
+      (_, roof) => delete (roof.affects!.building as Record<string, unknown>).outlineLicence,
+      /outlineLicence/,
+    ],
     ['an edit that changes nothing', (_, roof) => (roof.edit = { set: {} }), /nothing/],
     [
       'a field both set and cleared',
@@ -112,7 +122,10 @@ describe('finding a building again', () => {
   const square = (ref: string, x: number, more: Partial<ContextAreaFeature> = {}) =>
     building(ref, x, 0, 10, 10, more);
   const ring = square('', 0).rings[0]!;
-  const mark = { ref: 'overture:building/1', osm: 'osm:way/7', outline: [] };
+  const mark = {
+    ...{ ref: 'overture:building/1', osm: 'osm:way/7', outline: [] },
+    ...{ outlineSource: 'OpenStreetMap contributors', outlineLicence: 'ODbL 1.0' },
+  };
   const osm = { sources: { rings: { source: 'osm:way/7' } } };
 
   it('goes by the id first, then by the map object, then by where it stands', () => {
@@ -188,6 +201,15 @@ describe('the way of an entry', () => {
     expect(stateOf(go(start, 'roof', 'replaced', { ...by, person: true }), 'roof')).toBe(
       'replaced',
     );
+  });
+  it('lets a rule about walls that came of a roof rule not take its place', () => {
+    const walls = { set: { wallColours: [{ colour: '#224466', share: 1 }] } };
+    const both = place(
+      area('roofs', { set: { roofPitchDeg: 30 } }),
+      area('walls', walls, { basedOn: 'roofs' }),
+    );
+    const step = { by: 'Agent Two', date: day(2), for: 'walls' };
+    expect(move(both, 'roofs', 'replaced', step)).toMatchObject({ ok: false });
   });
   it('locks an entry at its second reversal, still drawn, until a person decides', () => {
     const to = (place: Place, state: 'accepted' | 'replaced', n: number) =>

@@ -2,13 +2,15 @@
 import { isBlock, outlineM2 } from '../../render/building-height';
 import type { ContextAreaFeature } from '../../schema/city';
 import type { RuleEdit, RuleName } from '../contract';
+import { machineSources } from './machine';
 import { hasEvidence, isArea, type AreaEntry, type BuildingEntry, type Entry } from './types';
 
 /** From the strongest to the weakest. */
 export const layers = [
-  ...(['correction', 'mapped', 'exception', 'area', 'region', 'generator'] as const),
+  ...(['correction', 'mapped', 'exception', 'machine', 'area', 'region', 'generator'] as const),
 ] as const;
-/** `correction`: an accepted entry for this building, with evidence; `exception`: one without. */
+/** `correction`: an accepted entry for this building, with evidence; `exception`: one without;
+ * `machine`: a height of the map that was only worked out by a machine. */
 export type Layer = (typeof layers)[number];
 
 export interface Claim<V = unknown> {
@@ -98,6 +100,11 @@ function valueOf(from: Valued, part: Part): unknown {
     ? roof?.[part.slice(5) as keyof Roof]
     : from[part as 'sub' | 'colour' | 'material'];
 }
+/** What the map's own value counts for. Storeys beside a machine's height were mapped by someone. */
+const mapLayer = ({ levels, sources }: ContextAreaFeature, part: Part): Layer =>
+  part === 'height' && levels === undefined && machineSources.has(sources?.heightM?.source ?? '')
+    ? 'machine'
+    : 'mapped';
 const clears = ({ edit: { clear = [] } }: BuildingEntry, part: Part) =>
   part === 'height'
     ? clear.includes('heightM') || clear.includes('levels')
@@ -125,7 +132,7 @@ export function standingOf(
   for (const part of parts) {
     const claims: Claim[] = [];
     const mapped = part === 'roof.shape' && shapeOpen ? undefined : valueOf(building, part);
-    if (mapped !== undefined) claims.push({ layer: 'mapped', value: mapped });
+    if (mapped !== undefined) claims.push({ layer: mapLayer(building, part), value: mapped });
     for (const entry of own) {
       const value = valueOf(entry.edit.set ?? {}, part);
       if (value !== undefined || clears(entry, part))
@@ -134,7 +141,10 @@ export function standingOf(
     let decided = decide(claims);
     // Given back to the map, which says something.
     if (decided && decided.value === undefined && mapped !== undefined)
-      decided = { ...decided, layer: 'mapped', value: mapped, entry: undefined };
+      decided = {
+        ...{ ...decided, layer: mapLayer(building, part) },
+        ...{ value: mapped, entry: undefined },
+      };
     if (decided) Object.assign(standing.values, { [part]: decided });
   }
   const names = new Set(

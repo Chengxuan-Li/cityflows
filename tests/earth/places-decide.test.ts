@@ -29,9 +29,10 @@ describe('who wins', () => {
     { layer: 'generator', value: 1 },
     { layer: 'region', value: 2 },
     { layer: 'area', value: 3, entry },
-    { layer: 'exception', value: 4, entry },
-    { layer: 'mapped', value: 5 },
-    { layer: 'correction', value: 6, entry },
+    { layer: 'machine', value: 4 },
+    { layer: 'exception', value: 5, entry },
+    { layer: 'mapped', value: 6 },
+    { layer: 'correction', value: 7, entry },
   ];
   it('goes down the order, whatever order the claims come in', () => {
     for (let n = claims.length; n; n--) {
@@ -49,6 +50,33 @@ describe('who wins', () => {
     expect(building(guessed, 'b').heightM).toBe(14);
     const { height } = guessed.standings.get('made:b')!.values;
     expect(height).toMatchObject({ layer: 'mapped', overruled: [{ value: { heightM: 20 } }] });
+  });
+
+  it('a height that a machine estimated loses to an accepted estimate, and wins over an area', () => {
+    const source = 'Microsoft ML Buildings';
+    const estimated = (from: string, more: Partial<ContextAreaFeature> = {}) => ({
+      ...tile,
+      features: tile.features.map((f) =>
+        f.ref === 'made:b'
+          ? { ...f, levels: undefined, sources: { heightM: { source: from } }, ...more }
+          : f,
+      ) as typeof tile.features,
+    });
+    const guess = one('g', 'b', { set: { levels: 2 } }, { evidence: 'estimate' });
+    const rule = area('h', { set: { defaultHeightM: 5 } });
+    const heightIn = (on: typeof tile, ...entries: Parameters<typeof place>) => {
+      const applied = applyPlaces(on, [place(...entries)]);
+      const { heightM, levels } = building(applied, 'b');
+      return [heightM, levels, applied.standings.get('made:b')!.values.height?.layer];
+    };
+    expect(heightIn(estimated(source), guess)).toEqual([undefined, 2, 'exception']);
+    expect(heightIn(estimated(source), rule)).toEqual([14, undefined, 'machine']);
+    // Given back to the map, it is the machine's again and no more than that.
+    const back = one('c', 'b', { clear: ['heightM'] }, { evidence: 'estimate' });
+    expect(heightIn(estimated(source), back)).toEqual([14, undefined, 'machine']);
+    // Measured, or with storeys that somebody mapped, it is the map's.
+    expect(heightIn(estimated('USGS Lidar'), guess)).toEqual([14, undefined, 'mapped']);
+    expect(heightIn(estimated(source, { levels: 4 }), guess)).toEqual([14, 4, 'mapped']);
   });
 
   it('storeys counted on a photo win over a mapped height, and are not lost beside it', () => {

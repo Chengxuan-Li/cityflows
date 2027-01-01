@@ -9,6 +9,7 @@ import {
   hasEvidence,
   junctionFields,
   states,
+  subjectsOf,
   type BuildingSet,
   type Entry,
   type Evidence,
@@ -228,6 +229,9 @@ function target(r: Reading, at: string, entry: Json): Pick<Entry, 'affects' | 'e
     const given = r.object(`${at}.edit`, entry.edit, ['set', 'clear']);
     const edit = validateEdit({ ...given });
     if (!edit.ok) for (const error of edit.errors) r.say(`${at}.edit`, error);
+    const about = edit.ok ? subjectsOf(edit.edit) : [];
+    if (about.length > 1)
+      r.say(at, `says something of ${about.join(' and ')}: make an entry of each.`);
     return {
       affects: { area: r.outline(`${at}.affects.area`, affects.area), ...(only && { only }) },
       edit: edit.ok ? edit.edit : {},
@@ -249,13 +253,16 @@ function target(r: Reading, at: string, entry: Json): Pick<Entry, 'affects' | 'e
   }
 
   const where = `${at}.affects.building`;
-  const mark = r.object(where, affects.building, ['ref', 'osm', 'outline']);
+  const terms = ['outlineSource', 'outlineLicence'] as const;
+  const mark = r.object(where, affects.building, ['ref', 'osm', 'outline', ...terms]);
   const building = {
     ref: r.match(`${where}.ref`, mark.ref, /^[a-z]+:[\w./#-]{1,120}$/, 'overture:building/...'),
     ...(mark.osm !== undefined && {
       osm: r.match(`${where}.osm`, mark.osm, /^osm:(way|relation)\/\d+$/, 'osm:way/123'),
     }),
     outline: r.outline(`${where}.outline`, mark.outline),
+    outlineSource: r.text(`${where}.outlineSource`, mark.outlineSource),
+    outlineLicence: r.text(`${where}.outlineLicence`, mark.outlineLicence),
   };
   const edit = r.object(`${at}.edit`, entry.edit, ['set', 'clear', 'model']);
   if (edit.model === undefined)

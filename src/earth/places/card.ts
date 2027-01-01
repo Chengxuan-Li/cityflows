@@ -97,7 +97,15 @@ export const noteOf = (entry: Entry): Note => ({
   ),
   why: entry.why,
   evidence: hasEvidence(entry) ? (entry.evidence as Evidence[]) : 'an estimate',
-  terms: `From ${entry.source}. ${entry.licence}. Entry ${entry.history.id}.`,
+  terms: [
+    `From ${entry.source.replace(/\.$/, '')}. ${entry.licence}.`,
+    ...('building' in entry.affects
+      ? [
+          `Its outline: ${entry.affects.building.outlineSource}, ${entry.affects.building.outlineLicence}.`,
+        ]
+      : []),
+    `Entry ${entry.history.id}.`,
+  ].join(' '),
 });
 
 /** The notes as the card shows them: the texts are anyone's, and go in as text. */

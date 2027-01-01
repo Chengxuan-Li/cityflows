@@ -1,5 +1,5 @@
 /** An entry's way from a proposal to what is drawn. Pure: each step gives a new place. */
-import { isArea, type Entry, type Place, type State, type Step } from './types';
+import { isArea, subjectsOf, type Entry, type Place, type State, type Step } from './types';
 
 export type Moved = { ok: true; place: Place } | { ok: false; reason: string };
 
@@ -61,11 +61,17 @@ export function move(
   if (to === 'replaced' && state === 'accepted' && said.by !== entry.author) {
     // Else whoever comes second could end a conflict by taking the other entry away.
     const next = place.entries.find(({ history }) => history.id === successor);
-    if (!(isArea(entry) && next && isArea(next) && next.history.basedOn === id))
+    const revises =
+      isArea(entry) &&
+      next &&
+      isArea(next) &&
+      next.history.basedOn === id &&
+      subjectsOf(next.edit)[0] === subjectsOf(entry.edit)[0];
+    if (!revises)
       return {
         ok: false,
         reason:
-          'Only a person, its author, or a revision of an area rule replaces what is accepted.',
+          'Only a person, its author, or a revision of an area rule on the same subject replaces what is accepted.',
       };
   }
   const again = entry.history.log.some((s) => s.state === to);

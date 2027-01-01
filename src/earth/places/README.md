@@ -17,6 +17,8 @@ for an area's `why` once it becomes a rule's reason.
 | `history` | `id`, `basedOn`, `rejected`, `state`, `log` |
 
 - **Area:** `set` takes the rules' names (`roofShapes`, `wallColours`; `RuleEdit` in `../contract.ts`).
+  One entry is about one subject: heights, roofs or walls (`subjectsOf` in `types.ts`). Within roofs
+  too, put what you counted and what you guess into two entries: `evidence` holds for all of an entry.
 - **Building:** `set` takes the names of `ContextAreaFeature`: `heightM`, `levels`, `colour`, `material`
   and `roof` with `shape`, `heightM`, `colour` and so on. In `clear` a roof's field is `"roof.colour"`.
 - **`clear`** gives a field back to the map or, where the map says nothing, to the generator. No rule
@@ -26,7 +28,9 @@ for an area's `why` once it becomes a rule's reason.
 
 ## Which building
 
-Give its `ref`, its OpenStreetMap id and its outline as they are in the tile today. It is looked for by
+Give its `ref`, its OpenStreetMap id and its outline as they are in the tile today. The outline is a
+copy, so say in `outlineSource` and `outlineLicence` whose it is: one from OpenStreetMap is under
+`ODbL 1.0`, whatever the entry's own `licence` is. The building is looked for by
 `ref`, then by that id, then by its outline: 60% must be the same and no other building may come near.
 What is not found for sure is reported and not drawn. It is never put on a neighbour.
 
@@ -37,9 +41,12 @@ For each field by itself, from the strongest (`decide.ts`):
 1. an accepted entry for this building, with evidence
 2. what the map says
 3. an accepted entry for this building, without evidence
-4. an accepted area rule
-5. the region's rule
-6. the generator
+4. a height that a machine worked out from pictures (`machine.ts`), unless the map has storeys too
+5. an accepted area rule
+6. the region's rule
+7. the generator
+
+So storeys you can only estimate do replace a machine's height. Look at it first: it may be as good.
 
 Two accepted entries of the same rank that set one field differently are in conflict. Both are kept,
 the one accepted first stays drawn, the card shows both, and a person decides.
@@ -49,8 +56,8 @@ the one accepted first stays drawn, the card shows both, and a person decides.
 - Never rewrite an entry. Add one below it, with its own `id` and the old one's in `basedOn`.
 - Read the old entry's `why` and `rejected` first. Put what you tried and dropped into `rejected`.
 - A new entry begins as `proposed`. Who made it never accepts it. `move.ts` does each step.
-- A revision may replace the area rule it is based on. An accepted entry for a building is replaced by
-  its author or a person only.
+- A revision may replace the area rule it is based on, if both are about the same subject. An accepted
+  entry for a building is replaced by its author or a person only.
 - An entry turned back twice is `locked`: it stays as drawn until a person decides.
 
 ## Not drawn yet

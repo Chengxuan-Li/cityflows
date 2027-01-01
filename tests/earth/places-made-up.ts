@@ -64,7 +64,12 @@ export const one = (
 ): BuildingEntry => {
   const feature = street.find((f) => f.ref === ref)!;
   return {
-    affects: { building: { ref: `made:${ref}`, outline: placed(feature.rings[0]!.slice(0, -1)) } },
+    affects: {
+      building: {
+        ...{ ref: `made:${ref}`, outline: placed(feature.rings[0]!.slice(0, -1)) },
+        ...{ outlineSource: 'OpenStreetMap contributors', outlineLicence: 'ODbL 1.0' },
+      },
+    },
     edit,
     ...common(id, more),
   };

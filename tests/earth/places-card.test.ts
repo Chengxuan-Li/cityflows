@@ -52,11 +52,17 @@ it('shows a conflict, and what the map overruled', async () => {
   expect(line.from).toMatch(/mansard \(Agent of r2\)\. A person has to decide/);
   expect(both!.entries).toHaveLength(2);
 
-  const guess = one('g', 'b', { set: { levels: 9 } }, { evidence: 'estimate' });
+  const guess = one('g', 'b', { set: { levels: 9 } }, { evidence: 'estimate', source: 'A photo.' });
   expect((await card('b', guess))!.line('Height').from).toBe(
     'mapped\nNot taken: 9 storeys (Agent One)',
   );
-  expect(noteOf(guess)).toMatchObject({ why: 'Because of g', evidence: 'an estimate' });
+  expect(noteOf(guess)).toMatchObject({
+    ...{ why: 'Because of g', evidence: 'an estimate' },
+    terms: 'From A photo. CC BY 4.0. Its outline: OpenStreetMap contributors, ODbL 1.0. Entry g.',
+  });
+  expect(noteOf(area('w', { set: { roofPitchDeg: 30 } })).terms).toBe(
+    'From A photo. CC BY 4.0. Entry w.',
+  );
 });
 
 it('leaves a building without an entry, and a tile without a place, as they are', async () => {

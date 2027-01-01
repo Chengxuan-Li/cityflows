@@ -1,11 +1,11 @@
 /** A place file: what people and their agents have said of one place, one entry for each thing said.
  * Plain data, one JSON file a place, read by `readPlace` (read.ts) and never run. A draft: README.md
  * explains it to an agent. */
-import type { RuleEdit } from '../contract';
+import type { RuleEdit, RuleName } from '../contract';
 import type { Control, RoofShape } from '../../schema/city';
 
 /** The draft's number; a file of another draft is refused. */
-export const FORMAT = 'earth-place-draft-1';
+export const FORMAT = 'earth-place-draft-2';
 
 /** Degrees: longitude, then latitude. */
 export type LonLat = [lon: number, lat: number];
@@ -44,8 +44,19 @@ export interface Evidence {
 /** The rules of some blocks, for those of their buildings that the filter lets through. */
 export interface AreaEntry extends Common {
   affects: { area: LonLat[]; only?: Filter };
+  /** Of one subject (`subjectsOf`): else a guess at the walls would make an estimate of roofs that
+   * were counted, and nobody could revise the one without the other. */
   edit: Pick<RuleEdit, 'set' | 'clear'>;
 }
+const subjects: Record<RuleName, 'heights' | 'roofs' | 'walls'> = {
+  ...{ defaultHeightM: 'heights', apartmentHeightM: 'heights' },
+  ...{ roofShapes: 'roofs', apartmentRoofShapes: 'roofs', roofPitchDeg: 'roofs' },
+  ...{ roofColours: 'roofs', flatRoofColours: 'roofs', wallColours: 'walls' },
+};
+/** What an area's edit says something of. */
+export const subjectsOf = ({ set = {}, clear = [] }: AreaEntry['edit']) => [
+  ...new Set([...(Object.keys(set) as RuleName[]), ...clear].map((name) => subjects[name])),
+];
 /** All that is given must hold. */
 export interface Filter {
   /** The building's kind as mapped (`house`, `apartments`); `untagged` for one without. */
@@ -74,6 +85,9 @@ export interface BuildingMark {
   osm?: string;
   /** Its outline when the entry was made, the first corner not repeated. */
   outline: LonLat[];
+  /** Whose the outline is and on what terms: it is copied, so the entry's own licence is not its. */
+  outlineSource: string;
+  outlineLicence: string;
 }
 /** The fields of `ContextAreaFeature` by their names; each part of its roof is a field of its own. */
 export interface BuildingSet {
