@@ -30,9 +30,27 @@ import {
  * old: this must move on with it, or the page falls back to OpenFreeMap. */
 export const OVERTURE_RELEASE = '2026-12-16.0';
 
-const HOST = 'https://tiles.overturemaps.org';
-export const archiveUrl = (theme: string, release = OVERTURE_RELEASE) =>
-  `${HOST}/${release}/${theme}.pmtiles`;
+/** Overture's own server, which is read where a build names no other. */
+export const OVERTURE_OWN_HOST = 'https://tiles.overturemaps.org';
+/** The server of a copy of our own, as a build names it: an `https` address with the same paths
+ * below it (`<release>/<theme>.pmtiles`). Anything else is Overture's own. */
+export function overtureHost(setting: string | undefined): string {
+  const address = setting?.trim().replace(/\/+$/, '') ?? '';
+  return /^https:\/\/[^\s/?#]+(\/[^\s?#]*)?$/.test(address) ? address : OVERTURE_OWN_HOST;
+}
+/** The one place that says where our copy of Overture's files is: the variable
+ * VITE_EARTH_OVERTURE_HOST of a build, so that the server changes with no change of the code. */
+export const OVERTURE_HOST = overtureHost(
+  import.meta.env?.VITE_EARTH_OVERTURE_HOST as string | undefined,
+);
+/** The archives our copy holds. The others are read from Overture's own server whatever a build
+ * names: there they would not be found, and the country, the land cover and the streets with them. */
+export const COPIED_THEMES: readonly string[] = ['buildings'];
+/** The server an archive is read from, where a build names `named`. */
+export const hostOf = (theme: string, named = OVERTURE_HOST) =>
+  COPIED_THEMES.includes(theme) ? named : OVERTURE_OWN_HOST;
+export const archiveUrl = (theme: string, release = OVERTURE_RELEASE, named = OVERTURE_HOST) =>
+  `${hostOf(theme, named)}/${release}/${theme}.pmtiles`;
 
 /** An outline or a part smaller than this is not drawn, square metres. */
 const LEAST_M2 = { building: 1, part: 0.5 };

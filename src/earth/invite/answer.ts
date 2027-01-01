@@ -1,7 +1,8 @@
 /** What a visitor's AI agent answered, read as data only: it is searched for one JSON object, which
- * is parsed and checked (rules/validate.ts). Nothing in it is run, and no more of it is kept. */
-import { validateRules } from '../rules';
-import { limits, type Validated } from '../rules/validate';
+ * is parsed and checked (rules/validate.ts, rules/edit.ts). Nothing in it is run, and no more of it is kept. */
+import type { Rules } from '../contract';
+import { applyEdit, validateEdit, validateRules } from '../rules';
+import { isObject, limits, type Validated } from '../rules/validate';
 
 /** The first `{...}` whose brackets are balanced, whatever stands round it; null when none ends. */
 export function firstObject(text: string): string | null {
@@ -23,7 +24,9 @@ export function firstObject(text: string): string | null {
 const refused = (reason: string): Validated => ({ ok: false, errors: [reason] });
 const count = (n: number) => n.toLocaleString('en');
 
-export function readAnswer(text: string): Validated {
+/** The rules of an answer: `now` with its edit made to them, and `edited`; or a whole set, which an
+ * answer to an older prompt may be. */
+export function readAnswer(text: string, now: Rules): Validated & { edited?: true } {
   if (text.length > limits.file)
     return refused(
       `This text has ${count(text.length)} characters. At most ${count(limits.file)} are read: paste only the agent's answer.`,
@@ -39,5 +42,7 @@ export function readAnswer(text: string): Validated {
   } catch {
     return refused('What stands between { and } is not valid JSON. Ask the agent to correct it.');
   }
-  return validateRules(json);
+  if (!isObject(json) || !('set' in json || 'clear' in json)) return validateRules(json);
+  const read = validateEdit(json);
+  return read.ok ? { ok: true, rules: applyEdit(now, read.edit), edited: true } : read;
 }
