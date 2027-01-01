@@ -75,28 +75,35 @@ function knownIn({ buildings, height, roof, colour }: Mapped): string {
   return `Of the ${n(buildings)} buildings in view, the map knows the height of ${n(height)}, the roof shape of ${n(roof)} and a colour of ${n(colour)}. `;
 }
 
+/** What an agent writes before its JSON where it could not look; whoever pastes the answer sees it,
+ * and the page reads the JSON alone (invite/answer.ts). */
+const notLooked = 'Not looked at on the map.';
+
+/** It stands before all else: an agent that read of looking at the end alone answered without it. */
+const lookFirst = `First see whether you have a browser tool (it may have to be loaded). If you do, open the map with your edit and look at it before you answer, as the end of this text says. If you have none, or the page does not open, answer once and write "${notLooked}" on a line before the JSON.
+`;
+
 const withBrowser = (address: string) => `
-If you can open web pages and see them, look at your edit:
+With a browser tool, look at your edit before you answer:
 1. Percent-encode your JSON (as encodeURIComponent does) and add it at the very end of this address:
 ${address}
 2. Open the whole address in a new tab and wait until the buildings stand. If the "r" part is gone from the address, the edit was refused: check the fields and limits.
 3. Look at the buildings and compare them with what you know of the place, or with photographs of it. Improve your JSON at most three times. Start from the address above each time: it has the rules from above, so your JSON must hold all your changes.
 Then answer with your last JSON.
-If you cannot, answer once.
 `;
 
 /** A text for the visitor's own AI agent: what to write so that `validateEdit` takes it. */
 export function agentPrompt(place: string | Spot, rules: Rules, { link, mapped }: View = {}) {
   const [low, high] = limits.heightM;
   return `Correct how buildings look on a 3D map, so that it looks more like the real place.
-
+${link ? lookFirst : ''}
 ${lineOf(place)}
 
 ${mapped?.buildings ? knownIn(mapped) : ''}What is mapped always stays. Rules draw the rest.
 The rules now:
 ${valuesIn(rules)}
 ${reasonsIn(rules)}
-Think of what homes and blocks of flats there really look like, and find what is wrong in these rules. Answer with one JSON object and nothing else. This shows the form, not the answer:
+Think of what homes and blocks of flats there really look like, and find what is wrong in these rules. Your answer is one JSON object${link ? ', with nothing else but that line' : ' and nothing else'}. This shows the form, not the answer:
 {"set": {"roofPitchDeg": 38}, "why": "Steep slate roofs on most houses", "evidence": "estimate"}
 
 - "set": the rules to change, and only those. Every rule you do not name stays as it is. A list or a mix is replaced as a whole.

@@ -1,191 +1,200 @@
 # CityFlows
 
-## Use it
+This repository builds a website with two parts. **Earth** is a globe on which you can go to a town
+and see it built in 3D. The **traffic sandbox** simulates the traffic of a few bundled places. Both
+run in your browser.
 
-CityFlows is a traffic sandbox that runs in your browser. Cars, walkers, trams, trains and, at
-airports, aircraft travel between homes and workplaces on lane-level streets you draw, generate or
-import from OpenStreetMap. You can change streets and signals and see how the same commute plays
-out on the edited network. The site calls itself Citywright; the repository, the package and the
-address (`/cityflows/`) keep the name CityFlows.
+## Earth
 
-GitHub Pages serves two builds of the same app:
+Earth opens with a globe. Type the name of a town or click a place, and the page flies there and
+builds the town from open map data. What the map knows of a building, such as its outline, its height
+or the shape of its roof, is kept. What it does not know is filled in by rules: how high houses and
+blocks are, which roof shapes they have, how steep the roofs are, and which colours roofs and walls
+have. You can change these rules by hand or with your own AI agent, compare the result with the
+place's own rules, undo the change, and share the view with its rules as a link.
 
-- [The public site](https://chengxuan-li.github.io/cityflows/) is built from the newest
-  `release-*` tag. Its front page lists the bundled places. It shows the finished features only.
-- [The preview](https://chengxuan-li.github.io/cityflows/preview/) is built from the head of
-  `main` and adds the unfinished ones, marked **Preview**: the OpenStreetMap import wizard, open
-  and save, the editing tools with undo and redo, generated cities and test layouts, and the
-  **Develop** panel (Demand, Bus lines, Compare, Validation, marking style, debug tools). The
-  steps below that need one of these say "(preview)".
+![Freiburg im Breisgau on Earth: the old town in 3D, and the rules panel with the heights and roof shapes of Baden-Württemberg](docs/assets/earth-freiburg.jpg)
 
-![Freiburg im Breisgau in 3D at 07:00, Model city style, with the top bar: run controls, the 2D and 3D switch, and the Look, Show and Data panels](docs/assets/window-3d.webp)
+_Freiburg im Breisgau with the rules the page chooses for Baden-Württemberg. Data:
+[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+[© OpenMapTiles](https://openmaptiles.org/), [OpenFreeMap](https://openfreemap.org/),
+[Overture Maps Foundation](https://docs.overturemaps.org/attribution/),
+[3DGeo-Tiles](https://github.com/MatthewDWilson/3DGeo-Tiles) building style library
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)),
+[© ESA WorldCover project 2020](https://esa-worldcover.org/) / Contains modified Copernicus Sentinel
+data (2020) processed by ESA WorldCover consortium._
 
-- Freiburg im Breisgau opens by default: the Altstadt and the Hauptbahnhof inside the rail line,
-  the rings and the Dreisam, built from OpenStreetMap and paused at 07:00. The other bundled
-  places are on the front page and under **New** (preview): Lübeck Altstadt, York city centre,
-  Munich Donnersbergerbrücke, Philadelphia Center City, Sindelfingen A81, and the airports of
-  London City, Heathrow, Zurich and Boston Logan. Press **Play**, pick a speed, and click a moving
-  car to inspect its route. A short tour points at the first steps on a first visit; **Help** →
-  **Show the tour** brings it back.
-- While the simulation runs, select a street to edit its lanes or a junction to edit its signal
-  phases (preview).
-- To try another real place, choose **Import** → **Choose map area**, then Shift-drag to select an
-  area up to 50 km². You can also upload an `.osm` file (preview).
-- For a before-and-after comparison, open **Develop** → **Compare** and select **Save as
-  baseline**. Make an edit, then return to **Compare** and select **Run comparison** to see how
-  travel times and trip counts changed (preview).
-- **Export data** (Ctrl+Shift+S, or in the **Traffic data** panel) downloads the street network
-  as GeoJSON and trips, road metrics and trajectories as CSV. **Save** downloads a project you can
-  reopen later (preview).
+### Try it
 
-**Synthetic traffic, not observed traffic.** Imported map data is credited to
-[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+Open [Earth in the preview](https://chengxuan-li.github.io/cityflows/preview/earth.html). There is
+nothing to install.
 
-### The window
-
-The top bar holds the city's name, a link back to the front page, the file actions, undo and redo
-and the tools (Select, Road, Place, Ramp, Roundabout, and Airside and Transit where the city has
-them; all preview), the run controls, the 2D and 3D switch, the panel buttons, the interface's
-light or dark switch and **Help**. The panel buttons open one floating panel over the map, one
-page each: **Look**, **Show**, **Traffic data**, **Develop** (preview) and **More**. The
-inspector at the right shows the selected car, walker, street, junction, place, person, train,
-stop or, at an airport, aircraft and flight board. In a narrow window the top bar moves what does
-not fit into a menu, and on a phone the panel is a sheet with its buttons at the foot of the
-screen.
-
-### Look of the map
-
-- **Map.** A plain canvas with white roads; vehicles take a colour by destination, or by class
-  with **Colour vehicles by class** (**Show** → Traffic). In an imported city, **Basemap**
-  (**Show** → Buildings and nature) adds OpenStreetMap tiles.
-- **Labels.** Street names follow the road and show where the street is wide enough on screen;
-  stations, stops and places carry names too. **Show** → Labels switches each kind off. They are
-  drawn in 2D.
-
-![Street names along Freiburg's roads in 2D, with queued cars and the tram line](docs/assets/map-labels.webp)
-
-- **Show.** The layers in groups: traffic, people, transit, buildings and nature (surroundings,
-  terrain, trees), labels, road details, and, in 3D, data overlays (bus lines, road speeds,
-  parking, building use, airport references) drawn on the white model.
-- **Time of day.** In **Look**, **Day**, **Evening** and **Night** change the light in 2D and 3D:
-  street lamps, lit windows, head- and tail-lamps and signal heads switch on after dark.
-  **Clock** follows the simulation clock, so a run reaches the evening; the season, the date and
-  a fixed time are under **Look** → More. **Exposure** brightens or darkens the scene. The
-  setting belongs to your browser, not to the project, and does not change the simulation.
-
-![Evening in 2D: lit street lamps and street names](docs/assets/lighting-evening.webp)
-
-- **3D.** The **2D**/**3D** switch (V) draws the city in 3D: terrain, buildings, vegetation, land
-  cover, water, rail, power lines and, at airports, aircraft. In 3D, **Look** has a **Style**
-  (Standard, Diorama, Linework, Low poly, Cartoon, and **All white** over any of them), a
-  **Quality** preset, the weather and the foliage season. **More** has the rendering settings
-  that the quality preset sets. None of this reaches the simulation.
-- **Appearance.** The moon and sun button in the top bar switches the bars and panels between
-  light and dark. The map keeps the city's own light; **More** → **Follow the city's light
-  instead** makes the interface follow it.
-![The dark interface over Freiburg in 3D](docs/assets/window-dark.webp)
-
-- **Marking style.** Germany, United States or United Kingdom markings (**Develop**, preview).
-  Crosswalks and the mouths of car parks and garages carry a keep-clear marking (a hatched box,
-  or a KEEP CLEAR stencil), and queued cars stop short of it.
-
-### Keys and the command menu
-
-Press **Ctrl+K** (**⌘K** on a Mac) to open the command menu: type to find any action, press
-Enter to run it, and its key is listed beside it. **Ctrl+/** or **?** lists every shortcut.
-
-![The command menu](docs/assets/command-menu.webp)
-
-| Key                  | Action                                                  |
-| -------------------- | ------------------------------------------------------- |
-| Space                | Play or pause (hold Space and drag to pan)              |
-| `.`                  | Step                                                    |
-| Ctrl+R               | Restart                                                 |
-| `[` and `]`          | Slower and faster                                       |
-| 1 to 7               | Select, Road, Place, Ramp, Roundabout, Airside, Transit |
-| V                    | Switch between 2D and 3D                                |
-| F                    | Fit the city in view                                    |
-| L, S, D              | Open or close the Look, Show and Traffic data panels    |
-| Esc                  | Clear the selection                                     |
-| Delete               | Delete the selected street or place                     |
-| Ctrl+Z, Ctrl+Shift+Z | Undo, redo                                              |
-| N                    | New city                                                |
-| Ctrl+O, Ctrl+S       | Open a project, save                                    |
-| Ctrl+Shift+S         | Export data                                             |
-
-On a Mac, read Ctrl as ⌘. Keys do nothing while you type in a field or while a sheet is open.
-Browsers keep Ctrl+N and Ctrl+1 to 9 for themselves, so New city and the panels are plain letters.
-The tool, edit, open and save keys work on the preview only; Airside is offered in a city with an
-airport.
-
-### Signals
-
-Select a junction with signals to edit its phases, amber, all-red and offset (preview).
-**Actuated** ends a green early when no one is waiting; generated signals start actuated.
-**Split green by demand** shares the cycle between phases by the demand the run expects, and is
-off until you switch it on. **Right turn on red** (left in left-hand traffic) is a switch too.
-
-### People and how they travel
-
-- **Households.** Each household owns cars that its members share. A person leaves in a car only
-  if the household has one free that day; click a car and its **Household** lists the members,
-  and a person's inspector shows **Car today**.
-- **Mode choice.** In **Develop** → **Demand** (preview), the **Choose walk, car or transit**
-  switch lets each person choose, at each departure, between walking, driving and, where the city
-  has a tram or S-Bahn, riding it. **Walk preference**, **Value of time**, **Car cost** and
-  **Cost sensitivity** tune the choice. Changes apply at the next **Restart**. **Traffic data**
-  shows the mode shares.
-- **Transit.** A rider walks to the stop, waits, boards the first tram or S-Bahn with room, rides
-  and walks on, giving up after 30 minutes. Click a train to see **Riders** against its places
-  and to select a rider. **Traffic data** lists the riders per line and trips left behind by a
-  full vehicle.
-- **Station riders.** In a city with S-Bahn stations, such as Munich's Donnersbergerbrücke (also
-  bundled, or upload
-  [`fixtures/osm/munich-donnersberger.osm`](fixtures/osm/munich-donnersberger.osm) under
-  **Import**), people ride in with the trains, walk out of the station to work or a visit nearby,
-  and walk back to board.
-- **Airports.** The four bundled airports run a day of scheduled flights; aircraft taxi, take off
-  and land, and the inspector lists a flight board.
-
-## Run it
+To run it on your own computer you need Node 22 or newer:
 
 ```
 npm ci
 npm run dev
 ```
 
-Node 22 or newer. Open the printed URL. Freiburg loads with a morning commute scheduled
-(`?city=<id>` opens another bundled place by its id: `luebeck`, `york`, `munich`, `philadelphia`,
-`sindelfingen`, `london-city-airport`, `heathrow`, `zurich-airport` or `boston-logan`); press
-Play, pick a speed, click a car, a street or a junction, change a lane count, a one-way, a turn or
-a signal phase, then Restart to replay the same demand on the edited network. `npm run dev`
-serves the preview channel, which shows every feature; a build for the public site sets
-`VITE_CITYFLOWS_CHANNEL=public`.
+Open the printed address with `earth.html` after it. The address alone opens the front page, which
+links Earth and the bundled places of the sandbox.
 
-```
-npm run check               # typecheck, lint, format check, unit tests, build
-npm test                    # the unit tier alone
-npm run test:city           # Munich's import and geometry tests
-npm run test:traffic:light  # the 10:00 traffic gate and the pedestrian test
-npm run test:e2e:light      # Playwright scenarios (first: npx playwright install chromium)
-```
+- **Change the rules** in the panel at the side. On a phone, the button **Change the rules** opens it.
+- **Undo** and **Redo** step through your changes.
+- **Compare** puts the place's own rules on the left of a divider and yours on the right.
+- **Copy link** copies an address that opens the same view with the same rules in another browser.
+- **Click a building** to see which of its values the map gives and which the rules fill in.
 
-`npm run test:traffic` and `npm run test:e2e` run the whole tiers and are for checkpoints.
-`AGENTS.md` lists the tiers and the other scripts, among them `npm run bench` and the audits under
-`bench/`.
+### Contribute
+
+- **Rules for a place.** In a town, press **Fix this place with your agent**. The page gives you a
+  prompt for your own AI agent; paste its answer back, and the town is drawn with the corrected
+  rules. **Propose these rules** then opens a filled-in issue on GitHub, where you need an account.
+  Nothing is posted until you submit it there. The issue says that you offer the rules under
+  CC BY 4.0, credited to the name in it.
+- **A reconstruction.** If you have a better 3D model of a real place, the page
+  [Bring your reconstruction](https://chengxuan-li.github.io/cityflows/preview/earth-bring.html) says
+  what we need to know and opens an issue with the questions.
+- **Code.** Read [`AGENTS.md`](AGENTS.md) first: it holds the rules for the code, the layout and the
+  tests. Work on a branch and open a pull request that says what works, what does not, and how you
+  checked it. Run `npm run check` before that. It runs the type check, the linter, the format check,
+  the unit tests and the build. For changes to the interface also run `npm run test:e2e:light`
+  (the first time after `npx playwright install chromium`).
+
+Earth's code is in `src/earth`, its page is `earth.html`, and its tests are in `tests/earth`.
+
+### Limits
+
+- Details that are not mapped are generated by rules. They are not a record of how a building looks.
+- Rules hold for a whole place. They cannot correct a single building.
+- Earth shows no traffic. Over Freiburg im Breisgau it links the sandbox's simulation of that city.
+- The ground is level, also in the mountains. Heights of the land are being tried behind a switch in
+  the address (`terrain=1`).
+- The page needs WebGL 2. Without it, or on a device that reports 1 GB of memory or less, it shows a
+  recording in place of the live view. On small devices and weak graphics cards it draws less.
+- The data comes from public servers while you look, so a town can take a while, and some of it may
+  fail to load. If Overture's buildings cannot be read, the page takes OpenFreeMap's, which have fewer
+  details.
+- A model from "Bring your reconstruction" cannot be shown to other visitors yet. You can drop a glTF
+  file on a town to see it there yourself; it is not uploaded.
+
+### Credits
+
+The visitor's browser reads the map data and the place search from the servers of their publishers;
+none of it is in this repository. The page names its sources at its foot.
+
+- Streets, land and names: [OpenFreeMap](https://openfreemap.org/) and
+  [© OpenMapTiles](https://openmaptiles.org/), data
+  [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0.
+- Buildings: [Overture Maps Foundation](https://docs.overturemaps.org/attribution/), buildings theme;
+  the linked page lists its sources and their licences.
+- Land cover: Overture Maps Foundation, base theme (ODbL), derived from ESA WorldCover (CC BY 4.0):
+  [© ESA WorldCover project 2020](https://esa-worldcover.org/) / Contains modified Copernicus Sentinel
+  data (2020) processed by ESA WorldCover consortium.
+- Regional rules: [3DGeo-Tiles](https://github.com/MatthewDWilson/3DGeo-Tiles) building style library,
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted and simplified. These are in
+  the repository.
+- Place search: [Open-Meteo](https://open-meteo.com/) and [GeoNames](https://www.geonames.org/),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Heights of the land, only with `terrain=1`: [© Mapterhorn](https://mapterhorn.com/attribution).
+
+[`NOTICE`](NOTICE) lists the other code, fonts and models that the project uses, with their licences.
+
+## The traffic sandbox
+
+In the sandbox, cars, walkers, trams, trains and, at airports, aircraft travel on lane-level streets
+that come from OpenStreetMap, are generated, or are drawn by hand. People have homes, workplaces and
+a day's schedule. You can change streets and signals and see how the same commute plays out on the
+changed network. **The traffic is synthetic, not observed.**
+
+![Freiburg im Breisgau in the sandbox in 3D at 07:00, with the run controls, the 2D and 3D switch and the Look, Show and Data panels in the top bar](docs/assets/window-3d.webp)
+
+GitHub Pages serves two builds:
+
+- [The public site](https://chengxuan-li.github.io/cityflows/) is built from the newest `release-*`
+  tag and shows the finished features only.
+- [The preview](https://chengxuan-li.github.io/cityflows/preview/) is built from the head of `main`
+  and adds the unfinished ones: the OpenStreetMap import, open and save, the editing tools with undo
+  and redo, generated cities and test layouts, and the **Develop** panel. Below, "(preview)" marks
+  what needs this build. `npm run dev` serves it too.
+
+The front page lists the bundled places: Freiburg im Breisgau, Lübeck Altstadt, York city centre,
+Munich Donnersbergerbrücke, Philadelphia Center City, Sindelfingen A81, and the airports London City,
+Heathrow, Zurich and Boston Logan. `?city=<id>` in the address opens one: `freiburg`, `luebeck`,
+`york`, `munich`, `philadelphia`, `sindelfingen`, `london-city-airport`, `heathrow`, `zurich-airport`
+or `boston-logan`.
+
+### Use it
+
+- A city opens at 07:00 and starts playing, in 3D on a computer and in 2D on a phone. Pause it, pick
+  a speed, and click a car, a walker, a street, a junction, a train or an aircraft to see its details.
+  **Help** → **Show the tour** points at the first steps.
+- **Edit** (preview): select a street to change its lanes, or a junction to change its signal phases.
+  **Restart** then replays the same demand on the changed network.
+- **Import** (preview): choose **Import** → **Choose map area** and Shift-drag an area of up to
+  50 km², or upload an `.osm` file.
+- **Compare** (preview): in **Develop** → **Compare**, press **Save as baseline**, make a change, then
+  press **Run comparison** to see how travel times and trip counts changed.
+- **Export data** downloads the street network as GeoJSON, and trips, road metrics and trajectories as
+  CSV. **Save** downloads a project that you can open again (preview).
+
+### Look
+
+**V** switches between 2D and 3D. **Look** sets the style, the quality, the light and the weather;
+**Show** switches the layers on and off, such as labels, road speeds and OpenStreetMap's map tiles.
+These settings belong to your browser and do not change the simulation.
+
+![Street names along Freiburg's roads in 2D, with queued cars and the tram line](docs/assets/map-labels.webp)
+
+![Evening in 2D: lit street lamps and street names](docs/assets/lighting-evening.webp)
+
+### People, signals and transit
+
+- **Cars.** Each household owns cars that its members share. A person leaves in a car only if the
+  household has one free.
+- **Mode choice** (preview). In **Develop** → **Demand**, **Choose walk, car or transit** lets each
+  person choose at each departure. It applies at the next **Restart**.
+- **Transit.** A rider walks to the stop, waits, boards the first tram or train with room, rides
+  and walks on. A rider who has waited 30 minutes gives up.
+- **Signals.** An actuated signal ends a green early when no one is waiting. **Split green by demand**
+  shares the cycle by the demand the run expects (preview).
+- **Airports.** The four airports run a day of scheduled flights, and aircraft land, taxi, turn round
+  and take off.
+
+### Keys
+
+**Ctrl+K** (**⌘K** on a Mac) opens the command menu, which finds every action and shows its key.
+**Ctrl+/** or **?** lists the shortcuts.
+
+| Key                  | Action                                                            |
+| -------------------- | ----------------------------------------------------------------- |
+| Space                | Play or pause (hold Space and drag to pan)                        |
+| `.`                  | Step                                                              |
+| Ctrl+R               | Restart                                                           |
+| `[` and `]`          | Slower and faster                                                 |
+| V                    | Switch between 2D and 3D                                          |
+| F                    | Fit the city in view                                              |
+| L, S, D              | Open or close the Look, Show and Data panels                      |
+| Esc                  | Clear the selection                                               |
+| Ctrl+Shift+S         | Export data                                                       |
+| 1 to 7               | Select, Road, Place, Ramp, Roundabout, Airside, Transit (preview) |
+| Delete               | Delete the selected street or place (preview)                     |
+| Ctrl+Z, Ctrl+Shift+Z | Undo, redo (preview)                                              |
+| N                    | New city                                                          |
+| Ctrl+O, Ctrl+S       | Open a project, save (preview)                                    |
+
+On a Mac, read Ctrl as ⌘.
 
 ## Where things are
 
-`docs/architecture.md` holds the contracts (data model, compile, routing, simulation,
-project format); `docs/plan.md` the delivery gates and task graph; `docs/decisions/` the owner's
-decisions; `AGENTS.md` the rules, the layout and the delivery protocol for working on the code.
-The source is under `src/` by layer (`geo`, `schema`, `network`, `editor`, `routing`, `demand`,
-`sim`, `citygen`, `importers`, `project`, `host`, `render`, `render3d`, `ui`); the bundled places
-are in `fixtures/projects`, and their OpenStreetMap extracts in `fixtures/osm`.
+`docs/architecture.md` holds the contracts of the sandbox (data model, compile, routing, simulation,
+project format), `docs/plan.md` the delivery gates and the task graph, and `docs/decisions/` the
+owner's decisions. The source is under `src/` by layer. The bundled places are in `fixtures/projects`
+and their OpenStreetMap extracts in `fixtures/osm`. `AGENTS.md` lists the layers, all test tiers and
+the other scripts.
 
-## License and data
+## Licence
 
-GPL-2.0-or-later; see `LICENSE` and `NOTICE`. Imported map data is from OpenStreetMap
-contributors under the ODbL (https://www.openstreetmap.org/copyright); every imported project
-carries that attribution, and `fixtures/osm/ATTRIBUTION.txt` covers the bundled extracts. The
-**Basemap** layer loads OpenStreetMap's map tiles.
+GPL-2.0-or-later; see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Map data is from OpenStreetMap
+contributors under the [ODbL](https://www.openstreetmap.org/copyright). Every imported project
+carries that attribution, and `fixtures/osm/ATTRIBUTION.txt` covers the bundled extracts.

@@ -4,6 +4,8 @@ import { createTiles, OVERTURE_RELEASE, type TilesOptions } from '../../src/eart
 import { Host } from '../../src/earth/tiles/net';
 import {
   archiveUrl,
+  COPIED_THEMES,
+  hostOf,
   OVERTURE_HOST,
   OVERTURE_OWN_HOST,
   overtureHost,
@@ -419,13 +421,22 @@ describe("the server of Overture's files", () => {
       'https://files.example.org/overture',
     );
   });
-  it('is in every archive address once', () => {
+  it('is in the address of the buildings, which alone are copied', () => {
     expect(archiveUrl('buildings')).toBe(
       `${OVERTURE_OWN_HOST}/${OVERTURE_RELEASE}/buildings.pmtiles`,
     );
-    expect(archiveUrl('base', '2027-01-01.0', overtureHost('https://tiles.example.org'))).toBe(
-      'https://tiles.example.org/2027-01-01.0/base.pmtiles',
+    expect(COPIED_THEMES).toEqual(['buildings']);
+    const ours = overtureHost('https://tiles.example.org/overture/');
+    expect(archiveUrl('buildings', '2027-01-01.0', ours)).toBe(
+      'https://tiles.example.org/overture/2027-01-01.0/buildings.pmtiles',
     );
+    // The country, the land cover and the streets are not in our copy.
+    for (const theme of ['divisions', 'base', 'transportation']) {
+      expect(hostOf(theme, ours)).toBe(OVERTURE_OWN_HOST);
+      expect(archiveUrl(theme, '2027-01-01.0', ours)).toBe(
+        `https://tiles.overturemaps.org/2027-01-01.0/${theme}.pmtiles`,
+      );
+    }
   });
 });
 

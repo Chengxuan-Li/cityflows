@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Rules } from '../../src/earth/contract';
+import { readAnswer } from '../../src/earth/invite/answer';
 import { readAddress } from '../../src/earth/page/address';
 import {
   agentPrompt,
@@ -79,6 +80,28 @@ describe('the text for an agent', () => {
   it('tells an agent without an address of the page nothing of one', () => {
     expect(agentPrompt('x', plain)).not.toMatch(/address|https?:/);
     expect(agentPrompt('x', plain, { link })).toContain('at most three times');
+  });
+
+  it('has an agent look for a browser before all else, where there is an address to open', () => {
+    // At the end alone, Claude Code with a browser answered without a look, five times of five.
+    const first = (text: string) => text.slice(0, text.indexOf('The place'));
+    expect(first(agentPrompt('x', plain, { link }))).toContain('whether you have a browser tool');
+    expect(agentPrompt('x', plain)).not.toMatch(/browser/);
+  });
+
+  it('has an agent that cannot open the page answer once and say that it has not looked', () => {
+    // Codex refuses a browser unasked; it answered as if it had looked.
+    const text = agentPrompt('x', plain, { link });
+    const line = /or the page does not open, answer once and write "(.+?)" on a line/.exec(
+      text,
+    )![1]!;
+    expect(line).toMatch(/not looked/i);
+    expect(text).not.toContain('and nothing else.');
+    expect(readAnswer(`${line}\n${JSON.stringify(edit)}`, plain)).toMatchObject({
+      rules: { roofPitchDeg: 38 },
+    });
+    // Without an address there is nothing to look at.
+    expect(agentPrompt('x', plain)).toContain('one JSON object and nothing else.');
   });
 });
 
