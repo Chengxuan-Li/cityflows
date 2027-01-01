@@ -64,7 +64,7 @@ const sentences: Record<keyof (Left & Lacks), string> = {
   plain: 'On this device the streets stay plain.',
   white: 'All white, under Look, hides the colours of your rules.',
 };
-export const REFUSED = 'The detailed view cannot be shown here. This is the editor.';
+export const REFUSED = 'The detailed view cannot be shown here.';
 
 /** What the view that opened does not show, in a line; empty where there is nothing to say. */
 export const notShown = (missing: Left & Lacks) =>
