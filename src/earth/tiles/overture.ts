@@ -30,8 +30,10 @@ import {
  * old: this must move on with it, or the page falls back to OpenFreeMap. */
 export const OVERTURE_RELEASE = '2026-12-16.0';
 
-/** Overture's own server, which is read where a build names no other. */
-export const OVERTURE_OWN_HOST = 'https://tiles.overturemaps.org';
+/** Overture's own address, which is read where a build names no other: the public bucket that
+ * docs.overturemaps.org/examples/overture-tiles names for these files. */
+export const OVERTURE_OWN_HOST =
+  'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles';
 /** The server of a copy of our own, as a build names it: an `https` address with the same paths
  * below it (`<release>/<theme>.pmtiles`). Anything else is Overture's own. */
 export function overtureHost(setting: string | undefined): string {
