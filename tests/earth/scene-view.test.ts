@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Rules } from '../../src/earth/contract';
 import type { View } from '../../src/earth/page/address';
 import type { PlainRequest } from '../../src/earth/scene/plain.worker';
 import type { PieceRequest } from '../../src/earth/scene/wire';
@@ -108,6 +109,7 @@ async function open(options: { weak?: boolean } = {}) {
   const giveUp = vi.fn();
   const widened = vi.fn();
   const onCover = vi.fn();
+  const page: { rules?: Rules } = {};
   let draws = false;
   const map = {
     /** One frame soon, as MapLibre has them. */
@@ -137,7 +139,7 @@ async function open(options: { weak?: boolean } = {}) {
   const app = openAppView({
     map: map as never,
     viewOf: () => view,
-    rules: () => undefined,
+    rules: () => page.rules,
     weak: () => !!options.weak,
     roomy: false,
     room: () => 600e6,
@@ -145,6 +147,7 @@ async function open(options: { weak?: boolean } = {}) {
     place: () => ({ country: 'DE' }),
     link: () => '',
     toGlobe() {},
+    toEditor() {},
     giveUp,
     onNews() {},
     onLight() {},
@@ -162,6 +165,11 @@ async function open(options: { weak?: boolean } = {}) {
     widened,
     onCover,
     move,
+    /** The visitor changes them, and the map rests. */
+    setRules(version?: string) {
+      page.rules = version === undefined ? undefined : ({ version } as Rules);
+      app.rulesChanged();
+    },
     listens: () => [heard.move, heard.render].flatMap((all) => all ?? []).length,
     async land(at: View) {
       app.goingTo(at);
@@ -320,6 +328,62 @@ describe('the town in the app’s scene', () => {
     move({ zoom: 14.3 });
     await quiet();
     expect([app.covers, shown()]).toEqual([true, 1]);
+  });
+
+  it('draws the town again under other rules without a move of the map', async () => {
+    const { land, setRules } = await open();
+    await land(FREIBURG);
+    expect([pieceRequests().length, FakeScene.builds]).toEqual([1, 1]);
+    const before = tileRequests().length;
+    setRules('mine');
+    await quiet();
+    expect(news).toContainEqual(expect.stringMatching(/with these rules/));
+    expect(tileRequests().length).toBeGreaterThan(before);
+    expect(tileRequests().at(-1)!.rules).toEqual({ version: 'mine' });
+    // The same ground: its streets are kept.
+    const [first, again] = pieceRequests();
+    expect(again).toMatchObject({ lon: first!.lon, lat: first!.lat, rules: { version: 'mine' } });
+    expect([FakeScene.builds, shown(), news.at(-1)]).toEqual([2, 1, '']);
+    setRules();
+    await quiet();
+    expect(pieceRequests().at(-1)!.rules).toBeUndefined();
+    expect(FakeScene.builds).toBe(3);
+  });
+
+  it('draws once for several steps at a go, and not for one that is taken back at once', async () => {
+    const { land, setRules } = await open();
+    await land(FREIBURG);
+    for (const version of ['a', 'b', 'c']) setRules(version);
+    await quiet();
+    expect(pieceRequests().map(({ rules }) => rules?.version)).toEqual([undefined, 'c']);
+    setRules('d');
+    setRules('c');
+    await quiet();
+    expect(pieceRequests()).toHaveLength(2);
+  });
+
+  it('takes rules that change on a flight as it ends', async () => {
+    const { app, move, setRules } = await open();
+    app.goingTo(FREIBURG);
+    await quiet();
+    setRules('mine');
+    await quiet();
+    expect(pieceRequests()).toHaveLength(1);
+    move(FREIBURG);
+    app.rested(true);
+    await quiet();
+    expect(pieceRequests().at(-1)!.rules).toEqual({ version: 'mine' });
+  });
+
+  it('says that it draws the plain town again, until that stands', async () => {
+    const { land, setRules } = await open({ weak: true });
+    await land(FREIBURG);
+    news.length = 0;
+    setRules('mine');
+    await quiet();
+    expect(news).toEqual([expect.stringMatching(/with these rules/), '']);
+    expect(tileRequests().at(-1)!.rules).toEqual({ version: 'mine' });
+    expect(pieceRequests()).toHaveLength(0);
   });
 
   it('has its origin where the visitor is, where there is no full piece', async () => {

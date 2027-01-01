@@ -5,6 +5,7 @@ import { lonLatToLocal } from '../../geo/projection';
 import { importOsmData } from '../../importers/osm';
 import { compileDroppingParking } from '../../importers/osm/parking';
 import type { OsmData } from '../../importers/osm/parse';
+import type { ImportResult } from '../../importers/types';
 import { compile, type CompiledCity } from '../../network';
 import type { City, ContextAreaFeature } from '../../schema/city';
 import type { Rules, TileFeatures } from '../contract';
@@ -39,6 +40,9 @@ export interface PieceInput {
   country?: string;
   /** How high the ground lies; absent, it is level. */
   heights?: HeightAt;
+  /** What the importer made of these very streets, by what was left out. It is the longest step, and the
+   * same under any rules: whoever keeps this for the next build of the piece has it done once. */
+  imports?: Map<string, ImportResult>;
 }
 export interface Piece {
   city: City;
@@ -125,7 +129,7 @@ function insideOf([ax, ay]: Unit, [bx, by]: Unit, { minX, minY, maxX, maxY }: Bo
 }
 
 export function pieceOf(
-  { box, streets: given, tiles, rules, country: known, heights }: PieceInput,
+  { box, streets: given, tiles, rules, country: known, heights, imports }: PieceInput,
   told: Told = () => {},
 ): Piece {
   const [first] = tiles;
@@ -155,13 +159,16 @@ export function pieceOf(
   ] as const;
   for (const [left, data] of tries) {
     try {
-      const imported = importOsmData(typeof data === 'function' ? data() : data, options);
+      const imported =
+        imports?.get(left) ?? importOsmData(typeof data === 'function' ? data() : data, options);
+      imports?.set(left, imported);
       if (!imported.ok) {
         const last = imported.diagnostics.at(-1);
         throw new (last?.code === 'osm_no_drivable_ways' ? NoStreets : Error)(last?.message);
       }
       told('import');
-      const city = imported.city;
+      // What is kept stays as the importer left it.
+      const city = imports ? structuredClone(imported.city) : imported.city;
       if (country) city.country = country.toLowerCase();
       if (heights) city.terrain = pieceLand(city.geo!.origin, extentOf(city), heights);
       dropDemand(city);

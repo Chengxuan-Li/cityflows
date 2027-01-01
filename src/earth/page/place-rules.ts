@@ -66,14 +66,16 @@ export class PlaceRules implements RulesState {
     return { changed, origin, basis, fromAgent };
   }
 
-  /** A place was chosen; `link` is what `inAddress` gave when the address was written. */
-  choose(at: { lon: number; lat: number }, place?: Place, link?: string) {
+  /** A place was chosen; `link` is what `inAddress` gave when the address was written, `known` the state
+   * it was written of, where this tab still has it. */
+  choose(at: { lon: number; lat: number }, place?: Place, link?: string, known?: RulesState) {
     const mine = ++this.choice;
     this.own = undefined;
     this.codes = undefined;
     this.changed = (link && decodeRules(link)) || undefined;
     this.origin = this.changed ? 'link' : 'place';
     this.basis = this.fromAgent = undefined;
+    Object.assign(this, known);
     if (this.changed) this.options.setRules(this.changed);
     const settled = this.settle(mine, at, place);
     this.ready = this.changed ? Promise.resolve() : settled;

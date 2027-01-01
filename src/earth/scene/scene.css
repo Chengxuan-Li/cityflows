@@ -40,7 +40,8 @@
     padding: 0;
     background: none;
   }
-  .side {
+  .side,
+  .switch-view {
     display: none;
   }
   .ask {
@@ -90,6 +91,14 @@
   .tool[aria-expanded='true'] {
     border-color: var(--accent);
     color: var(--accent);
+  }
+  .tool.edit {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .tool.edit:hover {
+    color: #ffffff;
+    background: var(--accent);
   }
   .tool.primary {
     border-color: var(--accent);
@@ -239,19 +248,40 @@ body:not([data-at='town']) .look {
       gap: 4px;
     }
     .tool {
-      padding: 0 6px;
+      padding: 0 5px;
       font-size: 12px;
     }
   }
 }
 /* On a phone, and beside the search box in the narrowest window of one row. */
-@media (max-width: 480px), (min-width: 1001px) and (max-width: 1160px) {
+@media (max-width: 480px), (min-width: 1001px) and (max-width: 1199px) {
   [data-scene='app'][data-at='town'] {
     .long {
       display: none;
     }
     .short {
       display: inline;
+    }
+  }
+}
+/* Six buttons beside the search box. */
+@media (min-width: 1001px) and (max-width: 1260px) {
+  [data-scene='app'][data-at='town'] {
+    .tools {
+      gap: 6px;
+    }
+    .tool {
+      padding: 0 9px;
+    }
+  }
+}
+@media (min-width: 1001px) and (max-width: 1199px) {
+  [data-scene='app'][data-at='town'] .tool.edit {
+    .long {
+      display: inline;
+    }
+    .short {
+      display: none;
     }
   }
 }

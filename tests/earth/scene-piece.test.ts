@@ -51,6 +51,18 @@ const build = (lines: [number, number][][]) =>
   pieceOf({ box, streets: streets(lines), tiles: [], rules: rulesFor('DE') });
 
 describe('a piece of ground as a city', () => {
+  it('is the same from streets that were imported before, under other rules', () => {
+    const imports = new Map();
+    const input = { box, streets: streets(cross), tiles: [], imports };
+    pieceOf({ ...input, rules: rulesFor('DE') });
+    expect([...imports.keys()]).toEqual(['']);
+    const rules = rulesFor('FR');
+    // Without a street the importer would have nothing to go by.
+    const again = pieceOf({ ...input, streets: streets([]), rules });
+    const fresh = pieceOf({ ...input, imports: undefined, rules });
+    expect(again.city).toEqual(fresh.city);
+    expect(again.compiled.roads).toEqual(fresh.compiled.roads);
+  });
   it('has the streets of its box, cut at the edge', () => {
     const { compiled, without } = build(cross);
     expect(without).toEqual([]);

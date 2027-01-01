@@ -169,15 +169,25 @@
   font-size: 13px;
 }
 .fix .fix-again,
+.fix .fix-undo,
 .fix .fix-copy-body {
   border: 1px solid var(--field-edge);
   color: var(--text);
   background: #ffffff;
 }
 .fix .fix-again:hover,
+.fix .fix-undo:hover,
 .fix .fix-copy-body:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+.fix-last {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fix-last button {
+  padding: 0 11px;
 }
 .fix-long {
   margin-bottom: 12px;

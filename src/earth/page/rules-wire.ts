@@ -22,7 +22,7 @@ import { copied } from './copy';
 import { tilesInView } from './footprint';
 import { buildingsOf, groundInView } from './in-view';
 import { PlaceRules, type Answer } from './place-rules';
-import { RulesHistory } from './rules-history';
+import { RulesHistory, type KeptHistory } from './rules-history';
 import { undoKey } from './undo-keys';
 import { sameValues, whose } from './whose';
 
@@ -53,6 +53,12 @@ interface Parts {
   keys: EventTarget;
   /** Whether the page shows a town: from the globe a change would not be seen. */
   atTown(): boolean;
+}
+
+/** What an address does not say of the rules on screen, for the page that opens next in this tab. */
+export interface KeptRules extends KeptHistory {
+  /** Where their place was chosen. */
+  chosenAt: { lon: number; lat: number };
 }
 
 const markup = `
@@ -94,6 +100,7 @@ export function wireRules(parts: Parts) {
   let fresh = true;
   /** The changes at this place, once its own rules are known. */
   let history: RulesHistory | undefined;
+  let kept: KeptHistory | undefined;
   /** Where the rules' place was chosen. */
   let chosenAt: { lon: number; lat: number } | undefined;
 
@@ -111,7 +118,10 @@ export function wireRules(parts: Parts) {
       return;
     }
     const now = changed ?? own;
-    history ??= new RulesHistory(rules.state, own);
+    if (!history) {
+      history = new RulesHistory(rules.state, own, kept);
+      tellHistory();
+    }
     if (!given) {
       given = now;
       if (panel) panel.set(now);
@@ -280,14 +290,20 @@ export function wireRules(parts: Parts) {
     });
   });
 
-  /** The visitor chose a place, or an address names one. */
-  function choose(at: { lon: number; lat: number }, place?: Place, inAddress?: string) {
-    chosenAt = at;
+  /** The visitor chose a place, or an address names one; `before`: as it was in this tab. */
+  function choose(
+    at: { lon: number; lat: number },
+    place?: Place,
+    inAddress?: string,
+    before?: KeptRules,
+  ) {
+    kept = before;
+    chosenAt = before?.chosenAt ?? at;
     clearTimeout(resting);
     count.clear();
     history = undefined;
     fresh = true;
-    rules.choose(at, place, inAddress);
+    rules.choose(chosenAt, place, inAddress, before?.steps[before.at]?.state);
     tellHistory();
     tellCount();
   }
@@ -344,6 +360,12 @@ export function wireRules(parts: Parts) {
       const now = rules.changed ?? rules.own;
       return now && (basisOf(now) ?? rules.basis);
     },
+    /** For `choose` on the page that opens next; none before the place's own rules are known. */
+    keep: (): KeptRules | undefined =>
+      history &&
+      chosenAt && { ...history.kept, chosenAt: { lon: chosenAt.lon, lat: chosenAt.lat } },
+    /** Takes the last change back. */
+    undo: () => void go('undo'),
     /** An agent's answer. `edited`: they are those on screen with an edit made to them, and stay whose
      * they were; else a whole set, made from `basis`. */
     apply: (next: Rules, edited = false, basis?: string) =>

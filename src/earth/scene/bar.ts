@@ -7,6 +7,8 @@ export interface BarParts {
   link(): string;
   /** Flies back to the whole globe. */
   toGlobe(): void;
+  /** Opens the same place where its rules are changed. */
+  toEditor(): void;
   /** The place the light is for. */
   at(): { lon: number; lat: number };
   /** Only the plain town comes here, no full piece. */
@@ -22,7 +24,7 @@ const words = (long: string, short: string) =>
     Object.assign(document.createElement('span'), { className, textContent }),
   );
 
-export function wireBar({ link, toGlobe, at, weak }: BarParts) {
+export function wireBar({ link, toGlobe, toEditor, at, weak }: BarParts) {
   const bar = document.querySelector('.bar')!;
   const button = (text: (string | Node)[], onClick: () => void, className = '') => {
     const made = document.createElement('button');
@@ -76,13 +78,15 @@ export function wireBar({ link, toGlobe, at, weak }: BarParts) {
     pages.show,
     // The dialog is the rules panel's own; the panel itself is not shown here.
     button(
-      words('Fix this place with your agent', 'Fix with your agent'),
+      words('Fix this place with your agent', 'Fix with agent'),
       () => {
         void open(undefined);
         document.querySelector<HTMLButtonElement>('.invite-fix')?.click();
       },
       'primary',
     ),
+    // Where the editor has the way here (../page/switch-view.ts).
+    button(words('Edit rules', 'Rules'), toEditor, 'edit'),
   );
   bar.append(tools);
 
