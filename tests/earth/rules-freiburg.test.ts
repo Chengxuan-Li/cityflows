@@ -26,12 +26,13 @@ describe('rules on Freiburg', () => {
   // its colours, which are now what that shader shows from afar, and its windows, which a small shader
   // draws; `town` once more when the pipes and edgings on roofs were left to `full`; all three when
   // small buildings and offices were no longer drawn all of glass, and when corners whose normals
-  // differ by rounding became one. With the shader a vertex's colour is the generator's own, of which
+  // differ by rounding became one; all three when rule heights came to end at the eaves of mapped roofs
+  // and mapped heights at the ridges of guessed ones (rules-heights.test.ts). With the shader a vertex's colour is the generator's own, of which
   // it reads only how warm a roof is.
   it.each([
-    ['light', '04b68cac5eb402b3a68d0485cf22e96320dd9b0ffa4fe686970b01d1ede6b306'],
-    ['town', '6b07382d6cee08cbb72e82dff64fc923d25c90dfb5ace708bfbcdc21ca2e6779'],
-    ['full', 'd44a3ea058cbe7e28f224040388ab90a31a5cb1c194f7b365295fd401a522447'],
+    ['light', 'c00748c0535a5d046a088282c80156109306eec52cb595834c7c90cbe78f2572'],
+    ['town', '3b357d97d19e5b158135dfc9bfe1f56710b57e9c5d6fea8ee7bc39e331abf9da'],
+    ['full', '35479e8456a16b9a0a825311c279b2bea43d1c87a7187cf21a7dfe85d38b97ad'],
   ] as const)('`current` draws the buildings as pinned, to the byte (%s)', (detail, hash) => {
     expect(pictureHash(buildTile(tile, current, { detail }))).toBe(hash);
   });
