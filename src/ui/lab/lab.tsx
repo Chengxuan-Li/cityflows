@@ -11,6 +11,7 @@ import { defaultScenario } from '../../fixtures/scenarios';
 import { parseVisual, restyle } from '../../render/lighting';
 import type { RoofRegion } from '../../render3d/roof-finish';
 import { specimenPlaces } from '../../../dev/specimen/specimen';
+import { siteName } from '../../site/pages';
 import { themeLabel } from '../../site/theme';
 import { useAppearance } from '../appearance-store';
 import { PanelDisclosure, SegmentedControl, Slider, Stepper, Switch } from '../controls';
@@ -270,7 +271,7 @@ function BuildingLab() {
   const patch: Patch = (change) => setSettings((s) => change(s));
 
   useEffect(() => {
-    document.title = 'Building lab · CityFlows';
+    document.title = `Building lab · ${siteName}`;
     useAppStore.setState({ viewMode: '3d' });
     const own = townReader();
     reader.current = own;
@@ -351,7 +352,7 @@ function BuildingLab() {
     <div className="app lab">
       <header className="toolbar">
         <a className="back-link" href={import.meta.env.BASE_URL} title="All cities">
-          CityFlows
+          {siteName}
         </a>
         <div className="toolbar-title">
           <h1>Building lab</h1>
