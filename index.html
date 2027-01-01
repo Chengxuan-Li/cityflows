@@ -24,7 +24,6 @@
         if (theme !== 'light' && theme !== 'dark') theme = null;
         if (['city', 'debug', 'hints', 'lab'].some((name) => query.has(name))) {
           document.documentElement.dataset.app = '';
-          document.title = 'CityFlows';
           // TASK-531: the app's interface follows the same switch (src/ui/appearance-store.ts).
           document.documentElement.dataset.appearance =
             theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -94,6 +93,8 @@
               >Open Freiburg<span class="desk">&nbsp;in 3D</span></a
             >
             <span class="when ui-label">Opens in about 5 s</span>
+            <a class="ui-button" href="./earth.html">Open Earth</a>
+            <span class="when ui-label">Any town, built in 3D by rules</span>
           </div>
         </div>
         <div class="picture">
