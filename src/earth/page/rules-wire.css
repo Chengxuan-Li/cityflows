@@ -9,6 +9,12 @@
   min-height: 0;
   max-height: 100%;
 }
+/* Where the head and the foot leave the controls too little, all of it scrolls. */
+@media (max-height: 700px) {
+  .side {
+    overflow-y: auto;
+  }
+}
 [data-at='globe'] .side {
   display: none;
 }
@@ -24,6 +30,10 @@
   flex: 1;
   white-space: nowrap;
 }
+/* Its parts stand in the head itself, but for the open sheet of a phone. */
+.side-says {
+  display: contents;
+}
 .side-link,
 .side-own,
 .side-history button {
@@ -38,7 +48,8 @@
   color: var(--accent);
   background: #ffffff;
 }
-.side-open {
+.side-open,
+.side-details {
   display: none;
 }
 .side-head p {
@@ -100,8 +111,9 @@
 .side-credit {
   overflow-wrap: anywhere;
 }
+/* Never less than two sliders under their heading. */
 .side-body {
-  min-height: 0;
+  min-height: 104px;
   overflow-y: scroll;
 }
 /* A bar that is always there, also where the system hides it until something is scrolled. */
@@ -149,9 +161,91 @@
   .side-history button {
     min-height: 44px;
   }
-  /* Closed, it takes no more of the town than it needs. */
-  .side:not([data-open])
-    :is(.side-body, .side-mapped, .side-name, .side-credit, .side-history[data-none]) {
+  .side-history[data-none] {
     display: none;
+  }
+  /* The way back to the place's rules stands with the panel's own reset: it comes and goes, and above
+     the sliders it would take the room of two. */
+  .side-body {
+    display: flex;
+    flex-direction: column;
+  }
+  .side-own {
+    flex: none;
+    order: 1;
+    margin: 0 16px 12px;
+  }
+  /* Closed, it takes no more of the town than it needs. */
+  .side:not([data-open]) :is(.side-body, .side-mapped, .side-name, .side-credit) {
+    display: none;
+  }
+  /* Open, it says one thing in one row: whose the rules are, then the way back and what a change
+     did. */
+  .side[data-open] .side-says {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    width: 100%;
+    min-height: 44px;
+  }
+  .side[data-open] .side-history {
+    width: auto;
+  }
+  .side[data-open] .side-history:has(.side-done:not(:empty)) {
+    flex: 1;
+  }
+  .side[data-open] :is(.side-count, .side-name) {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+  .side[data-open] .side-count {
+    font-size: 12px;
+    line-height: 1.2;
+  }
+  .side[data-open] .side-details {
+    display: block;
+    flex: none;
+    margin-left: auto;
+    padding: 0;
+    color: var(--accent);
+    text-decoration: underline;
+    background: none;
+  }
+  /* The rest is under that row, once it is asked for. */
+  .side[data-open]
+    :is(
+      .side-mapped,
+      .side-credit,
+      .side-history:not([data-none]) ~ .side-name,
+      .side-history:has(.side-done:not(:empty)) + .side-count
+    ) {
+    flex: none;
+    order: 1;
+    width: 100%;
+  }
+  .side[data-open]:not([data-details])
+    :is(
+      .side-mapped,
+      .side-credit,
+      .side-history:not([data-none]) ~ .side-name,
+      .side-history:has(.side-done:not(:empty)) + .side-count
+    ) {
+    display: none;
+  }
+}
+/* The controls have a height of their own, about what leaves the sheet half of the screen. When the
+   head says more the sheet grows upwards, and no slider moves from under a finger. */
+@media (max-width: 640px) and (min-height: 481px) {
+  .side {
+    max-height: none;
+  }
+  .side-body {
+    flex: none;
+    height: max(104px, 48dvh - 174px);
+  }
+  .side[data-details] .side-body {
+    height: max(104px, 48dvh - 256px);
   }
 }

@@ -67,15 +67,18 @@ const markup = `
       Change the rules
     </button>
     <button type="button" class="side-link">Copy link</button>
-    <div class="side-history">
-      <button type="button" class="side-undo" aria-keyshortcuts="Control+Z Meta+Z" disabled>Undo</button>
-      <button type="button" class="side-redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Redo</button>
-      <p class="side-done" role="status"></p>
+    <div class="side-says">
+      <div class="side-history">
+        <button type="button" class="side-undo" aria-keyshortcuts="Control+Z Meta+Z" disabled>Undo</button>
+        <button type="button" class="side-redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Redo</button>
+        <p class="side-done" role="status"></p>
+      </div>
+      <p class="side-count" role="status"></p>
+      <p class="side-mapped"></p>
+      <p class="side-name"></p>
+      <button type="button" class="side-details" aria-expanded="false">Details</button>
+      <p class="side-credit"></p>
     </div>
-    <p class="side-count" role="status"></p>
-    <p class="side-mapped"></p>
-    <p class="side-name"></p>
-    <p class="side-credit"></p>
   </div>
   <div class="side-body" id="side-body">
     <button type="button" class="side-own">Reset to this place's own rules</button>
@@ -280,6 +283,10 @@ export function wireRules(parts: Parts) {
     const open = element.toggleAttribute('data-open');
     part('open').ariaExpanded = `${open}`;
     part('open').textContent = open ? 'Close' : 'Change the rules';
+  });
+  // Only a phone has this button: the rest of what the head says of the rules.
+  part('details').addEventListener('click', () => {
+    part('details').ariaExpanded = `${element.toggleAttribute('data-details')}`;
   });
   let saying: ReturnType<typeof setTimeout> | undefined;
   part('link').addEventListener('click', () => {
