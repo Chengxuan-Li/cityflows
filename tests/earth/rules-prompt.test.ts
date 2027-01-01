@@ -80,6 +80,13 @@ describe('the text for an agent', () => {
     expect(agentPrompt('x', plain)).not.toMatch(/address|https?:/);
     expect(agentPrompt('x', plain, { link })).toContain('at most three times');
   });
+
+  it('has an agent look for a browser before all else, where there is an address to open', () => {
+    // At the end alone, Claude Code with a browser answered without a look, five times of five.
+    const first = (text: string) => text.slice(0, text.indexOf('The place'));
+    expect(first(agentPrompt('x', plain, { link }))).toContain('whether you have a browser tool');
+    expect(agentPrompt('x', plain)).not.toMatch(/browser/);
+  });
 });
 
 describe('the address an agent adds its edit to', () => {
