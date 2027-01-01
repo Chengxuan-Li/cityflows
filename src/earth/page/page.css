@@ -294,6 +294,9 @@ button:hover {
 .rules-note {
   display: block;
 }
+.place a {
+  color: var(--accent);
+}
 
 .credits {
   position: relative;
