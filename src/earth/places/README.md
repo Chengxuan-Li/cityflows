@@ -57,3 +57,7 @@ the one accepted first stays drawn, the card shows both, and a person decides.
 
 Models and junctions are checked and kept, but not drawn. For a building that is mapped in parts, only
 kind, colour and material are. The app's own scene (`scene=app`) shows no entries at all.
+
+A roof's shape lowers the house today: a roof that is made up stands on top of the mapped height, one
+whose shape is given is cut out of it, and it no longer takes the area's pitch. This is the
+generator's to mend: give the shape that is true all the same.

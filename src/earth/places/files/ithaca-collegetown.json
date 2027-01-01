@@ -669,6 +669,232 @@
           }
         ]
       }
+    },
+    {
+      "affects": {
+        "area": [
+          [-76.48726, 42.43961],
+          [-76.48581, 42.43961],
+          [-76.48581, 42.4407],
+          [-76.48726, 42.4407]
+        ],
+        "only": {
+          "kinds": ["house", "untagged"],
+          "groundM2": [45, 280]
+        }
+      },
+      "edit": {
+        "set": {
+          "defaultHeightM": 9.5,
+          "apartmentHeightM": 9.5,
+          "roofPitchDeg": 23,
+          "roofShapes": {
+            "gabled": 0.5333,
+            "flat": 0.0667,
+            "hipped": 0.3333,
+            "pyramidal": 0.0667
+          },
+          "roofColours": [
+            {
+              "colour": "#949493",
+              "share": 0.1579
+            },
+            {
+              "colour": "#8f898a",
+              "share": 0.1579
+            },
+            {
+              "colour": "#a39492",
+              "share": 0.0526
+            },
+            {
+              "colour": "#a5abab",
+              "share": 0.1579
+            },
+            {
+              "colour": "#70808c",
+              "share": 0.2105
+            },
+            {
+              "colour": "#b4b5b3",
+              "share": 0.2632
+            }
+          ],
+          "flatRoofColours": [
+            {
+              "colour": "#546a7c",
+              "share": 1
+            }
+          ],
+          "wallColours": [
+            {
+              "colour": "#eeeae0",
+              "share": 0.25
+            },
+            {
+              "colour": "#ddd8c9",
+              "share": 0.16
+            },
+            {
+              "colour": "#c5cbcc",
+              "share": 0.14
+            },
+            {
+              "colour": "#acbfc9",
+              "share": 0.12
+            },
+            {
+              "colour": "#b4bfa9",
+              "share": 0.1
+            },
+            {
+              "colour": "#e3ce9e",
+              "share": 0.09
+            },
+            {
+              "colour": "#b8ada0",
+              "share": 0.07
+            },
+            {
+              "colour": "#985747",
+              "share": 0.07
+            }
+          ]
+        }
+      },
+      "why": "18 of 21 parcels are rooming houses or converted apartments. Estimate painted walls and a shallower pitch to expose more wall under mapped heights. The sole missing height suggests three floors.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+      "source": "NYS Tax Parcels Public, 2025 roll, https://gis.ny.gov/parcels. Microsoft ML Buildings heights and Overture footprints. Roof counts from collegetown-catherine-cook-roofs, NYS ITS Geospatial Services, spring 2023, https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer. Wall palette and proportions are design estimates from the requested period and current rendering.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-catherine-cook-house-proportions",
+        "basedOn": "collegetown-catherine-cook-roofs",
+        "rejected": [
+          {
+            "tried": "Keep the regional wall palette",
+            "why": "Its two brick reds have a combined weight of 0.50 out of 1.01. The south rendering shows the resulting repetition across these small residential buildings."
+          },
+          {
+            "tried": "Give every house white walls",
+            "why": "That would replace one conspicuous repetition with another. Muted paint colours and occasional masonry tones allow individual houses to remain distinguishable."
+          },
+          {
+            "tried": "Raise the default height alone",
+            "why": "Twenty-one of the 22 buildings already have mapped heights. Changing the fallback alone leaves the compressed elevations on those buildings untouched."
+          },
+          {
+            "tried": "Keep the regional 31 degree pitch",
+            "why": "Across a 10 m span, a simple symmetrical roof would rise about 3.0 m. That consumes half a typical 6 m mapped height before allowing for any renderer limits."
+          },
+          {
+            "tried": "Reduce the pitch to 15 degrees",
+            "why": "Although this would expose still more wall, it would make the pronounced intersecting slopes visible in the aerial difficult to represent."
+          },
+          {
+            "tried": "Use the regional 13.8 m large-building fallback",
+            "why": "The sole building without a height has approximately 743 m² of gross floor area over 234 m² of ground. About three floors are a better starting estimate than a substantially taller apartment block."
+          },
+          {
+            "tried": "Apply the rule to smaller outbuildings",
+            "why": "The tax-roll comparisons and aerial roof counts cover the 22 larger buildings. They do not establish suitable proportions for sheds and small accessory buildings."
+          }
+        ],
+        "state": "proposed",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+            "date": "2027-01-01"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/1a9f01aa-e138-4a02-b857-38d738c90009",
+          "osm": "osm:way/1525972341",
+          "outline": [
+            [-76.486752, 42.4404422],
+            [-76.4867413, 42.4403353],
+            [-76.4868969, 42.4403274],
+            [-76.4869022, 42.4404343]
+          ]
+        }
+      },
+      "edit": {
+        "set": {
+          "roof": {
+            "shape": "hipped",
+            "colour": "#869e9b",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "The mapped outline combines a pale sage western section with a wider blue-green eastern hip. A lighter, less saturated green represents both coverings when the renderer gives them one colour.",
+      "evidence": [
+        {
+          "what": "Spring 2023 orthoimagery at 42.44038, -76.48682 in Ithaca. The narrow western section occupies roughly one-third of the combined roof width. Its exposed southern plane is markedly paler than the exposed eastern plane of the larger roof.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
+          "credit": "NYS ITS Geospatial Services"
+        },
+        {
+          "what": "In the 1240-pixel, 124 m square centred at 42.44015, -76.48655, north up, exposed roof patches from pixel (344,365), 29 by 37 pixels, and (441,355), 24 by 44 pixels, average approximately #9fa9a0 and #799898. Weighting the western patch once and eastern twice gives #869e9b. Pixel coordinates start at the upper left.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
+          "credit": "NYS ITS Geospatial Services, spring 2023. Colour sampling and averaging by the proposing agent."
+        },
+        {
+          "what": "The larger eastern section has diagonal plane boundaries at its northeast and southwest and a short approximately north–south central division. The mapped outline is slightly wider east–west than north–south.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
+          "credit": "NYS ITS Geospatial Services, spring 2023. Footprint from Overture Maps and OpenStreetMap contributors, way 1525972341."
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+      "source": "NYS ITS Geospatial Services, spring 2023 orthoimagery at 42.44038, -76.48682, https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer. Overture Maps footprint from OpenStreetMap way 1525972341. Colour derived from exposed planes of both visible roof sections.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-5-roof-combined-colour",
+        "basedOn": "collegetown-5-roof",
+        "rejected": [
+          {
+            "tried": "Retain #68898e across the entire roof",
+            "why": "It represents the dominant eastern section reasonably well, but the current uniform teal roof loses the substantial pale western section. The alternative gives both sections weight."
+          },
+          {
+            "tried": "Use the pale western covering alone",
+            "why": "The wider eastern mass occupies approximately twice the width and has a distinctly stronger blue-green cast."
+          },
+          {
+            "tried": "Use a full-width east–west gable",
+            "why": "That would extend the smaller western roof's apparent ridge across the larger eastern mass and discard its diagonal hips."
+          },
+          {
+            "tried": "Use a pyramidal roof over the combined footprint",
+            "why": "The outline is close to square, but the visible eastern hip has a short ridge displaced east of the combined centre. A single central apex would misrepresent that distinction."
+          },
+          {
+            "tried": "Specify a roof rise or replace the 2.7 m mapped height",
+            "why": "The aerial establishes pitched surfaces without measuring their rise. The parcel's gross floor area cannot supply the missing vertical measurement."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "A fair second reading of the same image; which of the two is drawn is for a person to decide"
+          }
+        ]
+      }
     }
   ]
 }
