@@ -1,6 +1,6 @@
 // Takes a proposal from a GitHub issue into a place file, and writes down what a person decides of it.
 //   node --experimental-strip-types --import ./bench/register.ts bench/earth-place.ts \
-//     propose <issue number | saved.json> <place> [--area "lon,lat lon,lat lon,lat" | --around <metres>]
+//     propose <issue number | saved.json> <place> [--area="lon,lat lon,lat lon,lat" | --around <metres>]
 //       [--name "A new place"] [--commit]
 //     decide <place> <entry id> accepted|replaced --person "Name" [--why "..."] [--for <entry id>]
 // <place> is a file's name in src/earth/places/files without `.json`. `propose` never accepts: it
