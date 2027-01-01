@@ -18,6 +18,14 @@ export interface RulesState {
   origin: Origin;
   /** What pasted rules were made from, where the visitor's agent was told of a set with a credit. */
   basis?: string;
+  /** They are an agent's answer, or were made from one. */
+  fromAgent?: boolean;
+}
+
+/** An agent's: the rules on screen with an edit made to them, or a whole set and its basis. */
+export interface Answer {
+  edited?: boolean;
+  basis?: string;
 }
 
 type Codes = Pick<Place, 'country' | 'subdivision'>;
@@ -38,6 +46,7 @@ export class PlaceRules implements RulesState {
   changed?: Rules;
   origin: Origin = 'place';
   basis?: string;
+  fromAgent?: boolean;
   /** The country and subdivision of the place, once found: the search's, or by the borders of the
    * building data. A view no one named has them too. */
   codes?: Codes;
@@ -53,8 +62,8 @@ export class PlaceRules implements RulesState {
   }
 
   get state(): RulesState {
-    const { changed, origin, basis } = this;
-    return { changed, origin, basis };
+    const { changed, origin, basis, fromAgent } = this;
+    return { changed, origin, basis, fromAgent };
   }
 
   /** A place was chosen; `link` is what `inAddress` gave when the address was written. */
@@ -64,24 +73,26 @@ export class PlaceRules implements RulesState {
     this.codes = undefined;
     this.changed = (link && decodeRules(link)) || undefined;
     this.origin = this.changed ? 'link' : 'place';
-    this.basis = undefined;
+    this.basis = this.fromAgent = undefined;
     if (this.changed) this.options.setRules(this.changed);
     const settled = this.settle(mine, at, place);
     this.ready = this.changed ? Promise.resolve() : settled;
     this.options.onNews();
   }
 
-  /** The visitor's rules now: a step of the panel, which leaves them whose they were, or a set
-   * that was `pasted`, and its basis. */
-  change(rules: Rules, pasted?: Pick<RulesState, 'basis'>) {
+  /** The visitor's rules now: a step of the panel or an edit, which leave them whose they were, or a
+   * whole set that was pasted. */
+  change(rules: Rules, answer?: Answer) {
+    const { state } = this;
     if (this.own && sameValues(rules, this.own)) this.show({ origin: 'place' });
-    else if (pasted) this.show({ changed: rules, origin: 'pasted', basis: pasted.basis });
-    else this.show({ ...this.state, changed: rules });
+    else if (!answer) this.show({ ...state, changed: rules });
+    else if (answer.edited) this.show({ ...state, changed: rules, fromAgent: true });
+    else this.show({ changed: rules, origin: 'pasted', basis: answer.basis, fromAgent: true });
   }
 
   /** Exactly a state that was on screen at this place. */
-  show({ changed, origin, basis }: RulesState) {
-    Object.assign(this, { changed, origin, basis });
+  show({ changed, origin, basis, fromAgent }: RulesState) {
+    Object.assign(this, { changed, origin, basis, fromAgent });
     this.options.setRules(changed ?? this.own!);
     this.options.onNews();
   }

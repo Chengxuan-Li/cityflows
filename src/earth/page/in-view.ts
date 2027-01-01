@@ -1,6 +1,7 @@
 /** Which buildings of the tiles in view are themselves in view, so that a count says what it is: a
  * tile is some 1.6 km wide in Freiburg, and most of one can lie beside the picture. */
 import type { Vec2 } from '../../geo/vec2';
+import { mappedHeightM } from '../../render/building-height';
 import {
   TILE_Z,
   frameOf,
@@ -48,17 +49,27 @@ export function groundInView(camera: Camera) {
 export function buildingsOf(tile: TileFeatures): Buildings {
   const roofs = mappedRoofs(tile);
   const refs: string[] = [],
-    middles: number[] = [];
+    middles: number[] = [],
+    mapped: number[] = [];
   for (const feature of tile.features) {
     if (feature.kind !== 'area' || feature.class !== 'building') continue;
     if (!feature.ref || !feature.rings[0]) continue;
     const { x, y } = middleOfRing(feature.rings[0]);
     refs.push(feature.ref);
     middles.push(x, y);
+    const pieces = [feature, ...(feature.parts ?? [])];
+    const coloured = pieces.some(
+      (p) => p.colour || p.material || p.roof?.colour || p.roof?.material,
+    );
+    mapped.push(
+      (roofs.has(feature.ref) ? 1 : 0) |
+        (pieces.some((p) => mappedHeightM(p) !== undefined) ? 2 : 0) |
+        (coloured ? 4 : 0),
+    );
   }
   return {
     refs,
     middles: Float32Array.from(middles),
-    mapped: Uint8Array.from(refs, (ref) => (roofs.has(ref) ? 1 : 0)),
+    mapped: Uint8Array.from(mapped),
   };
 }

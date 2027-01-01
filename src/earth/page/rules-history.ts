@@ -38,7 +38,7 @@ function difference(from: Rules, to: Rules) {
   return all.length === 1 ? all[0]![0] : 'several rules';
 }
 
-/** What the address and the panel tell of a state. */
+/** What the address and the panel tell of a state; not why a rule is as it is. */
 const same = (a: RulesState, b: RulesState) =>
   a.origin === b.origin &&
   (a.changed && encodeRules(a.changed)) === (b.changed && encodeRules(b.changed));
@@ -78,6 +78,8 @@ export class RulesHistory {
     if (!more) this.from = this.at;
     const before = this.steps[this.from]!.state;
     const isStep = !same(before, state);
+    // What they say of themselves may be other, such as a rule's reason: the history has what is there.
+    if (!isStep) this.steps[this.from]!.state = state;
     if (!isStep && !more) return;
     this.steps.length = this.from + 1;
     if (isStep) {

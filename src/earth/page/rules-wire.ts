@@ -10,6 +10,7 @@ import {
   type Rules,
   type StreamChange,
 } from '../contract';
+import type { Mapped } from '../rules';
 import { basisOf } from '../rules/origin';
 import { mountRulesPanel, type RulesPanel } from '../rules/panel';
 import { isPacked } from '../tiles/packed';
@@ -20,7 +21,7 @@ import { ChangeCount } from './change-count';
 import { copied } from './copy';
 import { tilesInView } from './footprint';
 import { buildingsOf, groundInView } from './in-view';
-import { PlaceRules } from './place-rules';
+import { PlaceRules, type Answer } from './place-rules';
 import { RulesHistory } from './rules-history';
 import { undoKey } from './undo-keys';
 import { sameValues, whose } from './whose';
@@ -125,21 +126,28 @@ export function wireRules(parts: Parts) {
     part('own').hidden = sameValues(given, own);
   }
 
-  /** Of each tile: where its buildings are, and which have a mapped roof. */
+  /** Of each tile: where its buildings are, and what is mapped of them. */
   const known = new Map<string, Buildings & { at?: Map<string, number> }>();
-  function tellMapped() {
-    let [buildings, mapped] = [0, 0];
+  function mappedInView(): Mapped {
+    const sum = { buildings: 0, height: 0, roof: 0, colour: 0 };
     const inView = groundInView(camera());
     for (const tile of tilesInView(camera())) {
       const of = known.get(tileKey(tile));
       for (let i = 0; i < (of?.refs.length ?? 0); i++) {
         if (!inView(tile, middleAt(of!, i))) continue;
-        buildings++;
-        mapped += of!.mapped[i]!;
+        const bits = of!.mapped[i]!;
+        sum.buildings++;
+        if (bits & 1) sum.roof++;
+        if (bits & 2) sum.height++;
+        if (bits & 4) sum.colour++;
       }
     }
+    return sum;
+  }
+  function tellMapped() {
+    const { buildings, roof } = mappedInView();
     part('mapped').textContent = buildings
-      ? `${mapped.toLocaleString('en')} of ${buildings.toLocaleString('en')} buildings in view have a mapped roof shape and keep it`
+      ? `${roof.toLocaleString('en')} of ${buildings.toLocaleString('en')} buildings in view have a mapped roof shape and keep it`
       : '';
   }
 
@@ -176,12 +184,12 @@ export function wireRules(parts: Parts) {
 
   let resting: ReturnType<typeof setTimeout> | undefined;
   /** `did` is what the step is called; else it is called by what it changed. */
-  function change(next: Rules, pasted?: { basis?: string }, did?: string) {
+  function change(next: Rules, answer?: Answer, did?: string) {
     const more = !fresh;
     if (fresh) count.begin();
     fresh = false;
     count.want(next.version);
-    rules.change(next, pasted);
+    rules.change(next, answer);
     history?.add(rules.state, { more, did });
     tellHistory();
     tellCount();
@@ -248,10 +256,10 @@ export function wireRules(parts: Parts) {
 
   /** Rules from elsewhere than the panel's controls: a change of its own, which the panel then
    * shows and its own reset goes back to. */
-  function apply(next: Rules, basis?: string, did = 'pasted rules') {
+  function apply(next: Rules, answer: Answer | undefined, did: string) {
     fresh = true;
     given = undefined;
-    change(next, { basis }, did);
+    change(next, answer, did);
     fresh = true;
   }
   part('own').addEventListener(
@@ -328,14 +336,20 @@ export function wireRules(parts: Parts) {
       if (!own) return undefined;
       const now = before ? own : (changed ?? own);
       const origin = now === own ? 'place' : from;
-      return { rules: now, origin, whose: whose(now, origin, own) };
+      const { fromAgent } = rules;
+      return { rules: now, origin, fromAgent, whose: whose(now, origin, own) };
     },
     /** What the rules on screen were made from, for a proposal of them. */
     basis() {
       const now = rules.changed ?? rules.own;
       return now && (basisOf(now) ?? rules.basis);
     },
-    apply: (next: Rules, basis?: string) => apply(next, basis),
+    /** An agent's answer. `edited`: they are those on screen with an edit made to them, and stay whose
+     * they were; else a whole set, made from `basis`. */
+    apply: (next: Rules, edited = false, basis?: string) =>
+      apply(next, { edited, basis }, 'agent’s answer'),
+    /** How many buildings in view have what mapped. */
+    mappedInView,
     /** What the last change did to the buildings in view; none before the first one here. */
     counted,
   };

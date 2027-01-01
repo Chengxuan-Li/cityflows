@@ -6,8 +6,8 @@ import type { Place } from '../page/address';
 import { AWAY_KM, awayKm } from '../page/arrival';
 import { copied } from '../page/copy';
 import { nameToTell, placeToTell, withCodes } from '../page/place-words';
-import type { Origin, Whose } from '../page/whose';
-import { agentPrompt } from '../rules';
+import type { Whose } from '../page/whose';
+import { agentPrompt, type Mapped } from '../rules';
 import { readAnswer } from './answer';
 import { creditLine } from './credit';
 import { RULES_OFFER, rulesIssue } from './issue';
@@ -17,11 +17,14 @@ export interface PageRules {
   /** The rules on screen. */
   shown(): Rules | undefined;
   /** Whose they are, by where they came from. */
-  told(): { whose: Whose; origin: Origin } | undefined;
+  told(): { whose: Whose; fromAgent?: boolean } | undefined;
   /** What they were made from, for a proposal of them. */
   basis(): string | undefined;
-  /** Sets rules as the panel does, made from that. */
-  apply(rules: Rules, basis?: string): void;
+  /** Sets an agent's answer as the panel does; `edited`: they are those on screen with an edit made to
+   * them; else a whole set, made from `basis`. */
+  apply(rules: Rules, edited?: boolean, basis?: string): void;
+  /** How many buildings in view have what mapped. */
+  mappedInView(): Mapped;
   /** The buildings in view that the last change drew otherwise. */
   counted(): { changed: number; counting: boolean; atLeast?: true } | undefined;
   /** What the address holds of them: nothing while they are the place's own. */
@@ -125,8 +128,10 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
     opened?.name !== place()?.name || (!!opened && awayKm(opened.at, at()) > AWAY_KM);
   /** What the rules in the prompt were made from: an answer to it does not say. */
   let basis: string | undefined;
-  /** The last thing pasted was an answer: its proposal shows whenever pasted rules are on screen. */
+  /** The last thing pasted was an answer: its proposal shows whenever an agent's rules are on screen. */
   let answered = false;
+  /** The rules that the prompt tells of. */
+  let asked: Rules | undefined;
   let looking: ReturnType<typeof setInterval> | undefined;
 
   function setDone(done: boolean) {
@@ -134,15 +139,23 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
     dialog.toggleAttribute('data-done', done);
   }
 
+  /** The prompt for the rules on screen: an edit in the answer is made to those. */
+  function ask(now: Rules) {
+    asked = now;
+    // Over an answer, the prompt still goes back to what that was made from.
+    basis = rules.basis();
+    prompt.value = agentPrompt(placeToTell(withCodes(place(), codes()), at()), now, {
+      link: link(),
+      mapped: rules.mappedInView(),
+    });
+  }
+
   function open() {
     const now = rules.shown();
     if (!now) return;
-    const chosen = withCodes(place(), codes());
-    // Opened again over an answer, the prompt still goes back to what that was made from.
-    basis = rules.basis();
     answered = false;
     opened = { name: place()?.name, at: at() };
-    prompt.value = agentPrompt(placeToTell(chosen, at()), now);
+    ask(now);
     paste.value = '';
     part('refusal').replaceChildren();
     setDone(false);
@@ -155,8 +168,10 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
   }
 
   function read() {
+    const now = rules.shown();
+    if (!now) return;
     answered = false;
-    const answer = readAnswer(paste.value);
+    const answer = readAnswer(paste.value, now);
     part('refusal').replaceChildren();
     paste.ariaInvalid = `${!answer.ok}`;
     if (!answer.ok) {
@@ -173,7 +188,7 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
       part('refusal').append('Not used. Nothing has changed.', list);
       return;
     }
-    rules.apply(answer.rules, basis);
+    rules.apply(answer.rules, answer.edited, basis);
     if (!rules.inAddress()) {
       setDone(false);
       part('refusal').append('These are the rules this place has already.');
@@ -193,9 +208,11 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
     const chosen = withCodes(place(), codes());
     const now = rules.shown();
     const told = rules.told();
+    // Undone, redone or changed in the panel, they are others than the prompt says.
+    if (now && now !== asked) ask(now);
     // Back at the rules before the answer, by a reset or undone, there is nothing to propose; with
     // the answer redone there is again.
-    const proposes = answered && told?.origin === 'pasted' && !!now;
+    const proposes = answered && !!told?.fromAgent && !!now;
     setDone(proposes);
     if (!proposes) return;
     part('name').textContent = creditLine(told.whose);

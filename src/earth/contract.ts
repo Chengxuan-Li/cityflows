@@ -125,7 +125,8 @@ export interface Buildings {
   refs: string[];
   /** The middle of each: east and south in the tile's frame, metres. */
   middles: Float32Array;
-  /** Whether its roof's shape is mapped. */
+  /** What the map gives of it, in bits: 1 its roof's shape, 2 its height, 4 a colour or a material of
+   * its walls or roof (2 and 4 since contract 9). */
   mapped: Uint8Array;
 }
 

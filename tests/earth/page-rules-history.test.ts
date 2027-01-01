@@ -80,6 +80,16 @@ describe('the history of the rules', () => {
     expect(all('undo')).toEqual([first]);
   });
 
+  it('keeps the last reasons given for the same rules, without a step', () => {
+    const plainly = high(9);
+    const said = { ...plainly, changed: { ...plainly.changed!, reasons: { defaultHeightM: {} } } };
+    history.add(plainly);
+    history.add(said);
+    history.undo();
+    expect(history.canUndo).toBe(false);
+    expect(history.redo()!.state).toBe(said);
+  });
+
   it('never takes a change after undo for more of the one before', () => {
     history.add(high(7));
     history.add(high(8));

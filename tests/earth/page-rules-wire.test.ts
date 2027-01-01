@@ -3,7 +3,7 @@ import { frameOf, type Camera, type Rules, type TileBuilt } from '../../src/eart
 import { tilesInView } from '../../src/earth/page/footprint';
 import { groundInView } from '../../src/earth/page/in-view';
 import { wireRules } from '../../src/earth/page/rules-wire';
-import { decodeRules, encodeRules, named, validateRules } from '../../src/earth/rules';
+import { applyEdit, decodeRules, encodeRules, named, validateRules } from '../../src/earth/rules';
 import { packTerms } from '../../src/earth/rules/credit';
 import { rulesFor } from '../../src/earth/rules/regional';
 import type { ContextAreaFeature } from '../../src/schema/city';
@@ -327,6 +327,9 @@ describe('undo and redo', () => {
   const moved = (values: Partial<Rules>, from = own) =>
     named({ ...from, name: `${from.name} (changed)`, ...values });
 
+  const edited = (rules: Rules) =>
+    applyEdit(rules, { set: { roofPitchDeg: 48 }, why: 'Snow', evidence: 'estimate' });
+
   it('takes ten mixed changes back and forth exactly', async () => {
     const page = await open();
     const { wire, element, addresses, drag, press, state, can } = page;
@@ -343,7 +346,8 @@ describe('undo and redo', () => {
       () => element.querySelector('.side-own').dispatchEvent(new Event('click')),
       () => drag(moved({ apartmentRoofShapes: { flat: 1 } })),
       () => wire.apply(rulesFor('FR', 'FR-BRE')),
-      () => drag(moved({ wallColours: [] }, rulesFor('FR', 'FR-BRE'))),
+      // An answer that changes some of the rules on screen, and says why.
+      () => wire.apply(edited(wire.shown()!), true),
     ];
     for (const change of changes) {
       change();
@@ -463,13 +467,45 @@ describe('undo and redo', () => {
     }
   });
 
+  it("takes an agent's edit for one change, which leaves the rules whose they were", async () => {
+    const { wire, drag, press, state, said } = await open();
+    drag(moved({ defaultHeightM: 20 }));
+    const before = state();
+    wire.apply(edited(wire.shown()!), true);
+    const after = state();
+    expect(after.told).toMatchObject({ origin: 'place', fromAgent: true });
+    expect(after.told!.rules.reasons).toEqual({
+      roofPitchDeg: { why: 'Snow', evidence: 'estimate' },
+    });
+    drag(moved({ defaultHeightM: 25 }, wire.shown()));
+    // A change of the answer is still the agent's to propose; one before it is not.
+    expect(wire.told()!.fromAgent).toBe(true);
+    press('undo');
+    expect(state()).toEqual(after);
+    press('undo');
+    expect([state(), said()]).toEqual([before, 'Undone: agent’s answer']);
+    expect(wire.told()!.fromAgent).toBeUndefined();
+    press('redo');
+    expect(state()).toEqual(after);
+  });
+
+  it('makes an edit to what is on screen after an undo', async () => {
+    const { wire, drag, press, can } = await open();
+    drag(moved({ defaultHeightM: 20 }));
+    drag(moved({ defaultHeightM: 30 }));
+    press('undo');
+    wire.apply(edited(wire.shown()!), true);
+    expect(wire.shown()).toMatchObject({ defaultHeightM: 20, roofPitchDeg: 48 });
+    expect(can()).toEqual([true, false]);
+  });
+
   it('keeps what an answer was made from with its rules', async () => {
     const { wire, drag, press, element } = await open(encodeRules(copied()));
     expect(wire.basis()).toBeUndefined();
     element.querySelector('.side-own').dispatchEvent(new Event('click'));
     const basis = wire.basis();
     expect(basis).toContain(own.name);
-    wire.apply({ ...copied(), defaultHeightM: 12 }, basis);
+    wire.apply({ ...copied(), defaultHeightM: 12 }, false, basis);
     drag(moved({ defaultHeightM: 13 }, copied()));
     expect(wire.basis()).toBe(basis);
     for (let i = 0; i < 3; i++) press('undo');

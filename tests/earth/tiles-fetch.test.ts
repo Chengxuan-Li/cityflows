@@ -2,6 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { frameOf, ownerOf, type TileFeatures } from '../../src/earth/contract';
 import { createTiles, OVERTURE_RELEASE, type TilesOptions } from '../../src/earth/tiles';
 import { Host } from '../../src/earth/tiles/net';
+import {
+  archiveUrl,
+  OVERTURE_HOST,
+  OVERTURE_OWN_HOST,
+  overtureHost,
+} from '../../src/earth/tiles/overture';
 import type { Unit } from '../../src/earth/tiles/shapes';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { box, HOME, hole, osm, serve, type Made, type Trouble, type World } from './tiles-served';
@@ -396,6 +402,30 @@ describe('buildings at the edges of tiles', () => {
     const tiles = open({ home, building: [{ id: 'line', rings: [box(-300, 1000, 400, 50)] }] });
     expect(buildingsOf(await tiles.fetchTile(14, 0, 5695))).toEqual([]);
     expect(buildingsOf(await tiles.fetchTile(14, 16383, 5695))).toHaveLength(1);
+  });
+});
+
+describe("the server of Overture's files", () => {
+  it('is what a build names, and Overture own where it names none that can be read', () => {
+    expect(OVERTURE_OWN_HOST).toBe('https://tiles.overturemaps.org');
+    // No build setting in the tests.
+    expect(OVERTURE_HOST).toBe(OVERTURE_OWN_HOST);
+    for (const none of [undefined, '', '  ', 'tiles.example.org', 'http://tiles.example.org'])
+      expect(overtureHost(none)).toBe(OVERTURE_OWN_HOST);
+    for (const bad of ['https://', 'https://x.test/?a=1', 'https://x.test/a b', 'javascript:1'])
+      expect(overtureHost(bad)).toBe(OVERTURE_OWN_HOST);
+    expect(overtureHost(' https://tiles.example.org/ ')).toBe('https://tiles.example.org');
+    expect(overtureHost('https://files.example.org/overture//')).toBe(
+      'https://files.example.org/overture',
+    );
+  });
+  it('is in every archive address once', () => {
+    expect(archiveUrl('buildings')).toBe(
+      `${OVERTURE_OWN_HOST}/${OVERTURE_RELEASE}/buildings.pmtiles`,
+    );
+    expect(archiveUrl('base', '2027-01-01.0', overtureHost('https://tiles.example.org'))).toBe(
+      'https://tiles.example.org/2027-01-01.0/base.pmtiles',
+    );
   });
 });
 
