@@ -2,6 +2,7 @@ import { roofOrder } from '../../render3d/building-look';
 import type { RuleColour, Rules } from '../contract';
 import { current, plain } from './index';
 import { packTerms } from './credit';
+import { applyEdit, validateEdit } from './edit';
 import { asRegional, asVisitors, isRegional } from './origin';
 import { readRules } from './validate';
 
@@ -38,7 +39,10 @@ export const encodeValues = (rules: Rules) =>
     writeShares(rules.roofShapes) +
       (rules.apartmentRoofShapes ? `_${writeShares(rules.apartmentRoofShapes)}` : ''),
     rules.roofPitchDeg,
-    ...[rules.roofColours, rules.flatRoofColours, rules.wallColours].map((list) => colours(list)),
+    colours(rules.roofColours),
+    // None of their own is empty; the generator's own is a 0.
+    rules.flatRoofColours?.length === 0 ? '0' : colours(rules.flatRoofColours),
+    colours(rules.wallColours),
   ].join('~');
 
 /** The rules as a short text for a link's address (letters, digits and `-_.~*%` only): `p` and its
@@ -52,10 +56,36 @@ export function encodeRules(rules: Rules): string {
   return [set ? 'p' : 'r', encodeValues(rules), ...said.map(write)].join('~').replace(/~+$/, '');
 }
 
-/** The rules of such a text; null where it is none, or breaks a limit of a rules file. Only a
+/** The page's address `link`, with the view it has and these rules, for an edit in JSON to be added
+ * at its end: `decodeRules` reads both. It has no text of a stranger's: of the address it keeps the
+ * view and the light alone, and of the rules the values. */
+export function linkForEdit(link: string, rules: Rules): string {
+  const text = encodeRules(rules);
+  const bare = text.startsWith('r~') ? `r~${encodeValues(rules)}`.replace(/~+$/, '') : text;
+  const { origin, pathname, hash } = new URL(link);
+  const fields = hash.slice(1).split('&');
+  const ours = fields.filter((field) =>
+    /^(at|scene|time|weather|terrain)=(?:[\w.,-]|%3A)+$/.test(field),
+  );
+  return `${origin}${pathname}#${[...ours, `r=${encodeURIComponent(bare)}`].join('&')}`;
+}
+
+/** The rules of such a text, with an edit in JSON made to them where one follows; null where either
+ * is none. The reasons of the edit are a stranger's words and are left out. */
+export function decodeRules(text: string): Rules | null {
+  const at = text.indexOf('{');
+  if (at < 0) return decodeWhole(text);
+  const rules = decodeWhole(text.slice(0, at));
+  const read = validateEdit(text.slice(at));
+  if (!rules || !read.ok) return null;
+  const { set, clear } = read.edit;
+  return asVisitors(applyEdit(rules, { set, clear }), [current, plain]);
+}
+
+/** The rules of a text of `encodeRules`; null where it is none, or breaks a limit of a rules file. Only a
  * regional set to the last value comes back with the library's credit, whatever the text says of
  * itself; all others are a visitor's (`validateRules`), with the author the link gives. */
-export function decodeRules(text: string): Rules | null {
+function decodeWhole(text: string): Rules | null {
   if (text === current.name) return current;
   if (text === plain.name) return plain;
   if (text.length > MOST) return null;
@@ -95,7 +125,8 @@ export function decodeValues(parts: readonly string[]): Record<string, unknown> 
     roofShapes: readShares(house),
     ...(flats !== undefined && { apartmentRoofShapes: readShares(flats) }),
     roofPitchDeg: amount(pitch),
-    ...{ roofColours: list(roof), flatRoofColours: list(flat), wallColours: list(wall) },
+    ...{ roofColours: list(roof), wallColours: list(wall) },
+    flatRoofColours: flat === '0' ? null : list(flat),
   };
 }
 

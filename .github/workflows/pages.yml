@@ -65,6 +65,8 @@ jobs:
           VITE_CITYFLOWS_CHANNEL: preview
           VITE_TILE_URL: ${{ vars.VITE_TILE_URL }}
           VITE_OVERPASS_URL: ${{ vars.VITE_OVERPASS_URL }}
+          # Earth: the server of Overture's files; unset, Overture's own.
+          VITE_EARTH_OVERTURE_HOST: ${{ vars.VITE_EARTH_OVERTURE_HOST }}
       - name: Build the public site
         working-directory: release-src
         run: npm ci && npm run build
@@ -73,6 +75,8 @@ jobs:
           VITE_CITYFLOWS_CHANNEL: public
           VITE_TILE_URL: ${{ vars.VITE_TILE_URL }}
           VITE_OVERPASS_URL: ${{ vars.VITE_OVERPASS_URL }}
+          # Earth: the server of Overture's files; unset, Overture's own.
+          VITE_EARTH_OVERTURE_HOST: ${{ vars.VITE_EARTH_OVERTURE_HOST }}
       # The preview is not for search engines. robots.txt cannot do it: it is read only at the
       # host's root, which is not this repository's site.
       - name: Assemble the site

@@ -427,6 +427,10 @@ export function osmOf(facts: Facts, { minX, minY, maxX, maxY }: Box, mPerUnit: n
         ? { natural: 'water', water: 'sea' }
         : recordOf<Tags>(feature.props.source_tags);
       if (!tags || !reaches(feature.geometry)) continue;
+      // An islet is mapped as a closed coastline and keeps that tag here. The importer makes a sea of
+      // every coastline it is given, and these are the islets' alone, the mainland's being the ocean's
+      // outline: it took the islet for the sea, or all the land round it.
+      if (tags.natural === 'coastline') delete tags.natural;
       for (const [k, v] of Object.entries(tags)) if (typeof v !== 'string') tags[k] = String(v);
       const source = osmSource(feature.props);
       const name = `${layer}:${feature.id}`;

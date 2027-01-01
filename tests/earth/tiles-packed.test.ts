@@ -31,9 +31,21 @@ describe('a packed tile', () => {
     expect(buildings.refs).toEqual([...street, roofed].map(({ ref }) => ref));
     const { x, y } = middleOfRing(roofed.rings[0]!);
     expect([...buildings.middles.slice(-2)]).toEqual([x, y]);
-    const mapped = buildings.refs.filter((_, i) => buildings.mapped[i]);
+    const mapped = buildings.refs.filter((_, i) => buildings.mapped[i]! & 1);
     expect(new Set(mapped)).toEqual(mappedRoofs(tile([...street, roofed])));
     expect(mapped).toContain('z');
+  });
+
+  it('tells which heights and colours are mapped, in a building or its parts', () => {
+    const bits = (more: object) =>
+      pack(tile([building('z', 200, 300, 10, 10, more)])).value.buildings.mapped[0];
+    const bare = { heightM: undefined, levels: undefined };
+    expect(bits(bare)).toBe(0);
+    expect([bits({ ...bare, heightM: 7 }), bits({ ...bare, levels: 2 })]).toEqual([2, 2]);
+    expect(bits({ ...bare, colour: '#aabbcc' })).toBe(4);
+    const { rings } = building('p', 200, 300, 5, 5);
+    const parts = [{ rings, heightM: 9, roof: { shape: 'gabled', material: 'slate' } }];
+    expect(bits({ ...bare, parts })).toBe(7);
   });
 });
 

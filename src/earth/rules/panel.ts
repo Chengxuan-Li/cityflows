@@ -1,6 +1,7 @@
 import './panel.css';
 import { roofOrder } from '../../render3d/building-look';
-import type { RuleColour, RuleRoof, Rules } from '../contract';
+import type { RuleColour, RuleName, RuleRoof, Rules } from '../contract';
+import { changedName } from './edit';
 import { named } from './index';
 import { limits } from './validate';
 
@@ -26,6 +27,8 @@ const heights = [
   ...Array.from({ length: 20 }, (_, i) => 11 + i),
   ...Array.from({ length: 24 }, (_, i) => 35 + i * 5),
 ];
+/** Houses stop here on their slider; a file, a link or an agent may say more (validate.ts `limits`). */
+const HOUSE_M = 30;
 const nearest = (heightM: number) =>
   heights.reduce((best, h, i) => {
     return Math.abs(h - heightM) < Math.abs(heights[best]! - heightM) ? i : best;
@@ -79,11 +82,14 @@ export function mountRulesPanel(
   }
   function change(values: Partial<Rules>, atOnce = false) {
     const next = named({ ...now, ...values });
+    if (now.reasons) {
+      // What was said for a value does not hold for the visitor's own.
+      const kept = Object.entries(now.reasons) as [RuleName, object][];
+      const still = kept.filter(([key]) => JSON.stringify(next[key]) === JSON.stringify(now[key]));
+      next.reasons = Object.fromEntries(still);
+    }
     // Back at the first values, it is the first set again, with its name and credit.
-    now =
-      next.version === first.version
-        ? first
-        : { ...next, name: first.name.replace(/( \(changed\))?$/, ' (changed)') };
+    now = next.version === first.version ? first : { ...next, name: changedName(first.name) };
     reset.disabled = now === first;
     tell(atOnce);
   }
@@ -115,19 +121,30 @@ export function mountRulesPanel(
   const metres = (i: number) => `${heights[i]} m`;
 
   function heightRules() {
-    const row = (label: string, key: 'defaultHeightM' | 'apartmentHeightM') =>
-      slider(
+    const row = (label: string, key: 'defaultHeightM' | 'apartmentHeightM', mostM: number) => {
+      const heightM = now[key] ?? now.defaultHeightM;
+      const last = heights.indexOf(mostM);
+      let moved = false;
+      return slider(
         label,
-        [0, heights.length - 1, 1, nearest(now[key] ?? now.defaultHeightM)],
-        metres,
-        (i) =>
+        [0, last, 1, Math.min(last, nearest(heightM))],
+        // A height beyond the slider's end is told as it is until the slider is moved.
+        (i) => (!moved && heightM > mostM ? `${heightM} m` : metres(i)),
+        (i) => {
+          moved = true;
           change({
             // A set with one height for all gets its second when either is moved.
             apartmentHeightM: now.apartmentHeightM ?? now.defaultHeightM,
             [key]: heights[i]!,
-          }),
+          });
+        },
       ).row;
-    return group('Height', row('Houses', 'defaultHeightM'), row('Blocks', 'apartmentHeightM'));
+    };
+    return group(
+      'Height',
+      row('Houses', 'defaultHeightM', HOUSE_M),
+      row('Blocks', 'apartmentHeightM', heights.at(-1)!),
+    );
   }
 
   /** The houses' roofs and the blocks' share one group of sliders: these are shown in it. */

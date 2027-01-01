@@ -5,9 +5,9 @@ import type { Rules } from '../contract';
 import type { Place } from '../page/address';
 import { AWAY_KM, awayKm } from '../page/arrival';
 import { copied } from '../page/copy';
-import { nameToTell, placeToTell } from '../page/place-words';
+import { nameToTell, placeToTell, withCodes } from '../page/place-words';
 import type { Whose } from '../page/whose';
-import { agentPrompt } from '../rules';
+import { agentPrompt, type Mapped } from '../rules';
 import { basisOf } from '../rules/origin';
 import { readAnswer } from './answer';
 import { creditLine } from './credit';
@@ -19,8 +19,10 @@ export interface PageRules {
   shown(): Rules | undefined;
   /** Whose they are, by where they came from. */
   told(): { whose: Whose } | undefined;
-  /** Sets rules as the panel does. */
-  apply(rules: Rules): void;
+  /** Sets rules as the panel does; `edited`: they are those on screen with an edit made to them. */
+  apply(rules: Rules, edited?: boolean): void;
+  /** How many buildings in view have what mapped. */
+  mappedInView(): Mapped;
   /** The buildings in view that the last change drew otherwise. */
   counted(): { changed: number; counting: boolean; atLeast?: true } | undefined;
   /** What the address holds of them: nothing while they are the place's own. */
@@ -33,6 +35,8 @@ interface Parts {
   rules: PageRules;
   /** The place, if one was chosen by name. */
   place(): Place | undefined;
+  /** The country and subdivision the page found for the view, named or not. */
+  codes(): Pick<Place, 'country' | 'subdivision'> | undefined;
   /** The middle of the view. */
   at(): { lon: number; lat: number };
   /** The address as it would be now, whole. */
@@ -99,7 +103,7 @@ export async function copy(
   }, 2500);
 }
 
-export function wireInvitations({ panel, rules, place, at, link }: Parts) {
+export function wireInvitations({ panel, rules, place, codes, at, link }: Parts) {
   const invitations = document.createElement('div');
   invitations.className = 'invites';
   invitations.innerHTML = foot;
@@ -132,11 +136,14 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
   function open() {
     const now = rules.shown();
     if (!now) return;
-    const chosen = place();
+    const chosen = withCodes(place(), codes());
     // Opened again over an answer, the prompt still goes back to what that was made from.
     basis = basisOf(now) ?? (isElsewhere() ? undefined : basis);
-    opened = { name: chosen?.name, at: at() };
-    prompt.value = agentPrompt(placeToTell(chosen, at()), now);
+    opened = { name: place()?.name, at: at() };
+    prompt.value = agentPrompt(placeToTell(chosen, at()), now, {
+      link: link(),
+      mapped: rules.mappedInView(),
+    });
     paste.value = '';
     part('refusal').replaceChildren();
     setDone(false);
@@ -149,7 +156,9 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
   }
 
   function read() {
-    const answer = readAnswer(paste.value);
+    const now = rules.shown();
+    if (!now) return;
+    const answer = readAnswer(paste.value, now);
     part('refusal').replaceChildren();
     paste.ariaInvalid = `${!answer.ok}`;
     if (!answer.ok) {
@@ -166,7 +175,7 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
       part('refusal').append('Not used. Nothing has changed.', list);
       return;
     }
-    rules.apply(answer.rules);
+    rules.apply(answer.rules, answer.edited);
     if (!rules.inAddress()) {
       setDone(false);
       part('refusal').append('These are the rules this place has already.');
@@ -183,7 +192,7 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
     // On a phone it stands on the credits, not over them.
     const credits = document.querySelector<HTMLElement>('.credits')?.offsetHeight ?? 0;
     dialog.style.setProperty('--credits', `${credits}px`);
-    const chosen = place();
+    const chosen = withCodes(place(), codes());
     const now = rules.shown();
     // Back at the place's own rules there is nothing to propose.
     if (part('done').hidden || !now || !rules.inAddress()) return setDone(false);

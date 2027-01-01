@@ -516,6 +516,8 @@ const linkNow = () => new URL(addressOf(bound ?? viewOf()), location.href).href;
 wireInvitations({
   ...{ panel: element('rules'), rules },
   place: () => place,
+  // Of the place the rules were chosen for: a view far from it has another country, perhaps.
+  codes: () => (rules.isAway(bound ?? viewOf()) ? undefined : rules.codes()),
   at: () => bound ?? viewOf(),
   link: () => linkNow(),
 });

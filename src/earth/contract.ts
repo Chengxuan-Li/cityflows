@@ -21,7 +21,7 @@
  */
 import type { ContextFeature } from '../schema/city';
 
-export const CONTRACT = 8;
+export const CONTRACT = 9;
 
 /** The only zoom of tiles. */
 export const TILE_Z = 14;
@@ -125,7 +125,8 @@ export interface Buildings {
   refs: string[];
   /** The middle of each: east and south in the tile's frame, metres. */
   middles: Float32Array;
-  /** Whether its roof's shape is mapped. */
+  /** What the map gives of it, in bits: 1 its roof's shape, 2 its height, 4 a colour or a material of
+   * its walls or roof (2 and 4 since contract 9). */
   mapped: Uint8Array;
 }
 
@@ -175,9 +176,38 @@ export interface Rules {
   roofPitchDeg: number;
   /** An empty list keeps the generator's own colours. */
   roofColours: RuleColour[];
-  /** For flat roofs; absent, they take `roofColours`. */
+  /** For flat roofs; absent, they take `roofColours`; empty keeps the generator's own. */
   flatRoofColours?: RuleColour[];
   wallColours: RuleColour[];
+  /** Why a rule is as it is, where an edit said so (contract 9). Not drawn, and no part of `version`. */
+  reasons?: Partial<Record<RuleName, RuleReason>>;
+}
+
+/** The fields of `Rules` that say how buildings are drawn (contract 9). */
+export type RuleName =
+  | 'defaultHeightM'
+  | 'apartmentHeightM'
+  | 'roofShapes'
+  | 'apartmentRoofShapes'
+  | 'roofPitchDeg'
+  | 'roofColours'
+  | 'flatRoofColours'
+  | 'wallColours';
+
+export interface RuleReason {
+  why?: string;
+  /** Where it is known from, or the word `estimate`. */
+  evidence?: string;
+}
+
+/** A change of some rules (contract 9); src/earth/rules `applyEdit` makes it, `validateEdit` reads one
+ * from outside. What it does not name stays as it is drawn, so edits of different fields give the same
+ * in either order. */
+export interface RuleEdit extends RuleReason {
+  /** New values, each in place of the whole old one. An empty list or mix is the generator's own. */
+  set?: Partial<Pick<Rules, RuleName>>;
+  /** Fields that go back to the map or, where it says nothing, the generator. */
+  clear?: RuleName[];
 }
 
 /** One mesh of a built tile, in the tile's frame, y up: `positions` are x east, y up, z south. */

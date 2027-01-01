@@ -1,24 +1,15 @@
 import { maker } from './credit';
 import { hashText } from '../../geo/seed';
 import { roofOrder } from '../../render3d/building-look';
-import type { Rules } from '../contract';
+import type { RuleName, Rules } from '../contract';
 
 export { validateRules, limits, type Validated } from './validate';
+export { applyEdit, validateEdit, type ValidatedEdit } from './edit';
 export { encodeRules, decodeRules } from './link';
-export { agentPrompt, type Spot } from './agent';
+export { agentPrompt, type Mapped, type Spot } from './agent';
 
 /** What a set of rules draws, without who made it. */
-export type RuleValues = Pick<
-  Rules,
-  | 'defaultHeightM'
-  | 'apartmentHeightM'
-  | 'roofShapes'
-  | 'apartmentRoofShapes'
-  | 'roofPitchDeg'
-  | 'roofColours'
-  | 'flatRoofColours'
-  | 'wallColours'
->;
+export type RuleValues = Pick<Rules, RuleName>;
 
 /** The values in one text: the same for two sets that draw the same. */
 export function valuesOf(rules: RuleValues): string {
