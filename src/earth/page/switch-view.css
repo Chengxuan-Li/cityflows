@@ -1,0 +1,37 @@
+/* The editor's button to the detailed scene, and the line after a switch (switch-view.ts). */
+.switch-view {
+  min-height: 34px;
+  margin-left: auto;
+  padding: 0 12px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 13px;
+  white-space: nowrap;
+  background: #ffffff;
+}
+.switch-view:hover {
+  color: #ffffff;
+  background: var(--accent);
+}
+[data-at='globe'] :is(.switch-view, .switch-said) {
+  display: none;
+}
+@media (max-width: 640px) {
+  .switch-view {
+    min-height: 40px;
+  }
+  /* The row has no room for the name beside the badge and the button: over the globe it is there. */
+  [data-at='town']:not([data-scene]) .brand {
+    padding: 11px;
+  }
+  [data-at='town']:not([data-scene]) .name {
+    display: none;
+  }
+  [data-at='town']:not([data-scene]) .bar {
+    gap: 8px;
+    align-items: stretch;
+  }
+  [data-at='town']:not([data-scene]) .badge {
+    align-content: center;
+  }
+}

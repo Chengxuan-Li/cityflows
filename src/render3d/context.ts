@@ -70,6 +70,7 @@ import {
   type BuildingVerdict,
   type Outline,
 } from './facade-style';
+import { guessWithin } from './guessed-roofs';
 import { buildingPieces, buildRoof, tagTopM } from './roofs';
 import {
   CHURCH_FROM,
@@ -675,6 +676,9 @@ export interface RoofSource {
   theme?: BuildingTheme;
   /** The rules it is drawn by where the map says nothing. */
   look?: BuildingLook;
+  /** Its guessed roof where that is in its height, under which its walls were drawn lower
+   * (guessed-roofs.ts `guessWithin`); null where it has no room for one. */
+  guess?: ReturnType<typeof guessWithin>;
 }
 
 /** What a stretch of a merged mesh was made from: `count` vertices (instances, in an instanced mesh)
@@ -824,6 +828,13 @@ export function buildContext(
         const minimum = piece.minHeightM ?? (canopy ? 3 : 0);
         const landings =
           isElevator(piece) || towers.has(piece) ? elevatorLandings(piece.rings, walk) : undefined;
+        const look = typeof looks === 'function' ? looks(feature) : looks;
+        // TASK-544: its age guess, for a flat roof's greening and a new block's look. TASK-546: the
+        // verdict the walls and the guessed roof share; a penthouse's roof terrace.
+        const verdict = facadeTheme
+          ? themedVerdict(buildingVerdict(outline, piece, region))
+          : buildingVerdict(outline, piece, region, look);
+        const guess = canopy || landings ? undefined : guessWithin(piece, region, verdict, look);
         const roofFeature = canopy
           ? {
               ...piece,
@@ -841,7 +852,9 @@ export function buildContext(
                 minimum + 0.2,
               ),
             }
-          : piece;
+          : guess
+            ? { ...piece, heightM: guess.heightM }
+            : piece;
         const roof = landings ? undefined : buildRoof(roofFeature);
         // TASK-554: a building's top is its roof's, the roof on its walls (roofs.ts roofPlan);
         // a canopy's block and an elevator's shaft keep their tagged tops.
@@ -889,12 +902,6 @@ export function buildContext(
         // TASK-541: the roof's finish for the model city (roof-finish.ts), by the outline's seed;
         // churches and canopies keep the style's own roofs. Gables take the walls' seed.
         const seed = buildingSeed(feature);
-        // TASK-544: its age guess, for a flat roof's greening and a new block's look. TASK-546: the
-        // verdict the walls and the guessed roof share; a penthouse's roof terrace.
-        const look = typeof looks === 'function' ? looks(feature) : looks;
-        const verdict = facadeTheme
-          ? themedVerdict(buildingVerdict(outline, piece, region))
-          : buildingVerdict(outline, piece, region, look);
         const terrace =
           piece === feature &&
           roof.shape === 'flat' &&
@@ -972,6 +979,7 @@ export function buildContext(
           verdict,
           ...(theme && { theme: theme.id }),
           ...(look && { look }),
+          ...(guess !== undefined && { guess }),
         });
         roofStats.shapes[roof.shape] = (roofStats.shapes[roof.shape] ?? 0) + 1;
         if (roof.fallbackReason)

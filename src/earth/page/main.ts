@@ -74,6 +74,7 @@ import { coordinates, label } from './place-words';
 import { RULES_ZOOM, wireRules } from './rules-wire';
 import { turnGlobe, type Turning } from './idle-turn';
 import { bindSearch, remembering } from './search';
+import { keepSwitch, notShown, REFUSED, SWITCHED, takeSwitch, wireSwitch } from './switch-view';
 import { showSimulated } from './simulated';
 import { LEVELS, nearOnly, sparing } from './tile-levels';
 import { wireTerrain } from './terrain';
@@ -120,6 +121,8 @@ const element = <T extends HTMLElement>(id: string) => document.getElementById(i
 const said = element('said');
 
 const start = withOwn(location.hash, readAddress(location.hash));
+/** The page opened by a switch from the other view. */
+const kept = takeSwitch(location.hash);
 let place = start?.place;
 /** The switch of the address: the town opens in the app's own scene (../scene). */
 const inApp = wantsScene(location.hash);
@@ -141,6 +144,9 @@ const draws = new WhoDraws<AppView, { camera: Camera; soon?: Camera }>(
   () => {
     look();
     tell();
+    keepAddress();
+    switcher.inEditor(true);
+    switcher.say(REFUSED);
   },
 );
 /** Whether the visitor did anything before the globe was there. */
@@ -162,7 +168,7 @@ function besideText() {
 }
 let firstGlobe = besideText();
 const firstZoom = () => zoomFor(firstGlobe.radius, START.lat, element('map').clientHeight);
-const opening = start?.view ?? { ...START, zoom: firstZoom() };
+const opening = kept?.view ?? start?.view ?? { ...START, zoom: firstZoom() };
 
 const map = new GlMap({
   container: 'map',
@@ -271,7 +277,10 @@ const rules = wireRules({
   },
   keepAddress,
   link: () => linkNow(),
-  onRules: (own, changed) => compare.setRules(own, changed),
+  onRules(own, changed) {
+    compare.setRules(own, changed);
+    draws.app?.rulesChanged();
+  },
   onLeft: () => {
     place = undefined;
     element<HTMLInputElement>('words').value = '';
@@ -516,12 +525,14 @@ element('retry').addEventListener('click', () =>
   draws.byApp ? draws.app?.retry() : stream.retry(),
 );
 
-const addressOf = (view: View) =>
+const addressOf = (view: View, scene = draws.byApp) =>
   writeAddress({
     view,
     place: rules.isAway(view) ? undefined : place,
     rules: rules.inAddress(),
-    ...(inApp && { scene: 'app', light: draws.app ? draws.app.light() : startLight }),
+    ...(scene && { scene: 'app' }),
+    // The editor has one light: the address keeps the scene's for the way back.
+    light: draws.app ? draws.app.light() : startLight,
     ...(wantsHeights && { terrain: true }),
     ...(wantsEntries && { places: true }),
   });
@@ -530,7 +541,9 @@ const middleOf = ({ lon }: View) => ({ lon });
 const linkNow = () => new URL(addressOf(bound ?? viewOf()), location.href).href;
 
 wireInvitations({
-  ...{ panel: element('rules'), rules },
+  panel: element('rules'),
+  // The scene's buildings are not counted.
+  rules: { ...rules, counted: () => (draws.byApp ? undefined : rules.counted()) },
   place: () => place,
   // Of the place the rules were chosen for: a view far from it has another country, perhaps.
   codes: () => (rules.isAway(bound ?? viewOf()) ? undefined : rules.codes()),
@@ -539,6 +552,31 @@ wireInvitations({
 });
 
 wireDrop(map);
+
+/** The page is about to open anew: its address is written. */
+let leaving = false;
+/** Opens the other view of the same: a new entry in the browser's history, or in the place of this one. */
+function switchView(put: 'pushState' | 'replaceState' = 'pushState') {
+  if (leaving) return;
+  const view = bound ?? viewOf();
+  history.replaceState(SWITCHED, '');
+  history[put](SWITCHED, '', addressOf(view, !draws.byApp));
+  leaving = true;
+  const { hash } = location;
+  keepOwn(hash, place);
+  const isOpen = (box: string) => !!document.querySelector(`${box}:not([hidden])`);
+  const left = {
+    ...{ comparing: compare.on, card: isOpen('.card'), model: isOpen('.drop') },
+    look: !!draws.app && !draws.app.likeEditor(),
+  };
+  keepSwitch({ hash, view, rules: rules.keep(), left });
+  location.reload();
+}
+const switcher = wireSwitch(() => switchView());
+switcher.inEditor(!inApp);
+if (kept && !inApp) switcher.say(notShown(kept.left));
+// It was read by then.
+map.on('movestart', ({ originalEvent }) => originalEvent && switcher.say(''));
 
 if (inApp) {
   const script = async () => {
@@ -556,11 +594,16 @@ if (inApp) {
       ...(startLight && { light: startLight }),
       onLight: keepAddress,
       onCover: () => map.triggerRepaint(),
+      toEditor: () => switchView(),
       toGlobe: () => goTo({ ...START, ...middleOf(viewOf()), zoom: firstZoom() }),
       giveUp: () => draws.own(),
     });
   };
   void draws.open(script).then((app) => {
+    if (app && kept) {
+      const white = !!start?.rules && app.isWhite();
+      switcher.say(notShown({ ...kept.left, plain: app.isPlain(), white }));
+    }
     if (bound) app?.goingTo(bound);
     else if (start && times.arrived) app?.rested(true);
     if (!start && !bound) app?.warm();
@@ -571,8 +614,9 @@ if (inApp) {
 let idleTurn: Turning | undefined;
 
 function putAddress(view: View) {
+  if (leaving) return;
   const text = addressOf(view);
-  if (text !== location.hash) history.replaceState(null, '', text);
+  if (text !== location.hash) history.replaceState(history.state, '', text);
   keepOwn(location.hash, place);
 }
 function keepAddress() {
@@ -742,20 +786,25 @@ map.once('load', () => {
   opens = false;
   if (start) times.arrived = performance.now();
   if (start?.place || start?.rules || opening.zoom >= RULES_ZOOM)
-    rules.choose(opening, start?.place, start?.rules);
+    rules.choose(opening, start?.place, start?.rules, kept?.rules);
+  // On a phone they are a closed sheet.
+  if (kept && !draws.byApp) element('rules').querySelector<HTMLElement>('.side-open')!.click();
   look();
   if (start) draws.app?.rested(true);
   tell();
 });
 window.addEventListener('hashchange', () => {
+  const other = wantsScene(location.hash) !== draws.byApp;
+  // Back or Forward over a switch: what is on screen now goes along, as with the button.
+  if (other && history.state === SWITCHED) return switchView('replaceState');
   // The switches are read once, as the page opens.
   const switched =
-    wantsScene(location.hash) !== inApp ||
+    other ||
     wantsTerrain(location.hash) !== wantsHeights ||
     wantsPlaces(location.hash) !== wantsEntries;
   const lit =
     JSON.stringify(lightOf(location.hash)) !== JSON.stringify(lightOf(addressOf(viewOf())));
-  if (switched || (inApp && lit)) return location.reload();
+  if (switched || (draws.byApp && lit)) return location.reload();
   const address = readAddress(location.hash);
   if (address) goTo(address.view, address.place, address.rules);
 });

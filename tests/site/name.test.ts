@@ -16,8 +16,6 @@ const read = (file: string) => readFileSync(file, 'utf8');
 const allowed: Record<string, string[]> = {
   // The definition.
   'src/site/pages.ts': [siteName],
-  // Who wrote the rules the page comes with, and changed 3DGeo-Tiles' packs, as NOTICE says it.
-  'src/earth/rules/credit.ts': [repository],
   // What wrote the file, in generated map files: a change would change those files' bytes.
   'src/citygen/xml.ts': ['<osm version="0.6" generator="CityFlows citygen">'],
   'src/ui/lab/town.ts': ['<osm version="0.6" generator="CityFlows building lab">'],

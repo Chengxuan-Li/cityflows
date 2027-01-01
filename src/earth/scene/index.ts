@@ -14,6 +14,7 @@ import { distanceTo, tilesInView } from '../page/footprint';
 import { isNear, NEAR_ZOOM } from '../page/handover';
 import { fetchFarLand } from '../tiles/remote';
 import { wireBar, type BarParts } from './bar';
+import { showsAll } from './layers';
 import type { Outskirts } from './outskirts';
 import { PIECE_M, PIECE_SIDES_M } from './piece-size';
 import { SPECIMEN_AT } from './specimen';
@@ -50,6 +51,8 @@ const WARM_VIEWS: View[] = [
 ];
 /** The fade from one scene to the other (scene.css), ms. */
 const FADE_MS = 700;
+/** Other rules are drawn once they have stayed for so long: a visitor undoes several steps at a go, ms. */
+const RULES_MS = 300;
 /** What a frame may spend on reading a piece from its worker, ms. */
 const READ_MS = 8;
 
@@ -128,6 +131,8 @@ export function openAppView(parts: Parts) {
   /** The middle of the piece that is asked for or shown, and the rules it was asked with. */
   let at: { lon: number; lat: number } | undefined;
   let ruled = '';
+  const ruledNow = () => rules()?.version ?? '';
+  let ruling: ReturnType<typeof setTimeout> | undefined;
   let last = 0;
   let building = false;
   /** The view a flight ends at. */
@@ -179,6 +184,7 @@ export function openAppView(parts: Parts) {
     map.off('render', step);
     unwatch();
     look.stop();
+    clearTimeout(ruling);
     map.setMaxPitch(lowest);
     widen(fovAt(0));
     endPiece();
@@ -399,7 +405,8 @@ export function openAppView(parts: Parts) {
     });
   }
 
-  async function ask(view: { lon: number; lat: number }) {
+  /** `anew`: the town stands, and is drawn again under other rules. */
+  async function ask(view: { lon: number; lat: number }, anew = false) {
     const id = ++last;
     const current = () => id === last;
     const wanted = rules();
@@ -418,13 +425,18 @@ export function openAppView(parts: Parts) {
     surround();
     if (parts.terrain) void lookFar(at);
     building = true;
+    if (anew) bar.say('Drawing the town with these rules');
     let quiet = '';
     try {
       if (few && !standing) await new Promise<void>((resolve) => (stood = resolve));
       if (!current()) return;
       // Where a full piece stands, the visitor went on from it: the next is one of the large ones at once.
       for (const sideM of full && sides.length > 1 ? sides.slice(1) : sides) {
-        if (!back || weak()) return;
+        if (!back || weak()) {
+          if (anew && !near.every((tile) => outskirts!.settled(tile)))
+            await new Promise<void>((resolve) => (stood = resolve));
+          return;
+        }
         if (!full) bar.say('The streets get their details');
         const place = parts.place();
         const request = {
@@ -522,6 +534,9 @@ export function openAppView(parts: Parts) {
   let warmed: number | undefined;
 
   const metresTo = (view: LonLat) => metres(at, view);
+  const hasLeft = (view: LonLat) => metresTo(view) > LEAVE * Math.max(full, PIECE_M);
+  /** Another piece for the view; about the same place one with the same streets, which come sooner. */
+  const askAgain = (view: View, anew: boolean) => void ask(at && !hasLeft(view) ? at : view, anew);
 
   return {
     /** A flight to a view begins. */
@@ -542,14 +557,19 @@ export function openAppView(parts: Parts) {
       const view = viewOf();
       if (view.zoom < LEFT_ZOOM) return leave();
       if (!isNear(view.zoom, rising.seen)) return;
-      if (
-        !at ||
-        (!landed &&
-          (metresTo(view) > LEAVE * Math.max(full, PIECE_M) || (rules()?.version ?? '') !== ruled))
-      )
-        void ask(view);
+      const others = !!at && ruledNow() !== ruled;
+      if (!at || others || (!landed && hasLeft(view))) askAgain(view, others);
       else surround();
       map.triggerRepaint();
+    },
+    /** The rules may be others now. What stands stays until the town is there as they have it. */
+    rulesChanged() {
+      clearTimeout(ruling);
+      ruling = setTimeout(() => {
+        // On a flight, or from afar, the next rest of the map sees to it.
+        if (over || !at || bound || ruledNow() === ruled) return;
+        if (isNear(map.getZoom(), rising.seen)) askAgain(viewOf(), true);
+      }, RULES_MS);
     },
     /** The plain town, for the hand-over of the blocks. */
     town: rising,
@@ -571,6 +591,12 @@ export function openAppView(parts: Parts) {
     },
     /** The light as a link names it. */
     light: sharedLight,
+    /** What is drawn, and its light, are as in the page's own drawing. */
+    likeEditor: () => likeTheMap(useVisual.getState().visual) && showsAll(),
+    /** The look leaves the colours out. */
+    isWhite: () => useVisual.getState().visual.allWhite,
+    /** No full piece comes here. */
+    isPlain: weak,
     /** What the tiles hold, bytes. */
     get bytes() {
       return outskirts?.bytes ?? 0;

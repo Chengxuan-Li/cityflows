@@ -2,6 +2,7 @@
 import { TILE_Z } from '../contract';
 import { rippleBytes } from '../../render3d/water-ripples';
 import { rulesFor } from '../rules/regional';
+import type { ImportResult } from '../../importers/types';
 import { createTiles } from '../tiles';
 import { Elevation } from '../tiles/elevation';
 import { readTown } from './land';
@@ -22,6 +23,8 @@ const scope = self as unknown as {
 const tiles = createTiles({ woods: false });
 void warmStreets();
 const elevation = new Elevation();
+/** The last piece's streets, imported: the next one is mostly the same under other rules. */
+let last: { of: string; imports: Map<string, ImportResult> } | undefined;
 
 async function build({ id, lon, lat, sideM, rules: given, place, terrain }: PieceRequest) {
   const ms: Record<string, number> = {};
@@ -52,8 +55,12 @@ async function build({ id, lon, lat, sideM, rules: given, place, terrain }: Piec
   const rules = given ?? rulesFor(where?.country, where?.subdivision, place?.region, { lon, lat });
   const streets = osmOf(facts, box, mPerUnit);
   lap('streets');
+  const country = where?.country;
+  const of = JSON.stringify([lon, lat, sideM, country]);
+  if (last?.of !== of) last = { of, imports: new Map() };
+  const { imports } = last;
   const { city, compiled, without } = pieceOf(
-    { box, streets, tiles: buildings, rules, country: where?.country, ...(heights && { heights }) },
+    { box, streets, tiles: buildings, rules, country, imports, ...(heights && { heights }) },
     lap,
   );
   const meshes = meshesOf(city, compiled, rules);

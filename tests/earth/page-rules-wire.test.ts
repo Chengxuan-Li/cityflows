@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { frameOf, type Camera, type Rules, type TileBuilt } from '../../src/earth/contract';
 import { tilesInView } from '../../src/earth/page/footprint';
 import { groundInView } from '../../src/earth/page/in-view';
-import { wireRules } from '../../src/earth/page/rules-wire';
+import { wireRules, type KeptRules } from '../../src/earth/page/rules-wire';
 import { applyEdit, decodeRules, encodeRules, named, validateRules } from '../../src/earth/rules';
 import { packTerms } from '../../src/earth/rules/credit';
 import { rulesFor } from '../../src/earth/rules/regional';
@@ -34,6 +34,7 @@ class Part extends EventTarget {
   textContent = '';
   innerHTML = '';
   ariaBusy = '';
+  ariaExpanded = '';
   disabled = false;
   private readonly parts = new Map<string, Part>();
   querySelector(name: string) {
@@ -42,7 +43,15 @@ class Part extends EventTarget {
   querySelectorAll() {
     return [];
   }
-  toggleAttribute() {}
+  private readonly attributes = new Set<string>();
+  hasAttribute(name: string) {
+    return this.attributes.has(name);
+  }
+  toggleAttribute(name: string, on = !this.attributes.has(name)) {
+    if (on) this.attributes.add(name);
+    else this.attributes.delete(name);
+    return on;
+  }
   focus() {}
 }
 
@@ -60,7 +69,7 @@ const view: Camera = {
 
 /** The rules of Freiburg on a page with one tile, which is built again at each change: three
  * buildings, of which two follow the height. */
-async function setUp(link?: string) {
+async function setUp(link?: string, before?: KeptRules) {
   const element = new Part();
   const tiles = tilesInView(view);
   let now = view;
@@ -92,7 +101,7 @@ async function setUp(link?: string) {
     keys,
     atTown: () => page.atTown,
   });
-  wire.choose(view, { name: 'Freiburg', country: 'DE', subdivision: 'DE-BW' }, link);
+  wire.choose(view, { name: 'Freiburg', country: 'DE', subdivision: 'DE-BW' }, link, before);
   await vi.dynamicImportSettled();
   await vi.advanceTimersByTimeAsync(0);
   // The three stand in the west, in the middle and in the east of each tile.
@@ -244,6 +253,16 @@ const claim = `says: by ${packTerms.author}; ${given}`;
 const theirs = `${own.name} (a visitor’s)`;
 const regional = `Regional style: ${own.name}`;
 
+it('opens and closes what a phone keeps behind "Details"', async () => {
+  const { element } = await setUp();
+  const details = element.querySelector('.side-details');
+  for (const open of [true, false]) {
+    details.dispatchEvent(new Event('click'));
+    expect(element.hasAttribute('data-details')).toBe(open);
+    expect(details.ariaExpanded).toBe(`${open}`);
+  }
+});
+
 it('titles rules by where they came from, whatever they claim', async () => {
   const { wire, element } = await setUp();
   const said = () =>
@@ -291,8 +310,8 @@ it('does so for the rules of a link, by their values', async () => {
 
 describe('undo and redo', () => {
   /** The page with what a visitor does there. */
-  async function open(link?: string) {
-    const page = await setUp(link);
+  async function open(link?: string, before?: KeptRules) {
+    const page = await setUp(link, before);
     const { wire, element, keys } = page;
     const body = element.querySelector('.side-body');
     const button = (way: string) => element.querySelector(`.side-${way}`);
@@ -386,6 +405,18 @@ describe('undo and redo', () => {
     expect(said()).toBe('Redone: house height');
     drag(higher(30));
     expect([can(), said()]).toEqual([[true, false], '']);
+  });
+
+  it('gives its buttons a row of a phone once there is something to take back', async () => {
+    const { wire, element } = await setUp();
+    const empty = () => element.querySelector('.side-history').hasAttribute('data-none');
+    expect(empty()).toBe(true);
+    panel.change!(higher(20));
+    expect(empty()).toBe(false);
+    element.querySelector('.side-undo').dispatchEvent(new Event('click'));
+    expect(empty()).toBe(false);
+    wire.choose({ lon: 139.7, lat: 35.7 });
+    expect(empty()).toBe(true);
   });
 
   it('takes a key that is held on a slider for one change', async () => {
@@ -487,6 +518,39 @@ describe('undo and redo', () => {
     expect(wire.told()!.fromAgent).toBeUndefined();
     press('redo');
     expect(state()).toEqual(after);
+  });
+
+  it('goes on, on the page that opens next, where the one before ended', async () => {
+    const first = await open();
+    const states = [first.state()];
+    const changes: (() => void)[] = [
+      () => first.drag(moved({ defaultHeightM: 20 })),
+      () => first.wire.apply(copied(), false, 'a basis'),
+      () => first.drag(moved({ defaultHeightM: 25 }, copied())),
+    ];
+    for (const change of changes) {
+      change();
+      states.push(first.state());
+    }
+    first.press('undo');
+    // Through the tab's store, and to the same address.
+    const kept = JSON.parse(JSON.stringify(first.wire.keep())) as KeptRules;
+    const next = await open(first.wire.inAddress(), kept);
+    // Whose they are and what they were made from, which the address does not say.
+    expect(next.state()).toEqual(states[2]);
+    expect(next.wire.basis()).toBe('a basis');
+    expect(next.can()).toEqual([true, true]);
+    next.press('redo');
+    expect(next.state()).toEqual(states[3]);
+    for (const i of [2, 1, 0]) {
+      next.press('undo');
+      expect(next.state()).toEqual(states[i]);
+    }
+    expect(next.can()).toEqual([false, true]);
+    // Another place begins anew.
+    next.wire.choose(tokyo, { name: 'Tokyo', country: 'JP', subdivision: 'JP-13' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(next.can()).toEqual([false, false]);
   });
 
   it('makes an edit to what is on screen after an undo', async () => {

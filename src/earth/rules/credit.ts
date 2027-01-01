@@ -1,5 +1,7 @@
+import { siteName } from '../../site/pages';
+
 /** The product's name as the rules' authors and credits give it. */
-export const maker = 'CityFlows';
+export const maker = siteName;
 
 /** Whose work the regional sets are, and on what terms: they are made from the building packs of
  * 3DGeo-Tiles, changed (bench/earth-packs.ts). */

@@ -23,6 +23,8 @@ export interface PageRules {
   /** Sets an agent's answer as the panel does; `edited`: they are those on screen with an edit made to
    * them; else a whole set, made from `basis`. */
   apply(rules: Rules, edited?: boolean, basis?: string): void;
+  /** Takes the last change back. */
+  undo(): void;
   /** How many buildings in view have what mapped. */
   mappedInView(): Mapped;
   /** The buildings in view that the last change drew otherwise. */
@@ -84,7 +86,10 @@ const markup = `
         </div>
         <a class="fix-propose" target="_blank" rel="noopener noreferrer"></a>
         <p class="fix-note">It opens a filled-in issue on GitHub, where you need an account. Nothing is posted until you submit it there. The issue says: “${RULES_OFFER}”</p>
-        <button type="button" class="fix-again">Paste another answer</button>
+        <div class="fix-last">
+          <button type="button" class="fix-undo">Undo</button>
+          <button type="button" class="fix-again">Paste another answer</button>
+        </div>
       </div>
     </li>
   </ol>`;
@@ -251,6 +256,11 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
   part('read').addEventListener('click', read);
   // The box holds the pasted text once the event is over.
   paste.addEventListener('paste', () => setTimeout(read));
+  // The town is what shows that it is undone.
+  part('undo').addEventListener('click', () => {
+    rules.undo();
+    dialog.close();
+  });
   part('again').addEventListener('click', () => {
     answered = false;
     setDone(false);
