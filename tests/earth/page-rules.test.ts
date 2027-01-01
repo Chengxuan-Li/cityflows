@@ -95,6 +95,21 @@ describe("the place's rules", () => {
     expect(rules.own).toBe(brittany);
   });
 
+  it('tell the country that was found, of a view that no one named too', async () => {
+    const { rules } = setUp({ lookupMs: 100 });
+    rules.choose(at);
+    expect(rules.codes).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(rules.codes).toEqual({ country: 'FR', subdivision: 'FR-BRE' });
+    // Another place: not the one before's, until its own is found.
+    rules.choose({ lon: -30, lat: 40 });
+    expect(rules.codes).toBeUndefined();
+    const nowhere = setUp({ codes: {} });
+    nowhere.rules.choose({ lon: -30, lat: 40 });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(nowhere.rules.codes).toBeUndefined();
+  });
+
   it('are those of the last choice, and plain where nothing is known', async () => {
     const { rules, names } = setUp({ lookupMs: 100, codes: {} });
     rules.choose(at, coded);
