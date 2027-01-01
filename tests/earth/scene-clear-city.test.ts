@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { BufferGeometry, Mesh, type Object3D } from 'three';
+import { BufferGeometry, Mesh, Texture, type Object3D } from 'three';
 import { station } from '../../src/fixtures/station';
 import { town } from '../../src/fixtures/town';
 import { compile, type CompiledCity } from '../../src/network';
+import { firstVisual } from '../../src/render/lighting';
 import type { Scene3D } from '../../src/render3d/scene';
 import type { City } from '../../src/schema';
 
@@ -89,6 +90,11 @@ function meshesOf(scene: Scene3D) {
   return found;
 }
 
+/** The ground's density grid that the styles read. */
+const densityOf = (scene: Scene3D) =>
+  (scene as unknown as { styles: { uniforms: { styleDensity: { value: unknown } } } }).styles
+    .uniforms.styleDensity.value;
+
 describe('a scene that is cleared', () => {
   let first: [CompiledCity, City], second: [CompiledCity, City];
   let made: () => Scene3D;
@@ -108,6 +114,19 @@ describe('a scene that is cleared', () => {
     // The scene's module alone takes longer than a hook is given, on a machine that runs other tests.
   }, 60_000);
   afterAll(() => vi.unstubAllGlobals());
+
+  it('keeps a density grid it was given when another style is chosen', () => {
+    const [own, given] = [made(), made()];
+    const grid = new Texture();
+    const rings = [[0, 0], [40, 0], [40, 40], [0, 40]].map(([x, y]) => ({ x: x!, y: y! })); // prettier-ignore
+    const features = [{ kind: 'area', class: 'building', sub: 'house', rings: [rings], ref: 'w1' }];
+    const built = { ...second[1], context: { features } } as unknown as City;
+    for (const scene of [own, given]) scene.setCity(second[0], built);
+    given.setBuiltDensity(grid, [0, 0, 1, 1]);
+    for (const scene of [own, given]) scene.setVisual({ ...firstVisual, style: 'model' }, 0);
+    expect(densityOf(own)).not.toBe(grid);
+    expect(densityOf(given)).toBe(grid);
+  });
 
   it.each(['clearCity', 'shelveCity'] as const)('holds nothing of its city (%s)', (clear) => {
     const [fresh, used] = [made(), made()];

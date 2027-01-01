@@ -1443,9 +1443,13 @@ export class Scene3D {
   /** How built up the ground is, city and `outside`, in place of the city's own grid (its corner in x and
    * z, and one over its width and depth): the globe preview's. */
   setBuiltDensity(...grid: Parameters<StylePass['setDensity']>) {
+    this.ownDensity = false;
     this.styles.setDensity(...grid);
     this.invalidate();
   }
+
+  /** Whether the grid is the city's own: a style chosen later does not put it back in place of another. */
+  private ownDensity = true;
 
   /** What each part of the scene is drawn as in a drawn style. */
   private styleParts(): StyleParts {
@@ -1553,7 +1557,8 @@ export class Scene3D {
       this.density?.built?.dispose();
       const built = builtDensity(features);
       this.density = { features, built };
-      this.styles.setDensity(built?.texture ?? null, built?.rect ?? [0, 0, 0, 0]);
+      if (this.ownDensity)
+        this.styles.setDensity(built?.texture ?? null, built?.rect ?? [0, 0, 0, 0]);
     }
     const lamps = this.street?.lampLights;
     if (
