@@ -1394,6 +1394,11 @@ export class Scene3D {
     });
   }
 
+  /** The style the scene draws in now. */
+  get style() {
+    return this.styles.style;
+  }
+
   /** Resolves once `style` (by default the chosen one) draws; the capture tool waits for it
    * before the app's next frame has passed the visual settings on. */
   whenStyled(style = this.visual.style) {

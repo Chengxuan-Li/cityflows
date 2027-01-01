@@ -25,8 +25,12 @@ export interface RoofBlock {
   arrays: Arrays;
   stretches: Stretches;
 }
+/** Which of the app's styles puts them there: those that guess roofs, on the roofs that stay flat, or the
+ * one that leaves all roofs as they are mapped. */
+export type PropKit = 'guessed' | 'mapped';
 /** Boxes, tanks and their caps on flat roofs: a matrix, a colour and the middle of the building each. */
 export interface RoofProps {
+  kit: PropKit;
   shape: PropShape;
   matrices: Float32Array;
   colours: Float32Array;
@@ -61,32 +65,42 @@ export function roofsOf(
   const sun = how.south ? -1 : 1;
   const here = { x: 0, y: 0 };
   const material = new Material();
+  const works = worksBuildings(features);
   const guessed = guessedRoofs(
-    ...([sources, worksBuildings(features), here, Infinity, material, region, sun] as const),
+    ...([sources, works, here, Infinity, material, region, sun] as const),
     fine ? Infinity : 0,
   );
-  const props = rooftopProps(
-    fine ? withoutStructureOutlines(guessed.kept, features) : [],
-    (rings) => (terrain ? buildingBase(rings, terrain) : 0),
-    here,
-    Infinity,
-    false,
-    { region, sun, roofs: guessed.roofInfo, kitsM: Infinity },
-  );
-  const details: RoofDetails = {
-    blocks: [],
-    props: (props.group.children as InstancedMesh[]).map((mesh) => {
+  const propsOf = (
+    kit: PropKit,
+    on: ContextFeature[],
+    model?: Parameters<typeof rooftopProps>[5],
+  ): RoofProps[] => {
+    const { group } = rooftopProps(
+      fine ? withoutStructureOutlines(on, features) : [],
+      (rings) => (terrain ? buildingBase(rings, terrain) : 0),
+      ...([here, Infinity, false, model] as const),
+    );
+    return (group.children as InstancedMesh[]).map((mesh) => {
       const { count } = mesh;
       const middles = new Float32Array(2 * count);
       for (const { ref, start, count } of mesh.userData.sources as SourceRange[])
         for (let i = start; i < start + count; i++) middles.set(middleOf(ref), 2 * i);
       return {
-        shape: shapeOf(mesh),
+        ...{ kit, shape: shapeOf(mesh) },
         matrices: mesh.instanceMatrix.array as Float32Array,
         colours: mesh.instanceColor!.array as Float32Array,
         middles,
       };
-    }),
+    });
+  };
+  const details: RoofDetails = {
+    blocks: [],
+    props: [
+      ...propsOf('guessed', guessed.kept, {
+        ...{ region, sun, roofs: guessed.roofInfo, kitsM: Infinity },
+      }),
+      ...propsOf('mapped', works),
+    ],
   };
   const mesh = guessed.group.children[0] as Mesh | undefined;
   if (!mesh) return { details };
