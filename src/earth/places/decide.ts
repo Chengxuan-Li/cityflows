@@ -117,6 +117,9 @@ export interface Standing {
   values: { [P in Part]?: Decided<Values[P]> };
   /** Of the rules that an area changes here. */
   rules: { [R in RuleName]?: Decided<NonNullable<RuleEdit['set']>[R]> };
+  /** Of a pitched roof that an entry gave without its height: the pitch it was drawn with, and where
+   * it stands on a machine's height, that height (apply.ts `raised`). */
+  roof?: { pitchDeg: number; eavesM?: number };
 }
 
 /** What holds for one building. `entries` are those that stand and reach it; `shapeOpen`: its roof

@@ -186,6 +186,34 @@ describe('the tile that is built', () => {
     expect(pictureHash(buildTile(all, rules))).toBe(pictureHash(buildTile(tile, edited)));
   });
 
+  it('puts a given roof on a machine’s height, at the area’s pitch, as a made-up one stands', () => {
+    const from = (source: string) => ({
+      ...tile,
+      features: tile.features.map((f) =>
+        f.ref === 'made:b' ? { ...f, levels: undefined, sources: { heightM: { source } } } : f,
+      ) as typeof tile.features,
+    });
+    const gable = one('r', 'b', { set: { roof: { shape: 'gabled' } } });
+    const pitch = area('p', { set: { roofPitchDeg: 45 } });
+    const drawn = (source: string, ...entries: Parameters<typeof place>) => {
+      const { heightM, levels, roof } = building(
+        applyPlaces(from(source), [place(...entries)]),
+        'b',
+      );
+      return { heightM, levels, rise: roof?.heightM };
+    };
+    // `b` is 11 by 10 m: at 45 degrees its roof is 5 m high.
+    const machine = drawn('Microsoft ML Buildings', gable, pitch);
+    expect(machine.heightM).toBeCloseTo(19);
+    expect(machine.rise).toBeCloseTo(5);
+    expect(drawn('Microsoft ML Buildings', gable).rise).toBeCloseTo(3.5);
+    // A measured height holds the roof; storeys have it on top by themselves.
+    expect(drawn('USGS Lidar', gable, pitch)).toMatchObject({ heightM: 14, rise: undefined });
+    const counted = drawn('USGS Lidar', one('s', 'b', { set: { levels: 2 } }), gable, pitch);
+    expect(counted).toMatchObject({ heightM: undefined, levels: 2 });
+    expect(counted.rise).toBeCloseTo(5);
+  });
+
   it('leaves the roof shape open where an entry gives a roof only a colour', () => {
     const applied = after(one('c', 'a', { set: { roof: { colour: '#883322' } } }));
     expect(applied.tile.roofShapeUnmapped).toEqual(['made:a']);

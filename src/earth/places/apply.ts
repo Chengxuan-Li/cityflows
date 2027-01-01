@@ -4,7 +4,7 @@
 import { pointInPolygon } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import { mappedHeightM, outlineM2 } from '../../render/building-height';
-import type { ContextAreaFeature } from '../../schema/city';
+import type { ContextAreaFeature, RoofShape } from '../../schema/city';
 import { ownerOf, tileKey, type RuleEdit, type TileFeatures } from '../contract';
 import { ruleEditOf, standingOf, type Decided, type Standing } from './decide';
 import { inFrame, matchBuilding } from './match';
@@ -120,6 +120,50 @@ function written(building: ContextAreaFeature, { values }: Standing): ContextAre
   return next;
 }
 
+/** The pitch where no area gives one: what the generator takes for a mapped roof (roofs.ts). */
+const USUAL_PITCH = 35;
+/** From the eaves to the ridge, as the rules have it for a made-up roof (guessed-roofs.ts
+ * `ruledRise`); undefined for a shape without a pitch. */
+function riseOf(ring: readonly Vec2[], shape: RoofShape, pitchDeg: number): number | undefined {
+  if (['flat', 'round', 'dome', 'onion'].includes(shape)) return undefined;
+  const edges = ring.map((a, i) => {
+    const b = ring[(i + 1) % ring.length]!;
+    return { x: b.x - a.x, y: b.y - a.y, length: Math.hypot(b.x - a.x, b.y - a.y) };
+  });
+  const longest = edges.reduce((a, b) => (b.length > a.length ? b : a));
+  const [ux, uy] = [longest.x / longest.length, longest.y / longest.length];
+  const across = (along: readonly number[]) => Math.max(...along) - Math.min(...along);
+  const depth = Math.min(
+    across(ring.map(({ x, y }) => x * ux + y * uy)),
+    across(ring.map(({ x, y }) => y * ux - x * uy)),
+  );
+  const half = (depth / 2) * Math.tan((pitchDeg * Math.PI) / 180);
+  if (shape === 'mansard') return Math.min(4.5, Math.max(2.8, depth * 0.33));
+  if (shape === 'skillion') return Math.min(3, Math.max(0.3, half * 0.6));
+  return Math.min(9, Math.max(0.4, half * (shape === 'gambrel' ? 1.1 : 1)));
+}
+
+/** A building whose roof shape an entry gave, with the height of that roof. The generator cuts a roof
+ * out of a height, as the map's heights hold the roof too, and puts a made-up one on top. A machine's
+ * height is mostly lower than the eaves: the shape alone made such a house sink by its roof. */
+function raised(building: ContextAreaFeature, standing: Standing): ContextAreaFeature {
+  const { values, rules } = standing;
+  const { roof, heightM, levels } = building;
+  if (!values['roof.shape']?.entry || !roof || values['roof.height']) return building;
+  const pitchDeg = rules.roofPitchDeg?.value || USUAL_PITCH;
+  const riseM = riseOf(building.rings[0]!, roof.shape, pitchDeg);
+  if (riseM === undefined) return building;
+  const onMachines = values.height?.layer === 'machine' && heightM !== undefined;
+  // Storeys alone have the roof on top already, and a measured height holds it.
+  if (!onMachines && (heightM !== undefined || levels === undefined)) return building;
+  standing.roof = { pitchDeg, ...(onMachines && { eavesM: heightM }) };
+  return {
+    ...building,
+    ...(onMachines && { heightM: heightM + riseM }),
+    roof: { ...roof, heightM: riseM },
+  };
+}
+
 /** The entries of `places` brought to one tile. */
 export function applyPlaces(tile: TileFeatures, places: readonly Place[]): Applied {
   const told: Told[] = [];
@@ -190,7 +234,7 @@ export function applyPlaces(tile: TileFeatures, places: readonly Place[]): Appli
       if (group) group.refs.push(ref);
       else edits.set(key, { edit, refs: [ref] });
     }
-    const made = written(feature, standing);
+    const made = raised(written(feature, standing), standing);
     if (standing.values['roof.shape']?.value !== undefined) open.delete(ref);
     else if (made.roof && !feature.roof) open.add(ref);
     return made;

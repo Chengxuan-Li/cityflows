@@ -64,15 +64,23 @@ export function placeLines(
   const flat = said.roofShape.value === 'flat';
   const next = lines.map((line): Line => {
     const [, part, key] = parts.find(([name]) => name === line.name) ?? [];
-    const decided = part && decidedBy(standing, part, said[key!].from, building, flat);
-    if (!decided) return line;
+    const { roof } = standing;
+    const pitch = roof && part === 'roof.height';
+    const from = pitch ? 'rule' : part && said[key!].from;
+    const shown: Line = pitch
+      ? { ...line, value: `${roof.pitchDeg}°`, from: 'generated' }
+      : roof?.eavesM !== undefined && part === 'height'
+        ? { ...line, value: `${Number(roof.eavesM.toFixed(1))} m, and the roof on it` }
+        : line;
+    const decided = part && decidedBy(standing, part, from!, building, flat);
+    if (!decided) return shown;
     const { layer, entry, conflict = [], overruled = [] } = decided;
     for (const claim of [decided, ...conflict, ...overruled])
       if (claim.entry) entries.add(claim.entry);
     return {
-      ...line,
+      ...shown,
       from: [
-        entry ? `${layerWords[layer]}: ${entry.author}` : line.from,
+        entry ? `${layerWords[layer]}: ${entry.author}` : shown.from,
         ...(conflict.length
           ? [`In conflict: ${conflict.map(named).join('; ')}. A person has to decide.`]
           : []),

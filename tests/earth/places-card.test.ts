@@ -71,3 +71,14 @@ it('leaves a building without an entry, and a tile without a place, as they are'
   const none = new PlacesOnPage(Promise.resolve([]));
   expect(await none.on(() => Promise.resolve(sent))(z, x, y)).toBe(sent);
 });
+
+it('says how high the walls are and who gave the pitch, where a given roof stands on them', async () => {
+  const gable = one('r', 'b', { set: { levels: 2, roof: { shape: 'gabled' } } });
+  const pitch = area('p', { set: { roofPitchDeg: 45 } });
+  const { line } = (await card('b', gable, pitch))!;
+  expect(line('Height').value).toBe('6 m');
+  expect(line('Roof pitch')).toMatchObject({ value: '45°', from: 'area rule: Agent One' });
+  expect((await card('b', gable))!.line('Roof pitch')).toMatchObject({
+    ...{ value: '35°', from: 'generated' },
+  });
+});

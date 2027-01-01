@@ -72,6 +72,9 @@ issue says of its own state is ignored. `decide <place> <id> accepted --person "
 Models and junctions are checked and kept, but not drawn. For a building that is mapped in parts, only
 kind, colour and material are. The app's own scene (`scene=app`) shows no entries at all.
 
-A roof's shape lowers the house today: a roof that is made up stands on top of the mapped height, one
-whose shape is given is cut out of it, and it no longer takes the area's pitch. This is the
-generator's to mend: give the shape that is true all the same.
+## Heights and roofs
+
+A roof whose shape you give stands on the storeys you counted, or on a machine's height, with the area's
+pitch (35 degrees without one). A `heightM` that you measured is to the ridge: the roof is cut out of it,
+so give `roof.heightM` too if you know it. Where the map has no height at all, give `levels` with the
+shape, or the roof is cut out of the height that the rules fill in.
