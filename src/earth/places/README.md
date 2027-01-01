@@ -26,6 +26,9 @@ for an area's `why` once it becomes a rule's reason.
 - **Coordinates** are `[longitude, latitude]`. Do not repeat the first corner of an outline.
 - **Storeys or metres:** give `levels` if you counted storeys, `heightM` only if it was measured. If you
   counted the one and guess the other, put the guess into an entry of its own: both are drawn.
+- **What the map knows better:** with evidence your value stands before the map's. A height worked out
+  from a photo is no better than a surveyed one (one given to a tenth of a metre), so leave that one
+  alone unless it is plainly wrong, and say why. Leave out a `sub` of `"yes"`: it says nothing.
 
 ## Which building
 

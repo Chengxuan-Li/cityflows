@@ -138,7 +138,7 @@
             "why": "The sample starts near 47 m². Smaller sheds and other minor structures have no comparable count."
           }
         ],
-        "state": "accepted",
+        "state": "replaced",
         "log": [
           {
             "state": "proposed",
@@ -150,6 +150,12 @@
             "by": "claude-opus-5-6 (Claude Code), for CityFlows",
             "date": "2027-01-01",
             "why": "Counts checked on the enlarged image; the drawn colours came nearer to the aerial on most roofs"
+          },
+          {
+            "state": "replaced",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Replaced by collegetown-roofs-learnt"
           }
         ]
       }
@@ -726,13 +732,19 @@
             "why": "The tax-roll comparisons and aerial roof counts cover the 22 larger buildings. They do not establish suitable proportions for sheds and small accessory buildings."
           }
         ],
-        "state": "proposed",
+        "state": "replaced",
         "log": [
           {
             "state": "proposed",
             "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
             "date": "2027-01-01",
             "why": "One of three parts of its entry on the proportions of these houses, parted by claude-opus-5-6 (Claude Code) for draft 2 of the format. The values are unchanged."
+          },
+          {
+            "state": "replaced",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Replaced by collegetown-heights-learnt"
           }
         ]
       }
@@ -778,13 +790,19 @@
             "why": "The tax-roll comparisons and aerial roof counts cover the 22 larger buildings. They do not establish suitable proportions for sheds and small accessory buildings."
           }
         ],
-        "state": "proposed",
+        "state": "replaced",
         "log": [
           {
             "state": "proposed",
             "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
             "date": "2027-01-01",
             "why": "One of three parts of its entry on the proportions of these houses, parted by claude-opus-5-6 (Claude Code) for draft 2 of the format. The values are unchanged."
+          },
+          {
+            "state": "replaced",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Twelve measured roofs give about 34 degrees, not 23"
           }
         ]
       }
@@ -863,13 +881,19 @@
             "why": "The tax-roll comparisons and aerial roof counts cover the 22 larger buildings. They do not establish suitable proportions for sheds and small accessory buildings."
           }
         ],
-        "state": "proposed",
+        "state": "replaced",
         "log": [
           {
             "state": "proposed",
             "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
             "date": "2027-01-01",
             "why": "One of three parts of its entry on the proportions of these houses, parted by claude-opus-5-6 (Claude Code) for draft 2 of the format. The values are unchanged."
+          },
+          {
+            "state": "replaced",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Replaced by collegetown-walls-learnt"
           }
         ]
       }
@@ -957,6 +981,1057 @@
             "by": "claude-opus-5-6 (Claude Code), for CityFlows",
             "date": "2027-01-01",
             "why": "A fair second reading of the same image; which of the two is drawn is for a person to decide"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [-76.48726, 42.43961],
+          [-76.48581, 42.43961],
+          [-76.48581, 42.4407],
+          [-76.48726, 42.4407]
+        ],
+        "only": {
+          "kinds": ["house", "untagged"],
+          "groundM2": [80, 220]
+        }
+      },
+      "edit": {
+        "set": {
+          "defaultHeightM": 11
+        }
+      },
+      "why": "Both measured Cook houses reach 11 m at the ridge. All 4 have two full storeys. Ten measured East State houses average 10.95 m. Limit this fallback to comparable house sizes.",
+      "evidence": [
+        {
+          "what": "Cook Street photographs. Building 17 measures 11 m overall with 3.5 m of roof using its 8.4 m frontage in photo-1.jpg. Building 20 measures 11 m with 3.5 m of roof from two views. Buildings 18 and 22 have two visible storeys, with guessed totals of 9 and 9.5 m. The notes supply no public photo provider, dates or links.",
+          "credit": "Street photograph observers, as recorded in learnt.json. Original photographic attribution unavailable."
+        },
+        {
+          "what": "Supporting East State street photographs give measured totals of 12.5, 11, 12, 10.5, 9.5, 9.5, 9, 11.5, 11.5 and 12.5 m on 32, 35, 36, 38, 39, 41, 42, 45, 47 and 50 respectively. Their mean is 10.95 m.",
+          "credit": "Street photograph measurements in learnt.json"
+        },
+        {
+          "what": "Spring 2023 Catherine and Cook aerial and the earlier footprint review cover 22 houses or untagged buildings. The existing proposal identifies the sole missing height as a 234 m² building, 69f5e044, with a flat roof. It falls outside this narrower house sample.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
+          "credit": "New York State orthoimagery, NYS ITS Geospatial Services, and Overture building outlines"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "source": "Cook and East State street photograph measurements and the supplied Collegetown area review of spring 2023 New York State orthoimagery.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-heights-learnt",
+        "basedOn": "collegetown-catherine-cook-heights",
+        "rejected": [
+          {
+            "tried": "Adopt 9.5 m as the common ridge height",
+            "why": "It is plausible for individual houses, including the estimate for 22. Both measured Cook ridges reach 11 m and the larger neighbouring sample agrees."
+          },
+          {
+            "tried": "Apply 11 m to the sole heightless 234 m² flat-roofed building",
+            "why": "The Cook photographs show gabled houses of 100–196 m². Their attic rise cannot establish the height of that flat-roofed building."
+          },
+          {
+            "tried": "Set apartmentHeightM to either 9.5 or 11",
+            "why": "No large apartment block has a measured height in these observations."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Values recomputed from the named buildings; held-out houses looked at with it"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [-76.48726, 42.43961],
+          [-76.48581, 42.43961],
+          [-76.48581, 42.4407],
+          [-76.48726, 42.4407]
+        ],
+        "only": {
+          "kinds": ["house", "untagged"],
+          "groundM2": [45, 280]
+        }
+      },
+      "edit": {
+        "set": {
+          "roofShapes": {
+            "gabled": 0.5333,
+            "flat": 0.0667,
+            "hipped": 0.3333,
+            "pyramidal": 0.0667
+          },
+          "roofPitchDeg": 34,
+          "roofColours": [
+            {
+              "colour": "#949493",
+              "share": 0.1579
+            },
+            {
+              "colour": "#8f898a",
+              "share": 0.1579
+            },
+            {
+              "colour": "#a39492",
+              "share": 0.0526
+            },
+            {
+              "colour": "#a5abab",
+              "share": 0.1579
+            },
+            {
+              "colour": "#70808c",
+              "share": 0.2105
+            },
+            {
+              "colour": "#b4b5b3",
+              "share": 0.2632
+            }
+          ],
+          "flatRoofColours": [
+            {
+              "colour": "#546a7c",
+              "share": 1
+            }
+          ]
+        }
+      },
+      "why": "All 4 Cook houses have gables. Two measured rises are 3.5 m. Together with 11 East State rises they support about 34°. Retain the accepted aerial shapes and colours.",
+      "evidence": [
+        {
+          "what": "Cook Street photographs show gables on 17, 18, 20 and 22. Roofs are light grey on 17, dark grey on 18, brown on 20 and medium grey on 22. Building 17 gives 39.8° from a 3.5 m rise and 8.4 m span. Building 20 has 3.5 m rise across an east-west ridge. Its north-south span is unavailable. Public photo attribution and dates are absent.",
+          "credit": "Street photograph observers, as recorded in learnt.json. Original photographic attribution unavailable."
+        },
+        {
+          "what": "East State measurements across mapped outlines give pitches of 42.2°, 22.0°, 37.0°, 36.8°, 39.9°, 24.2°, 26.4°, 27.9°, 42.2°, 33.8° and 32.5° on 32, 35, 36, 38, 39, 41, 42, 45, 47, 48 and 50. Their mean with Cook 17 is 33.7°.",
+          "credit": "Street photograph measurements and Overture building outlines from OpenStreetMap contributors"
+        },
+        {
+          "what": "Spring 2023 aerial. The accepted count has gables on c1eedee3, 8be59169, 433011d2, 5d4b45ed, 89ca7d48, 2d0a0291, 646c88c1 and 9b13491c. Hips occur on 95507ab6, 52f8bcbc, 1a9f01aa, a2029e0f and 4ed775ad. The pyramid is 5a18d0f1 and the flat roof is 69f5e044. These are Overture ID prefixes.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
+          "credit": "New York State orthoimagery, NYS ITS Geospatial Services"
+        },
+        {
+          "what": "The accepted spring 2023 aerial review counts 19 ordinary pitched coverings, comprising 3 neutral greys, 3 warm greys, 1 tan, 3 light cool greys, 4 darker cool greys and 5 pale greys. The blue-grey flat covering is near 42.44057, -76.48639. Carry forward these colours and the exclusion of the exceptional green roof.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
+          "credit": "New York State orthoimagery, NYS ITS Geospatial Services"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "source": "Cook and East State street photograph observations, Overture outlines and the accepted collegetown-catherine-cook-roofs aerial review.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-roofs-learnt",
+        "basedOn": "collegetown-catherine-cook-roofs",
+        "rejected": [
+          {
+            "tried": "Use the 23° pitch proposed in collegetown-catherine-cook-roof-pitch",
+            "why": "That proposal accommodates low machine heights. Cook 17 measures nearly 40°, and the comparable East State sample has a median near 34°. The photographs show substantial roof volumes."
+          },
+          {
+            "tried": "Give every Cook house a gable",
+            "why": "The four photographed street fronts are a small subset. The wider aerial review establishes five hips, a pyramid and a flat roof."
+          },
+          {
+            "tried": "Replace the accepted roof palette with four photograph readings",
+            "why": "The photographs support grey and warm coverings. They do not provide enough independent roofs to revise the 19 aerial colour readings or the separate flat covering."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Values recomputed from the named buildings; held-out houses looked at with it"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [-76.48726, 42.43961],
+          [-76.48581, 42.43961],
+          [-76.48581, 42.4407],
+          [-76.48726, 42.4407]
+        ],
+        "only": {
+          "kinds": ["house", "untagged"],
+          "groundM2": [80, 220]
+        }
+      },
+      "edit": {
+        "set": {
+          "wallColours": [
+            {
+              "colour": "#e7e9e6",
+              "share": 43
+            },
+            {
+              "colour": "#a1ada4",
+              "share": 17
+            },
+            {
+              "colour": "#d5be9d",
+              "share": 6
+            },
+            {
+              "colour": "#605048",
+              "share": 10
+            },
+            {
+              "colour": "#4d6c5b",
+              "share": 8
+            },
+            {
+              "colour": "#3b576d",
+              "share": 8
+            },
+            {
+              "colour": "#91b5c6",
+              "share": 4
+            },
+            {
+              "colour": "#8c4a3b",
+              "share": 8
+            }
+          ]
+        }
+      },
+      "why": "3 of 4 Cook houses are nearly white and 1 is sage. Give these four and the 13 nearby East State houses equal total weight to retain local light colours and plausible variation.",
+      "evidence": [
+        {
+          "what": "Cook Street photographs show white clapboards on 17, very pale blue-grey siding on 18, muted sage shingles on 20 and warm off-white siding on 22. These support the earlier proposal's emphasis on painted walls. Each Cook house contributes 13 units. The observers give no public photo provider, URLs or dates.",
+          "credit": "Street photograph observers, as recorded in learnt.json. Original photographic attribution unavailable."
+        },
+        {
+          "what": "East State comparison, four units per house and two per contrasting storey. Pale lower walls on 32 and 39 join Cook 17, 18 and 22. Warm grey 33 joins sage 20. Buff comes from 35 and lower 42. Brown-grey comes from 41 and upper 32, 39 and 42. Green comes from 38 and 47, dark blue from 36 and 50, light blue from 44 and brick from 45 and 48.",
+          "credit": "Street photograph colour and material observations in learnt.json"
+        },
+        {
+          "what": "Spring 2023 aerial of Catherine and Cook and the previous review identify 22 house or untagged outlines of 47–273 m². The four photographed Cook houses cover 100–196 m². The proposed filter limits transfer to houses close to the observed sizes. The image provides footprint context only.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
+          "credit": "New York State orthoimagery, NYS ITS Geospatial Services, and Overture building outlines"
+        },
+        {
+          "what": "The East State aerial places the comparison houses along the same type of residential street, at map numbers 2, 5, 9, 12, 13, 15, 17, 21, 24, 26, 33, 35 and 38. Wall colours come from the street observations.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
+          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "source": "Daylight wall finishes described in the Cook and East State street photograph observations, with the supplied aerial reviews for location and building size.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-walls-learnt",
+        "basedOn": "collegetown-catherine-cook-walls",
+        "rejected": [
+          {
+            "tried": "Use three near-white houses and one sage house as the entire distribution",
+            "why": "Four houses cannot establish that all the remaining houses use these two colours. The neighbouring photographs show repeated examples of darker siding and occasional brick."
+          },
+          {
+            "tried": "Pool all seventeen houses with equal individual weights",
+            "why": "The thirteen East State houses would dominate the four local observations. Equal total weight for each street preserves the stronger local evidence for pale finishes."
+          },
+          {
+            "tried": "Retain all eight guessed colours and their previous shares",
+            "why": "The photographs support the broad painted-wall interpretation, while providing actual light, green, blue, brown and masonry finishes from which to group representative colours."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Values recomputed from the named buildings; held-out houses looked at with it"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/646c88c1-5119-4891-8a5a-48ee5d885363",
+          "osm": "osm:way/547211278",
+          "outline": [
+            [-76.4858562, 42.4397177],
+            [-76.4859581, 42.4397138],
+            [-76.4859688, 42.4398444],
+            [-76.4858669, 42.4398484]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "heightM": 11,
+          "levels": 2,
+          "colour": "#eff1ef",
+          "roof": {
+            "shape": "gabled",
+            "heightM": 3.5,
+            "levels": 1,
+            "colour": "#999b9b",
+            "orientation": "along"
+          }
+        }
+      },
+      "why": "The street photograph shows a white house with two full storeys and a windowed attic beneath a grey front gable. Scaling the ridge and eaves against the 8.4 m frontage gives 11 m overall and 3.5 m of roof. The aerial supports a ridge along the long axis.",
+      "evidence": [
+        {
+          "what": "South frontage on 2018-04-13. White horizontal siding, raised residential porch, two full storeys, paired attic windows and a grey gabled roof. The frontage provides the scale for the height measurements.",
+          "url": "https://www.mapillary.com/app/?pKey=276086484239598",
+          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Latest New York State orthoimagery, acquisition date unspecified. The long grey roof runs approximately north-south, with smaller intersecting slopes, a driveway to the west and an entrance walk to the south.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
+          "credit": "NYS ITS Geospatial Services"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "photo-1.jpg, Mapillary 276086484239598, 2018-04-13, and aerial.png and aerial-marked.png, New York State orthoimagery, latest",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-17-house",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Retain the mapped height of 4.7 m",
+            "why": "The Microsoft ML height falls well below the photographed eaves when scaled against the known frontage."
+          },
+          {
+            "tried": "Three full storeys",
+            "why": "The uppermost pair of windows lies within the triangular attic gable above the main eaves."
+          },
+          {
+            "tried": "Hipped roof or ridge across the footprint",
+            "why": "The south elevation has a prominent triangular gable, and the aerial shows the principal ridge following the long axis."
+          },
+          {
+            "tried": "Apartments",
+            "why": "The individual sash windows, single porch entrance and domestic scale support the mapped house form. The room/dorm tax classification alone does not establish an apartment-block facade."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/646c88c1-5119-4891-8a5a-48ee5d885363",
+          "osm": "osm:way/547211278",
+          "outline": [
+            [-76.4858562, 42.4397177],
+            [-76.4859581, 42.4397138],
+            [-76.4859688, 42.4398444],
+            [-76.4858669, 42.4398484]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "wood",
+          "roof": {
+            "material": "asphalt"
+          }
+        }
+      },
+      "why": "Wood is the closest available match for the narrow painted lap siding. The small, regularly staggered grey shingles visible on the lower roof slopes suggest asphalt shingles on the main roof as well.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "photo-1.jpg, Mapillary 276086484239598, 2018-04-13, and aerial.png and aerial-marked.png, New York State orthoimagery, latest",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-17-materials",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Plaster walls",
+            "why": "The facade has distinct overlapping horizontal courses and corner boards."
+          },
+          {
+            "tried": "Slate roof",
+            "why": "The visible small regular shingle pattern favours asphalt, although the photograph cannot conclusively identify the covering."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/4ed775ad-5448-40bf-b4d3-de53ec80b15d",
+          "osm": "osm:way/1102056345",
+          "outline": [
+            [-76.4864033, 42.4398563],
+            [-76.486398, 42.4397058],
+            [-76.4865428, 42.4397019],
+            [-76.4865428, 42.4398523]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "levels": 2,
+          "colour": "#d6e1e2",
+          "roof": {
+            "shape": "gabled",
+            "colour": "#555e68",
+            "orientation": "along"
+          }
+        }
+      },
+      "why": "The pale house identified as 110 Cook Street has two visible window rows, individual residential windows, pale blue-grey siding and a dark grey front-facing gable. A longitudinal ridge preserves the visible street-facing gable.",
+      "evidence": [
+        {
+          "what": "13 April 2018. The pale house left of the dark brown porch house, partly hidden by the orange-leaved tree, has two aligned windows, pale horizontal siding, a sheltered entrance and a dark pitched roof with a front gable.",
+          "url": "https://www.mapillary.com/app/?pKey=458666938533779",
+          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Latest New York State orthoimagery, acquisition date unspecified. The marked outline is deeper north–south than it is wide east–west, with the street along its southern frontage. The overhead view shows several adjoining roof forms.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
+          "credit": "NYS ITS Geospatial Services"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, image 458666938533779, 2018-04-13, and New York State orthoimagery, aerial.png and aerial-marked.png. Building identification corrected by the reviewer.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-18-110-observed",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Identify the dark brown house with the white wraparound porch as the target",
+            "why": "The reviewer identified that house as 112 Cook Street. The intended house is 110, farther left behind the orange-leaved tree. The displaced bracket contributed to the original mix-up."
+          },
+          {
+            "tried": "Dark brown walls #59443e",
+            "why": "The brown siding belongs to 112. The visible sunlit siding of 110 is very pale blue-grey."
+          },
+          {
+            "tried": "One occupied roof storey",
+            "why": "The attic windows used previously belong to 112. The visible gable of 110 does not establish an occupied attic."
+          },
+          {
+            "tried": "Roof ridge running across the long outline",
+            "why": "The visible gable faces the street, supporting a ridge running back from the street along the deeper dimension."
+          },
+          {
+            "tried": "sub apartments",
+            "why": "The recorded conversion to apartments does not establish a block-like exterior. The visible individual windows and sheltered entrance support the house rendering."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/4ed775ad-5448-40bf-b4d3-de53ec80b15d",
+          "osm": "osm:way/1102056345",
+          "outline": [
+            [-76.4864033, 42.4398563],
+            [-76.486398, 42.4397058],
+            [-76.4865428, 42.4397019],
+            [-76.4865428, 42.4398523]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 9,
+          "material": "wood",
+          "roof": {
+            "heightM": 3,
+            "material": "asphalt"
+          }
+        }
+      },
+      "why": "The visible window spacing suggests about 9 m to the ridge and 3 m of roof rise when scaled using an assumed 3 m storey. Painted wood siding and asphalt shingles are plausible approximations of the visible surfaces.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photo-1.jpg, image 458666938533779, 2018-04-13, and New York State orthoimagery, aerial.png and aerial-marked.png. Building identification corrected by the reviewer.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-18-110-estimates",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "10 m overall height and 4 m roof rise",
+            "why": "Those measurements used the porch, doorway and roof of 112. The smaller visible roof rise relative to the two window rows of 110 supports a lower estimate."
+          },
+          {
+            "tried": "Use the mapped 5.3 m overall height",
+            "why": "The two visible full storeys and substantial pitched roof together appear considerably taller than the machine estimate."
+          },
+          {
+            "tried": "Measure the unobscured gable as the full 11.9 m frontage",
+            "why": "Only part of the facade is visible. Treating that projecting bay as the entire frontage would distort the scale."
+          },
+          {
+            "tried": "Treat wood siding and asphalt shingles as confirmed materials",
+            "why": "The photograph shows horizontal courses and a dark roof covering, but the viewing distance prevents reliable identification of their composition."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/3645ae5f-4a5f-4db1-881e-6e83d0e1e6a3",
+          "osm": "osm:way/1102056344",
+          "outline": [
+            [-76.4862585, 42.4398563],
+            [-76.4862531, 42.439694],
+            [-76.4863497, 42.439694],
+            [-76.4863551, 42.4398523]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "levels": 2,
+          "colour": "#514c49",
+          "roof": {
+            "shape": "gabled",
+            "levels": 1,
+            "colour": "#909493",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "The narrow dark house has two residential window rows below a windowed attic, with a prominent gable facing the driveway and a grey roof slope facing the street.",
+      "evidence": [
+        {
+          "what": "Street photograph of 2018-04-13 showing the dark-sided house, white porch, individual windows, two main floors, attic windows, grey shingles and the large driveway-facing gable.",
+          "url": "https://www.mapillary.com/app/?pKey=458666938533779",
+          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Latest New York State orthoimagery showing the narrow building west of the driveway, the transverse roof break and its position between a pale roof and a wider brown roof.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
+          "credit": "NYS ITS Geospatial Services"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "photo-1.jpg, Mapillary 458666938533779, 2018-04-13, and New York State orthoimagery, latest, aerial.png and aerial-marked.png",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-19-observed",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "The green house with the brown roof on the right",
+            "why": "Its wider frontage, brown roof and large front shrub correspond to the neighbouring building east of the driveway in the aerial."
+          },
+          {
+            "tried": "levels 3",
+            "why": "The uppermost windows sit inside the triangular gable and dormer, identifying an attic."
+          },
+          {
+            "tried": "roof.orientation along",
+            "why": "The prominent gable faces east towards the driveway. An east-west ridge best preserves that visible end of the roof."
+          },
+          {
+            "tried": "sub apartments or untagged",
+            "why": "The building has the form of a house with a porch, domestic entrance and separate sash windows. The rooming use does not establish a block of flats."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/3645ae5f-4a5f-4db1-881e-6e83d0e1e6a3",
+          "osm": "osm:way/1102056344",
+          "outline": [
+            [-76.4862585, 42.4398563],
+            [-76.4862531, 42.439694],
+            [-76.4863497, 42.439694],
+            [-76.4863551, 42.4398523]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 10.5,
+          "material": "wood",
+          "roof": {
+            "heightM": 4,
+            "material": "asphalt"
+          }
+        }
+      },
+      "why": "The photographed floor spacing suggests two approximately 3 m storeys above a raised base. Allowing 6.5 m to the eaves and 4 m for the roof gives 10.5 m overall. The siding and overlapping roof shingles appear consistent with wood and asphalt.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "photo-1.jpg, Mapillary 458666938533779, 2018-04-13, and New York State orthoimagery, latest, aerial.png and aerial-marked.png",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-19-estimated",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "heightM 6.2 from Microsoft ML Buildings",
+            "why": "The photographed ridge stands more than four entrance-door heights above grade. The machine height leaves too little room for two storeys and the substantial attic."
+          },
+          {
+            "tried": "heightM 9.5 with roof.heightM 4",
+            "why": "The first drawing leaves only 5.5 m below the eaves and shows a very shallow upper wall without the second window row. The photographed floor spacing supports a taller wall."
+          },
+          {
+            "tried": "Increasing roof.heightM to reproduce the steeper photographed gable",
+            "why": "The single roof spans the entire 18 m footprint. Matching the pitch of the shorter actual gable would exaggerate the ridge height and further reduce the available wall height."
+          },
+          {
+            "tried": "Scaling directly from the apparent width of the porch",
+            "why": "The street frontage is oblique and partly hidden. The projecting porch cannot reliably establish the endpoints of the mapped 7.9 m wall."
+          },
+          {
+            "tried": "roof.material metal",
+            "why": "The visible covering has staggered overlapping courses rather than continuous metal panels."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/dd1d08f0-4309-488f-bb6f-b7a84c4a8c80",
+          "osm": "osm:way/1102056343",
+          "outline": [
+            [-76.4860386, 42.4398207],
+            [-76.4860332, 42.4397098],
+            [-76.4861566, 42.4397098],
+            [-76.4861566, 42.4398167]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "heightM": 11,
+          "levels": 2,
+          "colour": "#9eaea4",
+          "roof": {
+            "shape": "gabled",
+            "heightM": 3.5,
+            "levels": 1,
+            "colour": "#806b69",
+            "orientation": "across"
+          }
+        }
+      },
+      "why": "Both views show a green two-storey house with individual windows and a windowed attic under a brown cross-gabled roof. Scaling the two views against the 10.1 m frontage gives approximately 7.5 m to the eaves and 11 m overall. The main ridge runs parallel to the street.",
+      "evidence": [
+        {
+          "what": "13 April 2018. The house on the right has an open porch, two full storeys, sage-green shingle siding, a projecting upper bay, a large windowed front gable and a smaller dormer. The sunlit surfaces show the wall and roof colours.",
+          "url": "https://www.mapillary.com/app/?pKey=458666938533779",
+          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "13 April 2018. The green house on the left shows the same bay, attic gable, porch and shrub. Its east gable end and the ridge behind the front gable establish the main roof orientation. The driveway separates it from the white house.",
+          "url": "https://www.mapillary.com/app/?pKey=276086484239598",
+          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Latest state orthoimagery, acquisition date unspecified. The central brown roof has a transverse ridge, front roof projections and a pale porch along the south edge. Its position relative to the neighbouring roofs and eastern driveway matches both street views.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
+          "credit": "NYS ITS Geospatial Services, New York State orthoimagery"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 458666938533779 and 276086484239598, 2018-04-13, and New York State orthoimagery, Latest, NYS ITS Geospatial Services",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-20-house",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "heightM 6.1",
+            "why": "The machine estimate falls below the eaves measured against the mapped frontage and leaves insufficient height for the steep attic roof."
+          },
+          {
+            "tried": "levels 3",
+            "why": "The highest windows are inside the front gable and dormer. Only two full storeys stand below the eaves."
+          },
+          {
+            "tried": "roof.orientation along",
+            "why": "The prominent front cross-gable suggests a north-south ridge in isolation, but the east gable end and aerial show the main ridge running east-west across the longer dimension."
+          },
+          {
+            "tried": "sub apartments",
+            "why": "The rooming use in the tax roll does not establish a block of flats. The visible building has the scale, entrance and individual windows of a house."
+          },
+          {
+            "tried": "Red walls and grey roof",
+            "why": "The current rendering reverses the observed colour relationship. Both photos show green walls and brown roof shingles."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/dd1d08f0-4309-488f-bb6f-b7a84c4a8c80",
+          "osm": "osm:way/1102056343",
+          "outline": [
+            [-76.4860386, 42.4398207],
+            [-76.4860332, 42.4397098],
+            [-76.4861566, 42.4397098],
+            [-76.4861566, 42.4398167]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "material": "wood",
+          "roof": {
+            "material": "asphalt"
+          }
+        }
+      },
+      "why": "The painted rectangular wall shingles and horizontal boards look like wood. The fine, overlapping brown roof courses look like asphalt shingles. The photographs resolve the covering patterns but cannot establish their composition.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "Mapillary photos 458666938533779 and 276086484239598, 2018-04-13, and New York State orthoimagery, Latest, NYS ITS Geospatial Services",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-20-materials",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "material concrete",
+            "why": "Exposed grey masonry is confined to the foundation. The upper walls have overlapping shingles and boards."
+          },
+          {
+            "tried": "roof.material metal",
+            "why": "The roof shows fine horizontal shingle courses without visible standing seams."
+          },
+          {
+            "tried": "roof.material roof_tiles",
+            "why": "The covering appears flat and finely textured, without the pronounced profiles of individual roof tiles."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/70144423-eb96-4ed8-bed6-d504360cdad7",
+          "osm": "osm:way/548704705",
+          "outline": [
+            [-76.4867735, 42.4396425],
+            [-76.4868271, 42.4396425],
+            [-76.4868271, 42.4396544],
+            [-76.4868754, 42.4396504],
+            [-76.4868808, 42.4397454],
+            [-76.4868218, 42.4397494],
+            [-76.4868218, 42.4397573],
+            [-76.4867735, 42.4397573]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "sub": "house",
+          "levels": 2,
+          "colour": "#eeeae3",
+          "roof": {
+            "shape": "gabled",
+            "colour": "#858482",
+            "orientation": "along"
+          }
+        }
+      },
+      "why": "The street photograph shows a two-storey white-sided house with a projecting front gable and residential porch. The aerial confirms the stepped frontage and the longitudinal roof over the eastern section.",
+      "evidence": [
+        {
+          "what": "13 April 2018. The house on the right has a white porch, pale horizontal siding, two storeys and a grey shingled roof with a gable facing the street.",
+          "url": "https://www.mapillary.com/app/?pKey=228589925684991",
+          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
+        },
+        {
+          "what": "Latest New York State orthoimagery. The outlined house has a pale complex roof, a north-south ridge on its eastern section and a setback on the southwest. A larger brown-roofed building stands to the east.",
+          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
+          "credit": "NYS ITS Geospatial Services"
+        }
+      ],
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "photo-1.jpg, Mapillary 228589925684991, 2018-04-13, and aerial.png and aerial-marked.png, latest New York State orthoimagery.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-22-observed",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Red upper walls and dark ribbon windows as in the existing rendering",
+            "why": "The photograph shows pale siding on both storeys and separate residential openings."
+          },
+          {
+            "tried": "apartments",
+            "why": "The building has the scale, entrance and window arrangement of a house. The rooming use does not establish an apartment-block facade."
+          },
+          {
+            "tried": "A single hipped roof",
+            "why": "Although the rear roof appears to have a hip, the prominent street-facing gable would disappear."
+          },
+          {
+            "tried": "Three full storeys",
+            "why": "Only two storeys are visible below the eaves. The additional height belongs to the roof."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "ref": "overture:building/70144423-eb96-4ed8-bed6-d504360cdad7",
+          "osm": "osm:way/548704705",
+          "outline": [
+            [-76.4867735, 42.4396425],
+            [-76.4868271, 42.4396425],
+            [-76.4868271, 42.4396544],
+            [-76.4868754, 42.4396504],
+            [-76.4868808, 42.4397454],
+            [-76.4868218, 42.4397494],
+            [-76.4868218, 42.4397573],
+            [-76.4867735, 42.4397573]
+          ],
+          "outlineSource": "OpenStreetMap contributors, through Overture Maps",
+          "outlineLicence": "ODbL 1.0"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 9.5,
+          "material": "wood",
+          "roof": {
+            "heightM": 3,
+            "material": "asphalt"
+          }
+        }
+      },
+      "why": "Scaling the oblique view of the 4.4 m projecting frontage suggests 6.5 m of walls and 3 m of roof. The siding resembles painted clapboard and the small, staggered roofing courses resemble asphalt shingles.",
+      "evidence": "estimate",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "source": "photo-1.jpg, Mapillary 228589925684991, 2018-04-13, and aerial.png and aerial-marked.png, latest New York State orthoimagery. Dimensions from facts.json.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-01",
+      "history": {
+        "id": "collegetown-22-estimate",
+        "basedOn": null,
+        "rejected": [
+          {
+            "tried": "Mapped height of 5.9 m",
+            "why": "The machine estimate is close to the apparent height of the walls alone. It leaves insufficient room for the substantial roof above two full storeys."
+          },
+          {
+            "tried": "Treating the 4.4 m frontage as parallel to the image plane",
+            "why": "The camera looks obliquely along the street. Using the apparent width directly would substantially exaggerate the height."
+          },
+          {
+            "tried": "Slate roofing",
+            "why": "The visible shingle pattern is more consistent with asphalt, although the photograph cannot establish the material conclusively."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "date": "2027-01-01"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "date": "2027-01-01",
+            "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
         ]
       }

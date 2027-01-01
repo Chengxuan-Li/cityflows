@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { linesOf } from '../../src/earth/page/building-card';
-import { noteOf, placeLines } from '../../src/earth/places/card';
+import { decidedFor, noteOf, placeLines } from '../../src/earth/places/card';
 import { PlacesOnPage } from '../../src/earth/places/on-page';
 import type { Entry } from '../../src/earth/places/types';
 import { explainBuilding } from '../../src/earth/rules/explain';
@@ -20,16 +20,19 @@ async function card(ref: string, ...entries: Entry[]) {
   const placed = places.of(tile.tile, `made:${ref}`);
   if (!placed) return undefined;
   const { building, standing } = placed;
-  const said = explainBuilding(building, placed.rules(rules), placed.tile);
+  const by = decidedFor(standing, building);
+  const said = explainBuilding(building, placed.rules(rules), placed.tile, by);
   const made = placeLines(linesOf(said, building, 'Baden'), said, standing, building);
   const line = (name: string) => made.lines.find((l) => l.name === name)!;
-  return { ...made, line };
+  return { ...made, line, said };
 }
 
 it('says of each value whether it is the map’s, a rule’s, an area’s or the building’s own', async () => {
   const walls = area('walls', { set: { wallColours: [{ colour: '#224466', share: 1 }] } });
   const roof = one('roof', 'b', { set: { roof: { shape: 'hipped' } } }, { author: 'Agent Three' });
-  const { line, entries } = (await card('b', walls, roof))!;
+  const { line, entries, said } = (await card('b', walls, roof))!;
+  expect(said.roofShape.by).toMatchObject({ layer: 'correction', author: 'Agent Three' });
+  expect(said.heightM.by).toEqual({ layer: 'mapped' });
   expect(line('Height')).toMatchObject({ value: '14 m', from: 'mapped' });
   expect(line('Roof shape')).toMatchObject({
     ...{ value: 'Hipped', from: 'this building alone, with evidence: Agent Three' },

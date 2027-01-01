@@ -233,7 +233,8 @@ export function wireCard(parts: Parts) {
     const { building, tile, before, placed } = chosen;
     const now = told(before);
     if (!now) return close();
-    const said = explain(building, placed?.rules(now.rules) ?? now.rules, tile);
+    const rules = placed?.rules(now.rules) ?? now.rules;
+    const said = explain(building, rules, tile, placed?.say.decidedFor(placed.standing, building));
     title.textContent = building.sub ? words(building.sub) : 'Building';
     const list = make('dl');
     const usual = linesOf(said, building, now.whose.name);

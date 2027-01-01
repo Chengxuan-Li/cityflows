@@ -2,7 +2,7 @@
  * entry with its reason, its evidence and its terms. */
 import type { ContextAreaFeature } from '../../schema/city';
 import type { Line } from '../page/building-card';
-import type { Explained, From } from '../rules/explain';
+import type { Decided as DecidedFor, Explained, From } from '../rules/explain';
 import { areaRuleOf, type Claim, type Decided, type Part, type Standing } from './decide';
 import { hasEvidence, type Entry, type Evidence } from './types';
 
@@ -45,6 +45,24 @@ export function decidedBy(
   // An entry for the building may have given the value back to the generator.
   return area ?? own;
 }
+
+/** The same for the rules' own account of a building (`explainBuilding`). */
+export const decidedFor =
+  (standing: Standing, building: Pick<ContextAreaFeature, 'sub' | 'rings'>): DecidedFor =>
+  (value, from, flat) => {
+    const part = parts.find(([, , said]) => said === value)![1];
+    const { layer, entry } = decidedBy(standing, part, from, building, flat) ?? {};
+    if (!layer || !entry) return undefined;
+    const evidence = hasEvidence(entry)
+      ? (entry.evidence as Evidence[]).map(({ what }) => what).join(' ')
+      : 'estimate';
+    return {
+      layer: layer === 'machine' ? 'mapped' : layer,
+      author: entry.author,
+      why: entry.why,
+      evidence,
+    };
+  };
 
 const layerWords: Partial<Record<Claim['layer'], string>> = {
   correction: 'this building alone, with evidence',

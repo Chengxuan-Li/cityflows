@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { frameOf } from '../../src/earth/contract';
@@ -21,8 +22,16 @@ const errorsOf = (json: unknown) => {
 
 describe('a place file', () => {
   const files = new URL('../../src/earth/places/files/', import.meta.url);
-  it.each(readdirSync(files))('%s, which the page shows, is in order', (name) => {
-    expect(errorsOf(readFileSync(new URL(name, files), 'utf8'))).toEqual([]);
+  const names = readdirSync(files).filter((name) => name.endsWith('.json'));
+  it.each(names)('%s, which the page shows, is in order', (name) => {
+    const text = readFileSync(new URL(name, files), 'utf8');
+    expect(errorsOf(text)).toEqual([]);
+    for (const { edit } of (JSON.parse(text) as Place).entries) {
+      if (!('model' in edit)) continue;
+      const model = readFileSync(new URL(edit.model.file, files));
+      expect(createHash('sha256').update(model).digest('hex')).toBe(edit.model.sha256);
+      expect(model.subarray(0, 4).toString()).toBe('glTF');
+    }
   });
 
   it('is read as it was written: the example holds each kind of entry', () => {
