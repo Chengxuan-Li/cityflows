@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { frameOf, type Camera, type Rules, type TileBuilt } from '../../src/earth/contract';
 import { tilesInView } from '../../src/earth/page/footprint';
 import { groundInView } from '../../src/earth/page/in-view';
@@ -34,10 +34,16 @@ class Part extends EventTarget {
   textContent = '';
   innerHTML = '';
   ariaBusy = '';
+  disabled = false;
   private readonly parts = new Map<string, Part>();
   querySelector(name: string) {
     return this.parts.get(name) ?? this.parts.set(name, new Part()).get(name)!;
   }
+  querySelectorAll() {
+    return [];
+  }
+  toggleAttribute() {}
+  focus() {}
 }
 
 beforeEach(() => {
@@ -59,6 +65,8 @@ async function setUp(link?: string) {
   const tiles = tilesInView(view);
   let now = view;
   const onLeft = vi.fn();
+  const keys = new EventTarget();
+  const page = { atTown: true };
   /** The map comes to rest there. */
   const move = async (to: Partial<Camera>) => {
     now = { ...now, ...to };
@@ -81,6 +89,8 @@ async function setUp(link?: string) {
     link: () => '',
     onRules: () => {},
     onLeft,
+    keys,
+    atTown: () => page.atTown,
   });
   wire.choose(view, { name: 'Freiburg', country: 'DE', subdivision: 'DE-BW' }, link);
   await vi.dynamicImportSettled();
@@ -110,7 +120,7 @@ async function setUp(link?: string) {
       [0, 0.3].filter((east) => sees(at, { x: east * frameOf(at).sideM, y: 0 })),
     ).length;
   };
-  return { wire, element, setRules, addresses, rebuild, move, onLeft, changed };
+  return { wire, element, setRules, addresses, rebuild, move, onLeft, changed, keys, page };
 }
 const higher = (heightM: number) => named({ ...own, name: 'pasted', defaultHeightM: heightM });
 
@@ -277,4 +287,196 @@ it('does so for the rules of a link, by their values', async () => {
   expect(await said(copied())).toEqual([`Rules from a visitor: ${theirs}`, claim]);
   const other = rulesFor('FR', 'FR-BRE');
   expect(await said(other)).toEqual([`Regional style: ${other.name}`, packTerms.credit]);
+});
+
+describe('undo and redo', () => {
+  /** The page with what a visitor does there. */
+  async function open(link?: string) {
+    const page = await setUp(link);
+    const { wire, element, keys } = page;
+    const body = element.querySelector('.side-body');
+    const button = (way: string) => element.querySelector(`.side-${way}`);
+    return {
+      ...page,
+      /** A slider dragged over these, let go at the last. */
+      drag(...steps: Rules[]) {
+        steps.forEach((rules) => panel.change!(rules));
+        body.dispatchEvent(new Event('change'));
+      },
+      press: (way: string) => button(way).dispatchEvent(new Event('click')),
+      /** Whether the page took the key for itself. */
+      key(key: string, { at = {}, ...held }: Partial<KeyboardEvent> & { at?: object } = {}) {
+        const event = new Event('keydown', { cancelable: true });
+        Object.assign(event, { key, ctrlKey: false, metaKey: false, ...held });
+        event.composedPath = () => [at as EventTarget];
+        return !keys.dispatchEvent(event);
+      },
+      can: () => [!button('undo').disabled, !button('redo').disabled],
+      said: () => element.querySelector('.side-done').textContent,
+      /** All that the visitor and a shared link get of the state. */
+      state: () => ({
+        told: wire.told(),
+        version: wire.shown()!.version,
+        address: wire.inAddress(),
+        drawn: page.setRules.mock.lastCall![0],
+        title: element.querySelector('.side-name').textContent,
+        line: element.querySelector('.side-credit').textContent,
+      }),
+    };
+  }
+  const moved = (values: Partial<Rules>, from = own) =>
+    named({ ...from, name: `${from.name} (changed)`, ...values });
+
+  it('takes ten mixed changes back and forth exactly', async () => {
+    const page = await open();
+    const { wire, element, addresses, drag, press, state, can } = page;
+    const states = [state()];
+    const answer = copied();
+    const changes: (() => void)[] = [
+      () => drag(...[11, 12, 13].map((defaultHeightM) => moved({ defaultHeightM }))),
+      () => drag(moved({ defaultHeightM: 13, roofColours: [{ colour: '#ff8800', share: 1 }] })),
+      () => drag(...[30, 40].map((roofPitchDeg) => moved({ defaultHeightM: 13, roofPitchDeg }))),
+      () => wire.apply(answer),
+      () => drag(moved({ defaultHeightM: 31 }, answer), moved({ defaultHeightM: 32 }, answer)),
+      // The panel's own reset: to what it was last given.
+      () => drag(answer),
+      () => element.querySelector('.side-own').dispatchEvent(new Event('click')),
+      () => drag(moved({ apartmentRoofShapes: { flat: 1 } })),
+      () => wire.apply(rulesFor('FR', 'FR-BRE')),
+      () => drag(moved({ wallColours: [] }, rulesFor('FR', 'FR-BRE'))),
+    ];
+    for (const change of changes) {
+      change();
+      states.push(state());
+    }
+    expect(new Set(states.map(({ address }) => address)).size).toBe(9);
+    for (const [way, order] of [
+      ['undo', states.slice(0, -1).reverse()],
+      ['redo', states.slice(1)],
+      ['undo', states.slice(0, -1).reverse()],
+    ] as const) {
+      for (const before of order) {
+        press(way);
+        expect(state()).toEqual(before);
+        expect(panel.given.at(-1)).toBe(wire.shown());
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(addresses.at(-1)).toBe(before.address);
+      }
+      expect(can()).toEqual(way === 'undo' ? [false, true] : [true, false]);
+    }
+    expect(wire.inAddress()).toBeUndefined();
+  });
+
+  it('says what it did, and counts what that redrew', async () => {
+    const { drag, press, said, can, rebuild, wire, changed } = await open();
+    expect(can()).toEqual([false, false]);
+    drag(higher(20));
+    rebuild();
+    expect([can(), said()]).toEqual([[true, false], '']);
+    press('undo');
+    expect(said()).toBe('Undone: house height');
+    expect(wire.counted()).toEqual({ changed: 0, counting: true });
+    rebuild();
+    expect(wire.counted()).toEqual({ changed: changed(), counting: false });
+    press('redo');
+    expect(said()).toBe('Redone: house height');
+    drag(higher(30));
+    expect([can(), said()]).toEqual([[true, false], '']);
+  });
+
+  it('takes a key that is held on a slider for one change', async () => {
+    const { element, press, wire, can } = await open();
+    const body = element.querySelector('.side-body');
+    const held = (height: number, repeat: boolean) => {
+      // The body hears it from the slider.
+      const event = new Event('keydown');
+      Object.defineProperty(event, 'target', { value: { type: 'range' } });
+      body.dispatchEvent(Object.assign(event, { key: 'ArrowRight', repeat }));
+      panel.change!(higher(height));
+      body.dispatchEvent(new Event('change'));
+    };
+    for (const height of [11, 12, 13]) held(height, height > 11);
+    body.dispatchEvent(new Event('keyup'));
+    held(14, false);
+    press('undo');
+    expect(wire.shown()).toMatchObject({ defaultHeightM: 13 });
+    press('undo');
+    expect([wire.shown(), can()]).toEqual([own, [false, true]]);
+  });
+
+  it('follows the keys, but not in a text field or from the globe', async () => {
+    const { drag, key, wire, page } = await open();
+    const height = () => wire.shown()!.defaultHeightM;
+    expect(key('z', { ctrlKey: true })).toBe(false);
+    drag(higher(20));
+    drag(higher(30));
+    for (const at of [
+      { tagName: 'INPUT', type: 'search' },
+      { tagName: 'TEXTAREA' },
+      { tagName: 'DIV', isContentEditable: true },
+    ])
+      expect(key('z', { ctrlKey: true, at })).toBe(false);
+    expect(key('z')).toBe(false);
+    expect(key('z', { ctrlKey: true, altKey: true })).toBe(false);
+    page.atTown = false;
+    expect(key('z', { ctrlKey: true })).toBe(false);
+    page.atTown = true;
+    expect(height()).toBe(30);
+    expect(key('z', { ctrlKey: true, at: { tagName: 'INPUT', type: 'range' } })).toBe(true);
+    expect(height()).toBe(20);
+    expect(key('z', { metaKey: true })).toBe(true);
+    expect(height()).toBe(own.defaultHeightM);
+    expect(key('Z', { ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(key('y', { ctrlKey: true })).toBe(true);
+    expect(height()).toBe(30);
+    expect(key('y', { ctrlKey: true })).toBe(false);
+  });
+
+  it('begins anew at another place, with the rules that came along', async () => {
+    const { wire, drag, press, can, said, move } = await open();
+    drag(higher(20));
+    press('undo');
+    wire.choose(tokyo, { name: 'Tokyo', country: 'JP', subdivision: 'JP-13' });
+    expect([can(), said()]).toEqual([[false, false], '']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(can()).toEqual([false, false]);
+    drag(higher(20));
+    const mine = wire.inAddress();
+    await move({ ...view });
+    expect([can(), wire.inAddress()]).toEqual([[false, false], mine]);
+  });
+
+  it('goes back to the rules of a link, and whose they are', async () => {
+    for (const [rules, origin] of [
+      [copied(), 'link'],
+      [moved({ defaultHeightM: 20 }), 'moved'],
+    ] as const) {
+      const { state, drag, press, can, element, wire } = await open(encodeRules(rules));
+      const first = state();
+      expect([first.told!.origin, can()]).toEqual([origin, [false, false]]);
+      drag(moved({ roofPitchDeg: 5 }, rules));
+      element.querySelector('.side-own').dispatchEvent(new Event('click'));
+      expect(wire.inAddress()).toBeUndefined();
+      press('undo');
+      press('undo');
+      expect([state(), can()]).toEqual([first, [false, true]]);
+    }
+  });
+
+  it('keeps what an answer was made from with its rules', async () => {
+    const { wire, drag, press, element } = await open(encodeRules(copied()));
+    expect(wire.basis()).toBeUndefined();
+    element.querySelector('.side-own').dispatchEvent(new Event('click'));
+    const basis = wire.basis();
+    expect(basis).toContain(own.name);
+    wire.apply({ ...copied(), defaultHeightM: 12 }, basis);
+    drag(moved({ defaultHeightM: 13 }, copied()));
+    expect(wire.basis()).toBe(basis);
+    for (let i = 0; i < 3; i++) press('undo');
+    // The link's own rules were made from nobody knows what.
+    expect(wire.basis()).toBeUndefined();
+    press('redo');
+    press('redo');
+    expect(wire.basis()).toBe(basis);
+  });
 });
