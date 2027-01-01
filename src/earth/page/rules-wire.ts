@@ -9,6 +9,7 @@ import {
   type Rules,
   type StreamChange,
 } from '../contract';
+import type { Mapped } from '../rules';
 import { mountRulesPanel, type RulesPanel } from '../rules/panel';
 import { isPacked } from '../tiles/packed';
 import { countryAt } from '../tiles/remote';
@@ -109,21 +110,28 @@ export function wireRules(parts: Parts) {
     part('own').hidden = sameValues(given, own);
   }
 
-  /** Of each tile: where its buildings are, and which have a mapped roof. */
+  /** Of each tile: where its buildings are, and what is mapped of them. */
   const known = new Map<string, Buildings & { at?: Map<string, number> }>();
-  function tellMapped() {
-    let [buildings, mapped] = [0, 0];
+  function mappedInView(): Mapped {
+    const sum = { buildings: 0, height: 0, roof: 0, colour: 0 };
     const inView = groundInView(camera());
     for (const tile of tilesInView(camera())) {
       const of = known.get(tileKey(tile));
       for (let i = 0; i < (of?.refs.length ?? 0); i++) {
         if (!inView(tile, middleAt(of!, i))) continue;
-        buildings++;
-        mapped += of!.mapped[i]!;
+        const bits = of!.mapped[i]!;
+        sum.buildings++;
+        if (bits & 1) sum.roof++;
+        if (bits & 2) sum.height++;
+        if (bits & 4) sum.colour++;
       }
     }
+    return sum;
+  }
+  function tellMapped() {
+    const { buildings, roof } = mappedInView();
     part('mapped').textContent = buildings
-      ? `${mapped.toLocaleString('en')} of ${buildings.toLocaleString('en')} buildings in view have a mapped roof shape and keep it`
+      ? `${roof.toLocaleString('en')} of ${buildings.toLocaleString('en')} buildings in view have a mapped roof shape and keep it`
       : '';
   }
 
@@ -172,11 +180,12 @@ export function wireRules(parts: Parts) {
   for (const type of ['change', 'click']) part('body').addEventListener(type, () => (fresh = true));
 
   /** Rules from elsewhere than the panel's controls: a change of its own, which the panel then
-   * shows and its own reset goes back to. */
-  function apply(next: Rules) {
+   * shows and its own reset goes back to. `edited`: they are those on screen with an edit made to
+   * them, and stay whose they were. */
+  function apply(next: Rules, edited = false) {
     fresh = true;
     given = undefined;
-    change(next, true);
+    change(next, !edited);
     fresh = true;
   }
   part('own').addEventListener('click', () => rules.own && apply(rules.own));
@@ -249,6 +258,8 @@ export function wireRules(parts: Parts) {
       return { rules: now, whose: whose(now, now === own ? 'place' : origin, own) };
     },
     apply,
+    /** How many buildings in view have what mapped. */
+    mappedInView,
     /** What the last change did to the buildings in view; none before the first one here. */
     counted,
   };

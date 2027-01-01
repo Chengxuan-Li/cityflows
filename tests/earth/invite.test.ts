@@ -15,17 +15,17 @@ import {
 } from '../../src/earth/invite/issue';
 import { basisOf } from '../../src/earth/rules/origin';
 import { rulesFor } from '../../src/earth/rules/regional';
-import { limits, named, plain, validateRules } from '../../src/earth/rules';
+import { applyEdit, limits, named, plain, validateRules } from '../../src/earth/rules';
 
 const file = { name: 'Test town', author: 'Zoë', defaultHeightM: 7, wallColours: ['#aabbcc'] };
 const text = JSON.stringify(file);
 const rulesOf = (answer: string): Rules => {
-  const read = readAnswer(answer);
+  const read = readAnswer(answer, plain);
   if (!read.ok) throw new Error(read.errors.join(' '));
   return read.rules;
 };
 const reasonsOf = (answer: string) => {
-  const read = readAnswer(answer);
+  const read = readAnswer(answer, plain);
   return read.ok ? '' : read.errors.join(' ');
 };
 const at = { lat: 47.99591, lon: 7.85222 };
@@ -42,6 +42,16 @@ describe("an agent's answer", () => {
       rulesOf(text),
     );
     expect(rulesOf(text)).toMatchObject({ name: 'Test town', author: 'Zoë', defaultHeightM: 7 });
+  });
+
+  it('changes only what it names when it is an edit, in prose or not', () => {
+    const edit = { set: { roofPitchDeg: 38 }, why: 'Steep slate roofs', evidence: 'estimate' };
+    const read = readAnswer(`Sure! ${JSON.stringify(edit)}`, plain);
+    expect(read).toEqual({ ok: true, edited: true, rules: applyEdit(plain, edit) });
+    expect(reasonsOf('{"set": {"roofPitchDeg": 99}}')).toContain('from 0 to 70');
+    // A whole set is none: what it leaves out is the generator's, as ever.
+    expect(readAnswer('{"roofPitchDeg": 38}', plain)).not.toHaveProperty('edited');
+    expect(rulesOf('{"roofPitchDeg": 38}').wallColours).toEqual([]);
   });
 
   it('gives the first of two objects, and is not misled by brackets in texts', () => {

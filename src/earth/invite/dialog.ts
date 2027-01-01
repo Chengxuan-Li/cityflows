@@ -7,7 +7,7 @@ import { AWAY_KM, awayKm } from '../page/arrival';
 import { copied } from '../page/copy';
 import { nameToTell, placeToTell, withCodes } from '../page/place-words';
 import type { Whose } from '../page/whose';
-import { agentPrompt } from '../rules';
+import { agentPrompt, type Mapped } from '../rules';
 import { basisOf } from '../rules/origin';
 import { readAnswer } from './answer';
 import { creditLine } from './credit';
@@ -19,8 +19,10 @@ export interface PageRules {
   shown(): Rules | undefined;
   /** Whose they are, by where they came from. */
   told(): { whose: Whose } | undefined;
-  /** Sets rules as the panel does. */
-  apply(rules: Rules): void;
+  /** Sets rules as the panel does; `edited`: they are those on screen with an edit made to them. */
+  apply(rules: Rules, edited?: boolean): void;
+  /** How many buildings in view have what mapped. */
+  mappedInView(): Mapped;
   /** The buildings in view that the last change drew otherwise. */
   counted(): { changed: number; counting: boolean; atLeast?: true } | undefined;
   /** What the address holds of them: nothing while they are the place's own. */
@@ -138,7 +140,10 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
     // Opened again over an answer, the prompt still goes back to what that was made from.
     basis = basisOf(now) ?? (isElsewhere() ? undefined : basis);
     opened = { name: place()?.name, at: at() };
-    prompt.value = agentPrompt(placeToTell(chosen, at()), now);
+    prompt.value = agentPrompt(placeToTell(chosen, at()), now, {
+      link: link(),
+      mapped: rules.mappedInView(),
+    });
     paste.value = '';
     part('refusal').replaceChildren();
     setDone(false);
@@ -151,7 +156,9 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
   }
 
   function read() {
-    const answer = readAnswer(paste.value);
+    const now = rules.shown();
+    if (!now) return;
+    const answer = readAnswer(paste.value, now);
     part('refusal').replaceChildren();
     paste.ariaInvalid = `${!answer.ok}`;
     if (!answer.ok) {
@@ -168,7 +175,7 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
       part('refusal').append('Not used. Nothing has changed.', list);
       return;
     }
-    rules.apply(answer.rules);
+    rules.apply(answer.rules, answer.edited);
     if (!rules.inAddress()) {
       setDone(false);
       part('refusal').append('These are the rules this place has already.');
