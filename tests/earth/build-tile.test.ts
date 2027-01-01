@@ -9,6 +9,7 @@ import {
   type TileFeatures,
 } from '../../src/earth/contract';
 import { current } from '../../src/earth/rules';
+import { ruledBuildings } from '../../src/earth/rules/apply';
 import { buildContext } from '../../src/render3d/context';
 import { guessedRoofs } from '../../src/render3d/guessed-roofs';
 import { MeshBasicMaterial, type Mesh } from 'three';
@@ -68,11 +69,16 @@ describe('buildTile', () => {
 
   it('draws the walls and roofs that the app draws', () => {
     const built = buildTile(tile(street), current, { detail: 'full' });
-    const context = buildContext(street, undefined, undefined, undefined, undefined, false, 'tile');
+    // With what their heights reach, which the app's own cities do not say (rules-heights.test.ts).
+    const buildings = ruledBuildings(street, current);
+    const context = buildContext(
+      buildings,
+      ...([undefined, undefined, undefined, undefined, false, 'tile'] as const),
+    );
     const roofs = guessedRoofs(
       ...([
         context.roofs,
-        street,
+        buildings,
         { x: 0, y: 0 },
         3000,
         new MeshBasicMaterial(),

@@ -44,6 +44,25 @@ describe('meshes between the worker and the page', () => {
   });
 });
 
+it('takes the heights to the eaves and the ridges into the detailed town', () => {
+  const [one] = houses.features.filter((f) => f.kind === 'area' && f.class === 'building');
+  const height = { sub: 'house', heightM: 9, levels: undefined, roof: undefined };
+  const town = (of: object) => {
+    const features = [{ ...one!, ...height, ...of } as (typeof houses.features)[number]];
+    const gabled = { ...rules, defaultHeightM: 7, roofShapes: { gabled: 1 } };
+    const made = pieceOf({ box, streets, tiles: [{ ...houses, features }], rules: gabled });
+    const { context } = meshesOf(made.city, made.compiled, gabled).made;
+    return context.roofs[0]!;
+  };
+  // Mapped: the guessed roof is in the 9 m. By the rule: the mapped roof is on the 7 m.
+  const mapped = town({});
+  expect(mapped.guess!.heightM + mapped.guess!.roofM).toBeCloseTo(9);
+  expect(mapped.wallM).toBeCloseTo(mapped.guess!.heightM);
+  const ruled = town({ heightM: undefined, roof: { shape: 'gabled' } });
+  expect(ruled.wallM).toBeCloseTo(7);
+  expect(ruled.topM).toBeGreaterThan(8);
+});
+
 describe('the made-up town that compiles the programs', () => {
   const { city, compiled, without } = pieceOf({ box, streets, tiles: [houses], rules });
 

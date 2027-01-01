@@ -409,7 +409,9 @@ describe('buildings at the edges of tiles', () => {
 
 describe("the server of Overture's files", () => {
   it('is what a build names, and Overture own where it names none that can be read', () => {
-    expect(OVERTURE_OWN_HOST).toBe('https://tiles.overturemaps.org');
+    expect(OVERTURE_OWN_HOST).toBe(
+      'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles',
+    );
     // No build setting in the tests.
     expect(OVERTURE_HOST).toBe(OVERTURE_OWN_HOST);
     for (const none of [undefined, '', '  ', 'tiles.example.org', 'http://tiles.example.org'])
@@ -434,7 +436,7 @@ describe("the server of Overture's files", () => {
     for (const theme of ['divisions', 'base', 'transportation']) {
       expect(hostOf(theme, ours)).toBe(OVERTURE_OWN_HOST);
       expect(archiveUrl(theme, '2027-01-01.0', ours)).toBe(
-        `https://tiles.overturemaps.org/2027-01-01.0/${theme}.pmtiles`,
+        `${OVERTURE_OWN_HOST}/2027-01-01.0/${theme}.pmtiles`,
       );
     }
   });
