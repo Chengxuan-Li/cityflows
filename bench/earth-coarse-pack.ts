@@ -141,7 +141,7 @@ function blocksOf(z: Level, x: number, y: number, pieces: readonly Piece[]): Are
 
 const started = performance.now();
 const archive = new KeptArchive(
-  `https://tiles.overturemaps.org/${RELEASE}/buildings.pmtiles`,
+  `https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/${RELEASE}/buildings.pmtiles`,
   join(folder, `overture-${RELEASE}-buildings`),
 );
 let buildings = 0,
