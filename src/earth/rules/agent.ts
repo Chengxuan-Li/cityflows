@@ -75,8 +75,12 @@ function knownIn({ buildings, height, roof, colour }: Mapped): string {
   return `Of the ${n(buildings)} buildings in view, the map knows the height of ${n(height)}, the roof shape of ${n(roof)} and a colour of ${n(colour)}. `;
 }
 
+/** What an agent writes before its JSON where it could not look; whoever pastes the answer sees it,
+ * and the page reads the JSON alone (invite/answer.ts). */
+const notLooked = 'Not looked at on the map.';
+
 /** It stands before all else: an agent that read of looking at the end alone answered without it. */
-const lookFirst = `First see whether you have a browser tool (it may have to be loaded). If you do, open the map with your edit and look at it before you answer, as the end of this text says. If not, answer at once.
+const lookFirst = `First see whether you have a browser tool (it may have to be loaded). If you do, open the map with your edit and look at it before you answer, as the end of this text says. If you have none, or the page does not open, answer once and write "${notLooked}" on a line before the JSON.
 `;
 
 const withBrowser = (address: string) => `
@@ -99,7 +103,7 @@ ${mapped?.buildings ? knownIn(mapped) : ''}What is mapped always stays. Rules dr
 The rules now:
 ${valuesIn(rules)}
 ${reasonsIn(rules)}
-Think of what homes and blocks of flats there really look like, and find what is wrong in these rules. Your answer is one JSON object and nothing else. This shows the form, not the answer:
+Think of what homes and blocks of flats there really look like, and find what is wrong in these rules. Your answer is one JSON object${link ? ', with nothing else but that line' : ' and nothing else'}. This shows the form, not the answer:
 {"set": {"roofPitchDeg": 38}, "why": "Steep slate roofs on most houses", "evidence": "estimate"}
 
 - "set": the rules to change, and only those. Every rule you do not name stays as it is. A list or a mix is replaced as a whole.
