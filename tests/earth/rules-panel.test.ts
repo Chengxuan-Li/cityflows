@@ -36,9 +36,12 @@ afterEach(() => void vi.unstubAllGlobals());
 function open(rules: Rules) {
   const root = new Node('div');
   const onChange = vi.fn<(rules: Rules) => void>();
-  mountRulesPanel(root as unknown as HTMLElement, rules, onChange);
+  const { set } = mountRulesPanel(root as unknown as HTMLElement, rules, onChange);
   const row = (label: string) => {
-    const [input, output] = root.all().find((n) => n.children[0] === label)!.all() as [Node, Node];
+    const [input, output] = root
+      .all()
+      .find((n) => n.children[0] === label)!
+      .all() as [Node, Node];
     return {
       input,
       says: () => output.textContent,
@@ -49,7 +52,7 @@ function open(rules: Rules) {
       },
     };
   };
-  return { row, last: () => onChange.mock.lastCall?.[0] };
+  return { row, set, last: () => onChange.mock.lastCall?.[0] };
 }
 
 it('houses stop at 30 m on the slider, blocks do not', () => {
@@ -64,10 +67,14 @@ it('houses stop at 30 m on the slider, blocks do not', () => {
 
 it('shows a higher house of a file or an agent as it is, and leaves it', () => {
   const tall = named({ ...plain, defaultHeightM: 80 });
-  const { row, last } = open(tall);
+  const { row, last, set } = open(tall);
   expect(row('Houses').says()).toBe('80 m');
   row('Slope').drag('40');
   expect(last()).toMatchObject({ defaultHeightM: 80, roofPitchDeg: 40 });
+  // So it does when it is set from outside, after a slider was moved.
+  row('Houses').drag('3');
+  set(named({ ...tall, defaultHeightM: 45 }));
+  expect(row('Houses').says()).toBe('45 m');
 });
 
 it('drops what was said for a rule that the visitor moves, and keeps the rest', () => {

@@ -2,6 +2,7 @@ import { roofOrder } from '../../render3d/building-look';
 import type { RuleColour, Rules } from '../contract';
 import { current, plain } from './index';
 import { packTerms } from './credit';
+import { applyEdit, validateEdit } from './edit';
 import { asRegional, asVisitors, isRegional } from './origin';
 import { readRules } from './validate';
 
@@ -55,10 +56,31 @@ export function encodeRules(rules: Rules): string {
   return [set ? 'p' : 'r', encodeValues(rules), ...said.map(write)].join('~').replace(/~+$/, '');
 }
 
-/** The rules of such a text; null where it is none, or breaks a limit of a rules file. Only a
+/** The page's address `link`, with the view it has and these rules, for an edit in JSON to be added
+ * at its end: `decodeRules` reads both. It has no text of a stranger's, neither the place's name nor
+ * the names in the rules. */
+export function linkForEdit(link: string, rules: Rules): string {
+  const text = encodeRules(rules);
+  const bare = text.startsWith('r~') ? `r~${encodeValues(rules)}`.replace(/~+$/, '') : text;
+  return `${link.replace(/&(name|in|region|r)=[^&]*/g, '')}&r=${encodeURIComponent(bare)}`;
+}
+
+/** The rules of such a text, with an edit in JSON made to them where one follows; null where either
+ * is none. The reasons of the edit are a stranger's words and are left out. */
+export function decodeRules(text: string): Rules | null {
+  const at = text.indexOf('{');
+  if (at < 0) return decodeWhole(text);
+  const rules = decodeWhole(text.slice(0, at));
+  const read = validateEdit(text.slice(at));
+  if (!rules || !read.ok) return null;
+  const { set, clear } = read.edit;
+  return asVisitors(applyEdit(rules, { set, clear }), [current, plain]);
+}
+
+/** The rules of a text of `encodeRules`; null where it is none, or breaks a limit of a rules file. Only a
  * regional set to the last value comes back with the library's credit, whatever the text says of
  * itself; all others are a visitor's (`validateRules`), with the author the link gives. */
-export function decodeRules(text: string): Rules | null {
+function decodeWhole(text: string): Rules | null {
   if (text === current.name) return current;
   if (text === plain.name) return plain;
   if (text.length > MOST) return null;
