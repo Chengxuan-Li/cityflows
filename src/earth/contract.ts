@@ -21,7 +21,7 @@
  */
 import type { ContextFeature } from '../schema/city';
 
-export const CONTRACT = 9;
+export const CONTRACT = 10;
 
 /** The only zoom of tiles. */
 export const TILE_Z = 14;
@@ -107,6 +107,10 @@ export interface TileFeatures {
    * its outline; one without any `roof` is not named either. The rules decide a named roof's shape;
    * its mapped colour stays. */
   roofShapeUnmapped?: string[];
+  /** Where a part of the tile is drawn by rules of its own (contract 10): edits that `buildTile` makes
+   * to its rules for the buildings with these `ref`s. A building is named once at most; one that is
+   * named nowhere takes the tile's rules as they are. */
+  edits?: { edit: RuleEdit; refs: string[] }[];
   /** Whether more of this tile is to come (contract 4): a first, quick answer may hold only the
    * buildings that lie wholly inside the tile, read from the tile's own data. The full answer
    * replaces it. Absent on a full answer. */

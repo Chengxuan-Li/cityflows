@@ -723,8 +723,9 @@ export function buildContext(
   themed = false,
   /** Whether `buildings`, the plain blocks, are made too; off, that mesh is empty. */
   blocks = true,
-  /** The rules for what the map does not say (building-look.ts); absent, the generators' own. */
-  look?: BuildingLook,
+  /** The rules for what the map does not say (building-look.ts); absent, the generators' own. A
+   * function where they differ from building to building. */
+  looks?: BuildingLook | ((building: { ref?: string }) => BuildingLook | undefined),
 ) {
   const start = performance.now();
   // The buildings of weirs, dams and lock gates take the works look (water-barriers.ts).
@@ -890,6 +891,7 @@ export function buildContext(
         const seed = buildingSeed(feature);
         // TASK-544: its age guess, for a flat roof's greening and a new block's look. TASK-546: the
         // verdict the walls and the guessed roof share; a penthouse's roof terrace.
+        const look = typeof looks === 'function' ? looks(feature) : looks;
         const verdict = facadeTheme
           ? themedVerdict(buildingVerdict(outline, piece, region))
           : buildingVerdict(outline, piece, region, look);
