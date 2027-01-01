@@ -139,7 +139,9 @@ export function applyPlaces(tile: TileFeatures, places: readonly Place[]): Appli
   for (const entry of entries.filter(stands)) {
     const { id } = entry.history;
     if (isArea(entry)) {
-      const outline = inFrame(tile.frame, entry.affects.area);
+      const corners = inFrame(tile.frame, entry.affects.area);
+      // `pointInPolygon` wants the first corner again at the end.
+      const outline = [...corners, corners[0]!];
       for (const building of buildings)
         if (
           pointInPolygon(middles.get(building)!, outline) &&

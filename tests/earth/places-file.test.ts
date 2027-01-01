@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { frameOf } from '../../src/earth/contract';
 import { applyPlaces } from '../../src/earth/places/apply';
@@ -20,6 +20,11 @@ const errorsOf = (json: unknown) => {
 };
 
 describe('a place file', () => {
+  const files = new URL('../../src/earth/places/files/', import.meta.url);
+  it.each(readdirSync(files))('%s, which the page shows, is in order', (name) => {
+    expect(errorsOf(readFileSync(new URL(name, files), 'utf8'))).toEqual([]);
+  });
+
   it('is read as it was written: the example holds each kind of entry', () => {
     const read = readPlace(example);
     expect(errorsOf(example)).toEqual([]);
@@ -220,4 +225,20 @@ it('an area over the edge of a tile reaches the buildings on both sides', () => 
     expect(applyPlaces(of, [town]).tile.edits).toEqual([
       { edit: { set: { roofPitchDeg: 40 } }, refs: [ref] },
     ]);
+});
+
+it('an area ends at each of its sides, wherever its outline begins', () => {
+  const round = tile([
+    building('made:in', -5, -5, 10, 10),
+    ...[building('made:west', -105, -5, 10, 10), building('made:east', 95, -5, 10, 10)],
+    ...[building('made:north', -5, -105, 10, 10), building('made:south', -5, 95, 10, 10)],
+  ]);
+  const where = box(-50, -50, 50, 50);
+  for (const first of [0, 1, 2, 3]) {
+    const turned = [...where.slice(first), ...where.slice(0, first)];
+    const rule = area('rule', { set: { roofPitchDeg: 40 } }, { where: turned });
+    expect(applyPlaces(round, [place(rule)]).tile.edits?.map(({ refs }) => refs)).toEqual([
+      ['made:in'],
+    ]);
+  }
 });

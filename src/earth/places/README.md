@@ -12,7 +12,7 @@ for an area's `why` once it becomes a rule's reason.
 | `affects` | One of: `area` (an outline) with `only` (a filter by `kinds`, `groundM2`, `heightM`); `building`; `junction` |
 | `edit` | `set` and `clear`. A field you leave out is not touched. Or, for a building, `model` |
 | `why` | The reason, in a sentence someone else can check |
-| `evidence` | A list of what shows it (`what`, `url`, `credit`), or the word `"estimate"`. Never call a guess evidence |
+| `evidence` | A list of what shows it (`what`, `url`, `credit`), or the word `"estimate"`. Never call a guess evidence. Name the public source and link it: nobody else has your working files |
 | `author`, `source`, `licence`, `date` | Who made it (an agent gives its exact model), from what, on what terms, which day |
 | `history` | `id`, `basedOn`, `rejected`, `state`, `log` |
 
