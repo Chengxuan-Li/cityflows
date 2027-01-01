@@ -29,6 +29,9 @@ export class PlaceRules {
   changed?: Rules;
   /** Where the rules on screen came from; `link` until the place's own are known. */
   origin: Origin = 'place';
+  /** The country and subdivision of the place, once found: the search's, or by the borders of the
+   * building data. A view no one named has them too. */
+  codes?: Codes;
   private choice = 0;
   /** Until this is done no tile is to be built. */
   private ready: Promise<void> = Promise.resolve();
@@ -44,6 +47,7 @@ export class PlaceRules {
   choose(at: { lon: number; lat: number }, place?: Place, link?: string) {
     const mine = ++this.choice;
     this.own = undefined;
+    this.codes = undefined;
     this.changed = (link && decodeRules(link)) || undefined;
     this.origin = this.changed ? 'link' : 'place';
     if (this.changed) this.options.setRules(this.changed);
@@ -88,6 +92,7 @@ export class PlaceRules {
       if (mine !== this.choice) return;
       const { country, subdivision } = codes?.country ? codes : (place ?? {});
       const rules = choose(country, subdivision, place?.region, at);
+      if (country) this.codes = { country, subdivision };
       if (!this.changed) setRules(rules);
       if (!codes) return;
       this.own = rules;

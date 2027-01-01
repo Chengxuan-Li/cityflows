@@ -246,6 +246,8 @@ export function wireRules(parts: Parts) {
     },
     /** The address's `r`. */
     inAddress: () => rules.inAddress,
+    /** The country and subdivision found for the place chosen, named or not. */
+    codes: () => rules.codes,
     /** The rules on screen; none before a place's are known. */
     shown: (): Rules | undefined => rules.changed ?? rules.own,
     /** The rules on screen, or the place's own, and whose they are. */

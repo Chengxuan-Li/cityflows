@@ -24,6 +24,16 @@ export const coordinates = ({ lat, lon }: At) => `${lat.toFixed(3)}, ${lon.toFix
 const landOf = ({ country }: Place) =>
   country && new Intl.DisplayNames('en', { type: 'region' }).of(country);
 
+/** The place with the country the page found for it, where it has none of its own. A view that no one
+ * named is a place without a name then: told by its coordinates and that country. */
+export function withCodes(
+  place: Place | undefined,
+  found: Pick<Place, 'country' | 'subdivision'> | undefined,
+): Place | undefined {
+  if (place?.country || !found?.country) return place;
+  return { name: '', ...place, country: found.country, subdivision: found.subdivision };
+}
+
 /** The name that may go into a prompt or an issue, if the place has one. */
 export const nameToTell = (place: Place | undefined) =>
   place?.fromLink ? undefined : cleanName(place?.name);

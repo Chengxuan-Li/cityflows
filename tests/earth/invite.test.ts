@@ -106,7 +106,7 @@ describe('the issue that proposes rules', () => {
     expect(origin + pathname).toBe(`${REPOSITORY}/issues/new`);
     expect(searchParams.get('title')).toBe('Rules for Freiburg im Breisgau');
     const body = searchParams.get('body')!;
-    expect(body).toContain('DE, DE-BW');
+    expect(body).toContain('Country and subdivision: Germany (DE), DE-BW');
     expect(body).toContain('47.996, 7.852');
     expect(body).toContain('Your name (as it should be credited): `Zoë`');
     expect(body).toContain(`<${link}>`);
