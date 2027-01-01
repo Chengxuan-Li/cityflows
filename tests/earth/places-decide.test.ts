@@ -4,7 +4,9 @@ import { changedBetween } from '../../src/earth/contract';
 import { applyPlaces } from '../../src/earth/places/apply';
 import { decide, standingOf, type Claim } from '../../src/earth/places/decide';
 import { rulesByBuilding } from '../../src/earth/places/ruled';
+import { ruledBuildings } from '../../src/earth/rules/apply';
 import { rulesFor } from '../../src/earth/rules/regional';
+import { heightTo } from '../../src/render/building-height';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { pictureHash } from './freiburg-tile';
 import { street } from './made-up';
@@ -234,6 +236,24 @@ describe('the tile that is built', () => {
     const counted = drawn('USGS Lidar', one('s', 'b', { set: { levels: 2 } }), gable, pitch);
     expect(counted).toMatchObject({ heightM: undefined, levels: 2 });
     expect(counted.rise).toBeCloseTo(5);
+  });
+
+  it('takes a height that an entry gives to the ridge, also where a machine’s stood before', () => {
+    const machines = {
+      ...tile,
+      features: tile.features.map((f) =>
+        f.ref === 'made:b'
+          ? { ...f, roof: undefined, sources: { heightM: { source: 'Microsoft ML Buildings' } } }
+          : f,
+      ) as typeof tile.features,
+    };
+    const reaches = (...entries: Parameters<typeof place>) => {
+      const applied = applyPlaces(machines, [place(...entries)]);
+      const [drawn] = ruledBuildings([building(applied, 'b')], rules);
+      return heightTo(drawn!);
+    };
+    expect(reaches()).toBeUndefined();
+    expect(reaches(one('h', 'b', { set: { heightM: 12 } }))).toBe('ridge');
   });
 
   it('leaves the roof shape open where an entry gives a roof only a colour', () => {

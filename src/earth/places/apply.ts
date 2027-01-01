@@ -144,8 +144,8 @@ function riseOf(ring: readonly Vec2[], shape: RoofShape, pitchDeg: number): numb
 }
 
 /** A building whose roof shape an entry gave, with the height of that roof. The generator cuts a roof
- * out of a height, as the map's heights hold the roof too, and puts a made-up one on top. A machine's
- * height is mostly lower than the eaves: the shape alone made such a house sink by its roof. */
+ * out of a height, as the map's heights hold the roof too. A machine's height is mostly lower than the
+ * eaves: the shape alone made such a house sink by its roof. */
 function raised(building: ContextAreaFeature, standing: Standing): ContextAreaFeature {
   const { values, rules } = standing;
   const { roof, heightM, levels } = building;

@@ -85,7 +85,7 @@
           "credit": "Overture Maps, with building outlines from OpenStreetMap contributors"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, centred at 42.44015, -76.48655 in Ithaca, NY. Building footprints from the Overture Maps release drawn on the page, from OpenStreetMap contributors.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -142,18 +142,18 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Counts checked on the enlarged image; the drawn colours came nearer to the aerial on most roofs"
           },
           {
             "state": "replaced",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Replaced by collegetown-roofs-learnt"
           }
@@ -196,7 +196,7 @@
           "credit": "Overture Maps and OpenStreetMap contributors"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, at 42.44044, -76.48618. Overture Maps release drawn on the page, from OpenStreetMap way 547211271. Height cross-check from Microsoft ML Buildings. NYS Tax Parcels Public, 2025 roll, parcel 68.-4-12, https://gis.ny.gov/parcels",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -225,12 +225,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Shape and colour compared with the enlarged aerial image"
           }
@@ -273,7 +273,7 @@
           "credit": "Overture Maps and OpenStreetMap contributors"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, at 42.44038, -76.48682. Overture Maps release drawn on the page, from OpenStreetMap way 1525972341. Height cross-check from Microsoft ML Buildings. NYS Tax Parcels Public, 2025 roll, parcel 68.-4-15, https://gis.ny.gov/parcels",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -314,12 +314,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Shape and colour compared with the enlarged aerial image"
           }
@@ -361,7 +361,7 @@
           "credit": "Overture Maps and OpenStreetMap contributors"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, at 42.44017, -76.48591. Overture Maps release drawn on the page, from OpenStreetMap way 547211272. Height cross-check from Microsoft ML Buildings. NYS Tax Parcels Public, 2025 roll, parcel 68.-5-7, https://gis.ny.gov/parcels",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -398,12 +398,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Shape and colour compared with the enlarged aerial image"
           }
@@ -446,7 +446,7 @@
           "credit": "Overture Maps and OpenStreetMap contributors"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, at 42.44014, -76.48678 in Ithaca, NY. Building outline from the Overture Maps release drawn on the page, from OpenStreetMap way 547211280.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -471,12 +471,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Shape and colour compared with the enlarged aerial image"
           }
@@ -505,7 +505,7 @@
       },
       "why": "Two storeys are plausible from the 6.0 m mapped estimate and parcel 68.-5-2's 230 m² of floor area against 117 m² of main footprint. The smaller building 89ca7d48 shares the parcel.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "NYS Tax Parcels Public, 2025 roll, Ithaca parcel 68.-5-2, 2,481 ft² gross floor area, https://gis.ny.gov/parcels. Microsoft ML Buildings height for the house at 42.44014, -76.48678. Footprints from the Overture Maps release drawn on the page, OpenStreetMap way 547211280 and Overture building 89ca7d48.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -530,12 +530,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "A fair estimate, marked as one; the mapped height stays drawn"
           }
@@ -578,7 +578,7 @@
           "credit": "Overture Maps and OpenStreetMap contributors"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, at 42.44014, -76.48639 in Ithaca, NY. Building outline from the Overture Maps release drawn on the page, from OpenStreetMap way 547211282.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -615,12 +615,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Shape and colour compared with the enlarged aerial image"
           }
@@ -649,7 +649,7 @@
       },
       "why": "Parcel 68.-5-4 has 338 m² of gross floor area over 157 m² of footprint, giving 2.15 footprint equivalents. Together with the 6.0 m mapped estimate, this favours two full storeys.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "NYS Tax Parcels Public, 2025 roll, Ithaca parcel 68.-5-4, 3,640 ft² gross floor area, https://gis.ny.gov/parcels. Microsoft ML Buildings height for the house at 42.44014, -76.48639. Footprint from the Overture Maps release drawn on the page, from OpenStreetMap way 547211282.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -678,12 +678,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "A fair estimate, marked as one; the mapped height stays drawn"
           }
@@ -711,7 +711,7 @@
       },
       "why": "The sole building without a height suggests three floors: about 743 m² of gross floor area over 234 m² of ground.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
       "source": "NYS Tax Parcels Public, 2025 roll, https://gis.ny.gov/parcels. Microsoft ML Buildings heights and Overture footprints.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -736,13 +736,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
             "date": "2027-01-01",
             "why": "One of three parts of its entry on the proportions of these houses, parted by claude-opus-5-6 (Claude Code) for draft 2 of the format. The values are unchanged."
           },
           {
             "state": "replaced",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Replaced by collegetown-heights-learnt"
           }
@@ -769,7 +769,7 @@
       },
       "why": "Estimate a shallower pitch to expose more wall under mapped heights.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
       "source": "Design estimate from the current rendering. Microsoft ML Buildings heights and Overture footprints. Roofs seen in NYS ITS Geospatial Services, spring 2023, https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -794,13 +794,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
             "date": "2027-01-01",
             "why": "One of three parts of its entry on the proportions of these houses, parted by claude-opus-5-6 (Claude Code) for draft 2 of the format. The values are unchanged."
           },
           {
             "state": "replaced",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Twelve measured roofs give about 34 degrees, not 23"
           }
@@ -860,7 +860,7 @@
       },
       "why": "18 of 21 parcels are rooming houses or converted apartments. Estimate painted walls.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
       "source": "NYS Tax Parcels Public, 2025 roll, https://gis.ny.gov/parcels. Wall palette is a design estimate from the requested period and current rendering.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -885,13 +885,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
             "date": "2027-01-01",
             "why": "One of three parts of its entry on the proportions of these houses, parted by claude-opus-5-6 (Claude Code) for draft 2 of the format. The values are unchanged."
           },
           {
             "state": "replaced",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Replaced by collegetown-walls-learnt"
           }
@@ -940,7 +940,7 @@
           "credit": "NYS ITS Geospatial Services, spring 2023. Footprint from Overture Maps and OpenStreetMap contributors, way 1525972341."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
       "source": "NYS ITS Geospatial Services, spring 2023 orthoimagery at 42.44038, -76.48682, https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer. Overture Maps footprint from OpenStreetMap way 1525972341. Colour derived from exposed planes of both visible roof sections.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -973,12 +973,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "A fair second reading of the same image; which of the two is drawn is for a person to decide"
           }
@@ -1066,7 +1066,7 @@
           "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Cook and East State street photograph observations, Overture outlines and the accepted collegetown-catherine-cook-roofs aerial review.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1091,12 +1091,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
           }
@@ -1179,7 +1179,7 @@
           "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Daylight wall finishes described in the Cook and East State street photograph observations, with the aerial reviews for location and building size.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1204,12 +1204,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
           }
@@ -1259,7 +1259,7 @@
           "credit": "NYS ITS Geospatial Services"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 276086484239598, 2018-04-13, and aerial.png and aerial-marked.png, New York State orthoimagery, latest",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1288,12 +1288,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1325,7 +1325,7 @@
       },
       "why": "Wood is the closest available match for the narrow painted lap siding. The small, regularly staggered grey shingles visible on the lower roof slopes suggest asphalt shingles on the main roof as well.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 276086484239598, 2018-04-13, and aerial.png and aerial-marked.png, New York State orthoimagery, latest",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1346,12 +1346,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1398,7 +1398,7 @@
           "credit": "NYS ITS Geospatial Services"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, image 458666938533779, 2018-04-13, and New York State orthoimagery, aerial.png and aerial-marked.png. Building identification corrected by the reviewer.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1431,12 +1431,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1470,7 +1470,7 @@
       },
       "why": "The visible window spacing suggests about 9 m to the ridge and 3 m of roof rise when scaled using an assumed 3 m storey. Painted wood siding and asphalt shingles are plausible approximations of the visible surfaces.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, image 458666938533779, 2018-04-13, and New York State orthoimagery, aerial.png and aerial-marked.png. Building identification corrected by the reviewer.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1499,12 +1499,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1552,7 +1552,7 @@
           "credit": "NYS ITS Geospatial Services"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 458666938533779, 2018-04-13, and New York State orthoimagery, latest, aerial.png and aerial-marked.png",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1581,12 +1581,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1620,7 +1620,7 @@
       },
       "why": "The photographed floor spacing suggests two approximately 3 m storeys above a raised base. Allowing 6.5 m to the eaves and 4 m for the roof gives 10.5 m overall. The siding and overlapping roof shingles appear consistent with wood and asphalt.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 458666938533779, 2018-04-13, and New York State orthoimagery, latest, aerial.png and aerial-marked.png",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1653,12 +1653,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1713,7 +1713,7 @@
           "credit": "NYS ITS Geospatial Services, New York State orthoimagery"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 458666938533779 and 276086484239598, 2018-04-13, and New York State orthoimagery, Latest, NYS ITS Geospatial Services",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1746,12 +1746,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1783,7 +1783,7 @@
       },
       "why": "The painted rectangular wall shingles and horizontal boards look like wood. The fine, overlapping brown roof courses look like asphalt shingles. The photographs resolve the covering patterns but cannot establish their composition.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 458666938533779 and 276086484239598, 2018-04-13, and New York State orthoimagery, Latest, NYS ITS Geospatial Services",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1808,12 +1808,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1864,7 +1864,7 @@
           "credit": "NYS ITS Geospatial Services"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 228589925684991, 2018-04-13, and aerial.png and aerial-marked.png, latest New York State orthoimagery.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1893,12 +1893,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1936,7 +1936,7 @@
       },
       "why": "Scaling the oblique view of the 4.4 m projecting frontage suggests 6.5 m of walls and 3 m of roof. The siding resembles painted clapboard and the small, staggered roofing courses resemble asphalt shingles.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 228589925684991, 2018-04-13, and aerial.png and aerial-marked.png, latest New York State orthoimagery. Dimensions from facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1961,12 +1961,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2011,7 +2011,7 @@
           "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Cook and East State street photograph measurements and the Collegetown area review of spring 2023 New York State orthoimagery. Eaves heights calculated by subtracting observed roof rises from observed total heights.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2040,12 +2040,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Heights to the eaves recomputed from the named houses, each total less its roof. An earlier 11 m was to the ridge and was withdrawn before publication"
           }

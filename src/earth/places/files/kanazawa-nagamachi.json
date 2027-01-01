@@ -95,7 +95,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI), https://maps.gsi.go.jp/development/ichiran.html"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "GSI seamless aerial photograph and supplied building outlines and mapped attributes. Roof colours grouped from interior pixel medians with a conservative correction for blue haze.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -132,18 +132,18 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Shapes and colours compared with the enlarged aerial image, roof by roof"
           },
           {
             "state": "replaced",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Replaced by nagamachi-roofs-learnt"
           }
@@ -196,7 +196,7 @@
           "credit": "kukuri on Mapillary, CC BY-SA 4.0"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Mapped survey heights and street-photograph roof measurements and all.json, with the GSI seamless aerial photograph for footprint context. Wall height calculated by subtracting roof rise from total height.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -229,12 +229,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
           }
@@ -362,7 +362,7 @@
           "credit": "kukuri on Mapillary, CC BY-SA 4.0"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Revision of nagamachi-roofs using building reviewers' street-photograph observations, oriented footprint dimensions from all.json and the GSI seamless aerial photograph. Retains the accepted shape mix and general colour weights.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -395,12 +395,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
           }
@@ -471,7 +471,7 @@
           "credit": "kukuri on Mapillary, CC BY-SA 4.0"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Daylight wall descriptions and directly observed colours in the building reviewers' street-photograph notes. The GSI aerial photograph and outlines establish the extent of the street frontage.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -500,12 +500,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
           }
@@ -564,7 +564,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1440141794849369, 1098203536340435 and 1009335728852199 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -601,12 +601,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -637,7 +637,7 @@
       },
       "why": "The shallow pitch, thin edge flashing and continuous grey aerial surface suggest sheet metal. The covering itself is too distant to identify directly.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1440141794849369, 1098203536340435 and 1009335728852199 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -658,12 +658,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -727,7 +727,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, GSI Seamless aerial photo, aerial.png and aerial-marked.png, and mapped survey height in facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -760,12 +760,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -806,7 +806,7 @@
       },
       "why": "The residential mapping, screened domestic entrance and divided upper windows suggest a house. The colours approximate the weathered dark brown timber and charcoal tiles in daylight, allowing for the deep shade in the photographs.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -831,12 +831,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -898,7 +898,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-10-22, by kukuri, including the panorama in strip.jpg. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -943,12 +943,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -985,7 +985,7 @@
       },
       "why": "The smooth, nearly seamless painted exterior looks closest to plaster. The regularly rippled eaves, raised ridge end and reddish aerial appearance suggest a tiled covering. The photographs lack sufficient detail to establish either material conclusively.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-10-22, by kukuri, including the panorama in strip.jpg. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1006,12 +1006,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1068,7 +1068,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1108179558674436, 1647575147381867 and 1886394239025427 by kukuri, 2026-10-22, and the GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1109,12 +1109,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1148,7 +1148,7 @@
       },
       "why": "The regular narrow horizontal joints across the frontage suggest painted metal siding. The light grey roof with a brighter lengthwise strip could be sheet metal laid at a shallow fall. Both material identifications are estimates.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1108179558674436, 1647575147381867 and 1886394239025427 by kukuri, 2026-10-22, and the GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1173,12 +1173,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1238,7 +1238,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1275,12 +1275,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1316,7 +1316,7 @@
       },
       "why": "Plaster best approximates the smooth, uniformly coloured exterior visible in the photographs. A light metal covering is plausible from the shallow roof profile, thin fascia and pale grey aerial appearance. Neither material can be identified conclusively.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1341,12 +1341,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1404,7 +1404,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2407589303383494, 992906956476044 and 4472839046290563 by kukuri, 2026-10-22, CC BY-SA 4.0. Seamless aerial photo, Geospatial Information Authority of Japan (GSI).",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1433,12 +1433,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1470,7 +1470,7 @@
       },
       "why": "The surveyed height is 9.1 m. Scaling the facade against its 5.4 m width gives approximately 5.5 m to the eaves, leaving 3.6 m for the roof, rounded to 3.5 m. This gives a plausible 22 degree pitch over an 8.8 m run. The smooth brown wall surface appears consistent with painted plaster.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2407589303383494, 992906956476044 and 4472839046290563 by kukuri, 2026-10-22, CC BY-SA 4.0. Seamless aerial photo, Geospatial Information Authority of Japan (GSI). Mapped survey height from facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1495,12 +1495,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1560,7 +1560,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2286147425515444, 992906956476044 and 2043424649690151 by kukuri, 2026-10-22, GSI Seamless aerial photo, and the supplied mapped survey height.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1601,12 +1601,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1637,7 +1637,7 @@
       },
       "why": "The broad beige panels appear smooth and matte, with no clearly visible masonry joints or horizontal boards. Plaster is a plausible approximation of the exposed finish.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2286147425515444, 992906956476044 and 2043424649690151 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1658,12 +1658,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1720,7 +1720,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs 1112077395129316, 2043424649690151 and 2183813605531592 by kukuri, 2026-10-22, including the first panorama strip. GSI seamless aerial photograph and marked outline.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1757,12 +1757,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1794,7 +1794,7 @@
       },
       "why": "The smooth uninterrupted grey finish looks like painted render. The exposed rear roof has distinct rows of dark tiles, making tiles a reasonable choice for the combined roof, although the front covering is mostly hidden.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs 1112077395129316, 2043424649690151 and 2183813605531592 by kukuri, 2026-10-22, including the first panorama strip. GSI seamless aerial photograph and marked outline.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1815,12 +1815,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1881,7 +1881,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png. Building dimensions and mapped kind from facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1914,12 +1914,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1952,7 +1952,7 @@
       },
       "why": "Plaster is the closest available finish for the broad, smooth painted upper and side walls. The photographs do not resolve the underlying construction or exact coating.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1977,12 +1977,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2043,7 +2043,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2076,12 +2076,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2114,7 +2114,7 @@
       },
       "why": "The small, regularly coursed cream facing resembles rectangular ceramic tiles. Brick is the closest available material for representing their visible joint pattern. The underlying construction cannot be identified.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2135,12 +2135,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2198,7 +2198,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, and the GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2243,12 +2243,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2279,7 +2279,7 @@
       },
       "why": "The broad, regularly jointed panels on the front and exposed side, with dark runoff staining at the parapet, suggest painted precast or lightweight concrete panels. Their composition cannot be confirmed from the photographs.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, and the GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2304,12 +2304,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2365,7 +2365,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1757368052219024, 1098203536340435 and 1417060070561999 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2398,12 +2398,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2434,7 +2434,7 @@
       },
       "why": "The thin projecting edge and light grey, apparently continuous roof surface suggest a shallow sheet-metal covering. The aerial resolution is insufficient to distinguish seams.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1757368052219024, 1098203536340435 and 1417060070561999 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2455,12 +2455,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2516,7 +2516,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2204767147050316, 1587884489273358 and 2403159593835339 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2553,12 +2553,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2590,7 +2590,7 @@
       },
       "why": "The slim straight posts, uniform brown framing, horizontal screen and shallow pale roof suggest a prefabricated metal carport with sheet roofing. The photographs do not resolve the surface textures.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2204767147050316, 1587884489273358 and 2403159593835339 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2611,12 +2611,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2675,7 +2675,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the panorama in strip.jpg, and GSI Seamless aerial photo in aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2720,12 +2720,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2783,7 +2783,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1108179558674436, 2210453573211658 and 4472839046290563 by kukuri, 2026-10-22, including the street panorama strip. GSI Seamless aerial photo, supplied footprint dimensions and mapped survey height.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2836,12 +2836,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2902,7 +2902,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, CC BY-SA 4.0; strip.jpg from photo 1; GSI Seamless aerial photo, aerial.png and aerial-marked.png; supplied building measurements in facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2939,12 +2939,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2980,7 +2980,7 @@
       },
       "why": "The visible timber is deep warm brown and the tiles are charcoal grey. These daylight colours compensate approximately for the heavy shade on the street facade.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, CC BY-SA 4.0; strip.jpg from photo 1; GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3005,12 +3005,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3067,7 +3067,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri, CC BY-SA 4.0. GSI Seamless aerial photo, aerial.png and aerial-marked.png. Surveyed height and frontage from facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3104,12 +3104,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3140,7 +3140,7 @@
       },
       "why": "The smooth, apparently jointless painted frontage suggests plaster. The rendered olive-grey finish is a reasonable approximation of the photographed facade.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri, CC BY-SA 4.0. GSI Seamless aerial photo, aerial.png and aerial-marked.png. Mapped kind from facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3173,12 +3173,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3237,7 +3237,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1112077395129316, 2183813605531592 and 994469956285838 by kukuri, 2026-10-22, GSI Seamless aerial photo and the supplied mapped survey height.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3278,12 +3278,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3315,7 +3315,7 @@
       },
       "why": "The separate domestic-scale upper windows favour the house window pattern. The fine, regular horizontal ribs and reflective brown surface suggest metal siding, although the photographs do not resolve its construction.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1112077395129316, 2183813605531592 and 994469956285838 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3340,12 +3340,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3407,7 +3407,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3452,12 +3452,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3490,7 +3490,7 @@
       },
       "why": "The cream frontage has closely spaced horizontal laps, narrow corner coverings and a smooth painted finish consistent with lightweight metal siding. The photographs do not resolve the underlying material.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3511,12 +3511,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3575,7 +3575,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs 1610732614405563, 1855689255599246 and 3756070721214996 by kukuri, 2026-10-22, including the panoramic strip, and GSI seamless aerial photography.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3612,12 +3612,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3648,7 +3648,7 @@
       },
       "why": "The broad smooth panels, straight horizontal joints and sharply folded-looking edges suggest painted metal cladding. The photographs do not resolve the panel material closely enough to confirm it.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs 1610732614405563, 1855689255599246 and 3756070721214996 by kukuri, 2026-10-22, including the panoramic strip, and GSI seamless aerial photography.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3673,12 +3673,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3741,7 +3741,7 @@
           "what": "The supplied aerial image and marked outline show the long street-facing building and stepped rear footprint. The image is too blurred to establish individual rear roof slopes. Capture date and imagery credit were not supplied."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original geometry from the supplied Mapillary photographs, aerial imagery and OpenStreetMap outline through Overture Maps. Relative dimensions from photographs. Air survey. Height 8.7 m: OpenStreetMap contributors, ODbL 1.0",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3762,13 +3762,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Scaled the photographed vertical proportions to the surveyed height of 8.7 m."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3827,7 +3827,7 @@
           "credit": "Height 12.6 m: OpenStreetMap contributors, ODbL 1.0"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original simplified geometry from the three cited Mapillary photographs, supplied aerial views, mapped outline and photographic proportions and colours. Height 12.6 m: OpenStreetMap contributors, ODbL 1.0",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3852,13 +3852,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Modelled the four visible storeys at the surveyed height of 12.6 m."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3915,7 +3915,7 @@
           "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Supplied Mapillary photographs by kukuri (CC BY-SA 4.0), GSI seamless aerial photograph and facts.json. OpenStreetMap node and way IDs and junction coordinates © OpenStreetMap contributors, ODbL 1.0.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3944,12 +3944,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Signals and both zebra crossings seen on the photographs; the map has neither"
           }

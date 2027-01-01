@@ -73,7 +73,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "LGL-BW digital orthophoto of Baden-Württemberg, 20 cm, credited 2027. Building outlines and mapped roof fields from the supplied all.json were used to identify eligible buildings.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -110,12 +110,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Shapes and colours compared with the enlarged aerial image, roof by roof"
           }
@@ -180,7 +180,7 @@
           "credit": "RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Street photograph observations and official LoD2 measurements matched to the map outlines and LGL-BW orthophoto credited 2027. Eaves heights calculated from total height minus roof rise.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -213,12 +213,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it, and its heights compared with the official models of the houses nobody had looked at"
           }
@@ -295,7 +295,7 @@
           "credit": "RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Daylight facade descriptions and observed colours matched to the map outlines and LGL-BW orthophoto credited 2027.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -320,12 +320,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run, for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it, and its heights compared with the official models of the houses nobody had looked at"
           }
@@ -392,7 +392,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03, with strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -433,12 +433,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -474,7 +474,7 @@
       },
       "why": "The official 18.2 m ridge and photographic street eaves near 10.5 m imply a 7.7 m rise, rounded to 7.5 m. This leaves 10.7 m for the three photographed storeys. The mixed roof's lowest eaves and mean pitch do not establish the street slope precisely. The covering resembles clay tiles.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03, with strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png. Dimensions from facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -503,12 +503,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -567,7 +567,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photos 1246387683598591 and 1544916023252068, 2026-03-03, including the supplied panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027).",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -600,12 +600,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -637,7 +637,7 @@
       },
       "why": "A transverse gable approximates the two opposed main slopes of the officially classified mixed roof. The house setting reproduces the three separate window bays on each upper floor in the checked drawing.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photos 1246387683598591 and 1544916023252068, 2026-03-03, including the supplied panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027).",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -666,12 +666,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -737,7 +737,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025 (LGL-BW), photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg (RicardaH, Mapillary, 2026-03-03), aerial.png and aerial-marked.png (LGL-BW, 2027), facts.json",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -782,12 +782,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -818,7 +818,7 @@
       },
       "why": "The reddish covering on the southern slope and the steep pitched roof suggest clay roof tiles. Individual tiles cannot be resolved in the supplied images.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025 (LGL-BW), photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg (RicardaH, Mapillary, 2026-03-03), aerial.png and aerial-marked.png (LGL-BW, 2027), facts.json",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -839,12 +839,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -904,7 +904,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH Mapillary photos 1402541707799929 and 1242037637441088, 2026-03-03, including the supplied panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027).",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -941,12 +941,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -978,7 +978,7 @@
       },
       "why": "The official ridge and lowest eaves differ by 4.9 m. The measured pitch and building depth independently suggest 4.5–4.9 m. A 5 m roof is the closest half-metre estimate. The photographs leave uncertainty over the street eaves and show a reddish covering consistent with tiles.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH Mapillary photos 1402541707799929 and 1242037637441088, 2026-03-03, including the supplied panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027).",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1007,12 +1007,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1071,7 +1071,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photo-1.jpg and photo-2.jpg, 2026-03-03, including strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png. Mapped building kind and frontage from facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1108,12 +1108,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1145,7 +1145,7 @@
       },
       "why": "The official 18 m ridge minus the photographically estimated 12.5 m street eaves gives a 5.5 m effective rise. The mixed roof has lower eaves elsewhere and cannot be represented exactly by one gable. The reddish rear covering resembles clay tiles.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photo-1.jpg and photo-2.jpg, 2026-03-03, with strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png. Frontage and depth from facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1174,12 +1174,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1239,7 +1239,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photo-1.jpg and photo-2.jpg, 2026-03-03, and strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png (2027). Building classification and dimensions from facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1280,13 +1280,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Incorporated the official LoD2 ridge measurement and checked the principal roof direction and rise against the photographs and mapped dimensions."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1317,7 +1317,7 @@
       },
       "why": "The reddish covering on the better illuminated rear roof slope and the measured pitch suggest clay roof tiles. Individual tiles cannot be resolved in the supplied aerial.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photo-1.jpg and photo-2.jpg, 2026-03-03, and strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png (2027).",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1342,12 +1342,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1415,7 +1415,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), dl-de/by-2-0; RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, February–March 2026, CC BY-SA 4.0; LGL-BW 20 cm digital orthophoto, aerial.png and aerial-marked.png (2027), dl-de/by-2-0.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1456,12 +1456,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1494,7 +1494,7 @@
       },
       "why": "The muted reddish brown covering on the illuminated aerial slope and the steep roof geometry suggest clay roof tiles. Individual tiles cannot be resolved, and the official geometry does not establish the covering material.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), dl-de/by-2-0; RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, February–March 2026, CC BY-SA 4.0; LGL-BW 20 cm digital orthophoto, aerial.png and aerial-marked.png (2027), dl-de/by-2-0.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1515,12 +1515,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1586,7 +1586,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, 3 March 2026, photos 881337307860238, 1246387683598591 and 1544916023252068. LGL-BW (2027), Digital orthophoto of Baden-Württemberg, 20 cm.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1623,13 +1623,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Matched the photographs and aerial to the official LoD2 geometry and checked the first rendering against the visible elevations."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1663,7 +1663,7 @@
       },
       "why": "A 4.5 m rise leaves 10.7 m for the four full street-facing storeys. The photographed roof shoulder shortens the southern pitched section, consistent with a steeper local slope than the simplified full-span gable. The reddish covering suggests clay tiles.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, 3 March 2026, photos 881337307860238, 1246387683598591 and 1544916023252068. LGL-BW (2027), Digital orthophoto of Baden-Württemberg, 20 cm.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1692,13 +1692,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Separated the estimated representative roof rise and covering from the official ridge height and observed building features."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1768,7 +1768,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03, and panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027), aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1809,13 +1809,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Checked the drawn building against the photographs, aerial and official LoD2 dimensions, correcting the height and ridge orientation."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1853,7 +1853,7 @@
       },
       "why": "The red-brown covering, pitched roof and single row of three dormers suggest roof tiles and one attic level. The official dimensions are compatible with that arrangement.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03, and panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027), aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1878,13 +1878,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Retained the inferred covering and attic count separately from the supported dimensions."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1949,7 +1949,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027); RicardaH, Mapillary photos 1402541707799929, 1341170397772336 and 1955557985352867, 2026-03-03, including the panorama strip; LGL-BW (2027) 20 cm orthophoto, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -1994,12 +1994,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2032,7 +2032,7 @@
       },
       "why": "The reddish covering resembles clay tiles. Two staggered tiers of apparent roof openings and the substantial roof rise suggest two attic levels.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027); RicardaH, Mapillary photos 1402541707799929, 1341170397772336 and 1955557985352867, 2026-03-03, including the panorama strip; LGL-BW (2027) 20 cm orthophoto, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2053,12 +2053,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2119,7 +2119,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03. LGL-BW digital orthophoto, aerial.png and aerial-marked.png. Supplied OpenStreetMap and Overture building facts.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2156,13 +2156,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Use official LoD2 dimensions for the ridge and roof rise while retaining the photographically established facade and storey count."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2194,7 +2194,7 @@
       },
       "why": "The weathered reddish-brown covering resembles clay roof tiles. Individual tiles are unresolved in the aerial, and the supplied official model information establishes geometry without identifying the covering.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03. LGL-BW digital orthophoto, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2215,13 +2215,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Retain the inferred tile covering separately from the officially documented roof geometry."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2285,7 +2285,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03. LGL-BW digital orthophoto aerial.png and aerial-marked.png (2027).",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2326,12 +2326,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2367,7 +2367,7 @@
       },
       "why": "The orange-red covering on the steep principal roof is consistent with terracotta tiles. Individual tiles cannot be resolved confidently in the supplied aerial.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03. LGL-BW digital orthophoto aerial.png and aerial-marked.png (2027). Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027).",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2388,12 +2388,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2453,7 +2453,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW. RicardaH on Mapillary, photo-1.jpg and photo-2.jpg, 2026-03-03, and strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png. Supplied OpenStreetMap and Overture Maps building facts.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2498,12 +2498,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2534,7 +2534,7 @@
       },
       "why": "The muted terracotta colour and appearance of the steep street-facing slope suggest clay roof tiles. Individual tiles cannot be resolved confidently in the orthophoto.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW. RicardaH on Mapillary, photo-1.jpg and photo-2.jpg, 2026-03-03, and strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2559,12 +2559,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2627,7 +2627,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), https://opengeodata.lgl-bw.de. RicardaH on Mapillary, photos 1–3 of 2026-03-03 and street strip. LGL-BW (2027) Digital orthophoto of Baden-Württemberg, 20 cm, www.lgl-bw.de.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2660,12 +2660,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2697,7 +2697,7 @@
       },
       "why": "A longitudinal hipped roof approximates the official mixed roof while retaining the photographed horizontal street eave and the aerial's sloping red street-facing section. The colour and appearance suggest clay roof tiles.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), https://opengeodata.lgl-bw.de. RicardaH on Mapillary, photos 1–3 of 2026-03-03 and street strip. LGL-BW (2027) Digital orthophoto of Baden-Württemberg, 20 cm, www.lgl-bw.de.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2722,12 +2722,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2790,7 +2790,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW. Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, RicardaH, 2026-03-03, with strip.jpg and the LGL-BW 20 cm orthophoto aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2831,12 +2831,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2867,7 +2867,7 @@
       },
       "why": "The mean projected depth is about 15.6 m. A 7.8 m run at the official 45.3 degree pitch gives about 8 m of rise. This leaves 9.8 m for the three visible storeys. The official minimum eaves height does not identify the street eaves.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW. Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, RicardaH, 2026-03-03, with strip.jpg, aerial.png, aerial-marked.png and the footprint dimensions in facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -2892,12 +2892,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2962,7 +2962,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), https://opengeodata.lgl-bw.de. Mapillary photos 1148655423949020, 1237554335211603 and 150550387072675, panoramic strip from photo 1, LGL-BW digital orthophoto 20 cm (2027), supplied OpenStreetMap building record through Overture Maps.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3003,12 +3003,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3039,7 +3039,7 @@
       },
       "why": "Grey roof tiles remain a plausible covering for the pitched roof. The aerial establishes the colour but lacks sufficient detail to distinguish tiles confidently from slate or another grey covering.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), https://opengeodata.lgl-bw.de. Mapillary photos 1148655423949020, 1237554335211603 and 150550387072675, panoramic strip from photo 1 and LGL-BW digital orthophoto 20 cm (2027).",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3060,12 +3060,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3121,7 +3121,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). Mapillary photo-2.jpg (1280057397374100), strip.jpg and LGL-BW aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3158,12 +3158,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3200,7 +3200,7 @@
       },
       "why": "A hipped roof approximates the official mixed roof with its opposing main slopes and the additional street-facing slope visible from above. The 5.6 m difference between ridge and lowest eaves supports a 5.5 m rise, although the street eaves may be higher. Grey tiles remain plausible.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). Mapillary photo-2.jpg (1280057397374100), strip.jpg, LGL-BW aerial.png and aerial-marked.png, and the dimensions in facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3229,12 +3229,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3298,7 +3298,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, and digital orthophoto, 20 cm, LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de. RicardaH, Mapillary photos 927462263261714 and 1217347873903537, 2026-03-03, CC BY-SA 4.0.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3335,12 +3335,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3378,7 +3378,7 @@
       },
       "why": "Subtracting roughly 9 m of photographed street frontage from the official 15.3 m ridge gives a roof rise of approximately 6.5 m. The steep official mean pitch supports this scale, but the mixed roof prevents an exact calculation. The visible dormers and terracotta covering suggest one attic storey and tiles.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, and digital orthophoto, 20 cm, LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de. RicardaH, Mapillary photos 927462263261714 and 1217347873903537, 2026-03-03, CC BY-SA 4.0.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3411,12 +3411,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3488,7 +3488,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). Mapillary photo-1.jpg (2014-10-04), photo-2.jpg and photo-3.jpg (2026-03-03), supplied strip.jpg, LGL-BW aerial.png and aerial-marked.png (2027), and mapped building facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3533,12 +3533,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3575,7 +3575,7 @@
       },
       "why": "The terracotta-red roof covering, dormers and measured 44.5-degree main pitch suggest clay roof tiles. The supplied images do not resolve individual tiles sufficiently for positive identification.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg (2014-10-04), photo-2.jpg and photo-3.jpg (2026-03-03), LGL-BW aerial.png and aerial-marked.png (2027), and the official LoD2 building model of Baden-Württemberg, state of 2025.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3596,12 +3596,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3671,7 +3671,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03; LGL-BW digital orthophoto, aerial.png and aerial-marked.png (2027); Official LoD2 building model of Baden-Württemberg, state of 2025; mapped attributes in facts.json.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3716,12 +3716,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3757,7 +3757,7 @@
       },
       "why": "The weathered terracotta colour and pitched street roof suggest roof tiles. Individual units cannot be resolved reliably in the supplied imagery.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03; LGL-BW digital orthophoto, aerial.png and aerial-marked.png (2027); Official LoD2 building model of Baden-Württemberg, state of 2025.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3774,12 +3774,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3830,7 +3830,7 @@
           "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original geometry from the supplied OpenStreetMap outline through Overture Maps, two credited Mapillary street photographs, aerial imagery and LGL-BW LoD2 heights. Rear openings and the detailed roof recess are estimated.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3851,13 +3851,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Modelled the measured frontage and official ridge height with three upper bays, three dormers and blind party walls."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3912,7 +3912,7 @@
           "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original geometric interpretation of the supplied Mapillary photographs, aerial views, OpenStreetMap outline through Overture Maps and official Baden-Württemberg LoD2 heights. No photographic textures.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -3933,13 +3933,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Proposed a three-storey shuttered inn with a closed gable roof, blind party walls and the official ridge height. The association of the photographed inn with the supplied outline merits review."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -4001,7 +4001,7 @@
           "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original geometric reconstruction from the supplied Mapillary photographs, aerial imagery, OpenStreetMap outline through Overture Maps and LGL-BW LoD2 heights. Colours and architectural details are interpreted from the photographs. No photographic textures are included.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -4022,13 +4022,13 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01",
             "why": "Reconstructed the visible street elevation and fitted the roof and blind party walls to the supplied outline and official heights."
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -4084,7 +4084,7 @@
           "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
         }
       ],
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Supplied Mapillary photographs by RicardaH (CC BY-SA 4.0), LGL-BW orthophoto (Datenlizenz Deutschland – Namensnennung 2.0) and facts.json. OpenStreetMap identifiers and mapped tags © OpenStreetMap contributors, ODbL 1.0.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -4113,12 +4113,12 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           },
           {
             "state": "accepted",
-            "by": "claude-opus-5-6 (Claude Code), for CityFlows",
+            "by": "claude-opus-5-6 (Claude Code)",
             "date": "2027-01-01",
             "why": "Checked on the photographs of both directions: no signals, signs or zebra crossings"
           }
@@ -4144,7 +4144,7 @@
       },
       "why": "OpenStreetMap node 31594333 lies 5.8 m west and 4.2 m north of the junction, along the WNW arm. It records an unmarked railway crossing with a lowered kerb. Photo-3.jpg, lower centre, shows a pedestrian crossing the rails near the drainage channel's end. A crossing over the full way is plausible.",
       "evidence": "estimate",
-      "author": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Supplied facts.json and photos 1 and 3 by RicardaH on Mapillary, CC BY-SA 4.0. OpenStreetMap identifiers and mapped tags © OpenStreetMap contributors, ODbL 1.0.",
       "licence": "CC0 1.0",
       "date": "2027-01-01",
@@ -4165,7 +4165,7 @@
         "log": [
           {
             "state": "proposed",
-            "by": "gpt-6.3-astra (Codex CLI 0.171.0), for CityFlows",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
           }
         ]
