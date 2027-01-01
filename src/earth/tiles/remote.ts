@@ -88,6 +88,7 @@ export class Reader {
   readonly fetchTowns = (tile: CoarseId, signal?: AbortSignal) => this.ask('towns', tile, signal);
   readonly fetchElevation = (tile: CoarseId, signal?: AbortSignal) =>
     this.ask('elevation', tile, signal);
+  readonly fetchFarLand = (at: Asked['farLand']['give']) => this.ask('farLand', at);
   readonly countryAt = (lon: number, lat: number, signal?: AbortSignal) =>
     this.ask('country', { lon, lat }, signal);
   /** Never rejects. */
@@ -108,4 +109,4 @@ export const { fetchBlocks, fetchCover, fetchTowns } = new Reader(newWorker);
 export const { fetchTile, fetchTileFirst, fetchBuilding, countryAt, warm, stats, onSourceChange } =
   new Reader(newWorker);
 /** For the heights of the ground, which are many numbers. It starts with the first question. */
-export const { fetchElevation, stats: elevationStats } = new Reader(newWorker);
+export const { fetchElevation, fetchFarLand, stats: elevationStats } = new Reader(newWorker);

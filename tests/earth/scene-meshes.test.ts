@@ -1,17 +1,25 @@
-import { BoxGeometry } from 'three';
+import { BoxGeometry, Group, type InstancedMesh, Material, type Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
+import { createGeoReference } from '../../src/geo/projection';
+import type { LayerVisibility } from '../../src/render/types';
+import { groups } from '../../src/ui/show-layers';
 import { rulesFor } from '../../src/earth/rules/regional';
-import { arraysOf, geometryOf, packed } from '../../src/earth/scene/arrays';
+import { arraysOf, geometryOf, packed, type Arrays } from '../../src/earth/scene/arrays';
 import { meshesOf } from '../../src/earth/scene/meshes';
 import { groundOf, pieceOf } from '../../src/earth/scene/piece';
 import { plainTile } from '../../src/earth/scene/plain';
+import { Around } from '../../src/earth/scene/around';
+import { offers, useLayers, type Shows } from '../../src/earth/scene/layers';
+import { RoofParts } from '../../src/earth/scene/roof-details';
+import { guessedRoofs } from '../../src/render3d/guessed-roofs';
+import { roofRegion } from '../../src/render3d/roof-finish';
 import {
   SPECIMEN_AT,
   SPECIMEN_M,
   specimenHouses,
   specimenStreets,
 } from '../../src/earth/scene/specimen';
-import { fovAt, SCENE_FOV, sceneView } from '../../src/earth/scene/view';
+import { fovAt, overTheGround, SCENE_FOV, sceneView } from '../../src/earth/scene/view';
 import { pieceReceiver, sendPiece } from '../../src/earth/scene/wire';
 
 const { box, mPerUnit } = groundOf(SPECIMEN_AT, SPECIMEN_M);
@@ -86,13 +94,137 @@ describe('a tile of the plain town', () => {
     }
     expect(at).toBe(buildings.position!.array.length / 3);
     expect(roads.length).toBeGreaterThan(0);
-    expect(trees.matrices.length / 16).toBe(trees.colours.length / 3);
+    for (const { matrices, colours } of trees)
+      expect(matrices.length / 16).toBe(colours.length / 3);
+  });
+  it('has the roofs and what is on them that the piece has', () => {
+    const { city, compiled } = pieceOf({ box, streets, tiles: [houses], rules });
+    const { roofs } = meshesOf(city, compiled, rules).made.context;
+    const here = { x: 0, y: 0 };
+    const own = guessedRoofs(
+      ...([roofs, city.context!.features!, here, Infinity, new Material()] as const),
+      roofRegion('de', SPECIMEN_AT),
+      1,
+      Infinity,
+    );
+    const [mesh] = own.group.children as Mesh[];
+    const tile = plainTile(houses, streets, rules);
+    const flat = plainTile(houses, streets, rules, undefined, false);
+    const corners = (arrays: Arrays) => arrays.position!.array.length / 3;
+    const parts = tile.roofs.blocks.reduce((sum, { arrays }) => sum + corners(arrays), 0);
+    const walls = meshesOf(city, compiled, rules).made.context.detailedBuildings;
+    expect(own.count).toBeGreaterThan(0);
+    expect(parts).toBe(own.accessories * 3);
+    expect(corners(tile.buildings) + parts).toBe(
+      walls.getAttribute('position').count + mesh!.geometry.getAttribute('position').count,
+    );
+    expect(tile.roofs.props.length).toBeGreaterThan(0);
+    for (const { matrices, middles } of tile.roofs.props) {
+      expect(matrices.length / 16).toBe(middles.length / 2);
+      expect(Math.max(...middles)).toBeLessThan(2000);
+    }
+    expect(corners(flat.buildings)).toBe(corners(tile.buildings));
+    expect(flat.roofs).toEqual({ blocks: [], props: [] });
+  });
+  it('draws what stands on the roofs round what the camera looks at, less what the piece has', () => {
+    const { roofs } = plainTile(houses, streets, rules);
+    // The made-up houses have no chimneys.
+    const cube = arraysOf(new BoxGeometry(2, 3, 4).toNonIndexed());
+    roofs.blocks.push({ arrays: cube, stretches: new Float64Array([0, 36, 50, 60]) });
+    const into = new Group();
+    const parts = new RoofParts(into);
+    const roofing = parts.stand(roofs, new Material());
+    const instances = () =>
+      (into.children as InstancedMesh[]).reduce((sum, { count }) => sum + count, 0);
+    const all = roofs.props
+      .flatMap(({ middles }) =>
+        Array.from({ length: middles.length / 2 }, (_, i) =>
+          Math.hypot(middles[2 * i]!, middles[2 * i + 1]!),
+        ),
+      )
+      .filter((away) => away < 800).length;
+    expect(all).toBeGreaterThan(0);
+    parts.keep(roofing, { x: 0, y: 0, k: 1 }, () => true);
+    parts.focus(0, 0, 300);
+    expect(instances()).toBe(all);
+    expect(roofing.blocks.some(({ mesh }) => mesh.visible)).toBe(true);
+    parts.focus(5000, 0, 300);
+    expect(instances()).toBe(0);
+    expect(roofing.blocks.some(({ mesh }) => mesh.visible)).toBe(false);
+    parts.keep(roofing, { x: 0, y: 0, k: 1 }, () => false);
+    parts.focus(0, 0, 300);
+    expect(instances()).toBe(0);
+    expect(roofing.blocks.some(({ mesh }) => mesh.visible)).toBe(false);
+  });
+  it('leaves out what the visitor does not want to see, and has it back whole', () => {
+    const into = new Group();
+    const around = new Around(into, () => {});
+    const standing = { made: plainTile(houses, streets, rules), frame: SPECIMEN_AT };
+    around.setGround(createGeoReference(SPECIMEN_AT));
+    around.add('here', standing);
+    const seen = () => {
+      const meshes: Record<string, boolean> = {};
+      for (const { children } of into.children)
+        for (const child of children) {
+          const { element } = child.userData;
+          if (element) meshes[element] ||= child.visible;
+        }
+      return meshes;
+    };
+    const windows = () =>
+      into.children
+        .flatMap(({ children }) => children as Mesh[])
+        .find(({ userData }) => userData.element === 'building')!
+        .geometry.hasAttribute('windowInfo');
+    const all = useLayers.getInitialState();
+    const without = (...names: (keyof LayerVisibility)[]) => ({
+      ...all,
+      layers: { ...all.layers, ...Object.fromEntries(names.map((name) => [name, false])) },
+    });
+    const show = (shows: Shows) => {
+      around.setLayers(shows);
+      around.focus({ x: 0, y: 0 }, 300);
+    };
+    show(all);
+    const whole = seen();
+    expect(whole).toMatchObject({ building: true, walk: true, road: true, tree: true });
+    expect(windows()).toBe(true);
+    show({ ...all, buildings: false });
+    expect(seen()).toEqual({ ...whole, building: false });
+    show(without('trees'));
+    expect(seen()).toEqual({ ...whole, tree: false });
+    expect(around.detailedTrees).toBe(0);
+    show(without('sidewalks'));
+    expect(seen()).toEqual(whole);
+    show(without('sidewalks', 'footways'));
+    expect(seen()).toEqual({ ...whole, walk: false });
+    show(without('buildingDetails'));
+    expect(windows()).toBe(false);
+    // A tile that comes later follows too.
+    around.remove('here');
+    around.add('here', standing);
+    expect(windows()).toBe(false);
+    show(all);
+    expect(windows()).toBe(true);
+    expect(seen()).toEqual(whole);
+    around.destroy();
   });
   it('stands where there is no building, as at sea', () => {
     const sea = plainTile({ ...houses, features: [] }, streets, rules);
     expect(sea.stretches).toHaveLength(0);
     expect(geometryOf(sea.buildings).getAttribute('position').count).toBe(0);
     expect(sea.ground.position!.array.length).toBeGreaterThan(0);
+  });
+});
+
+describe('the Show page', () => {
+  it('offers only what the app has in its groups, and less where only the plain town comes', () => {
+    const inGroups = groups.flatMap(({ layers }) => layers);
+    expect(inGroups.filter(offers(false))).toEqual(['buildingDetails', 'trees']);
+    const offered = inGroups.filter(offers(true));
+    expect(offered).toHaveLength(14);
+    // All of them show at first.
+    expect(offered.filter((layer) => !useLayers.getState().layers[layer])).toEqual([]);
   });
 });
 
@@ -104,6 +236,26 @@ describe('the map’s camera in the scene', () => {
     expect(view).toMatchObject({ centre: { x: 0, y: 0 }, pitch: 40, bearing: -30 });
     // 512 pixels to a tile of 40,075 km over 2^16, at the latitude's scale.
     expect(view.zoom).toBeCloseTo((512 * 65536) / (40_075_017 * geo.scale), 4);
+  });
+  it('stands over a slope behind it, and as it was wanted elsewhere', () => {
+    // 900 px at 0.45 to a metre: 2.4 km off, 10 degrees over the horizon, so 420 m up.
+    const view = { centre: { x: 0, y: 0 }, zoom: 0.45, pitch: 10, bearing: 0 };
+    expect(overTheGround(view, 900, 600, () => 600)).toBe(10);
+    // It lies to the south, where the ground rises by half.
+    const slope = ({ y }: { y: number }) => 600 + Math.max(0, y) / 2;
+    const pitch = (overTheGround(view, 900, 600, slope) * Math.PI) / 180;
+    const away = 900 / (2 * Math.tan(Math.PI / 8) * 0.45);
+    const over = away * Math.sin(pitch) - (away * Math.cos(pitch)) / 2;
+    // Nothing nearer than a tenth of the way is drawn: the ground under it is further off.
+    expect((over / Math.sin(pitch + Math.PI / 8)) * Math.cos(Math.PI / 8)).toBeGreaterThan(
+      away / 10,
+    );
+    expect(over).toBeLessThan(away / 5);
+    // Level ground changes no view of the map's, whose pitch goes to 82.
+    for (const zoom of [0.2, 1, 5, 40])
+      for (const pitch of [8, 30, 60, 90])
+        expect(overTheGround({ ...view, zoom, pitch }, 900, 600, () => 600)).toBe(pitch);
+    expect(overTheGround({ ...view, bearing: 180 }, 900, 600, slope)).toBe(10);
   });
   it('opens as the scene’s over a town only', () => {
     expect(fovAt(12)).toBe(SCENE_FOV);

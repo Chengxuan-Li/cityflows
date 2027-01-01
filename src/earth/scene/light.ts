@@ -13,6 +13,8 @@ import type { SharedLight } from '../page/address';
 
 /** What the page allows on this device. */
 export interface SceneLimits {
+  /** The visitor's settings, as far as the scenes are to know of them (switching.ts). */
+  visual(): VisualSettings;
   /** The side of the shadows' picture: 128 MB on the graphics card at 4096, 32 at 2048. */
   shadowPx: VisualSettings['shadowResolution'];
   shadows(): boolean;
@@ -26,7 +28,7 @@ export interface SceneLimits {
 export function lightWithin(limits: SceneLimits) {
   let asked: VisualSettings | undefined, had: boolean | undefined, given: VisualSettings;
   return () => {
-    const { visual } = useVisual.getState();
+    const visual = limits.visual();
     const shadows = limits.shadows();
     if (visual === asked && shadows === had) return given;
     [asked, had] = [visual, shadows];
@@ -48,6 +50,11 @@ export function clockS(visual: VisualSettings, origin: LonLat, now = Date.now())
   const minutes = minute + zoneOffset(lightPlace(visual, origin).timeZone, now);
   return (((minutes % 1440) + 1440) % 1440) * 60;
 }
+
+/** Whether the scene looks as the map under it does, whose blocks and ground have one light, that of a clear
+ * day, and the colours of the Model city. Only then may one be seen beside the other. */
+export const likeTheMap = ({ mode, weather, style, allWhite }: VisualSettings) =>
+  style === 'model' && !allWhite && mode === 'day' && ['clear', 'partlyCloudy'].includes(weather);
 
 /** What the plain town's trees are planted and coloured by. */
 export const treesKey = (visual: VisualSettings) =>

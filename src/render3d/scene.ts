@@ -103,11 +103,11 @@ import { streetParts, type buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
 import { vehicleRegion } from './vehicle-models';
 import { buildWalkSignals, Walkers3D } from './walkers';
-import { clipGround, groundMesh, openGround } from './terrain';
+import { clipGround, groundMeshParts, openGround } from './terrain';
 import { lotGeometry } from './stalls';
 import { stripGeometry } from './strips';
 import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
-import { blendBands, buildTerrainGround } from './context';
+import { blendBands, buildTerrainGround, terrainGroundParts } from './context';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
 import { groundTier, setGroundTier } from './ground-depth';
@@ -171,7 +171,7 @@ import { guessedRoofParts, type guessedRoofs } from './guessed-roofs';
 import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
-import { groveParts } from './groves';
+import { groveParts, grovesIn, type PlantFrame } from './groves';
 import { buildWaterPlants, waterPlantParts } from './water-plants';
 import { slopeTrees } from './slopes';
 import { builtDensity, type BuiltDensity } from './built-density';
@@ -248,7 +248,7 @@ function disposeMeshes(root: Object3D) {
 export class Scene3D {
   private readonly scene = new Scene();
   private readonly demand = new FrameDemand();
-  private readonly invalidate = this.demand.invalidate;
+  readonly invalidate = this.demand.invalidate;
   private vehicleAgeS = 0;
   private roadVehicleAgeS = 0;
   private colourByClass = false;
@@ -353,6 +353,10 @@ export class Scene3D {
   extrasFollow = true;
   /** The programs of a precompiled build are asked for one part of the city at a time. */
   byPart = false;
+  /** What a tree's kit and tone are picked by (vegetation.ts); absent, its place in the city. */
+  treePlace: TreeLook['placeOf'];
+  /** What the groves are laid out in (groves.ts); absent, the city's own frame. */
+  plantFrame: PlantFrame | undefined;
   private selectedTrain: string | null = null;
   private railSelection: string | undefined;
   private source: CityGeometry | undefined;
@@ -508,6 +512,9 @@ export class Scene3D {
   /** What is drawn beside the city by whoever holds the scene (the globe preview, src/earth): each mesh
    * says what it is drawn as in `userData.element`. Empty in the app. */
   readonly outside = new Group();
+  /** Called after each frame that was drawn, while its picture is still the renderer's: the globe's page
+   * lets its map be seen through it. None in the app. */
+  onDrawn: ((renderer: WebGLRenderer, camera: PerspectiveCamera) => void) | undefined;
   private readonly frustum = new Frustum();
   /** TASK-512: where the bridge piers stand, for their feet in the lowered water. */
   /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
@@ -1128,18 +1135,29 @@ export class Scene3D {
     const width = Math.max(100, box.max.x - box.min.x + 500),
       depth = Math.max(100, box.max.z - box.min.z + 500);
     const grid = renderedSource.terrain;
-    const bounds = {
-      minX: Math.min(box.min.x - 250, grid?.originM.x ?? Infinity),
-      minY: Math.min(box.min.z - 250, grid?.originM.y ?? Infinity),
-      maxX: Math.max(
-        box.max.x + 250,
-        grid ? grid.originM.x + (grid.cols - 1) * grid.cellM : -Infinity,
-      ),
-      maxY: Math.max(
-        box.max.z + 250,
-        grid ? grid.originM.y + (grid.rows - 1) * grid.cellM : -Infinity,
-      ),
-    };
+    const within = grid && this.standsWithin;
+    // The grid's line nearest the edge of what stands here: round it another ground goes on.
+    const line = (v: number, origin: number) =>
+      origin + Math.round((v - origin) / grid!.cellM) * grid!.cellM;
+    const bounds = within
+      ? {
+          minX: line(within.min.x, grid.originM.x),
+          minY: line(within.min.y, grid.originM.y),
+          maxX: line(within.max.x, grid.originM.x),
+          maxY: line(within.max.y, grid.originM.y),
+        }
+      : {
+          minX: Math.min(box.min.x - 250, grid?.originM.x ?? Infinity),
+          minY: Math.min(box.min.z - 250, grid?.originM.y ?? Infinity),
+          maxX: Math.max(
+            box.max.x + 250,
+            grid ? grid.originM.x + (grid.cols - 1) * grid.cellM : -Infinity,
+          ),
+          maxY: Math.max(
+            box.max.z + 250,
+            grid ? grid.originM.y + (grid.rows - 1) * grid.cellM : -Infinity,
+          ),
+        };
     // TASK-198: a polygon import's ground is its boundary ring, the city's natural edge; on
     // terrain (TASK-201) the terrain ground cut to that ring.
     const ring = renderedSource.geo?.boundary?.map(([lon, lat]) =>
@@ -1148,8 +1166,8 @@ export class Scene3D {
     this.ground = new Mesh(
       renderedSource.terrain
         ? ring
-          ? clipGround(groundMesh(terrain, bounds, -0.04), ring)
-          : groundMesh(terrain, bounds, -0.04)
+          ? clipGround(yield* groundMeshParts(terrain, bounds, -0.04), ring)
+          : yield* groundMeshParts(terrain, bounds, -0.04)
         : ring
           ? new ShapeGeometry(new Shape(ring.map(({ x, y }) => new Vector2(x, -y))))
           : new PlaneGeometry(width, depth),
@@ -1180,7 +1198,8 @@ export class Scene3D {
     if (grid) {
       const surface = this.ground.geometry.clone().translate(0, 0.015, 0);
       const islands = withRoundaboutIslands(source);
-      this.terrainGround = buildTerrainGround(
+      yield;
+      this.terrainGround = yield* terrainGroundParts(
         surface,
         withAllotmentAreas(islands.context?.features ?? [], islands),
         this.palette,
@@ -1249,6 +1268,7 @@ export class Scene3D {
       variation: v.colourVariation,
       castShadow: v.casters.trees,
       seasonal: v.seasonalTrees,
+      ...(this.treePlace && { placeOf: this.treePlace }),
     };
   }
 
@@ -1658,7 +1678,7 @@ export class Scene3D {
       let groves: NonNullable<typeof this.styleExtras>['groves'];
       if (extras?.groves && this.trees) {
         const look = this.currentTreeLook();
-        const trees = yield* groveParts(
+        const trees = yield* (this.plantFrame ? grovesIn.bind(null, this.plantFrame) : groveParts)(
           features,
           centre,
           1500,
@@ -2114,6 +2134,12 @@ export class Scene3D {
     this.canvas.dataset.paletteMs = (performance.now() - start).toFixed(1);
   }
 
+  /** Lights the windows and the churches of a wall material (`buildingMaterial`) as the city's own are now. */
+  lightWalls(material: MeshLambertMaterial) {
+    const { windows, windowGlow, lamps } = this.light;
+    setBuildingLights(material, windows, windowGlow, this.visual.churchLights ? lamps : undefined);
+  }
+
   private applyLight() {
     const light = this.light;
     const key = `${lightKey(light)},${this.visual.shadows},${this.streetLightsVisible},${this.railVisible},${this.visual.weather},${this.visual.churchLights}`;
@@ -2157,13 +2183,7 @@ export class Scene3D {
     if (this.airfieldLights)
       this.canvas.dataset.airfieldLights = JSON.stringify(this.airfieldLights.counts());
     if (this.street) (this.street.heads.material as MeshLambertMaterial).emissiveIntensity = lamps;
-    if (this.buildings)
-      setBuildingLights(
-        this.buildings.material,
-        light.windows,
-        light.windowGlow,
-        this.visual.churchLights ? lamps : undefined,
-      );
+    if (this.buildings) this.lightWalls(this.buildings.material);
     if (this.night) {
       const { lampPools, lampHalos, platformPools, signalHalos } = this.night;
       lampPools.visible = lampHalos.visible = lamps > 0 && this.streetLightsVisible;
@@ -2687,7 +2707,7 @@ export class Scene3D {
     this.canvas.dataset.buildingDetails = String(enabled);
   }
 
-  setView(centre: Vec2, zoom: number, pitch = 55, bearing = 0) {
+  setView(centre: Vec2, zoom: number, pitch = 55, bearing = 0, heightM?: number) {
     this.controls.maxPolarAngle = maxPolarAngle;
     this.targetLiftM = 0;
     // Consume and clear the previous gesture before installing the next view.
@@ -2695,7 +2715,7 @@ export class Scene3D {
     this.controls.enableDamping = false;
     this.controls.update();
     this.controls.enableDamping = damping;
-    const ground = this.geometry?.heights.terrain.groundAt(centre.x, centre.y) ?? 0;
+    const ground = heightM ?? this.geometry?.heights.terrain.groundAt(centre.x, centre.y) ?? 0;
     this.controls.target.set(centre.x, ground, centre.y);
     const distance =
       this.canvas.clientHeight / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * zoom);
@@ -3147,6 +3167,7 @@ export class Scene3D {
     // Reuse an unchanged light map. Moving vehicles always refresh their shadows.
     const cacheShadows =
       Boolean(this.geometry?.heights.terrain.grid) &&
+      !this.outside.children.length &&
       this.vehicles.mesh.count === 0 &&
       this.walkers.mesh.count === 0;
     const shadowView = [
@@ -3285,6 +3306,7 @@ export class Scene3D {
     const draw = () => {
       this.clouds.draw(this.renderer, this.camera);
       this.drawScene();
+      this.onDrawn?.(this.renderer, this.camera);
     };
     if (import.meta.env.MODE === 'test') this.timeGpu(draw);
     else draw();

@@ -16,20 +16,23 @@ export function arraysOf({ attributes, index }: BufferGeometry): Arrays {
   );
 }
 
-/** The directions of a mesh in 8 bits and its colours in 16, for the many tiles round a piece. */
+/** The directions of a mesh in 8 bits and its colours in 16, for the many tiles round a piece. Colours stay
+ * of three parts, as the piece's are: with four another program would be compiled for the same walls, the
+ * dearest of all. */
 export function packed(arrays: Arrays): Arrays {
   return Object.fromEntries(
     Object.entries(arrays).map(([name, attribute]) => {
-      const full = name === 'color' ? 65535 : /normal/i.test(name) ? 127 : 0;
-      if (!full) return [name, attribute];
       const from = attribute.array;
-      const count = from.length / 3;
-      const to = full === 127 ? new Int8Array(count * 4) : new Uint16Array(count * 4);
-      for (let i = 0; i < count; i++) {
-        for (let k = 0; k < 3; k++) to[4 * i + k] = Math.round(from[3 * i + k]! * full);
-        if (full !== 127) to[4 * i + 3] = full;
+      if (name === 'color') {
+        const array = new Uint16Array(from.length);
+        for (let i = 0; i < array.length; i++) array[i] = Math.round(from[i]! * 65535);
+        return [name, { array, itemSize: 3, normalized: true }];
       }
-      return [name, { array: to, itemSize: 4, normalized: true }];
+      if (!/normal/i.test(name)) return [name, attribute];
+      const array = new Int8Array((from.length / 3) * 4);
+      for (let i = 0; i < from.length / 3; i++)
+        for (let k = 0; k < 3; k++) array[4 * i + k] = Math.round(from[3 * i + k]! * 127);
+      return [name, { array, itemSize: 4, normalized: true }];
     }),
   );
 }

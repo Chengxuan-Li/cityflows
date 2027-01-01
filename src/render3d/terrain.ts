@@ -12,6 +12,7 @@ import { pointInPolygon, preparePolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { City, ContextFeature } from '../schema/city';
 import type { Bounds } from '../render/camera';
+import { finish } from './steps';
 import { waterBodies } from './water';
 
 export interface Terrain {
@@ -332,8 +333,9 @@ export function triangulate(rings: Vec2[][], simplify = true): Vec2[][] {
 /** Union flat asphalt within each terrain triangle, avoiding the strip seams that
  * would otherwise multiply into thousands of tiny clipped triangles. Each nearby area is first
  * cut to the cell (Sutherland-Hodgman, exact for any ring against a rectangle), so the union
- * sees a few vertices instead of whole road outlines (TASK-514: 5 s in Sindelfingen). */
-export function terrainAreas(rings: Vec2[][], terrain: Terrain) {
+ * sees a few vertices instead of whole road outlines (TASK-514: 5 s in Sindelfingen). It yields after
+ * each row of cells (steps.ts). */
+export function* terrainAreaParts(rings: Vec2[][], terrain: Terrain) {
   rings = rings.map((ring) => (areaD(ring) < 0 ? [...ring].reverse() : ring));
   const positions = new Floats();
   if (rings.length) {
@@ -347,7 +349,7 @@ export function terrainAreas(rings: Vec2[][], terrain: Terrain) {
       step = grid.cellM;
     const xs = gridAxis(index.minX, index.maxX, grid.originM.x, grid.cols, step);
     const ys = gridAxis(index.minY, index.maxY, grid.originM.y, grid.rows, step);
-    for (let row = 0; row < ys.length - 1; row++)
+    for (let row = 0; row < ys.length - 1; row++, yield)
       for (let col = 0; col < xs.length - 1; col++) {
         const x = xs[col]!,
           y = ys[row]!,
@@ -398,7 +400,7 @@ export function terrainAreas(rings: Vec2[][], terrain: Terrain) {
     'position',
     new BufferAttribute(positions.array(), 3),
   );
-  const merged = mergeGroundPlanes(geometry, terrain, 0);
+  const merged = yield* mergeGroundPlanes(geometry, terrain, 0);
   computeVertexNormals(merged);
   return merged;
 }
@@ -519,7 +521,7 @@ export function cropRings(
 }
 
 /** Excavate water and building footprints, retaining island/courtyard holes. */
-function cutGround(geometry: BufferGeometry, terrain: Terrain, offset = 0) {
+function* cutGroundParts(geometry: BufferGeometry, terrain: Terrain, offset = 0) {
   if (!terrain.patches.length) return geometry;
   const input = geometry.index ? geometry.toNonIndexed() : geometry;
   const p = input.getAttribute('position'),
@@ -527,6 +529,7 @@ function cutGround(geometry: BufferGeometry, terrain: Terrain, offset = 0) {
   const positions = new Floats(),
     colors = new Floats();
   for (let i = 0; i < p.count; i += 3) {
+    if (i % 3000 === 2997) yield;
     const triangle = [0, 1, 2].map((j) => ({ x: p.getX(i + j), y: p.getZ(i + j) }));
     const nearby = nearbyPatches(terrain, ringBounds(triangle));
     let pieces = [triangle];
@@ -569,7 +572,7 @@ function cutGround(geometry: BufferGeometry, terrain: Terrain, offset = 0) {
 
 /** The decimetre grid gives each cell triangle an exact, quantized plane. Merge
  * matching planes only after verifying all corners against that plane. */
-function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: number) {
+function* mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: number) {
   const grid = terrain.grid!;
   const input = geometry.index ? geometry.toNonIndexed() : geometry;
   const p = input.getAttribute('position'),
@@ -590,6 +593,7 @@ function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: n
   const step = 0.1 / grid.cellM;
   let unmerged = 0;
   for (let i = 0; i < p.count; i += 3) {
+    if (i % 3000 === 2997) yield;
     const vertices = [0, 1, 2].map((j) => ({
       x: p.getX(i + j),
       y: p.getZ(i + j),
@@ -662,7 +666,8 @@ function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: n
     if (areaD(ring) < 0) ring.reverse();
     plane.rings.push(ring);
   }
-  for (const { sx, sy, k, rings } of planes) {
+  for (const { id, sx, sy, k, rings } of planes) {
+    if (id % 200 === 199) yield;
     const height = (v: Vec2) => k + sx * (v.x - grid.originM.x) + sy * (v.y - grid.originM.y);
     const corner = (v: Vec2) => {
       let closest: Corner | undefined;
@@ -703,7 +708,11 @@ function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: n
 }
 
 /** Shared-vertex mesh, also used for draped basemap tiles (with their UVs). */
-export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
+export const groundMesh = (...args: Parameters<typeof groundMeshParts>) =>
+  finish(groundMeshParts(...args));
+
+/** `groundMesh`, a little at a time (steps.ts). */
+export function* groundMeshParts(terrain: Terrain, bounds: Bounds, offset = 0) {
   const step =
     terrain.grid?.cellM ?? Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
   const xs = gridAxis(
@@ -762,7 +771,7 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
       ].every(Boolean)
     )
       geometry = drape(geometry, terrain, offset);
-    else if (terrain.patches.length) geometry = cutGround(geometry, terrain, offset);
+    else if (terrain.patches.length) geometry = yield* cutGroundParts(geometry, terrain, offset);
     const p = geometry.getAttribute('position'),
       uv: number[] = [];
     for (let i = 0; i < p.count; i++)
@@ -802,7 +811,7 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
     geometry = cut;
   }
   if (!terrain.grid) return geometry;
-  geometry = mergeGroundPlanes(geometry, terrain, offset);
+  geometry = yield* mergeGroundPlanes(geometry, terrain, offset);
   // Excavation sides belong to the ground, even when Buildings/Surroundings is hidden.
   const positionsWithBanks = Array.from(geometry.getAttribute('position').array);
   const grid = terrain.grid;
@@ -933,7 +942,10 @@ export function clipGround(ground: BufferGeometry, ring: Vec2[]) {
 }
 
 /** Clip to the ground's grid triangles so overlapping areas share exactly the same plane. */
-export function drape(
+export const drape = (...args: Parameters<typeof drapeParts>) => finish(drapeParts(...args));
+
+/** `drape`, a little at a time (steps.ts). */
+export function* drapeParts(
   geometry: BufferGeometry,
   terrain: Terrain,
   offset = -0.025,
@@ -949,6 +961,7 @@ export function drape(
     const p = source.getAttribute('position'),
       colors = source.getAttribute('color');
     for (let i = 0; i < p.count; i += 3) {
+      if (i % 3000 === 2997) yield;
       const triangle = [0, 1, 2].map((j) => ({ x: p.getX(i + j), y: p.getZ(i + j) }));
       if (areaD(triangle) < 0) triangle.reverse();
       const nearby = nearbyPatches(terrain, ringBounds(triangle));
@@ -974,13 +987,14 @@ export function drape(
     }
     if (source !== geometry) source.dispose();
   }
-  if (!relative) geometry = cutGround(geometry, terrain);
+  if (!relative) geometry = yield* cutGroundParts(geometry, terrain);
   const input = geometry.index ? geometry.toNonIndexed() : geometry;
   const position = input.getAttribute('position');
   const values = new Floats();
   const inputColors = input.getAttribute('color'),
     colors = new Floats();
   for (let i = 0; i < position.count; i += 3) {
+    if (i % 3000 === 2997) yield;
     const at = (j: number) => ({ x: position.getX(j), y: position.getZ(j) });
     const triangle = [at(i), at(i + 1), at(i + 2)];
     const [a, b, c] = triangle as [Vec2, Vec2, Vec2];

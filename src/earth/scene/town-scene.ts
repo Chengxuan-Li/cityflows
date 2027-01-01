@@ -2,29 +2,37 @@
  * round it in the same look, from where the map's camera is. The map stays what the visitor moves. */
 import type { Map as GlMap } from 'maplibre-gl';
 import { createGeoReference, type GeoReference } from '../../geo/projection';
+import type { Vec2 } from '../../geo/vec2';
 import { labelLayersOf } from '../../render/labels';
 import { paintedCity } from '../../render/road-paint';
 import { mapPalettes } from '../../render/style';
-import { defaultLayers } from '../../render/types';
 import { keepWalkGeometry } from '../../render/walk-geometry';
 import { Scene3D } from '../../render3d/scene';
 import { keepRippleBytes } from '../../render3d/water-ripples';
 import type { View } from '../page/address';
 import type { BuiltPiece } from './wire';
 import { Around } from './around';
+import type { FarLand } from './land';
+import { useLayers, type Shows } from './layers';
+import type { Rising } from './rising';
+import { Veil } from './veil';
 import { clockS, lightWithin, type SceneLimits } from './light';
 import { sourceOf } from './meshes';
 import { extentOf } from './piece';
-import { sceneView } from './view';
+import { plantFrame } from './planting';
+import { treePlace } from './trees';
+import { awayOf, overTheGround, sceneView } from './view';
 
 /** What a frame may spend on building the scene, ms. */
 const SLICE_MS = 12;
 const LONG_MS = 100;
 /** A draw that leaves room for more in the next one, ms. */
 const LIGHT_MS = 25;
-/** The scene draws stops and stations as signs without a name, to be asked: nobody can ask here. */
-const LABELS = labelLayersOf({ ...defaultLayers, stopNames: false, stationNames: false });
-const NO_LABELS = { ...LABELS, roadNames: false, placeNames: false };
+const NO_LABELS = labelLayersOf({
+  ...useLayers.getInitialState().layers,
+  roadNames: false,
+  placeNames: false,
+});
 
 const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 
@@ -58,6 +66,10 @@ export class TownScene {
     private readonly map: GlMap,
     private readonly viewOf: () => View,
     limits: SceneLimits,
+    /** What of it hides the map. */
+    private readonly rising: Rising,
+    /** The ground has its heights. */
+    private readonly terrain: boolean,
     /** The graphics card gave the scene up. */
     lost: (why: string) => void,
   ) {
@@ -71,12 +83,21 @@ export class TownScene {
     this.around = new Around(this.scene.outside, (grid, rect) =>
       this.scene.setBuiltDensity(grid, rect),
     );
+    this.veil = new Veil(rising, terrain);
+    this.scene.onDrawn = (renderer, camera) =>
+      this.veil.draw(renderer, camera, this.geo!, this.levelM, this.awayM);
     map.on('render', this.drawn);
     map.on('moveend', this.keepClear);
     this.lost = () => lost('The graphics card gave the scene up');
     this.canvas.addEventListener('webglcontextlost', this.lost);
   }
   private readonly lost: () => void;
+  private readonly veil: Veil;
+  /** How high lies what the camera looks at, and how far off, metres. */
+  private levelM = 0;
+  private awayM = 0;
+  /** The state of `rising` that was drawn last. */
+  private risen = -1;
   private readonly lightNow: ReturnType<typeof lightWithin>;
   private readonly drawn = () => {
     if (this.shown) this.draw();
@@ -94,6 +115,7 @@ export class TownScene {
     this.map.off('moveend', this.keepClear);
     this.canvas.removeEventListener('webglcontextlost', this.lost);
     this.around.destroy();
+    this.veil.dispose();
     this.scene.destroy();
     this.canvas.remove();
   }
@@ -105,12 +127,14 @@ export class TownScene {
     if (this.gone) return;
     if (this.full) {
       this.scene.clearCity();
-      this.scene.setLabels(NO_LABELS);
       this.full = false;
     }
     this.light(createGeoReference(at));
     this.around.setGround(this.geo!);
   }
+
+  /** Ends when it draws in the style that was asked for last. */
+  styled = () => this.scene.whenStyled();
 
   /** Readies the plain town for its first frame, off the page's thread as far as the browser can. */
   prepare = () => this.scene.compileAhead();
@@ -142,16 +166,38 @@ export class TownScene {
     const visual = this.lightNow();
     this.scene.setVisual(visual, clockS(visual, origin), origin);
     this.around.setWeather(this.scene.weather);
+    this.around.setCasters(visual.casters);
+    this.scene.lightWalls(this.around.walls);
   }
 
   private light(geo: GeoReference) {
     this.geo = geo;
     this.scene.setMapPalette(mapPalettes.light);
     this.relight();
-    this.scene.setSurroundings(true, true);
+    this.showLayers(true);
     this.scene.setTiles(false);
     this.scene.setCallouts(false);
   }
+
+  /** What the visitor wants to see of the town. `anew`: the scene has other parts than before. */
+  private showLayers(anew = false) {
+    const shows = useLayers.getState();
+    if (shows === this.shows && !anew) return;
+    this.shows = shows;
+    const { scene } = this;
+    const { layers, buildings } = shows;
+    scene.setSurroundings(true, buildings);
+    scene.setBuildingDetails(layers.buildingDetails);
+    scene.setTrees(layers.trees, layers.streetTrees);
+    scene.setWalkLayers(layers.sidewalks, layers.footways);
+    scene.setRail(layers.rail);
+    scene.setOverheadLines(layers.overheadLines);
+    scene.setStreet(layers.streetLights, layers.signs, layers.curbs, layers.markings);
+    scene.setParkingStalls(layers.parkingStalls);
+    scene.setLabels(this.full ? labelLayersOf(layers) : NO_LABELS);
+    this.around.setLayers(shows);
+  }
+  private shows: Shows | undefined;
 
   /** Builds a piece in slices, and draws it once before it says that it is there. Ends early when
    * `current` no longer holds; a `patient` one rests while the visitor moves the map. */
@@ -178,6 +224,8 @@ export class TownScene {
     this.light(geo);
     this.look();
     scene.standsWithin = extentOf(city);
+    scene.treePlace = treePlace(geo);
+    scene.plantFrame = plantFrame(geo);
     const source = sourceOf(city, rules);
     const painted = paintedCity(compiled);
     const { links } = painted.walk;
@@ -203,7 +251,7 @@ export class TownScene {
       if (took > LONG_MS) long.push([part, Math.round(took)]);
       return done;
     };
-    const parts = scene.buildCity(compiled, source, false, true, piece.made);
+    const parts = scene.buildCity(compiled, source, !!city.terrain, true, piece.made);
     for (let done = false; !done;) {
       const until = performance.now() + SLICE_MS;
       do {
@@ -218,11 +266,11 @@ export class TownScene {
       while (patient && this.map.isMoving() && current());
       if (!current()) return;
     }
-    scene.setLabels(LABELS);
+    this.showLayers(true);
     scene.setBoundary(false);
     scene.setPlaces(false);
     scene.setPedestrians(false);
-    this.around.setGround(geo, extentOf(city));
+    this.around.setGround(geo, extentOf(city), city.terrain);
     const buildMs = performance.now() - start;
     end();
     part = 'style';
@@ -250,13 +298,42 @@ export class TownScene {
 
   private look() {
     const view = sceneView(this.geo!, this.instead ?? this.viewOf());
-    this.scene.setView(view.centre, view.zoom, view.pitch, view.bearing);
+    this.awayM = awayOf(view.zoom, this.canvas.clientHeight);
+    this.around.focus(view.centre, this.awayM);
+    if (!this.terrain) return this.scene.setView(view.centre, view.zoom, view.pitch, view.bearing);
+    const heightAt = (p: Vec2) => this.around.heightAt(p);
+    this.levelM = this.targetM(view.centre);
+    const pitch = overTheGround(view, this.canvas.clientHeight, this.levelM, heightAt);
+    this.scene.setView(view.centre, view.zoom, pitch, view.bearing, this.levelM);
+  }
+  /** The height of what the camera looks at. Until something of the town stands there it is the map's own:
+   * its blocks are seen beside the first tiles. */
+  private targetM(centre: Vec2) {
+    const { map, around } = this;
+    const stands = around.standsAt(centre);
+    if (stands === undefined && !this.instead && map.getTerrain()) return map.getCenterElevation();
+    return (stands ?? around.heightAt(centre)) + this.lift();
+  }
+  /** While the visitor moves the map its middle keeps its height, and is over the ground or under it. */
+  private lift() {
+    const { map } = this;
+    const ground = !this.instead && map.queryTerrainElevation(map.getCenter());
+    return typeof ground === 'number' ? map.getCenterElevation() - ground : 0;
+  }
+
+  /** The land round the town, as far as it is seen. */
+  setFar(land: FarLand) {
+    this.around.setFar(land);
+    this.veil.setLand(land);
   }
 
   draw() {
     if (!this.geo) return;
     this.relight();
+    this.showLayers();
     this.look();
+    if (this.risen !== this.rising.version) this.scene.invalidate();
+    this.risen = this.rising.version;
     this.scene.render(0, 0, false);
   }
 
@@ -269,10 +346,12 @@ export class TownScene {
     this.scene.setCovered(boxes);
   };
 
-  /** Shows it over whatever is shown. */
-  show() {
+  /** Shows it over whatever is shown, in a fade of the whole picture, or `atOnce`: then what hides the map
+   * comes in `rising`'s time. */
+  show(atOnce = false) {
     if (this.shown || !this.geo) return;
     this.shown = true;
+    this.canvas.style.transition = atOnce ? 'none' : '';
     this.keepClear();
     this.canvas.parentElement!.append(this.canvas);
     // The canvas was moved: its fade starts from what it is now.
@@ -287,6 +366,7 @@ export class TownScene {
   }
   hide() {
     this.shown = false;
+    this.canvas.style.transition = '';
     cancelAnimationFrame(this.frame);
     delete this.canvas.dataset.shown;
   }

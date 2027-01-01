@@ -1,5 +1,6 @@
 /** Reads tiles off the page's thread: fetches them, takes them apart, and hands them on packed. */
 import { raiseBlocks } from './build/blocks';
+import { readFarLand } from './scene/land';
 import { createTiles } from './tiles';
 import { Elevation, pictureOf } from './tiles/elevation';
 import { pack } from './tiles/packed';
@@ -49,6 +50,10 @@ const answers: {
       ...{ colorSpaceConversion: 'none', premultiplyAlpha: 'none' },
     });
     return { value, transfer: [value] };
+  },
+  farLand: async (at) => {
+    const value = await readFarLand(elevation, at);
+    return { value, transfer: [value.heights.buffer] };
   },
   country: async ({ lon, lat }, signal) => ({ value: await tiles.countryAt(lon, lat, signal) }),
   warm: async () => ({ value: (await tiles.warm()) as undefined }),

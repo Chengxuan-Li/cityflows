@@ -22,6 +22,8 @@ export interface PieceRequest {
   place?: { country?: string; subdivision?: string; region?: string };
   /** A few made-up houses in place of what stands there, to have every kind of mesh once. */
   specimen?: boolean;
+  /** The ground has its heights. */
+  terrain?: boolean;
 }
 
 /** The compiled city as structured clone carries it: its lane index has constructors that a clone

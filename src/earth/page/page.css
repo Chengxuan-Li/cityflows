@@ -272,6 +272,10 @@ button:hover {
   width: 300px;
   background: var(--panel);
 }
+/* Over a town, and over any other place of a link until its map is there. */
+[data-at='globe']:not([data-loading]) .place {
+  display: none;
+}
 .place {
   grid-area: place;
   justify-self: start;

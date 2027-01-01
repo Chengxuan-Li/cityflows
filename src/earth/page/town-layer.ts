@@ -213,8 +213,8 @@ export class TownLayer implements CustomLayerInterface {
   private clip: readonly [number, number] = [0, 1];
   /** Tiles came since the last frame that was drawn. */
   private fresh = false;
-  /** Whether trees stand with the buildings. While only the tiles where a flight ends stand they do not:
-   * the wood goes on beside them, flat. */
+  /** Whether trees stand with the buildings (woods.ts). While only some of the tiles stand they do not: the
+   * wood goes on beside them, flat. */
   woods = true;
   /** The chosen building, tinted, and its tile's meshes that are drawn once more for it. */
   private chosen?: BuildingAt;

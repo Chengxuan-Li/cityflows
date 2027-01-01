@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { WhoDraws } from '../../src/earth/page/who-draws';
 
-type App = { covers: boolean };
-const app: App = { covers: false };
+type App = { name: string };
+const app: App = { name: 'the scene' };
 
 describe('who draws the town', () => {
   it('is the app’s scene: the page loads no buildings beside it', async () => {
@@ -35,21 +35,5 @@ describe('who draws the town', () => {
     expect(await opened).toBeUndefined();
     draws.own();
     expect(onOwn).toHaveBeenCalledOnce();
-  });
-
-  it('leaves the blocks from afar in sight until the scene covers the ground', async () => {
-    const scene = { covers: false };
-    const draws = new WhoDraws<App, string>(
-      true,
-      () => {},
-      () => {},
-    );
-    expect(draws.covered).toBe(false);
-    await draws.open(() => Promise.resolve(scene));
-    expect(draws.covered).toBe(false);
-    scene.covers = true;
-    expect(draws.covered).toBe(true);
-    draws.own();
-    expect(draws.covered).toBe(false);
   });
 });

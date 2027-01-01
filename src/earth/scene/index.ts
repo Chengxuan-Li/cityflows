@@ -1,26 +1,29 @@
 /** The town in the app's own scene, behind `scene=app` in the page's address. main.ts loads this only
  * with that switch.
  *
- * What the visitor sees, in order: the plain town (outskirts.ts) as soon as the tiles near the place
- * stand, mostly before the flight ends; then the full piece in one cut, once a second scene, hidden, has
- * it whole. The two scenes take turns: the next piece is built in the one that is not shown. */
+ * What the visitor sees, in order: the page's blocks from afar, as without the switch; near the town the
+ * plain town (outskirts.ts) in their place, tile by tile (rising.ts), mostly before the flight ends; then
+ * the full piece in one fade, once a second scene, hidden, has it whole. The two scenes take turns: the next
+ * piece is built in the one that is not shown. */
 import './scene.css';
 import type { Map as GlMap } from 'maplibre-gl';
 import { tileKey, type Rules, type TileId } from '../contract';
 import type { SharedLight, View } from '../page/address';
 import { useVisual } from '../../ui/lighting-store';
 import { distanceTo, tilesInView } from '../page/footprint';
+import { isNear, NEAR_ZOOM } from '../page/handover';
+import { fetchFarLand } from '../tiles/remote';
 import { wireBar, type BarParts } from './bar';
 import type { Outskirts } from './outskirts';
 import { PIECE_M, PIECE_SIDES_M } from './piece-size';
 import { SPECIMEN_AT } from './specimen';
-import { sharedLight, takeLight, type SceneLimits } from './light';
+import { switching } from './switching';
+import { likeTheMap, sharedLight, takeLight, type SceneLimits } from './light';
+import { Rising } from './rising';
 import type { SceneTimes, TownScene } from './town-scene';
 import { fovAt } from './view';
 import { pieceReceiver, type BuiltPiece, type PieceReply, type PieceRequest } from './wire';
 
-/** Below this zoom a town is a small part of the view: the map stands alone. */
-const LEAST_ZOOM = 13.5;
 /** Below this one the visitor has left the town. */
 const LEFT_ZOOM = 10;
 /** So far from its middle the visitor gets another piece, as a share of its side. */
@@ -32,8 +35,11 @@ const STAY_M = 3000;
 const MOVE_M = 2000;
 /** A full piece that fails is tried so often in all. */
 const TRIES = 2;
-/** The plain town is shown once the tiles this near the middle of the view stand, metres. */
+/** These tiles, so near the middle of the view, are the place: without one of them there is no town to be
+ * seen, metres. */
 const NEAR_M = 900;
+/** The land with heights reaches so far round the place, metres: past the haze. */
+const FAR_M = 12_000;
 /** The scene's own limit; the map's is a little lower over the ground. */
 const MAX_PITCH = 80;
 /** As a flight arrives, near the streets, and among them. */
@@ -58,7 +64,9 @@ interface Parts extends Omit<BarParts, 'at'> {
   roomy: boolean;
   /** What the page allows on this device: bytes for the tiles, the shadows' picture and whether there are any. */
   room(): number;
-  look: Omit<SceneLimits, 'fine'>;
+  look: Omit<SceneLimits, 'fine' | 'visual'>;
+  /** The ground has its heights. */
+  terrain?: boolean;
   /** What the address says of the light. */
   light?: SharedLight;
   /** Told as `light` changes. */
@@ -76,8 +84,11 @@ interface Parts extends Omit<BarParts, 'at'> {
 /** What the timings read; ms since the page opened. */
 interface Marks {
   asked?: number;
-  /** The plain town starts to fade in. */
+  /** The plain town can be drawn. */
   plain?: number;
+  /** Its first tile starts to fade in, and the scene hides the map whole. */
+  seen?: number;
+  whole?: number;
   /** The piece came back from its worker. */
   built?: number;
   /** The full piece starts to fade in. */
@@ -121,10 +132,15 @@ export function openAppView(parts: Parts) {
   let building = false;
   /** The view a flight ends at. */
   let bound: View | undefined;
-  /** The tiles without which the plain town is not shown. */
+  /** The tiles of the place itself. */
   let near: TileId[] = [];
-  /** The plain town stands, or the full piece. */
+  /** The plain town can be drawn, or the full piece. */
   let standing = false;
+  const rising = new Rising();
+  const look = switching({
+    ...{ shown: () => rising.seen, at: () => at ?? viewOf(), say: bar.prepare },
+    styled: () => front?.styled() ?? Promise.resolve(),
+  });
   let stood: () => void = () => {};
   let preparing: Promise<void> | undefined;
   /** The side of the full piece that stands, metres; 0, none. */
@@ -141,11 +157,11 @@ export function openAppView(parts: Parts) {
   };
   const lowest = map.getMaxPitch();
   map.setMaxPitch(MAX_PITCH);
-  const moved = () => {
-    widen();
-    showing();
-  };
+  const moved = () => widen();
   map.on('move', moved);
+  // Over the place of a link nothing moves the map before the scene is seen beside its blocks. On level
+  // ground it stays as it was.
+  if (parts.terrain) widen();
   const unwatch = useVisual.subscribe(() => {
     parts.onLight();
     // The scene takes the light at its next frame; the plain town's trees are planted anew.
@@ -157,11 +173,12 @@ export function openAppView(parts: Parts) {
     if (over) return;
     over = true;
     last++;
-    clearTimeout(covering);
     covers = false;
     building = false;
     map.off('move', moved);
+    map.off('render', step);
     unwatch();
+    look.stop();
     map.setMaxPitch(lowest);
     widen(fovAt(0));
     endPiece();
@@ -181,26 +198,41 @@ export function openAppView(parts: Parts) {
     parts.giveUp();
   };
 
-  /** When the scene has faded in over the ground, and the wait for that. */
+  /** The scene hides the map whole. */
   let covers = false;
-  let covering: ReturnType<typeof setTimeout> | undefined;
-  const hidden = () => {
-    front?.hide();
-    clearTimeout(covering);
-    covering = undefined;
-    if (!covers) return;
-    covers = false;
+  const coversNow = (is: boolean) => {
+    if (is === covers) return;
+    covers = is;
+    if (is) marks.whole ??= performance.now();
     parts.onCover();
   };
-  const showing = () => {
-    if (map.getZoom() < LEAST_ZOOM) return hidden();
-    if (!standing || !front) return;
-    front.show();
-    covering ??= setTimeout(() => {
-      covers = true;
-      parts.onCover();
-    }, FADE_MS);
+  /** The visitor goes elsewhere: what is seen fades away as one picture. */
+  const hidden = () => {
+    front?.hide();
+    rising.reset();
+    coversNow(false);
   };
+  let stepped = 0;
+  /** With each frame of the map, whose blocks have said just before which tiles are to stand. */
+  function step() {
+    const now = performance.now();
+    const ms = Math.min(50, now - stepped);
+    stepped = now;
+    const together = !likeTheMap(useVisual.getState().visual);
+    const changes = rising.step({
+      ...{ zoom: map.getZoom(), ms, ready: standing, together },
+      complete:
+        full > 0 ||
+        (together ? near.every((tile) => outskirts!.settled(tile)) : !!outskirts?.resting),
+    });
+    if (rising.seen) {
+      marks.seen ??= now;
+      front!.show(true);
+    } else front?.hide();
+    coversNow(rising.whole === 1);
+    if (changes) map.triggerRepaint();
+  }
+  map.on('render', step);
 
   /** The tiles for the view as it is, or as the flight will end, nearest its middle first. */
   function surround() {
@@ -215,18 +247,35 @@ export function openAppView(parts: Parts) {
       0.6,
     );
     near = wanted.filter((tile) => distanceTo(tile, view) < NEAR_M);
-    outskirts?.want(wanted, rules(), parts.place(), useVisual.getState().visual);
+    const { visual } = useVisual.getState();
+    outskirts?.want(wanted, rules(), parts.place(), visual, weak() ? [] : near);
     settle();
   }
 
-  /** Shows the plain town once enough of it stands. */
+  /** The land round the place as far as it is seen, for both scenes. The town does not wait for it. */
+  let farAt: LonLat | undefined;
+  async function lookFar(to: LonLat) {
+    if (metres(farAt, to) <= MOVE_M) return;
+    farAt = to;
+    try {
+      const land = await fetchFarLand({ lon: to.lon, lat: to.lat, reachM: FAR_M });
+      if (farAt === to && !over) for (const scene of [front, back]) scene?.setFar(land);
+    } catch (error) {
+      console.warn('scene', error);
+      if (farAt === to) farAt = undefined;
+    }
+  }
+
+  /** Has the plain town drawn once some of the place stands. */
   function settle() {
     if (outskirts?.broken) return giveUp(outskirts.broken);
     onNews();
     // Without a view over a town there is none to wait for.
-    if (standing || !at || !outskirts || !near.length) return;
-    if (!near.every((tile) => outskirts!.settled(tile))) return;
+    if (!at || !outskirts || !near.length) return;
+    const all = near.every((tile) => outskirts!.settled(tile));
+    if (standing) return void (all && stood());
     if (!near.some(outskirts.stands)) {
+      if (!all) return;
       // Nothing of this town could be read: the map stands alone, and the page says so (`failing`).
       marks.error ??= [...outskirts.failed.values()][0];
       bar.say('');
@@ -242,8 +291,8 @@ export function openAppView(parts: Parts) {
       if (standing) return;
       standing = true;
       marks.plain = performance.now();
-      showing();
-      stood();
+      map.triggerRepaint();
+      settle();
     });
   }
 
@@ -253,10 +302,15 @@ export function openAppView(parts: Parts) {
       import('./outskirts'),
     ]);
     if (over) return;
-    outskirts = new Outskirts(Math.max(1, Math.min(4, spare)), parts.room);
-    outskirts.onChange = settle;
-    const limits = { ...parts.look, fine: parts.roomy && !weak() };
-    const scene = () => new TownScene(holder, map, viewOf, limits, giveUp);
+    outskirts = new Outskirts(Math.max(1, Math.min(4, spare)), parts.room, !!parts.terrain);
+    outskirts.onChange = () => {
+      settle();
+      // The next frame has the new tile come.
+      map.triggerRepaint();
+    };
+    outskirts.use(rising);
+    const limits = { ...parts.look, visual: look.visual, fine: parts.roomy && !weak() };
+    const scene = () => new TownScene(holder, map, viewOf, limits, rising, !!parts.terrain, giveUp);
     front = scene();
     if (!weak()) back = scene();
   })();
@@ -335,7 +389,8 @@ export function openAppView(parts: Parts) {
     [front, back] = [back!, gone];
     // The plain town may not stand yet: the full piece is there first, with what there is round it.
     standing = true;
-    showing();
+    front.show();
+    map.triggerRepaint();
     faded = afterFade().then(() => {
       if (over) return;
       gone.hide();
@@ -361,6 +416,7 @@ export function openAppView(parts: Parts) {
       outskirts!.use(front!.around);
     }
     surround();
+    if (parts.terrain) void lookFar(at);
     building = true;
     let quiet = '';
     try {
@@ -375,6 +431,7 @@ export function openAppView(parts: Parts) {
           ...{ id, ...at, sideM },
           ...(wanted && { rules: wanted }),
           ...(place && { place }),
+          ...(parts.terrain && { terrain: true }),
         };
         const piece = await tried(() => pieceOf(request), current);
         await faded;
@@ -470,11 +527,11 @@ export function openAppView(parts: Parts) {
     /** A flight to a view begins. */
     goingTo(view: View) {
       bound = view;
-      if (metresTo(view) > STAY_M || view.zoom < LEAST_ZOOM) {
+      if (metresTo(view) > STAY_M || view.zoom < NEAR_ZOOM) {
         hidden();
         standing = false;
       }
-      if (view.zoom >= LEAST_ZOOM) return void ask(view);
+      if (view.zoom >= NEAR_ZOOM) return void ask(view);
       leave();
     },
     /** The map has come to rest; `landed`, after such a flight or as the page opened. */
@@ -484,7 +541,7 @@ export function openAppView(parts: Parts) {
       bound = undefined;
       const view = viewOf();
       if (view.zoom < LEFT_ZOOM) return leave();
-      if (view.zoom < LEAST_ZOOM) return;
+      if (!isNear(view.zoom, rising.seen)) return;
       if (
         !at ||
         (!landed &&
@@ -492,8 +549,12 @@ export function openAppView(parts: Parts) {
       )
         void ask(view);
       else surround();
-      showing();
+      map.triggerRepaint();
     },
+    /** The plain town, for the hand-over of the blocks. */
+    town: rising,
+    /** None of the town by the view stands yet, and it is on its way. */
+    waiting: () => !!at && !standing && !none(),
     /** A piece is on its way or grows: frames are slow for that. */
     building: () => building,
     warm: () => void warm().catch((error: unknown) => last || console.warn('scene', error)),

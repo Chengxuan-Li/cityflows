@@ -161,7 +161,14 @@ export function* heightParts(city: CompiledCity, source: CityGeometry) {
   const terrain = createTerrain(
     source.terrain,
     source.context?.features,
-    source.terrain ? gradedGround(city, createTerrain(source.terrain, [], raw), raw) : raw,
+    source.terrain
+      ? ungradedAt(
+          source.groundMeets,
+          source.terrain,
+          raw,
+          gradedGround(city, createTerrain(source.terrain, [], raw), raw),
+        )
+      : raw,
   );
   yield;
   const water = waterUnder(features, !source.terrain, source.terrain ? terrain : undefined);
@@ -645,6 +652,25 @@ export function gradedGround(city: CompiledCity, bare: Terrain, raw: Float64Arra
     graded[cell] = raw[cell]! + Math.max(-bound, Math.min(bound, w * change));
   }
   return graded;
+}
+
+/** The graded ground, easing back to the bare one over `edgeM` inside the box and bare from its edge
+ * out (`CityGeometry.groundMeets`). */
+function ungradedAt(
+  box: CityGeometry['groundMeets'],
+  { originM, cellM, cols }: NonNullable<CityGeometry['terrain']>,
+  raw: Float64Array,
+  graded: Float64Array,
+  edgeM = 30,
+) {
+  if (!box) return graded;
+  return graded.map((h, i) => {
+    const x = originM.x + (i % cols) * cellM,
+      y = originM.y + Math.floor(i / cols) * cellM;
+    // The grid's lines lie on the edge to a few centimetres.
+    const inside = Math.min(x - box.min.x, box.max.x - x, y - box.min.y, box.max.y - y) - 0.5;
+    return raw[i]! + (h - raw[i]!) * Math.min(1, Math.max(0, inside / edgeM));
+  });
 }
 
 /**

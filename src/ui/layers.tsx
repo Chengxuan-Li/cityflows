@@ -1,99 +1,11 @@
 import { useMemo } from 'react';
 import { placeTrees } from '../render/vegetation';
 import { treeContext } from '../render/street';
-import type { LayerVisibility } from '../render/types';
 import { useAppStore } from './store';
 import { useVisual } from './lighting-store';
-import { PanelDisclosure } from './controls';
+import { LayerBox, LayerGroups } from './layer-groups';
+import type { Layer } from './show-layers';
 import { featureEnabled } from './features';
-
-type Layer = keyof LayerVisibility;
-
-const lower = (text: string) => text[0]!.toLowerCase() + text.slice(1);
-
-const labels: Partial<Record<Layer, string>> = {
-  basemap: 'Basemap',
-  terrain: 'Terrain',
-  context: 'Surroundings',
-  roadNames: 'Road names',
-  placeNames: 'Place names',
-  stopNames: 'Stops',
-  stationNames: 'Stations',
-  callouts: 'Callouts',
-  boundary: 'Boundary',
-  lineOverlay: 'Bus lines',
-  speedOverlay: 'Road speeds',
-  parkingOverlay: 'Parking',
-  useOverlay: 'Building use',
-  airportOverlay: 'Airport refs',
-  rail: 'Rail',
-  busStops: 'Bus stops',
-  busLines: 'Bus lines',
-  overheadLines: 'Overhead lines',
-  buildingDetails: 'Building details',
-  parkingStalls: 'Parking stalls',
-  parkedCars: 'Parked cars',
-  sidewalks: 'Sidewalks',
-  footways: 'Footways',
-  pedestrians: 'Pedestrians',
-  trees: 'Trees',
-  streetTrees: 'Street trees',
-  streetLights: 'Street lights',
-  signs: 'Signs',
-  curbs: 'Curbs',
-  markings: 'Lane markings',
-  roadClasses: 'Road classes',
-  vehicleClasses: 'Colour vehicles by class',
-  shadows: 'Grade shading',
-  places: 'Places',
-  connectors: 'Entrances and exits',
-  signals: 'Signals',
-  routes: 'Selected vehicle route',
-};
-
-/** TASK-531 (TASK-526 inventory): the Show page's groups, most used first; the label layers have their own. Road speeds, queues
- *  and parking occupancy are data views (Data); comparison road usage and disconnected roads sit
- *  with Compare and Validation (Develop). */
-const groups: { key: string; title: string; layers: Layer[] }[] = [
-  {
-    key: 'traffic',
-    title: 'Traffic',
-    layers: ['signals', 'parkedCars', 'vehicleClasses', 'routes'],
-  },
-  { key: 'people', title: 'People', layers: ['pedestrians', 'sidewalks', 'footways'] },
-  { key: 'transit', title: 'Transit', layers: ['rail', 'overheadLines', 'busStops', 'busLines'] },
-  {
-    key: 'nature',
-    title: 'Buildings and nature',
-    layers: ['context', 'buildingDetails', 'terrain', 'trees', 'streetTrees', 'basemap'],
-  },
-  {
-    key: 'labels',
-    title: 'Labels',
-    layers: ['roadNames', 'placeNames', 'stopNames', 'stationNames', 'callouts', 'boundary'],
-  },
-  // Plan v2 step 7: the 3D view's overlays, off by default; road speeds, parking and building use
-  // draw on the white model.
-  {
-    key: 'overlays',
-    title: 'Overlays',
-    layers: ['lineOverlay', 'speedOverlay', 'parkingOverlay', 'useOverlay', 'airportOverlay'],
-  },
-  { key: 'places', title: 'Places and entrances', layers: ['places', 'connectors'] },
-  {
-    key: 'roads',
-    title: 'Road details',
-    layers: [
-      'markings',
-      'curbs',
-      'signs',
-      'streetLights',
-      'parkingStalls',
-      'roadClasses',
-      'shadows',
-    ],
-  },
-];
 
 /** Which layers this city and view offer. */
 function useAvailable(): (layer: Layer) => boolean {
@@ -157,19 +69,9 @@ function useAvailable(): (layer: Layer) => boolean {
 
 /** A layer's checkbox. */
 export function LayerCheck({ layer, label }: { layer: Layer; label?: string }) {
-  const on = useAppStore((state) => state.layers[layer]);
-  const disabled = useAppStore((state) => layer === 'overheadLines' && !state.layers.rail);
-  return (
-    <label className="check-row">
-      <input
-        type="checkbox"
-        checked={on}
-        disabled={disabled}
-        onChange={() => useAppStore.getState().toggleLayer(layer)}
-      />
-      {label ?? labels[layer]}
-    </label>
-  );
+  const layers = useAppStore((state) => state.layers);
+  const { toggleLayer } = useAppStore.getState();
+  return <LayerBox {...{ layer, layers }} {...(label && { label })} onToggle={toggleLayer} />;
 }
 
 /** The Show page: what the map draws, in groups, each with a switch for all of its layers. */
@@ -188,79 +90,54 @@ export function ShowPage() {
   const { setLayers, toggleBelowGround, toggleBuildings, toggleExpanded } = useAppStore.getState();
   return (
     <section id="layers" className="show-page" aria-label="Map layers">
-      {groups.map(({ key, title, layers: all }) => {
-        const shown = all.filter(available);
-        // See below ground stays reachable in 3D when a city has no transit layer.
-        const extra = view3d && (key === 'transit' || (key === 'nature' && hasBuildings));
-        if (!shown.length && !extra) return null;
-        const on = shown.filter((layer) => layers[layer]).length;
-        return (
-          <PanelDisclosure
-            key={key}
-            open={Boolean(expanded[`show.${key}`])}
-            onToggle={() => toggleExpanded(`show.${key}`)}
-            title={title}
-            note={shown.length ? `${on} of ${shown.length}` : undefined}
-            sub={
-              shown.length
-                ? shown
-                    .map((layer, index) => (index ? lower(labels[layer]!) : labels[layer]))
-                    .join(', ')
-                : '3D view'
-            }
-            trailing={
-              shown.length > 0 && (
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label={`All ${title.toLowerCase()} layers`}
-                  checked={on > 0}
-                  onChange={() =>
-                    setLayers(Object.fromEntries(shown.map((layer) => [layer, on === 0])))
-                  }
-                />
-              )
-            }
-          >
-            {shown.map((layer) => (
-              <LayerCheck key={layer} layer={layer} />
-            ))}
-            {key === 'traffic' && view3d && hasAirside && (
-              <label className="check-row">
-                <input
-                  type="checkbox"
-                  checked={visual.dropLines}
-                  onChange={(event) => setVisual({ dropLines: event.currentTarget.checked })}
-                />
-                Aircraft drop lines
-              </label>
-            )}
-            {key === 'transit' && view3d && (
-              <label className="check-row">
-                <input
-                  type="checkbox"
-                  aria-label="See below ground"
-                  checked={belowGround}
-                  onChange={toggleBelowGround}
-                />
-                See below ground
-                <small>Tunnels, stations</small>
-              </label>
-            )}
-            {key === 'nature' && view3d && hasBuildings && (
-              <label className="check-row">
-                <input
-                  type="checkbox"
-                  checked={buildings}
-                  disabled={!layers.context}
-                  onChange={toggleBuildings}
-                />
-                Buildings
-              </label>
-            )}
-          </PanelDisclosure>
-        );
-      })}
+      <LayerGroups
+        layers={layers}
+        available={available}
+        expanded={(key) => Boolean(expanded[`show.${key}`])}
+        onExpand={(key) => toggleExpanded(`show.${key}`)}
+        onChange={setLayers}
+        extra={(key) => ({
+          // See below ground stays reachable in 3D when a city has no transit layer.
+          alone: view3d && (key === 'transit' || (key === 'nature' && !!hasBuildings)),
+          content: (
+            <>
+              {key === 'traffic' && view3d && hasAirside && (
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={visual.dropLines}
+                    onChange={(event) => setVisual({ dropLines: event.currentTarget.checked })}
+                  />
+                  Aircraft drop lines
+                </label>
+              )}
+              {key === 'transit' && view3d && (
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    aria-label="See below ground"
+                    checked={belowGround}
+                    onChange={toggleBelowGround}
+                  />
+                  See below ground
+                  <small>Tunnels, stations</small>
+                </label>
+              )}
+              {key === 'nature' && view3d && hasBuildings && (
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={buildings}
+                    disabled={!layers.context}
+                    onChange={toggleBuildings}
+                  />
+                  Buildings
+                </label>
+              )}
+            </>
+          ),
+        })}
+      />
       <p className="panel-hint">Road speeds, queues and parking occupancy are in Data.</p>
     </section>
   );

@@ -35,7 +35,7 @@ class FakeScene {
 const news: string[] = [];
 vi.mock('../../src/earth/scene/town-scene', () => ({ TownScene: FakeScene }));
 vi.mock('../../src/earth/scene/bar', () => ({
-  wireBar: () => ({ say: (text: string) => news.push(text), remove() {} }),
+  wireBar: () => ({ say: (text: string) => news.push(text), prepare() {}, remove() {} }),
 }));
 vi.mock('../../src/earth/scene/wire', () => ({
   pieceReceiver: () => (message: object) => message,
@@ -74,13 +74,13 @@ class FakeWorker {
       else if (pieces === 'build') this.onmessage?.({ data: { type: 'built', ms: {} } });
       return;
     }
-    const { tile, version } = request;
+    const { tile, version, fine } = request;
     if (tiles === 'fail') this.heard.message!({ data: { type: 'failed', tile, error: 'offline' } });
     else if (tiles === 'die') this.heard.error!({ message: 'no script' });
     else {
       const made = { tile, bytes: 1e6 };
       const frame = { lon: 0, lat: 0 };
-      this.heard.message!({ data: { type: 'built', made, frame, ms: [0, 0], version } });
+      this.heard.message!({ data: { type: 'built', made, frame, ms: [0, 0], version, fine } });
     }
   }
 }
@@ -108,7 +108,17 @@ async function open(options: { weak?: boolean } = {}) {
   const giveUp = vi.fn();
   const widened = vi.fn();
   const onCover = vi.fn();
+  let draws = false;
   const map = {
+    /** One frame soon, as MapLibre has them. */
+    triggerRepaint() {
+      if (draws) return;
+      draws = true;
+      setTimeout(() => {
+        draws = false;
+        for (const does of heard.render ?? []) does();
+      }, 16);
+    },
     getZoom: () => view.zoom,
     getMaxPitch: () => 82,
     setMaxPitch() {},
@@ -144,6 +154,7 @@ async function open(options: { weak?: boolean } = {}) {
   const move = (to: Partial<View>) => {
     view = { ...view, ...to };
     for (const does of heard.move ?? []) does();
+    map.triggerRepaint();
   };
   return {
     app,
@@ -151,7 +162,7 @@ async function open(options: { weak?: boolean } = {}) {
     widened,
     onCover,
     move,
-    listens: () => (heard.move ?? []).length,
+    listens: () => [heard.move, heard.render].flatMap((all) => all ?? []).length,
     async land(at: View) {
       app.goingTo(at);
       move({ ...at, zoom: 8 });
@@ -285,7 +296,7 @@ describe('the town in the app’s scene', () => {
     expect(shown()).toBe(0);
   });
 
-  it('covers the ground once it has faded in, and no more as it goes', async () => {
+  it('comes at the zoom of the page’s own buildings, covers the ground once it is whole, and goes', async () => {
     const { app, land, move, onCover } = await open();
     app.goingTo(FREIBURG);
     await quiet();
@@ -293,9 +304,22 @@ describe('the town in the app’s scene', () => {
     await land(FREIBURG);
     expect(app.covers).toBe(true);
     expect(onCover).toHaveBeenCalledOnce();
-    move({ zoom: 13 });
-    expect(app.covers).toBe(false);
+    // Nothing to and fro between the two limits.
+    move({ zoom: 14.1 });
+    await quiet();
+    expect(app.covers).toBe(true);
+    move({ zoom: 13.9 });
+    await vi.advanceTimersByTimeAsync(100);
+    expect([app.covers, shown()]).toEqual([false, 1]);
+    await quiet();
+    expect(shown()).toBe(0);
     expect(onCover).toHaveBeenCalledTimes(2);
+    move({ zoom: 14.1 });
+    await quiet();
+    expect(shown()).toBe(0);
+    move({ zoom: 14.3 });
+    await quiet();
+    expect([app.covers, shown()]).toEqual([true, 1]);
   });
 
   it('has its origin where the visitor is, where there is no full piece', async () => {

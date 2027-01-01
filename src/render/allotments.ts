@@ -9,7 +9,7 @@ import {
   unionD,
 } from 'clipper2-ts';
 import Flatbush from 'flatbush';
-import { pointInPolygon, segmentDistance } from '../geo/polyline';
+import { pointInPolygon, preparePolygon, segmentDistance } from '../geo/polyline';
 import { createRandom, type Random } from '../geo/random';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
@@ -270,8 +270,9 @@ function perimeter(wound: Vec2[][], obstacles: AllotmentObstacles, rng: Random) 
   const near = (points: readonly Vec2[], pad: number) =>
     points.some((p) => p.x >= x0 - pad && p.x <= x1 + pad && p.y >= y0 - pad && p.y <= y1 + pad);
   const lines = obstacles.lines.filter(({ line, halfM }) => near(line, halfM + 5));
-  const areas = (obstacles.areas ?? []).filter((ring) => near(ring, 2));
-  const buildings = obstacles.buildings.filter((ring) => near(ring, 2));
+  const solid = [...(obstacles.areas ?? []), ...obstacles.buildings]
+    .filter((ring) => near(ring, 2))
+    .map((ring) => preparePolygon(ring));
   // The entrances: where a line crosses the boundary, open by its half width and a bit.
   const gates: { at: Vec2; radius: number }[] = [];
   for (const { line, halfM } of lines)
@@ -296,8 +297,7 @@ function perimeter(wound: Vec2[][], obstacles: AllotmentObstacles, rng: Random) 
         if (segmentDistance(p, line[k - 1]!, line[k]!) < halfM + pad) return true;
       return false;
     }) &&
-    !areas.some((ring) => pointInPolygon(p, ring)) &&
-    !buildings.some((ring) => pointInPolygon(p, ring));
+    !solid.some((inside) => inside(p));
   const along = (inset: number, pad: number) => {
     const found: [Vec2, Vec2][] = [];
     const test = ok(pad);

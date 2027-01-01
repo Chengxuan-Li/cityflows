@@ -3,6 +3,8 @@ import type { VisualSettings } from '../../render/lighting';
 import { TILE_Z, type Rules, type TileId } from '../contract';
 import { rulesFor } from '../rules/regional';
 import { createTiles } from '../tiles';
+import { Elevation } from '../tiles/elevation';
+import { readTown, tileLand } from './land';
 import { buffersOf, plainTile, type PlainTile } from './plain';
 import { EARTH_M, EXTENT, WORLD } from './streets/facts';
 import { osmOf } from './streets/osm';
@@ -16,8 +18,12 @@ export interface PlainRequest {
   rules?: Rules;
   /** Where the visitor's place is, for a tile that does not say it. */
   place?: { country?: string; subdivision?: string; region?: string };
+  /** With what stands on the roofs. */
+  fine: boolean;
   /** What the trees are planted and coloured by. Absent: a new visitor's. */
   look?: VisualSettings;
+  /** The ground has its heights. */
+  terrain?: boolean;
 }
 export type PlainReply =
   | {
@@ -28,6 +34,7 @@ export type PlainReply =
       ms: [read: number, build: number];
       /** As it was asked with. */
       version: string;
+      fine: boolean;
     }
   | { type: 'failed'; tile: TileId; error: string };
 
@@ -38,13 +45,15 @@ const scope = self as unknown as {
 // The land of the streets' tiles has the woods.
 const tiles = createTiles({ woods: false });
 void warmStreets();
+/** The tiles of the ground are four times as large as those of the town. */
+const elevation = new Elevation(undefined, undefined, 9);
 
 const regionOf = ({ country, subdivision }: NonNullable<PlainRequest['place']> = {}) => ({
   ...(country && { country }),
   ...(subdivision && { subdivision }),
 });
 
-async function build({ tile, version, rules, place, look }: PlainRequest) {
+async function build({ tile, version, rules, place, look, fine, terrain }: PlainRequest) {
   const { x, y } = tile;
   const box = {
     minX: x * EXTENT,
@@ -53,7 +62,11 @@ async function build({ tile, version, rules, place, look }: PlainRequest) {
     maxY: (y + 1) * EXTENT,
   };
   const asked = performance.now();
-  const [facts, read] = await Promise.all([readFacts(box), tiles.fetchTile(TILE_Z, x, y)]);
+  const [facts, read, heights] = await Promise.all([
+    readFacts(box),
+    tiles.fetchTile(TILE_Z, x, y),
+    terrain ? readTown(elevation, box) : undefined,
+  ]);
   const start = performance.now();
   // As the page's own drawing (page/main.ts `withCountry`).
   const features = read.country ? read : { ...read, ...regionOf(place) };
@@ -71,6 +84,8 @@ async function build({ tile, version, rules, place, look }: PlainRequest) {
         { lon, lat },
       ),
     look,
+    fine,
+    heights && tileLand(tile, heights),
   );
   scope.postMessage(
     {
@@ -79,6 +94,7 @@ async function build({ tile, version, rules, place, look }: PlainRequest) {
       frame: { lon, lat },
       ms: [Math.round(start - asked), Math.round(performance.now() - start)],
       version,
+      fine,
     },
     buffersOf(made),
   );
