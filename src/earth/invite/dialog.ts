@@ -6,9 +6,8 @@ import type { Place } from '../page/address';
 import { AWAY_KM, awayKm } from '../page/arrival';
 import { copied } from '../page/copy';
 import { nameToTell, placeToTell } from '../page/place-words';
-import type { Whose } from '../page/whose';
+import type { Origin, Whose } from '../page/whose';
 import { agentPrompt } from '../rules';
-import { basisOf } from '../rules/origin';
 import { readAnswer } from './answer';
 import { creditLine } from './credit';
 import { RULES_OFFER, rulesIssue } from './issue';
@@ -18,9 +17,11 @@ export interface PageRules {
   /** The rules on screen. */
   shown(): Rules | undefined;
   /** Whose they are, by where they came from. */
-  told(): { whose: Whose } | undefined;
-  /** Sets rules as the panel does. */
-  apply(rules: Rules): void;
+  told(): { whose: Whose; origin: Origin } | undefined;
+  /** What they were made from, for a proposal of them. */
+  basis(): string | undefined;
+  /** Sets rules as the panel does, made from that. */
+  apply(rules: Rules, basis?: string): void;
   /** The buildings in view that the last change drew otherwise. */
   counted(): { changed: number; counting: boolean; atLeast?: true } | undefined;
   /** What the address holds of them: nothing while they are the place's own. */
@@ -122,6 +123,8 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
     opened?.name !== place()?.name || (!!opened && awayKm(opened.at, at()) > AWAY_KM);
   /** What the rules in the prompt were made from: an answer to it does not say. */
   let basis: string | undefined;
+  /** The last thing pasted was an answer: its proposal shows whenever pasted rules are on screen. */
+  let answered = false;
   let looking: ReturnType<typeof setInterval> | undefined;
 
   function setDone(done: boolean) {
@@ -134,7 +137,8 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
     if (!now) return;
     const chosen = place();
     // Opened again over an answer, the prompt still goes back to what that was made from.
-    basis = basisOf(now) ?? (isElsewhere() ? undefined : basis);
+    basis = rules.basis();
+    answered = false;
     opened = { name: chosen?.name, at: at() };
     prompt.value = agentPrompt(placeToTell(chosen, at()), now);
     paste.value = '';
@@ -149,6 +153,7 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
   }
 
   function read() {
+    answered = false;
     const answer = readAnswer(paste.value);
     part('refusal').replaceChildren();
     paste.ariaInvalid = `${!answer.ok}`;
@@ -166,13 +171,13 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
       part('refusal').append('Not used. Nothing has changed.', list);
       return;
     }
-    rules.apply(answer.rules);
+    rules.apply(answer.rules, basis);
     if (!rules.inAddress()) {
       setDone(false);
       part('refusal').append('These are the rules this place has already.');
       return;
     }
-    setDone(true);
+    answered = true;
     look();
     part('result').scrollIntoView({ block: 'nearest' });
   }
@@ -185,9 +190,13 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
     dialog.style.setProperty('--credits', `${credits}px`);
     const chosen = place();
     const now = rules.shown();
-    // Back at the place's own rules there is nothing to propose.
-    if (part('done').hidden || !now || !rules.inAddress()) return setDone(false);
-    part('name').textContent = creditLine(rules.told()!.whose);
+    const told = rules.told();
+    // Back at the rules before the answer, by a reset or undone, there is nothing to propose; with
+    // the answer redone there is again.
+    const proposes = answered && told?.origin === 'pasted' && !!now;
+    setDone(proposes);
+    if (!proposes) return;
+    part('name').textContent = creditLine(told.whose);
     const count = rules.counted();
     const buildings = count?.changed === 1 ? 'building' : 'buildings';
     part('count').textContent = !count
@@ -197,7 +206,7 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
         : `${count.atLeast ? 'At least ' : ''}${count.changed.toLocaleString('en')} ${buildings} changed in view`;
     const issue = rulesIssue({
       ...{ place: chosen, at: at(), rules: now, link: link() },
-      basis: basisOf(now) ?? basis,
+      basis: rules.basis(),
     });
     const propose = part<HTMLAnchorElement>('propose');
     propose.href = issue.url;
@@ -224,6 +233,7 @@ export function wireInvitations({ panel, rules, place, at, link }: Parts) {
   // The box holds the pasted text once the event is over.
   paste.addEventListener('paste', () => setTimeout(read));
   part('again').addEventListener('click', () => {
+    answered = false;
     setDone(false);
     paste.value = '';
     paste.focus();

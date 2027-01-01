@@ -10,6 +10,16 @@ import { isChangeOf, sameValues, type Origin } from './whose';
  * by while the first tile is fetched and the camera flies. */
 const PATIENCE_MS = 1000;
 
+/** What the page knows of the rules on screen. */
+export interface RulesState {
+  /** The visitor's, while they differ from the place's. */
+  changed?: Rules;
+  /** Where the rules on screen came from; `link` until the place's own are known. */
+  origin: Origin;
+  /** What pasted rules were made from, where the visitor's agent was told of a set with a credit. */
+  basis?: string;
+}
+
 type Codes = Pick<Place, 'country' | 'subdivision'>;
 
 interface Options {
@@ -22,13 +32,12 @@ interface Options {
   onNews(): void;
 }
 
-export class PlaceRules {
+export class PlaceRules implements RulesState {
   /** The place's own rules, once its country and region are known, or known not to be found. */
   own?: Rules;
-  /** The visitor's, while they differ from the place's. */
   changed?: Rules;
-  /** Where the rules on screen came from; `link` until the place's own are known. */
   origin: Origin = 'place';
+  basis?: string;
   private choice = 0;
   /** Until this is done no tile is to be built. */
   private ready: Promise<void> = Promise.resolve();
@@ -40,12 +49,18 @@ export class PlaceRules {
     return this.changed && encodeRules(this.changed);
   }
 
+  get state(): RulesState {
+    const { changed, origin, basis } = this;
+    return { changed, origin, basis };
+  }
+
   /** A place was chosen; `link` is what `inAddress` gave when the address was written. */
   choose(at: { lon: number; lat: number }, place?: Place, link?: string) {
     const mine = ++this.choice;
     this.own = undefined;
     this.changed = (link && decodeRules(link)) || undefined;
     this.origin = this.changed ? 'link' : 'place';
+    this.basis = undefined;
     if (this.changed) this.options.setRules(this.changed);
     const settled = this.settle(mine, at, place);
     this.ready = this.changed ? Promise.resolve() : settled;
@@ -53,12 +68,17 @@ export class PlaceRules {
   }
 
   /** The visitor's rules now: a step of the panel, which leaves them whose they were, or a set
-   * that was `pasted`. */
-  change(rules: Rules, pasted = false) {
-    this.changed = this.own && sameValues(rules, this.own) ? undefined : rules;
-    if (!this.changed) this.origin = 'place';
-    else if (pasted) this.origin = 'pasted';
-    this.options.setRules(this.changed ?? rules);
+   * that was `pasted`, and its basis. */
+  change(rules: Rules, pasted?: Pick<RulesState, 'basis'>) {
+    if (this.own && sameValues(rules, this.own)) this.show({ origin: 'place' });
+    else if (pasted) this.show({ changed: rules, origin: 'pasted', basis: pasted.basis });
+    else this.show({ ...this.state, changed: rules });
+  }
+
+  /** Exactly a state that was on screen at this place. */
+  show({ changed, origin, basis }: RulesState) {
+    Object.assign(this, { changed, origin, basis });
+    this.options.setRules(changed ?? this.own!);
     this.options.onNews();
   }
 

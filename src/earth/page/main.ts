@@ -266,6 +266,8 @@ const rules = wireRules({
     element<HTMLInputElement>('words').value = '';
     choices.hidden = true;
   },
+  keys: window,
+  atTown: () => document.body.dataset.at === 'town',
 });
 const detailOf = (distanceM: number) =>
   small || distanceM > guard.load.townReachM ? ('light' as const) : ('town' as const);

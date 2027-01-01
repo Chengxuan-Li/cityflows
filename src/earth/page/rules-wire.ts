@@ -1,5 +1,6 @@
-/** The rules on the page: the panel at the side, the count of what a change redrew, and what the
- * address holds of them. main.ts gives it the page's parts and tells it what happens. */
+/** The rules on the page: the panel at the side, the count of what a change redrew, the way back to
+ * the states before, and what the address holds of them. main.ts gives it the page's parts and tells
+ * it what happens. */
 import './rules-wire.css';
 import {
   tileKey,
@@ -9,6 +10,7 @@ import {
   type Rules,
   type StreamChange,
 } from '../contract';
+import { basisOf } from '../rules/origin';
 import { mountRulesPanel, type RulesPanel } from '../rules/panel';
 import { isPacked } from '../tiles/packed';
 import { countryAt } from '../tiles/remote';
@@ -19,6 +21,8 @@ import { copied } from './copy';
 import { tilesInView } from './footprint';
 import { buildingsOf, groundInView } from './in-view';
 import { PlaceRules } from './place-rules';
+import { RulesHistory } from './rules-history';
+import { undoKey } from './undo-keys';
 import { sameValues, whose } from './whose';
 
 /** The address follows a dragged slider when it rests: browsers refuse too many changes of it. */
@@ -44,6 +48,10 @@ interface Parts {
   onRules(own?: Rules, changed?: Rules): void;
   /** The visitor has moved away from the place by hand: it is not the page's any more. */
   onLeft(): void;
+  /** Where the page's keys are heard. */
+  keys: EventTarget;
+  /** Whether the page shows a town: from the globe a change would not be seen. */
+  atTown(): boolean;
 }
 
 const markup = `
@@ -52,6 +60,11 @@ const markup = `
       Change the rules
     </button>
     <button type="button" class="side-link">Copy link</button>
+    <div class="side-history">
+      <button type="button" class="side-undo" aria-keyshortcuts="Control+Z Meta+Z" disabled>Undo</button>
+      <button type="button" class="side-redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Redo</button>
+      <p class="side-done" role="status"></p>
+    </div>
     <p class="side-count" role="status"></p>
     <p class="side-mapped"></p>
     <p class="side-name"></p>
@@ -69,7 +82,7 @@ const middleAt = ({ middles }: Buildings, i: number) => ({
 const buildings = (n: number) => `${n.toLocaleString('en')} building${n === 1 ? '' : 's'}`;
 
 export function wireRules(parts: Parts) {
-  const { element, camera, setRules, keepAddress, link, onRules, onLeft } = parts;
+  const { element, camera, setRules, keepAddress, link, onRules, onLeft, keys, atTown } = parts;
   element.innerHTML = markup;
   const part = <T extends HTMLElement>(name: string) => element.querySelector<T>(`.side-${name}`)!;
   const count = new ChangeCount();
@@ -78,6 +91,8 @@ export function wireRules(parts: Parts) {
   let given: Rules | undefined;
   /** Whether the next change is a new one, and not the next step of a dragged slider. */
   let fresh = true;
+  /** The changes at this place, once its own rules are known. */
+  let history: RulesHistory | undefined;
   /** Where the rules' place was chosen. */
   let chosenAt: { lon: number; lat: number } | undefined;
 
@@ -95,6 +110,7 @@ export function wireRules(parts: Parts) {
       return;
     }
     const now = changed ?? own;
+    history ??= new RulesHistory(rules.state, own);
     if (!given) {
       given = now;
       if (panel) panel.set(now);
@@ -159,27 +175,89 @@ export function wireRules(parts: Parts) {
   }
 
   let resting: ReturnType<typeof setTimeout> | undefined;
-  function change(next: Rules, pasted = false) {
+  /** `did` is what the step is called; else it is called by what it changed. */
+  function change(next: Rules, pasted?: { basis?: string }, did?: string) {
+    const more = !fresh;
     if (fresh) count.begin();
     fresh = false;
     count.want(next.version);
     rules.change(next, pasted);
+    history?.add(rules.state, { more, did });
+    tellHistory();
     tellCount();
+    keepSoon();
+  }
+  function keepSoon() {
     clearTimeout(resting);
     resting = setTimeout(keepAddress, REST_MS);
   }
   // A slider let go, a colour chosen, a button pressed: the panel has told of it by now.
-  for (const type of ['change', 'click']) part('body').addEventListener(type, () => (fresh = true));
+  for (const type of ['change', 'click', 'keyup'])
+    part('body').addEventListener(type, () => (fresh = true));
+  // A slider tells of a change at each repeat of a key that is held: together they are one, like a drag.
+  part('body').addEventListener('keydown', (event) => {
+    const { repeat, key, target } = event as KeyboardEvent;
+    if (repeat && /^(Arrow|Page)/.test(key) && (target as HTMLInputElement).type === 'range')
+      fresh = false;
+  });
+
+  const undo = part<HTMLButtonElement>('undo');
+  const redo = part<HTMLButtonElement>('redo');
+  function tellHistory(done = '') {
+    undo.disabled = !history?.canUndo;
+    redo.disabled = !history?.canRedo;
+    part('history').toggleAttribute('data-none', undo.disabled && redo.disabled);
+    part('done').textContent = done;
+  }
+  /** One step back or forth: a change like any other for the count, the town and the address. */
+  function go(way: 'undo' | 'redo') {
+    const step = history?.[way]();
+    if (!step) return false;
+    fresh = true;
+    given = step.state.changed ?? rules.own!;
+    count.begin();
+    count.want(given.version);
+    setPanel(given);
+    rules.show(step.state);
+    tellHistory(`${way === 'undo' ? 'Undone' : 'Redone'}: ${step.did}`);
+    tellCount();
+    keepSoon();
+    return true;
+  }
+  /** The panel makes its controls anew: the keyboard stays at the one it was at. */
+  function setPanel(next: Rules) {
+    const controls = () => [
+      ...part('body').querySelectorAll<HTMLElement>('input, button, summary'),
+    ];
+    const at = controls().findIndex((control) => control.matches(':focus'));
+    panel!.set(next);
+    if (at >= 0) controls()[at]?.focus({ preventScroll: true });
+  }
+  for (const [way, button, other] of [
+    ['undo', undo, redo],
+    ['redo', redo, undo],
+  ] as const)
+    button.addEventListener('click', () => {
+      // At the end of the way the keyboard goes on from the other button, not from nowhere.
+      if (go(way) && button.disabled) other.focus();
+    });
+  keys.addEventListener('keydown', (event) => {
+    const way = undoKey(event as KeyboardEvent);
+    if (way && atTown() && go(way)) event.preventDefault();
+  });
 
   /** Rules from elsewhere than the panel's controls: a change of its own, which the panel then
    * shows and its own reset goes back to. */
-  function apply(next: Rules) {
+  function apply(next: Rules, basis?: string, did = 'pasted rules') {
     fresh = true;
     given = undefined;
-    change(next, true);
+    change(next, { basis }, did);
     fresh = true;
   }
-  part('own').addEventListener('click', () => rules.own && apply(rules.own));
+  part('own').addEventListener(
+    'click',
+    () => rules.own && apply(rules.own, undefined, 'reset to the place’s rules'),
+  );
   part('open').addEventListener('click', () => {
     const open = element.toggleAttribute('data-open');
     part('open').ariaExpanded = `${open}`;
@@ -199,7 +277,10 @@ export function wireRules(parts: Parts) {
     chosenAt = at;
     clearTimeout(resting);
     count.clear();
+    history = undefined;
+    fresh = true;
     rules.choose(at, place, inAddress);
+    tellHistory();
     tellCount();
   }
   const isAway = (view: { lon: number; lat: number }) =>
@@ -241,12 +322,18 @@ export function wireRules(parts: Parts) {
     shown: (): Rules | undefined => rules.changed ?? rules.own,
     /** The rules on screen, or the place's own, and whose they are. */
     told(this: void, before = false) {
-      const { own, changed, origin } = rules;
+      const { own, changed, origin: from } = rules;
       if (!own) return undefined;
       const now = before ? own : (changed ?? own);
-      return { rules: now, whose: whose(now, now === own ? 'place' : origin, own) };
+      const origin = now === own ? 'place' : from;
+      return { rules: now, origin, whose: whose(now, origin, own) };
     },
-    apply,
+    /** What the rules on screen were made from, for a proposal of them. */
+    basis() {
+      const now = rules.changed ?? rules.own;
+      return now && (basisOf(now) ?? rules.basis);
+    },
+    apply: (next: Rules, basis?: string) => apply(next, basis),
     /** What the last change did to the buildings in view; none before the first one here. */
     counted,
   };
