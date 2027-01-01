@@ -50,6 +50,12 @@ export interface Step {
   did: string;
 }
 
+/** A history as it goes to the page that opens next in this tab. */
+export interface KeptHistory {
+  steps: Step[];
+  at: number;
+}
+
 export class RulesHistory {
   private readonly steps: Step[];
   /** The one on screen. */
@@ -57,12 +63,18 @@ export class RulesHistory {
   /** The one that the last change began with. */
   private from = 0;
 
-  /** `first` is what the place was opened with, `own` its own rules. */
+  /** `first` is what the place was opened with, `own` its own rules; `kept` goes on from another page's. */
   constructor(
     first: RulesState,
     private readonly own: Rules,
+    kept?: KeptHistory,
   ) {
-    this.steps = [{ state: first, did: '' }];
+    this.steps = kept?.steps ?? [{ state: first, did: '' }];
+    this.from = this.at = kept?.at ?? 0;
+  }
+
+  get kept(): KeptHistory {
+    return { steps: this.steps, at: this.at };
   }
 
   get canUndo() {
