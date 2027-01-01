@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CityFlows A2 host check</title>
+    <style>
+      body {
+        font:
+          14px/1.4 system-ui,
+          sans-serif;
+        margin: 16px;
+        color: #1d1d1f;
+      }
+      pre {
+        white-space: pre-wrap;
+        background: #f5f5f7;
+        padding: 12px;
+        border-radius: 8px;
+        font-size: 12px;
+      }
+      button {
+        font: inherit;
+        padding: 6px 12px;
+        margin-right: 8px;
+      }
+      .ok {
+        color: #1a7f37;
+      }
+      .bad {
+        color: #c41e3a;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 style="font-size: 18px">CityFlows A2: host and device check</h1>
+    <p>
+      Reads a few tiles from this host the way the map page does and reports what the host and this
+      device did. It takes about 20 seconds. Then press Copy and paste the text, or take a
+      screenshot.
+    </p>
+    <p>
+      <button id="run">Run again</button><button id="copy">Copy</button><span id="state"></span>
+    </p>
+    <pre id="out"></pre>
+    <script>
+      const out = document.getElementById('out');
+      const state = document.getElementById('state');
+      const lines = [];
+      const say = (s, cls) => {
+        lines.push(s);
+        out.textContent = lines.join('\n');
+      };
+      const q = new URLSearchParams(location.search);
+      const base = new URL(q.get('tiles') || './tiles/a2/', location.href);
+      const [lon, lat] = (q.get('look') || '8.457,50.232').split(',').map(Number);
+      const pick = (h, ks) => ks.map((k) => `${k}=${h.get(k) ?? '-'}`).join(' ');
+
+      async function timed(url, init) {
+        const t = performance.now();
+        try {
+          const r = await fetch(url, init);
+          const body = new Uint8Array(await r.arrayBuffer());
+          return { r, bytes: body.length, ms: Math.round(performance.now() - t) };
+        } catch (e) {
+          return { error: String(e), ms: Math.round(performance.now() - t) };
+        }
+      }
+      function tileOf(z) {
+        const n = 2 ** z,
+          rad = (lat * Math.PI) / 180;
+        return {
+          z,
+          x: Math.floor(((lon + 180) / 360) * n),
+          y: Math.floor(((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n),
+        };
+      }
+
+      async function run() {
+        lines.length = 0;
+        state.textContent = ' running...';
+        say(`time ${new Date().toISOString()}`);
+        say(`page ${location.origin}${location.pathname}`);
+        say(`tiles ${base.href}`);
+        say(`browser ${navigator.userAgent}`);
+        const c = navigator.connection;
+        say(
+          `device memory ${navigator.deviceMemory ?? '?'} GB, cores ${navigator.hardwareConcurrency ?? '?'}, ` +
+            `network ${c ? `${c.effectiveType} ${c.downlink} Mbit/s rtt ${c.rtt} ms` : '?'}`,
+        );
+
+        // WebGL: what the 3D view needs.
+        const gl = document.createElement('canvas').getContext('webgl2');
+        if (!gl) say('WEBGL2: NOT AVAILABLE (the 3D view cannot draw)');
+        else {
+          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          say(
+            `webgl2 ${dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)}`,
+          );
+          say(
+            `  max texture ${gl.getParameter(gl.MAX_TEXTURE_SIZE)}, vertex textures ${gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS)}, ` +
+              `float linear ${!!gl.getExtension('OES_texture_float_linear')}, color float ${!!gl.getExtension('EXT_color_buffer_float')}, ` +
+              `parallel compile ${!!gl.getExtension('KHR_parallel_shader_compile')}`,
+          );
+        }
+
+        // The release.
+        const cur = await timed(new URL('current.json', base), { cache: 'no-cache' });
+        if (!cur.r) return say(`current.json FAILED: ${cur.error}`);
+        say(
+          `current.json ${cur.r.status} in ${cur.ms} ms  ${pick(cur.r.headers, ['content-type', 'cache-control', 'cf-cache-status', 'server'])}`,
+        );
+        const current = await (
+          await fetch(new URL('current.json', base), { cache: 'no-cache' })
+        ).json();
+        const relUrl = new URL(current.release, base);
+        const rel = await (await fetch(relUrl)).json();
+        say(
+          `release ${current.release}: ${rel.packs.length} packs, traffic ${rel.join?.traffic ? rel.join.traffic.path : 'none'}`,
+        );
+
+        // The pack under the look point.
+        const within = (s) => {
+          const [z, x, y] = s.split('-').map(Number);
+          const t = tileOf(z);
+          return t.x === x && t.y === y;
+        };
+        const pack = rel.packs.find((p) => within(p.shard)) ?? rel.packs[0];
+        say(`pack at ${lon},${lat}: ${pack.path}`);
+        const pj = await timed(new URL(`${pack.path}pack.json`, base));
+        say(`pack.json ${pj.r ? pj.r.status : 'FAILED ' + pj.error} in ${pj.ms} ms`);
+        const file = await (await fetch(new URL(`${pack.path}pack.json`, base))).json();
+
+        // Range reads, one per key layer: 206 with a Content-Range is what the page needs.
+        const totals = {};
+        for (const name of ['terrain-heights', 'ground', '3d', 'vegetation', 'coarse']) {
+          const a = file.archives[name];
+          if (!a) {
+            say(`${name}: not in this pack`);
+            continue;
+          }
+          const res = await timed(new URL(`${pack.path}${a.file}`, base), {
+            headers: { Range: 'bytes=0-16383' },
+          });
+          if (!res.r) {
+            say(`${name} range read FAILED: ${res.error}`, 'bad');
+            continue;
+          }
+          const okRange = res.r.status === 206 && res.bytes === 16384;
+          totals[name] = Number((res.r.headers.get('content-range') || '').split('/')[1]) || 0;
+          say(
+            `${name.padEnd(16)} ${res.r.status} ${res.bytes} B in ${res.ms} ms ${okRange ? 'ok' : 'PROBLEM'}  ` +
+              pick(res.r.headers, [
+                'content-range',
+                'content-type',
+                'content-encoding',
+                'cf-cache-status',
+              ]),
+          );
+        }
+
+        // A burst like the page's first seconds: 60 range reads, 8 at a time.
+        const g = file.archives.ground;
+        if (g) {
+          const counts = {};
+          let done = 0,
+            bytes = 0;
+          const t0 = performance.now();
+          const size = totals.ground || 2e7;
+          const jobs = Array.from({ length: 60 }, (_, i) =>
+            Math.floor((((i * 7919) % 997) / 997) * Math.max(1, size - 300000)),
+          );
+          async function worker() {
+            while (jobs.length) {
+              const at = jobs.shift();
+              const res = await timed(new URL(`${pack.path}${g.file}`, base), {
+                headers: { Range: `bytes=${at}-${at + 262143}` },
+              });
+              const k = res.r ? res.r.status : 'error';
+              counts[k] = (counts[k] ?? 0) + 1;
+              done++;
+              bytes += res.bytes ?? 0;
+              state.textContent = ` burst ${done}/60`;
+            }
+          }
+          await Promise.all(Array.from({ length: 8 }, worker));
+          const s = (performance.now() - t0) / 1000;
+          say(
+            `burst: 60 reads of 256 kB from ground in ${s.toFixed(1)} s, ${((bytes * 8) / 1e6 / s).toFixed(1)} Mbit/s; statuses ${JSON.stringify(counts)}`,
+          );
+          if (counts[429]) say('  -> the host refused some reads (429, rate limit)');
+          if (counts[200])
+            say('  -> the host ignored byte ranges for some reads (200: whole file)');
+        }
+        state.textContent = ' done';
+      }
+      document.getElementById('run').onclick = run;
+      document.getElementById('copy').onclick = () =>
+        navigator.clipboard?.writeText(out.textContent);
+      run().catch((e) => say(`check failed: ${e}`));
+    </script>
+  </body>
+</html>
