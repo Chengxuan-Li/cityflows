@@ -91,7 +91,7 @@ export const ruledWall = (look: BuildingLook | undefined, seed: number) =>
   colourOf(look?.wallColours, roll(seed, 2));
 export const ruledRoof = (look: BuildingLook | undefined, flat: boolean, seed: number) =>
   colourOf(
-    flat && look?.flatRoofColours?.length ? look.flatRoofColours : look?.roofColours,
+    flat ? (look?.flatRoofColours ?? look?.roofColours) : look?.roofColours,
     roll(seed, 3),
   );
 

@@ -21,11 +21,13 @@ const fields = new Set<string>([
   ...['version', ...texts, 'defaultHeightM', 'apartmentHeightM', 'roofShapes', 'roofPitchDeg'],
   ...['apartmentRoofShapes', 'roofColours', 'flatRoofColours', 'wallColours'],
 ]);
-const isObject = (x: unknown): x is Record<string, unknown> =>
+export const isObject = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
 /** Control characters, the marks that turn the direction of a line, and halves of a character, which
  * no address can hold. */
 const unseen = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+/** A text from outside as it is kept: none where nothing of it can be seen. */
+export const cleanText = (text: string) => text.replace(unseen, ' ').trim() || undefined;
 
 /** Reads a rules file: the text of one, or its parsed content. Only known fields within `limits` get
  * through, copied one by one into a new object: nothing in the file is run, kept or followed. A field
@@ -37,20 +39,25 @@ export function validateRules(json: unknown): Validated {
   return read.ok ? { ok: true, rules: asVisitors(read.rules, [current, plain]) } : read;
 }
 
-/** The same without a look at whose rules they are. */
-export function readRules(json: unknown): Validated {
-  const errors: string[] = [];
+/** The object of a file, given as its text or its parsed content; a reason where there is none. */
+export function objectOf(json: unknown): Record<string, unknown> | string {
   let given = json;
   if (typeof json === 'string') {
-    if (json.length > limits.file) return { ok: false, errors: ['The file is too long.'] };
+    if (json.length > limits.file) return 'The file is too long.';
     try {
       given = JSON.parse(json);
     } catch {
-      return { ok: false, errors: ['The file is not valid JSON.'] };
+      return 'The file is not valid JSON.';
     }
   }
-  if (!isObject(given)) return { ok: false, errors: ['The file must hold one JSON object.'] };
-  const file = given;
+  return isObject(given) ? given : 'The file must hold one JSON object.';
+}
+
+/** The same without a look at whose rules they are. */
+export function readRules(json: unknown): Validated {
+  const errors: string[] = [];
+  const file = objectOf(json);
+  if (typeof file === 'string') return { ok: false, errors: [file] };
   for (const key of Object.keys(file).slice(0, 50))
     if (!fields.has(key)) errors.push(`"${key.slice(0, 40)}" is not a rule.`);
 
@@ -63,8 +70,7 @@ export function readRules(json: unknown): Validated {
   const text = (key: string) => {
     if (!has(key)) return undefined;
     const value = file[key];
-    if (typeof value === 'string' && value.length <= limits.text)
-      return value.replace(unseen, ' ').trim() || undefined;
+    if (typeof value === 'string' && value.length <= limits.text) return cleanText(value);
     errors.push(`"${key}" must be a text of at most ${limits.text} characters.`);
     return undefined;
   };
@@ -122,8 +128,10 @@ export function readRules(json: unknown): Validated {
     roofColours: colours('roofColours'),
     wallColours: colours('wallColours'),
   };
-  const flat = colours('flatRoofColours');
-  if (flat.length) rules.flatRoofColours = flat;
+  // An empty list has always meant that they take `roofColours`: the generator's own is a null here.
+  const ownFlat = has('flatRoofColours') && file.flatRoofColours === null;
+  const flat = ownFlat ? [] : colours('flatRoofColours');
+  if (ownFlat || flat.length) rules.flatRoofColours = flat;
   for (const key of texts) {
     const value = text(key);
     if (value) rules[key] = value;

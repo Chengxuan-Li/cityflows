@@ -38,7 +38,10 @@ export const encodeValues = (rules: Rules) =>
     writeShares(rules.roofShapes) +
       (rules.apartmentRoofShapes ? `_${writeShares(rules.apartmentRoofShapes)}` : ''),
     rules.roofPitchDeg,
-    ...[rules.roofColours, rules.flatRoofColours, rules.wallColours].map((list) => colours(list)),
+    colours(rules.roofColours),
+    // None of their own is empty; the generator's own is a 0.
+    rules.flatRoofColours?.length === 0 ? '0' : colours(rules.flatRoofColours),
+    colours(rules.wallColours),
   ].join('~');
 
 /** The rules as a short text for a link's address (letters, digits and `-_.~*%` only): `p` and its
@@ -95,7 +98,8 @@ export function decodeValues(parts: readonly string[]): Record<string, unknown> 
     roofShapes: readShares(house),
     ...(flats !== undefined && { apartmentRoofShapes: readShares(flats) }),
     roofPitchDeg: amount(pitch),
-    ...{ roofColours: list(roof), flatRoofColours: list(flat), wallColours: list(wall) },
+    ...{ roofColours: list(roof), wallColours: list(wall) },
+    flatRoofColours: flat === '0' ? null : list(flat),
   };
 }
 
