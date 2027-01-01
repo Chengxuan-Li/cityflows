@@ -122,3 +122,7 @@ https://mapterhorn.com/attribution; the coarser tiles are of the Copernicus DEM 
 credits.
 Libraries added for it, as dependencies, with no source copied: pmtiles 4.5.0, pbf 5.2.1 and
 @mapbox/vector-tile 3.0.0 (each BSD-3-Clause; see its folder under node_modules).
+
+Rail station and stop signs (TASK-741)
+The DB, VGF, S-Bahn, U-Bahn and stop marks belong to their respective owners. They are
+drawn in code and shown only to depict the real places. No affiliation or endorsement is implied.
