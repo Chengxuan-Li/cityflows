@@ -241,7 +241,7 @@ export class TownScene {
     scene.standsWithin = extentOf(city);
     scene.treePlace = treePlace(geo);
     scene.plantFrame = plantFrame(geo);
-    const source = sourceOf(city, rules);
+    const source = sourceOf(city, rules, piece.water);
     const painted = paintedCity(compiled);
     const { links } = painted.walk;
     keepWalkGeometry(

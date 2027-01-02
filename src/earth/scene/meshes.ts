@@ -16,22 +16,25 @@ import { cityHeights } from '../../render3d/heights';
 import type { City } from '../../schema/city';
 import type { Rules } from '../contract';
 import { extentOf } from './piece';
+import { levelIn, type WaterGrid } from './water-level';
 import type { BuiltPiece } from './wire';
 
-/** The city as the scene takes it. */
-export const sourceOf = (city: City, rules: Rules): CityGeometry => ({
+/** The city as the scene takes it. `water`: how high its water lies (`Piece`). */
+export const sourceOf = (city: City, rules: Rules, water?: WaterGrid): CityGeometry => ({
   ...city,
   look: lookOf(rules),
   ...(city.terrain && { groundMeets: extentOf(city) }),
+  ...(water && { waterAt: levelIn(water) }),
 });
 
 export function meshesOf(
   city: City,
   compiled: CompiledCity,
   rules: Rules,
+  water?: WaterGrid,
 ): Pick<BuiltPiece, 'made' | 'walks'> {
   compiled = paintedCity(compiled);
-  const source = sourceOf(city, rules);
+  const source = sourceOf(city, rules, water);
   const walks = walkGeometry(compiled, source).map(({ link, ...shape }) => ({
     ...shape,
     link: compiled.walk.links.indexOf(link),

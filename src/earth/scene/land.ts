@@ -8,6 +8,7 @@
 import type { City } from '../../schema/city';
 import { ELEVATION, Elevation, type Heights } from '../tiles/elevation';
 import type { Extent } from './open-water';
+import { WATER_OVER } from './water-level';
 import {
   EARTH_M,
   EXTENT,
@@ -74,8 +75,15 @@ const wider = ({ minX, minY, maxX, maxY }: Box, by: number): Box => ({
   ...{ minX: minX - by, minY: minY - by },
   ...{ maxX: maxX + by, maxY: maxY + by },
 });
+/** The ground is read so far past a box, units: round a tile, and round a piece, whose own cells reach
+ * further the further from the equator it lies (`pieceLand`); and by what the water's level is found. */
+const overOf = ({ minY, maxY }: Box) => {
+  const { lat } = unitToLonLat(0, (minY + maxY) / 2);
+  const unitM = (EARTH_M / WORLD) * Math.cos((lat * Math.PI) / 180);
+  return WATER_OVER + Math.max((OVER + 1) * STEP, ((ROUND + 1) * CELL_M) / unitM + 2 * STEP);
+};
 export const readTown = (elevation: Elevation, box: Box) =>
-  readGround(elevation, wider(box, (OVER + 1) * STEP), TOWN_Z);
+  readGround(elevation, wider(box, overOf(box)), TOWN_Z);
 
 /** Heights as a city's terrain has them: decimetres over a whole metre. */
 function gridOf(
@@ -143,11 +151,12 @@ const ROUND = 10;
 export const EDGE_M = 40;
 
 /** The ground of the full piece in its city's frame. Its edge lies on the grid's lines: they are whole
- * parts of a metre, so that this holds to the last digit. */
+ * parts of a metre, so that this holds to the last digit. `around`: what the plain town's is made from. */
 export function pieceLand(
   origin: { lon: number; lat: number },
   { min, max }: Extent,
   raw: HeightAt,
+  around: HeightAt = raw,
 ): Grid {
   const whole = (n: number) => Math.round(n * 1024) / 1024;
   const cells = Math.round((max.x - min.x) / CELL_M);
@@ -155,7 +164,7 @@ export function pieceLand(
   const [x, y] = [whole(min.x) - ROUND * cellM, whole(min.y) - ROUND * cellM];
   const [originX, originY] = lonLatToUnit(origin.lon, origin.lat);
   const unitM = (EARTH_M / WORLD) * Math.cos((origin.lat * Math.PI) / 180);
-  const town = townGround(raw);
+  const town = townGround(around);
   return gridOf({ x, y }, cellM, cells + 2 * ROUND + 1, (col, row) => {
     const at = [originX + (x + col * cellM) / unitM, originY + (y + row * cellM) / unitM] as const;
     const inside = Math.min(col - ROUND, row - ROUND, cells + ROUND - col, cells + ROUND - row);

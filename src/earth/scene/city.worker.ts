@@ -13,6 +13,7 @@ import { plainTile } from './plain';
 import { SPECIMEN_AT, SPECIMEN_M, specimenHouses, specimenStreets } from './specimen';
 import { osmOf } from './streets/osm';
 import { readFacts, warmStreets } from './streets/read';
+import { watersOf, WATER_OVER } from './water-level';
 import { sendPiece, type BuiltPiece, type PieceReply, type PieceRequest } from './wire';
 
 const scope = self as unknown as {
@@ -42,7 +43,7 @@ async function build({ id, lon, lat, sideM, rules: given, place, terrain }: Piec
     return got;
   };
   const [facts, buildings, heights] = await Promise.all([
-    timed('read streets', readFacts(box)),
+    timed('read streets', readFacts(box, terrain ? WATER_OVER : 0)),
     timed(
       'read buildings',
       Promise.all(tilesOn(box).map(({ x, y }) => tiles.fetchTile(TILE_Z, x, y))),
@@ -55,17 +56,22 @@ async function build({ id, lon, lat, sideM, rules: given, place, terrain }: Piec
   const rules = given ?? rulesFor(where?.country, where?.subdivision, place?.region, { lon, lat });
   const streets = osmOf(facts, box, mPerUnit);
   lap('streets');
+  const waters = heights && watersOf(facts.water, box, heights);
+  if (waters) lap('water level');
   const country = where?.country;
   const of = JSON.stringify([lon, lat, sideM, country]);
   if (last?.of !== of) last = { of, imports: new Map() };
   const { imports } = last;
-  const { city, compiled, without } = pieceOf(
-    { box, streets, tiles: buildings, rules, country, imports, ...(heights && { heights }) },
+  const { city, compiled, without, water } = pieceOf(
+    {
+      ...{ box, streets, tiles: buildings, rules, country, imports },
+      ...(heights && { heights, waters }),
+    },
     lap,
   );
-  const meshes = meshesOf(city, compiled, rules);
+  const meshes = meshesOf(city, compiled, rules, water);
   lap('meshes');
-  reply(id, { city, compiled, rules, ...meshes, without, ms });
+  reply(id, { city, compiled, rules, ...meshes, without, ms, ...(water && { water }) });
 }
 
 /** The made-up piece, and the same as a tile of the surroundings. */
