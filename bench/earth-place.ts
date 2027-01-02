@@ -3,7 +3,7 @@
 //   npm run place -- <command>, which is
 //   node --experimental-transform-types --no-warnings --import ./bench/register.ts bench/earth-place.ts <command>
 //     building <lat,lon>
-//       what the map has there, and what to write in an entry's "affects"
+//       what the map has there, what to write in an entry's "affects", and a model's origin
 //     check <file.json> [--offline]
 //       a place file or one entry; the models beside it, and with the map what it would be drawn on
 //     propose <issue number | saved.json> <place> [--area="lon,lat lon,lat lon,lat" | --around <metres>]
@@ -23,6 +23,7 @@ import { format, resolveConfig } from 'prettier';
 import { applyPlaces } from '../src/earth/places/apply';
 import { flagsOf } from '../src/earth/places/decide';
 import { wrongWith } from '../src/earth/places/model';
+import { standsOn } from '../src/earth/places/stands';
 import { move } from '../src/earth/places/move';
 import { decidedByPerson, proposalOf, spotOf, type Issue } from '../src/earth/places/propose';
 import { readPlace } from '../src/earth/places/read';
@@ -30,6 +31,8 @@ import { noteOf } from '../src/earth/places/card';
 import { FORMAT, isModel, type Entry, type LonLat, type Place } from '../src/earth/places/types';
 import { rulesFor } from '../src/earth/rules/regional';
 import { createTiles } from '../src/earth/tiles';
+import { createGeoReference, localToLonLat } from '../src/geo/projection';
+import { facadeLayout } from '../src/render3d/facade-style';
 import { tileAt, TILE_Z } from '../src/earth/contract';
 import { inFrame, matchBuilding } from '../src/earth/places/match';
 import type { ContextAreaFeature } from '../src/schema/city';
@@ -41,6 +44,7 @@ const { positionals, values } = parseArgs({
     ...{ person: { type: 'string' }, why: { type: 'string' }, for: { type: 'string' } },
     ...{ ai: { type: 'string' }, offline: { type: 'boolean' } },
     commit: { type: 'boolean' },
+    help: { type: 'boolean', short: 'h' },
   },
 });
 /** Of a text with a stranger's words, what is safe to print: no escape or other unseen character. */
@@ -131,8 +135,12 @@ async function building(at: string | undefined) {
     ...[Math.min(...xs), Math.max(...xs)],
     ...[Math.min(...ys), Math.max(...ys)],
   ] as [number, number, number, number];
+  const origin = localToLonLat(createGeoReference(tile.frame), {
+    x: (minX + maxX) / 2,
+    y: (minY + maxY) / 2,
+  });
   say(
-    `\nA model's origin is the middle of its box, which is ${(maxX - minX).toFixed(1)} m east to west and ${(maxY - minY).toFixed(1)} m north to south. Its corners from there, [x east, z south]:`,
+    `\nA model's origin is the middle of its box, [longitude, latitude] ${JSON.stringify([origin.lon, origin.lat].map((n) => +n.toFixed(7)))}. The box is ${(maxX - minX).toFixed(1)} m east to west and ${(maxY - minY).toFixed(1)} m north to south. Its corners from there, [x east, z south]:`,
     JSON.stringify(
       rings[0]!
         .slice(0, -1)
@@ -171,6 +179,8 @@ function around(entry: unknown): unknown {
   return { ...wide([[w, s], [e, s], [e, n], [w, n]]), entries: [entry] }; // prettier-ignore
 }
 
+/** Of so many entries, the last ones, `check` says where to look. */
+const SHOWN = 10;
 async function check(path: string | undefined) {
   if (!path || !existsSync(path)) stop('Name the file to check.');
   let json: unknown;
@@ -186,17 +196,16 @@ async function check(path: string | undefined) {
   const { place } = read;
   say(`The form is in order: ${place.entries.length} entries.`);
   const wrong: string[] = [];
+  const glbs = new Map<string, ArrayBuffer>();
   for (const entry of place.entries.filter(isModel)) {
     const { model } = entry.edit;
     const file = join(dirname(path), model.file);
     const bytes = existsSync(file) && readFileSync(file);
-    const why = !bytes
+    const glb = bytes && (new Uint8Array(bytes).buffer as ArrayBuffer);
+    const why = !glb
       ? `there is no ${file}`
-      : wrongWith(
-          model,
-          bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
-          createHash('sha256').update(bytes).digest('hex'),
-        );
+      : wrongWith(model, glb, createHash('sha256').update(new Uint8Array(glb)).digest('hex'));
+    if (glb) glbs.set(entry.history.id, glb);
     if (why) wrong.push(`${entry.history.id}: ${model.file}: ${why}`);
   }
   if (!values.offline) {
@@ -220,22 +229,51 @@ async function check(path: string | undefined) {
       for (const { entry, what, note } of told)
         if (what === 'missing') wrong.push(`${entry}: ${note}`);
         else say(`Note: ${entry}: ${what}: ${note}`);
-      for (const [ref, standing] of standings)
+      for (const [ref, standing] of standings) {
         for (const flag of flagsOf(standing)) say(`For the reviewer: ${ref}: ${flag}`);
+        const outline = tile.features.filter(isBuilding).find((f) => f.ref === ref)?.rings[0];
+        const { model, values: known } = standing;
+        const [id, glb] = [model?.entry?.history.id, glbs.get(model?.entry?.history.id ?? '')];
+        if (model?.value && id && glb && outline) {
+          const { wrong: why, look } = standsOn(model.value, glb, outline);
+          if (why) wrong.push(`${id}: ${model.value.file}: ${why}`);
+          if (look) say(`Look at ${id}: ${look}`);
+        }
+        const { heightM, levels } = known.height?.value ?? {};
+        if (!model && heightM && levels) {
+          const wallM = heightM - (known['roof.height']?.value?.heightM ?? 0);
+          const { storeys } = facadeLayout(wallM, levels, false, 1, 0);
+          if (known.height?.entry && storeys !== levels)
+            say(
+              `Look at ${known.height.entry.history.id}: walls of ${wallM.toFixed(1)} m are drawn with ${storeys} rows of windows, not ${levels}: a storey is drawn 2.8 to 4.2 m high. Are both right?`,
+            );
+        }
+      }
     }
   }
   if (wrong.length) stop('To be put right:', ...wrong.map((one) => `  ${one}`));
   say(values.offline ? 'The map was not asked.' : 'Every building was found on the map.');
-  const [lon, lat] = pointsOf(place.entries.at(-1)!)[0] ?? place.area[0]!;
   say(
     'To see it: put the file, and its models, into src/earth/places/files/, run `npm run dev`, and open',
-    `  http://localhost:5173/earth.html#at=${lat.toFixed(5)},${lon.toFixed(5)},19,0,55&places=1`,
-    '  and the same with &scene=app, the other view.',
+    ...place.entries.slice(-SHOWN).map((entry) => {
+      const points = pointsOf(entry);
+      const mean = (of: 0 | 1) =>
+        (points.reduce((sum, p) => sum + p[of], 0) / points.length).toFixed(5);
+      return `  http://localhost:5173/earth.html#at=${mean(1)},${mean(0)},19,0,55&places=1  (${entry.history.id})`;
+    }),
+    'and the same with &scene=app, the other view. 0 looks north: turn to its front, from -180 to 180.',
   );
 }
 
+const HELP = `npm run -s place -- <command>     (src/earth/places/README.md has the rest)
+  building <lat,lon>            what the map has there, how to name it, and where a model's origin is
+  check <file.json> [--offline] whether a place file or one entry, and its models, are in order
+  decide <place> <entry id> accepted|replaced --person "Name" | --ai "exact model" [--why "..."]
+                                for reviewers: write down what was decided
+  propose <issue> <place>       for reviewers: put an issue's entry into a place file, as proposed`;
 const [what, ...rest] = positionals;
-if (what === 'building') await building(rest[0]);
+if (values.help || !what) say(HELP);
+else if (what === 'building') await building(rest[0]);
 else if (what === 'check') await check(rest[0]);
 else if (what === 'propose') {
   const [from, name] = rest;
@@ -290,5 +328,4 @@ else if (what === 'propose') {
   if (!moved.ok) stop(moved.reason);
   await write(file, moved.place);
   say(`${id} is ${to}, in ${file}.`);
-} else
-  stop('Say building, check, propose or decide; the head of bench/earth-place.ts has the rest.');
+} else stop(`There is no command ${what}.`, HELP);

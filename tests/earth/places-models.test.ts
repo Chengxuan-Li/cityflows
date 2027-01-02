@@ -7,7 +7,9 @@ import { noteOf } from '../../src/earth/places/card';
 import { flagsOf } from '../../src/earth/places/decide';
 import { withProposed } from '../../src/earth/places/files';
 import { boxOf } from '../../src/earth/places/model';
+import { standsOn } from '../../src/earth/places/stands';
 import { Models, partsOf, type ModelMark } from '../../src/earth/places/models';
+import { inFrame } from '../../src/earth/places/match';
 import { move } from '../../src/earth/places/move';
 import { PlacesOnPage, withModels } from '../../src/earth/places/on-page';
 import { buildingAt } from '../../src/earth/places/picked';
@@ -238,6 +240,42 @@ it('a contributor sees a proposed entry on their own server, not yet reviewed', 
   const { standings } = applyPlaces(tile, [seen]);
   expect(standings.get('made:b')!.values.height!.value).toMatchObject({ heightM: 3 });
   expect(noteOf(seen.entries[0]!).review).toBe('Not reviewed yet.');
+});
+
+describe('where a model stands', () => {
+  const { entries } = JSON.parse(readFileSync(`${files}/kanazawa-nagamachi.json`, 'utf8')) as {
+    entries: ModelEntry[];
+  };
+  const { affects, edit } = entries.find(({ edit }) => edit.model)!;
+  const [lon, lat] = affects.building.outline![0]!;
+  const outline = inFrame(
+    { lon, lat, sideM: 1000, tile: { x: 0, y: 0, z: 14 } },
+    affects.building.outline!,
+  );
+  const glb = new Uint8Array(readFileSync(`${files}/${edit.model.file}`)).buffer;
+
+  it('is in order on its own outline, wherever that is', () => {
+    expect(standsOn(edit.model, glb, outline)).toEqual({});
+    const far = outline.map(({ x, y }) => ({ x: x + 500, y: y - 70 }));
+    expect(standsOn(edit.model, glb, far)).toEqual({});
+  });
+  it.each([
+    [{ offsetM: [6, 0, 0] }],
+    [{ offsetM: [0, 30, 0] }],
+    [{ turnDeg: 90 }],
+    [{ turnDeg: 180 }],
+    [{ scale: 3 }],
+  ] as Partial<Model>[][])('is wrong with %j', (change) => {
+    expect(standsOn({ ...edit.model, ...change }, glb, outline).wrong).toMatch(
+      /does not stand on its building/,
+    );
+  });
+  it('a part left out is worth a look', () => {
+    const wider = outline.map(({ x, y }) => ({ x: x * 1.3, y: y * 1.3 }));
+    expect(standsOn(edit.model, glb, wider)).toEqual({
+      look: expect.stringContaining('left out') as string,
+    });
+  });
 });
 
 describe('what a person decided', () => {

@@ -29,20 +29,32 @@ interface Gltf {
     scale?: [number, number, number];
   }[];
   meshes?: { primitives: { attributes: { POSITION?: number } }[] }[];
-  accessors?: { min?: number[]; max?: number[] }[];
+  accessors?: Accessor[];
+  bufferViews?: { byteOffset?: number; byteStride?: number }[];
+}
+interface Accessor {
+  min?: number[];
+  max?: number[];
+  bufferView?: number;
+  byteOffset?: number;
+  componentType?: number;
+  count?: number;
+  sparse?: unknown;
 }
 const MAGIC = 0x46546c67,
   JSON_CHUNK = 0x4e4f534a;
-/** The box round a `.glb`, in its own coordinates, as its parts say it: nothing is drawn or decoded.
- * Undefined for a file that is none. */
-export function boxOf(glb: ArrayBuffer): Box3 | undefined {
-  if (glb.byteLength < 20) return undefined;
+/** Goes through the surfaces of a `.glb`: where the corners of each are written, and how they stand in
+ * the model. `binary` is where its second chunk begins. False for a file that is none. */
+export function eachPart(
+  glb: ArrayBuffer,
+  tell: (gltf: Gltf, corners: Accessor, here: Matrix4, binary?: number) => void,
+): boolean {
+  if (glb.byteLength < 20) return false;
   const view = new DataView(glb);
-  if (view.getUint32(0, true) !== MAGIC || view.getUint32(16, true) !== JSON_CHUNK)
-    return undefined;
+  if (view.getUint32(0, true) !== MAGIC || view.getUint32(16, true) !== JSON_CHUNK) return false;
   const length = view.getUint32(12, true);
-  if (20 + length > glb.byteLength) return undefined;
-  const whole = new Box3();
+  if (20 + length > glb.byteLength) return false;
+  const binary = 20 + length + 8 <= glb.byteLength ? 20 + length + 8 : undefined;
   // A node has one parent at most: a file where one comes twice is none, and could be endless.
   const seen = new Set<number>();
   try {
@@ -61,18 +73,27 @@ export function boxOf(glb: ArrayBuffer): Box3 | undefined {
           );
       const here = above.clone().multiply(own);
       for (const { attributes } of gltf.meshes?.[node.mesh ?? -1]?.primitives ?? []) {
-        const { min, max } = gltf.accessors?.[attributes.POSITION ?? -1] ?? {};
-        if (min?.length !== 3 || max?.length !== 3) continue;
-        const box = new Box3(new Vector3().fromArray(min), new Vector3().fromArray(max));
-        whole.union(box.applyMatrix4(here));
+        const corners = gltf.accessors?.[attributes.POSITION ?? -1];
+        if (corners) tell(gltf, corners, here, binary);
       }
       for (const child of node.children ?? []) visit(child, here, deep + 1);
     };
     for (const at of gltf.scenes?.[gltf.scene ?? 0]?.nodes ?? []) visit(at, new Matrix4());
   } catch {
-    return undefined;
+    return false;
   }
-  return whole.isEmpty() ? undefined : whole;
+  return true;
+}
+/** The box round a `.glb`, in its own coordinates, as its parts say it: nothing is drawn or decoded.
+ * Undefined for a file that is none. */
+export function boxOf(glb: ArrayBuffer): Box3 | undefined {
+  const whole = new Box3();
+  const read = eachPart(glb, (_, { min, max }, here) => {
+    if (min?.length !== 3 || max?.length !== 3) return;
+    const box = new Box3(new Vector3().fromArray(min), new Vector3().fromArray(max));
+    whole.union(box.applyMatrix4(here));
+  });
+  return read && !whole.isEmpty() ? whole : undefined;
 }
 
 /** So far a model's height may be from what its entry says, metres or a part of it. */

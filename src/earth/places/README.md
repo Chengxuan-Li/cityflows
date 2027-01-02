@@ -26,7 +26,7 @@ Every entry needs:
 | `edit` | What is so: values to `set`, or a 3D `model` |
 | `author` | Who is to be credited. An agent adds its exact model |
 | `source` | What it was made from |
-| `licence` | On what terms you give it, such as `CC BY 4.0`. You must be free to give it |
+| `licence` | On what terms you give it, such as `CC BY 4.0`. You must be free to give it: if you copied a part of something, such as an outline or a texture, its terms hold; name what you only looked at or measured in `evidence` |
 | `date` | The day, `2027-01-02` |
 | `history` | `{ "id": "mill-lane-4" }`: your own name for the entry |
 
@@ -78,7 +78,8 @@ map says of the building today:
 npm run -s place -- building 47.9943,7.8536
 ```
 
-(latitude first here, as maps show it). An `outline` may stand in place of `at`; say then whose it is in
+(latitude first here, as maps show it). The `ref` it prints is the building's own id in the map the page
+draws; take it along. An `outline` may stand in place of `at`; say then whose it is in
 `outlineSource` and `outlineLicence`. If an id and the position disagree, or no building is there, the
 entry is reported and not drawn. It is never put on a neighbour.
 
@@ -86,19 +87,30 @@ entry is reported and not drawn. It is never put on a neighbour.
 
 **Values of a building** (`edit.set`). Leave out what you do not know; only what you give is changed.
 
-- `heightM` is from the ground to the **ridge**, with the roof. `roof.heightM` is the roof alone.
-  `levels` counts storeys without those in the roof.
+- `heightM` is from the ground to the **ridge**, with the roof. `roof.heightM` is the roof alone. A flat
+  roof has no ridge: give the height of its main part, without parapet or plant room, and `"heightM": 0`
+  for the roof.
+- `levels` counts storeys without those in the roof. A storey is drawn 2.8 to 4.2 m high; where yours come
+  out otherwise, more or fewer rows of windows are drawn, and `check` says so.
+- One height and one roof stand for the whole building. If its wings differ much, give the one seen from
+  the street and say so, or make a model.
 - `edit.clear`, a list such as `["roof.colour"]`, gives a field back to the map.
 
 **A 3D model of a building** (`edit.model`): a `.glb` file beside the place file.
 
-- Metres, x east, y up, z south. The origin is on the ground, at the middle of the box round the
-  building's outline, its sides running north-south and east-west. `place building` prints the outline
-  from that origin.
+- Metres, x east, y up, z south. The origin is at the middle of the box round the building's outline, its
+  sides running north-south and east-west. `place building` prints where that is, and the outline from it.
+- Height 0 is the ground at the foot of the building; on a slope, the ground at its middle. The page adds a
+  base under it where the ground falls away.
+- Fill the outline: `check` refuses a model that stands beside or across it. Eaves, steps and porches may
+  reach over. It cannot see front and back exchanged, so look at it on the page.
+- Plain material colours are enough, and are drawn as they are, in the page's light. Small textures work
+  too. Faces are seen from their outer side only, unless the material is `doubleSided`.
 - A model made otherwise can be fitted with `scale`, then `turnDeg` (clockwise from above), then
   `offsetM` (`[east, north, up]`).
 - `heightM` is the height it then reaches. It shows that the units were understood.
-- `sha256` is the file's own. Everything is inside the file: textures too, and no links to elsewhere.
+- `sha256` is the file's own; `check` prints it if yours is wrong. The file's name has small letters,
+  digits and hyphens, best beginning with the place file's. Everything is inside the file: textures too, and no links to elsewhere.
   10 MB at most; a few thousand triangles are plenty for a house.
 - No photos as textures unless their licence allows it, and no faces or number plates.
 
@@ -117,12 +129,13 @@ npm ci
 npm run -s place -- check my-place.json
 ```
 
-It checks the form, finds your buildings on today's map, looks at your models, and tells what a reviewer
-will ask about. It takes a whole file or one entry, and `--offline` leaves the map out.
+It checks the form, finds your buildings on today's map, sees whether your models stand on them, and tells
+what a reviewer will ask about. It takes a whole file or one entry, and `--offline` leaves the map out. Name
+the file after the place, in small letters, digits and hyphens: `exampleton-mill-lane.json`.
 
 To see it on the page, put the file, and its models, into `src/earth/places/files/` and run `npm run dev`.
-`check` prints the address to open: `/earth.html#at=`, then latitude, longitude, zoom, bearing and pitch, then
-`&places=1`. There are two views, the one that phones get and the detailed one; add `&scene=app` for that, and
+`check` prints an address for each entry: `/earth.html#at=`, then latitude, longitude, zoom, bearing (-180 to
+180, where you look: 0 is north) and pitch, then `&places=1`. There are two views, the one that phones get and the detailed one; add `&scene=app` for that, and
 look at both. Click the building: its card shows your name and your words. On your own server a proposed entry
 is drawn before it is accepted; the public page draws accepted ones alone.
 
@@ -133,6 +146,9 @@ Either way the entry arrives as `proposed`, and is public:
 - **A pull request** that adds your file, and its models, to `src/earth/places/files/`. Where a file for the
   place is there already, add your entries at its end.
 - **An issue** with the JSON in it, if you have no copy of the repository. Link to a model; do not attach it.
+
+Submit nothing else: no photos, downloads or scripts. Keep such things outside the repository. If others may
+want to make a model again, link to the script in `method`.
 
 Do not accept your own entry: it is refused.
 
