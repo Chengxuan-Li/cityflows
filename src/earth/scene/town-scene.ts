@@ -1,7 +1,7 @@
 /** The app's own scene (src/render3d) over the preview's map: a canvas that shows a piece, and the town
  * round it in the same look, from where the map's camera is. The map stays what the visitor moves. */
 import type { Map as GlMap } from 'maplibre-gl';
-import { createGeoReference, type GeoReference } from '../../geo/projection';
+import { createGeoReference, localToLonLat, type GeoReference } from '../../geo/projection';
 import type { Vec2 } from '../../geo/vec2';
 import { drawnStyle, type DrawnMapStyle } from '../../render/lighting';
 import { labelLayersOf } from '../../render/labels';
@@ -11,6 +11,7 @@ import { keepWalkGeometry } from '../../render/walk-geometry';
 import { Scene3D } from '../../render3d/scene';
 import { keepRippleBytes } from '../../render3d/water-ripples';
 import type { View } from '../page/address';
+import type { Models } from '../places/models';
 import type { BuiltPiece } from './wire';
 import { Around } from './around';
 import type { FarLand } from './land';
@@ -73,6 +74,8 @@ export class TownScene {
     private readonly terrain: boolean,
     /** The graphics card gave the scene up. */
     lost: (why: string) => void,
+    /** The models of the place files (../places). */
+    models?: Models,
   ) {
     this.canvas.className = 'scene';
     this.lightNow = lightWithin(limits);
@@ -81,8 +84,10 @@ export class TownScene {
     this.scene.trainsRun = false;
     this.scene.extrasFollow = false;
     this.scene.byPart = true;
-    this.around = new Around(this.scene.outside, (grid, rect) =>
-      this.scene.setBuiltDensity(grid, rect),
+    this.around = new Around(
+      this.scene.outside,
+      (grid, rect) => this.scene.setBuiltDensity(grid, rect),
+      models && { models, came: () => this.scene.invalidate() },
     );
     this.veil = new Veil(rising, terrain);
     this.scene.onDrawn = (renderer, camera) =>
@@ -285,7 +290,7 @@ export class TownScene {
     scene.setBoundary(false);
     scene.setPlaces(false);
     scene.setPedestrians(false);
-    this.around.setGround(geo, extentOf(city), city.terrain);
+    this.around.setGround(geo, extentOf(city), city.terrain, piece.models);
     const buildMs = performance.now() - start;
     end();
     part = 'style';
@@ -350,6 +355,17 @@ export class TownScene {
     if (this.risen !== this.rising.version) this.scene.invalidate();
     this.risen = this.rising.version;
     this.scene.render(0, 0, false);
+  }
+
+  /** Places on the ground of the building at a point of the view (parts of its width and height), the surest
+   * first: a little further along the line of sight than where it meets the wall, and where it does. */
+  groundAt(at: Vec2): { lon: number; lat: number }[] {
+    const hit = this.geo && this.shown ? this.scene.hitBuilding(at) : undefined;
+    if (!hit) return [];
+    const { point, along } = hit;
+    return [0.3, 1, 0].map((m) =>
+      localToLonLat(this.geo!, { x: point.x + m * along.x, y: point.z + m * along.z }),
+    );
   }
 
   /** No name goes under what the page lays over the town. */

@@ -129,6 +129,9 @@ interface Parts {
     choose(building?: BuildingAt): void;
     readonly on: boolean;
   };
+  /** The building at a point of the view (parts of it) where the app's scene draws the town; undefined
+   * where the page does. */
+  inApp(x: number, y: number): Promise<BuildingAt | undefined> | undefined;
   /** The tile with this building, which is kept from when it was built. */
   featureOf(at: BuildingAt): Promise<TileFeatures>;
   /** The rules on screen or the place's own, and whose they are. */
@@ -164,7 +167,7 @@ const make = <K extends keyof HTMLElementTagNameMap>(
 const CLEAR_PX = 50;
 
 export function wireCard(parts: Parts) {
-  const { map, town, compare, featureOf, told, placed: placedOf, panel, minZoom } = parts;
+  const { map, town, compare, inApp, featureOf, told, placed: placedOf, panel, minZoom } = parts;
   const card = make('section', 'card');
   card.ariaLabel = 'The chosen building';
   card.hidden = true;
@@ -194,7 +197,7 @@ export function wireCard(parts: Parts) {
   async function click(x: number, y: number) {
     const mine = ++turn;
     const before = compare.beforeAt(x);
-    const at = await (before ?? town).pick(x, y);
+    const at = await (inApp(x, y) ?? (before ?? town).pick(x, y));
     if (mine !== turn) return;
     if (!at) return close();
     choose(at);
@@ -238,7 +241,13 @@ export function wireCard(parts: Parts) {
     title.textContent = building.sub ? words(building.sub) : 'Building';
     const list = make('dl');
     const usual = linesOf(said, building, now.whose.name);
-    const { lines, entries } = placed?.say.placeLines(usual, said, placed.standing, building) ?? {
+    const { lines, entries } = placed?.say.placeLines(
+      usual,
+      said,
+      placed.standing,
+      building,
+      placed.asModel,
+    ) ?? {
       lines: usual,
       entries: [],
     };

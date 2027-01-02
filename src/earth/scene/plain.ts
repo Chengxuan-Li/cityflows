@@ -19,7 +19,6 @@ import { placeTrees, plantAt, type Tree } from '../../render/vegetation';
 import { createRandom } from '../../geo/random';
 import { treeContext } from '../../render/street';
 import { mapPalettes } from '../../render/style';
-import { lookOf } from '../../render3d/building-look';
 import { builtDensity } from '../../render3d/built-density';
 import { buildContext, type SourceRange } from '../../render3d/context';
 import { FLOOD_ATTRIBUTE } from '../../render3d/church-lights';
@@ -43,7 +42,8 @@ import {
 } from '../../render3d/water-plants';
 import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import type { Rules, TileFeatures, TileId } from '../contract';
-import { ruledBuildings } from '../rules/apply';
+import type { ModelMark } from '../places/models';
+import { looksOf, ruledEach } from '../places/ruled';
 import { arraysOf, buffersIn, packed, type Arrays } from './arrays';
 import { deckMesh, decksOf, type DeckMesh, type Way } from './decks';
 import { bareGround, laid, sloped } from './laid';
@@ -81,6 +81,8 @@ export interface PlainTile {
   walls: number;
   stretches: Stretches;
   roofs: RoofDetails;
+  /** The models that stand in the place of buildings, once they are there (../places). */
+  models?: ModelMark[];
   /** Trees and the shrubs of the banks, by kit. */
   trees: Planting[];
   /** How built up the ground is, a byte a cell, and where the cells lie (built-density.ts). */
@@ -204,12 +206,12 @@ export function plainTile(
   const around = grid && level && contextIn(half + ROUND_M);
   /** The ground with the water cut out. */
   const shore = around && shoreTerrain(grid, level, around);
-  const buildings = ruledBuildings(
+  const buildings = ruledEach(
     tile.features.filter(
       (f): f is ContextAreaFeature => f.kind === 'area' && f.class === 'building',
     ),
+    tile,
     rules,
-    tile.roofShapeUnmapped,
   );
   const features: ContextFeature[] = [...land, ...buildings];
   const region = roofRegion(tile.country?.toLowerCase(), tile.frame);
@@ -224,7 +226,7 @@ export function plainTile(
     region,
     false,
     false,
-    lookOf(rules),
+    looksOf(tile, rules),
   );
   const houses = context.detailedBuildings;
   // At sea there is none, and the mesh has no directions.

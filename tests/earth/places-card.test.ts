@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { linesOf } from '../../src/earth/page/building-card';
 import { decidedFor, noteOf, placeLines } from '../../src/earth/places/card';
+import { Models } from '../../src/earth/places/models';
 import { PlacesOnPage } from '../../src/earth/places/on-page';
 import type { Entry } from '../../src/earth/places/types';
 import { explainBuilding } from '../../src/earth/rules/explain';
@@ -15,7 +16,9 @@ const { z, x, y } = tile.tile;
 
 /** The card of a building as the page makes it, from a tile as the page's worker sends it. */
 async function card(ref: string, ...entries: Entry[]) {
-  const places = new PlacesOnPage(Promise.resolve([place(...entries)]));
+  const whole = place(...entries);
+  const files = [{ area: whole.area, load: () => Promise.resolve(whole) }];
+  const places = new PlacesOnPage(files, new Models(() => undefined));
   await places.on(() => Promise.resolve(pack(tile).value))(z, x, y);
   const placed = places.of(tile.tile, `made:${ref}`);
   if (!placed) return undefined;
@@ -77,7 +80,7 @@ it('shows a conflict, a measured height that was overruled, and who reviewed an 
 it('leaves a building without an entry, and a tile without a place, as they are', async () => {
   expect(await card('a', one('b', 'b', { set: { heightM: 3 } }))).toBeUndefined();
   const sent = pack(tile).value;
-  const none = new PlacesOnPage(Promise.resolve([]));
+  const none = new PlacesOnPage([], new Models(() => undefined));
   expect(await none.on(() => Promise.resolve(sent))(z, x, y)).toBe(sent);
 });
 

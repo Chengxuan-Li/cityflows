@@ -118,9 +118,13 @@ npm run -s place -- check my-place.json
 ```
 
 It checks the form, finds your buildings on today's map, looks at your models, and tells what a reviewer
-will ask about. It takes a whole file or one entry, and `--offline` leaves the map out. To see it on the
-page, put the file into `src/earth/places/files/`, set the entry's state to accepted in your own copy
-(below), run `npm run dev` and open `/earth.html?places=1`.
+will ask about. It takes a whole file or one entry, and `--offline` leaves the map out.
+
+To see it on the page, put the file, and its models, into `src/earth/places/files/` and run `npm run dev`.
+`check` prints the address to open: `/earth.html#at=`, then latitude, longitude, zoom, bearing and pitch, then
+`&places=1`. There are two views, the one that phones get and the detailed one; add `&scene=app` for that, and
+look at both. Click the building: its card shows your name and your words. On your own server a proposed entry
+is drawn before it is accepted; the public page draws accepted ones alone.
 
 ## Submit it
 
@@ -162,8 +166,8 @@ npm run -s place -- decide <place> <entry id> accepted --person "Name"
 npm run -s place -- decide <place> <entry id> accepted --ai "exact model"
 ```
 
-An accepted entry is replaced by its author or by a person. An entry turned back twice is `locked`: it
-stays as drawn until a person decides.
+An accepted entry is replaced by its author or by a person; what a person decided, only
+a person changes. An entry turned back twice is `locked`: it stays as drawn until a person decides.
 
 ## One way to do it
 

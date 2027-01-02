@@ -3,7 +3,16 @@ import { isBlock, outlineM2 } from '../../render/building-height';
 import type { ContextAreaFeature } from '../../schema/city';
 import type { RuleEdit, RuleName } from '../contract';
 import { machineSources } from './machine';
-import { isArea, type AreaEntry, type BuildingEntry, type Entry } from './types';
+import {
+  isArea,
+  isBuilding,
+  isModel,
+  type AreaEntry,
+  type BuildingEntry,
+  type Entry,
+  type Model,
+  type ModelEntry,
+} from './types';
 
 /** From the strongest to the weakest. */
 export const layers = [
@@ -134,6 +143,8 @@ export interface Standing {
   values: { [P in Part]?: Decided<Values[P]> };
   /** Of the rules that an area changes here. */
   rules: { [R in RuleName]?: Decided<NonNullable<RuleEdit['set']>[R]> };
+  /** A model that takes the place of the whole building. */
+  model?: Decided<Model>;
   /** Of a pitched roof that an entry gave without its height: the pitch it was drawn with, and where
    * it stands on a machine's height, that height (apply.ts `raised`). */
   roof?: { pitchDeg: number; eavesM?: number };
@@ -160,11 +171,17 @@ export function contradicts({ heightM, levels }: Measured, surveyedM: number): b
  * shape was only filled in (`TileFeatures.roofShapeUnmapped`). */
 export function standingOf(
   building: ContextAreaFeature,
-  entries: readonly (AreaEntry | BuildingEntry)[],
+  entries: readonly (AreaEntry | BuildingEntry | ModelEntry)[],
   shapeOpen = false,
 ): Standing {
   const standing: Standing = { values: {}, rules: {} };
-  const own = entries.filter((entry): entry is BuildingEntry => !isArea(entry));
+  const own = entries.filter((entry): entry is BuildingEntry => isBuilding(entry));
+  const model = decide(
+    entries
+      .filter(isModel)
+      .map((entry): Claim<Model> => ({ layer: 'building', value: entry.edit.model, entry })),
+  );
+  if (model) standing.model = model;
   const areas = entries.filter(isArea);
   for (const part of parts) {
     const claims: Claim[] = [];
@@ -187,13 +204,12 @@ export function standingOf(
     if (decided) Object.assign(standing.values, { [part]: decided });
   }
   const { height } = standing.values;
-  if (
-    height?.entry &&
-    building.heightM !== undefined &&
-    !machineSources.has(building.sources?.heightM?.source ?? '') &&
-    contradicts(height.value!, building.heightM)
-  )
-    standing.surveyedM = building.heightM;
+  const { heightM: surveyedM } = building;
+  if (surveyedM !== undefined && !machineSources.has(building.sources?.heightM?.source ?? ''))
+    if (
+      [height?.entry && height.value, model?.value].some((of) => of && contradicts(of, surveyedM))
+    )
+      standing.surveyedM = surveyedM;
   const names = new Set(
     areas.flatMap(({ edit }) => [...Object.keys(edit.set ?? {}), ...(edit.clear ?? [])]),
   ) as Set<RuleName>;
@@ -243,13 +259,17 @@ export function areaRuleOf(
 }
 
 /** What a reviewer has to look at: entries that contradict each other or a measured height. */
-export function flagsOf({ values, rules, surveyedM }: Standing): string[] {
+export function flagsOf({ values, rules, model, surveyedM }: Standing): string[] {
   const words = ({ entry, value }: Claim) => `${entry!.history.id} says ${JSON.stringify(value)}`;
-  const flags = Object.entries({ ...values, ...rules } as Record<string, Decided>).flatMap(
-    ([name, { conflict, ...won }]) =>
-      conflict ? [`${name}: ${[won, ...conflict].map(words).join(', ')}`] : [],
+  const flags = Object.entries({ ...values, ...rules, ...(model && { model }) } as Record<
+    string,
+    Decided
+  >).flatMap(([name, { conflict, ...won }]) =>
+    conflict ? [`${name}: ${[won, ...conflict].map(words).join(', ')}`] : [],
   );
   if (surveyedM !== undefined)
-    flags.push(`height: ${words(values.height!)}, the map has ${surveyedM} m, measured`);
+    for (const claim of [values.height, model])
+      if (claim?.entry && claim.value && contradicts(claim.value, surveyedM))
+        flags.push(`height: ${words(claim)}, the map has ${surveyedM} m, measured`);
   return flags;
 }

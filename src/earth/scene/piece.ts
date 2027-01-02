@@ -2,18 +2,22 @@
  * importer and compiler, its buildings as the preview reads them, under the place's rules. No DOM, no
  * network: it runs in the piece's worker. */
 import { lonLatToLocal } from '../../geo/projection';
+import type { Vec2 } from '../../geo/vec2';
 import { importOsmData } from '../../importers/osm';
 import { compileDroppingParking } from '../../importers/osm/parking';
 import type { OsmData } from '../../importers/osm/parse';
 import type { ImportResult } from '../../importers/types';
 import { compile, type CompiledCity } from '../../network';
+import { createTerrain } from '../../render3d/terrain';
 import type { City, ContextAreaFeature } from '../../schema/city';
 import type { Rules, TileFeatures } from '../contract';
-import { ruledBuildings } from '../rules/apply';
+import type { ModelMark } from '../places/models';
+import { ruledEach } from '../places/ruled';
 import { drivesLeft } from './driving-side';
 import { pieceLand, type HeightAt } from './land';
 import { overTheEdge, type Extent } from './open-water';
 import { PIECE_M } from './piece-size';
+import { seated } from './placed';
 import { EARTH_M, lonLatToUnit, unitToLonLat, WORLD, type Box, type Unit } from './streets/facts';
 import { madeId } from './streets/osm';
 import type { WaterGrid, Waters } from './water-level';
@@ -221,23 +225,45 @@ export function extentOf({ geo }: Pick<City, 'geo'>): Extent {
   };
 }
 
+/** From a tile's frame to the city's. */
+function intoCity({ geo }: City, frame: TileFeatures['frame']) {
+  const at = lonLatToLocal(geo!, frame);
+  // Both frames are Mercator, each true to scale at its own latitude.
+  const k = Math.cos((geo!.origin.lat * Math.PI) / 180) / Math.cos((frame.lat * Math.PI) / 180);
+  return ({ x, y }: Vec2): Vec2 => ({ x: at.x + x * k, y: at.y + y * k });
+}
+
+/** The models of a tile that stand in the city's box, in the city's frame, on its ground. */
+export function modelsIn(
+  city: City,
+  { frame, features }: TileFeatures,
+  models: readonly ModelMark[],
+) {
+  if (!models.length) return [];
+  const { min, max } = extentOf(city);
+  const into = intoCity(city, frame);
+  const terrain = city.terrain && createTerrain(city.terrain);
+  return models.flatMap((mark): ModelMark[] => {
+    const { x, y } = into(mark);
+    if (x < min.x || x >= max.x || y < min.y || y >= max.y) return [];
+    const building = features.find(({ ref }) => ref === mark.ref);
+    const outline = building && 'rings' in building ? building.rings[0]?.map(into) : undefined;
+    return [seated({ ...mark, x, y }, outline, terrain)];
+  });
+}
+
 /** The tiles' buildings that stand in the city's box, under the rules, in the city's frame. */
 function buildingsOf(
   city: City,
   tiles: readonly TileFeatures[],
   rules: Rules,
 ): ContextAreaFeature[] {
-  const geo = city.geo!;
   const { min, max } = extentOf(city);
-  return tiles.flatMap(({ frame, features, roofShapeUnmapped }) => {
-    const at = lonLatToLocal(geo, frame);
-    // Both frames are Mercator, each true to scale at its own latitude.
-    const k = Math.cos((geo.origin.lat * Math.PI) / 180) / Math.cos((frame.lat * Math.PI) / 180);
+  return tiles.flatMap(({ frame, features, edits, roofShapeUnmapped }) => {
+    const into = intoCity(city, frame);
     const moved = <T extends Pick<ContextAreaFeature, 'rings'>>(piece: T): T => ({
       ...piece,
-      rings: piece.rings.map((ring) =>
-        ring.map(({ x, y }) => ({ x: at.x + x * k, y: at.y + y * k })),
-      ),
+      rings: piece.rings.map((ring) => ring.map(into)),
     });
     const own = features
       .filter((f): f is ContextAreaFeature => f.kind === 'area' && f.class === 'building')
@@ -252,7 +278,7 @@ function buildingsOf(
       .map((building) =>
         building.parts ? { ...building, parts: building.parts.map(moved) } : building,
       );
-    return ruledBuildings(own, rules, roofShapeUnmapped);
+    return ruledEach(own, { edits, roofShapeUnmapped }, rules);
   });
 }
 

@@ -7,7 +7,8 @@ import { createTiles } from '../tiles';
 import { Elevation } from '../tiles/elevation';
 import { readTown } from './land';
 import { meshesOf } from './meshes';
-import { groundOf, NoStreets, pieceOf } from './piece';
+import { groundOf, modelsIn, NoStreets, pieceOf } from './piece';
+import { placedTile, withoutModelled } from './placed';
 import { tilesOn } from './streets/facts';
 import { plainTile } from './plain';
 import { SPECIMEN_AT, SPECIMEN_M, specimenHouses, specimenStreets } from './specimen';
@@ -27,7 +28,8 @@ const elevation = new Elevation();
 /** The last piece's streets, imported: the next one is mostly the same under other rules. */
 let last: { of: string; imports: Map<string, ImportResult> } | undefined;
 
-async function build({ id, lon, lat, sideM, rules: given, place, terrain }: PieceRequest) {
+async function build(request: PieceRequest) {
+  const { id, lon, lat, sideM, rules: given, place, terrain, places, modelled = [] } = request;
   const ms: Record<string, number> = {};
   let at = performance.now();
   const lap = (step: string) => {
@@ -42,7 +44,7 @@ async function build({ id, lon, lat, sideM, rules: given, place, terrain }: Piec
     ms[step] = Math.round(performance.now() - start);
     return got;
   };
-  const [facts, buildings, heights] = await Promise.all([
+  const [facts, read, heights] = await Promise.all([
     timed('read streets', readFacts(box, terrain ? WATER_OVER : 0)),
     timed(
       'read buildings',
@@ -51,6 +53,12 @@ async function build({ id, lon, lat, sideM, rules: given, place, terrain }: Piec
     terrain ? timed('read heights', readTown(elevation, box)) : undefined,
   ]);
   lap('read');
+  const placed = read.map((tile) => {
+    const { tile: made, models } = placedTile(tile, places);
+    const there = models.filter(({ entry }) => modelled.includes(entry));
+    return { all: made, tile: withoutModelled(made, there), models: there };
+  });
+  const buildings = placed.map(({ tile }) => tile);
   // The page knows it from the search; else the tiles say in which borders they lie.
   const where = place?.country ? place : buildings.find(({ country }) => country);
   const rules = given ?? rulesFor(where?.country, where?.subdivision, place?.region, { lon, lat });
@@ -69,9 +77,15 @@ async function build({ id, lon, lat, sideM, rules: given, place, terrain }: Piec
     },
     lap,
   );
-  const meshes = meshesOf(city, compiled, rules, water);
+  const edits = buildings.flatMap((tile) => tile.edits ?? []);
+  const meshes = meshesOf(city, compiled, rules, water, edits);
+  const models = placed.flatMap(({ all, models }) => modelsIn(city, all, models));
   lap('meshes');
-  reply(id, { city, compiled, rules, ...meshes, without, ms, ...(water && { water }) });
+  reply(id, {
+    ...{ city, compiled, rules, ...meshes, without, ms },
+    ...(water && { water }),
+    ...(models.length && { models }),
+  });
 }
 
 /** The made-up piece, and the same as a tile of the surroundings. */

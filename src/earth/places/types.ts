@@ -160,9 +160,10 @@ export const isArea = (entry: Entry): entry is AreaEntry => 'area' in entry.affe
 export const isModel = (entry: Entry): entry is ModelEntry => 'model' in entry.edit;
 export const isBuilding = (entry: Entry): entry is BuildingEntry =>
   'building' in entry.affects && !isModel(entry);
-/** Who accepted it: a person, wherever one did. */
+/** Who accepted it: a person, wherever one did. Not what was taken back since. */
 export const reviewOf = ({ history: { log } }: Entry): Step | undefined => {
-  const taken = log.filter(({ state }) => state === 'accepted');
+  const back = log.findLastIndex(({ state }) => state === 'replaced');
+  const taken = log.slice(back + 1).filter(({ state }) => state === 'accepted');
   return taken.find(({ reviewer }) => reviewer === 'person') ?? taken.at(-1);
 };
 /** Whether it is drawn: a locked entry was accepted and stays until a person decides. */

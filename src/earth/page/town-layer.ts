@@ -25,19 +25,12 @@ import {
   Vector4,
   WebGLRenderer,
 } from 'three';
-import {
-  TILE_Z,
-  frameOf,
-  tileAt,
-  tileKey,
-  type TileBuilt,
-  type TileId,
-  type TileMesh,
-} from '../contract';
+import { TILE_Z, frameOf, tileAt, tileKey, type TileId, type TileMesh } from '../contract';
 import { materialFor } from '../build/materials';
 import { metresPerPixel } from './footprint';
-import { feetOf, FOOT, footOfVertices, type Ground } from './ground';
+import { feetOf, FOOT, footOfAll, footOfVertices, type Ground } from './ground';
 import { HAZE, hazeOf, hazeOver, skyLight, SUN, sunLight } from './light';
+import type { StandingModel, TileWithModels } from '../places/on-page';
 import { ask, asking, BUILDING, buildingOfVertices, makeTint, numberTile } from './picking';
 
 const SIDE = 2 ** TILE_Z;
@@ -288,6 +281,8 @@ export class TownLayer implements CustomLayerInterface {
     (this.ground.material as ShadowMaterial).dispose();
     this.haze.geometry.dispose();
     (this.haze.material as Material).dispose();
+    for (const material of this.models.values()) material.dispose();
+    this.models.clear();
     // With its shadow map.
     this.sun.dispose();
     if (!this.beside) this.renderer?.dispose();
@@ -351,7 +346,7 @@ export class TownLayer implements CustomLayerInterface {
    * picture. So it is compiled aside as soon as the map is there, and tiles that need it wait:
    * what stood in their place goes on standing. */
   private compiled: 'no' | 'asked' | 'yes' = 'no';
-  private readonly waiting = new Map<string, TileBuilt>();
+  private readonly waiting = new Map<string, TileWithModels>();
   private compiling?: Promise<void>;
   private compile(renderer: WebGLRenderer) {
     // The materials of a borrowed renderer are compiled once, by the layer that lends it.
@@ -376,7 +371,7 @@ export class TownLayer implements CustomLayerInterface {
   }
 
   /** Shows a tile, in the place of the same tile as it was. */
-  add(built: TileBuilt) {
+  add(built: TileWithModels) {
     const key = tileKey(built.tile);
     this.waiting.delete(key);
     if (this.compiled !== 'yes' && built.meshes.some(({ material }) => material === FACADES)) {
@@ -394,6 +389,7 @@ export class TownLayer implements CustomLayerInterface {
       group.add(mesh);
       if (one.material === TREES) trees = mesh;
     }
+    for (const model of built.models ?? []) group.add(...this.meshesOfModel(model));
     this.origin ??= built.tile;
     this.place(group, built.tile);
     this.scene.add(group);
@@ -457,7 +453,7 @@ export class TownLayer implements CustomLayerInterface {
       if (shown.risen > 0) seen++;
       bytes += shown.bytes;
       for (const mesh of shown.group.children as Mesh[])
-        triangles += mesh.geometry.index!.count / 3;
+        triangles += (mesh.geometry.index ?? mesh.geometry.getAttribute('position')).count / 3;
     }
     const geometries = this.renderer?.info.memory.geometries ?? 0;
     const { shades } = this;
@@ -505,12 +501,39 @@ export class TownLayer implements CustomLayerInterface {
     for (const attribute of Object.values(geometry.attributes))
       (attribute as BufferAttribute).onUpload(drop);
     geometry.index!.onUpload(drop);
-    const mesh = new Mesh(geometry, this.materialOf(material));
-    mesh.userData.reach = geometry.boundingSphere.radius;
+    // A pane casts no shadow that its wall does not.
+    return this.meshWith(geometry, this.materialOf(material), material !== 'glass');
+  }
+
+  /** A model in the place of its building, whose number it has for a click. */
+  private meshesOfModel({ mark, building, parts }: StandingModel) {
+    return parts.map(({ geometry: whole, material }) => {
+      const geometry = whole.clone().translate(mark.x, 0, mark.y);
+      const { count, array } = geometry.getAttribute('position');
+      geometry.setAttribute(
+        BUILDING,
+        new BufferAttribute(new Uint16Array(count).fill(building + 1), 1),
+      );
+      if (this.terrain) geometry.setAttribute(FOOT, new BufferAttribute(footOfAll(mark, count), 2));
+      geometry.boundingSphere = new Sphere(new Vector3(), reachOfAll(array as Float32Array));
+      let own = this.models.get(material);
+      if (!own) {
+        own = material.clone();
+        this.terrain?.stand(own, 'building');
+        this.models.set(material, own);
+      }
+      return this.meshWith(geometry, own, true);
+    });
+  }
+  /** The materials of the models, as this layer draws with them. */
+  private readonly models = new Map<Material, Material>();
+
+  private meshWith(geometry: BufferGeometry, material: Material, castShadow: boolean) {
+    const mesh = new Mesh(geometry, material);
+    mesh.userData.reach = geometry.boundingSphere!.radius;
     if (this.terrain) mesh.customDepthMaterial = this.terrain.depth;
     mesh.receiveShadow = true;
-    // A pane casts no shadow that its wall does not.
-    mesh.castShadow = material !== 'glass';
+    mesh.castShadow = castShadow;
     mesh.onBeforeRender = (_renderer, _scene, _camera, _geometry, drawnWith) => {
       this.asTheMap();
       numberTile(drawnWith, mesh.parent!.userData.number as number);

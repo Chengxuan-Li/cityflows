@@ -19,8 +19,28 @@ const paths = (ring: readonly Vec2[]): Paths64 => [
   ring.map(({ x, y }) => ({ x: Math.round(x * 100), y: Math.round(y * 100) })),
 ];
 const size = (of: Paths64) => Math.abs(areaPaths(of));
+/** One lies wholly beside the other: nearly all pairs of a town, told without the dear intersection. */
+function apart(a: readonly Vec2[], b: readonly Vec2[]) {
+  const [first] = a;
+  if (!first) return true;
+  let { x: minX, y: minY } = first,
+    [maxX, maxY] = [minX, minY];
+  for (const { x, y } of a) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return (
+    b.every(({ x }) => x < minX) ||
+    b.every(({ x }) => x > maxX) ||
+    b.every(({ y }) => y < minY) ||
+    b.every(({ y }) => y > maxY)
+  );
+}
 /** The ground two outlines share, as a part of what they cover together: 1 where they are the same. */
 export function overlap(a: readonly Vec2[], b: readonly Vec2[]): number {
+  if (apart(a, b)) return 0;
   const [pa, pb] = [paths(a), paths(b)];
   const shared = size(intersect(pa, pb, FillRule.NonZero));
   const whole = size(pa) + size(pb) - shared;

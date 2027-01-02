@@ -8,6 +8,7 @@ import type { ContextAreaFeature, RoofShape } from '../../schema/city';
 import { ownerOf, tileKey, type RuleEdit, type TileFeatures } from '../contract';
 import { ruleEditOf, standingOf, type Decided, type Standing } from './decide';
 import { inFrame, matchBuilding } from './match';
+import type { ModelMark } from './models';
 import {
   isArea,
   isBuilding,
@@ -17,6 +18,7 @@ import {
   type BuildingEntry,
   type Entry,
   type Filter,
+  type ModelEntry,
   type Place,
 } from './types';
 
@@ -29,6 +31,8 @@ export interface Told {
 }
 export interface Applied {
   tile: TileFeatures;
+  /** The models that take the place of buildings. */
+  models: ModelMark[];
   /** What holds for each building that an entry reaches, by its `ref`. */
   standings: Map<string, Standing>;
   told: Told[];
@@ -58,7 +62,7 @@ export function letsThrough(only: Filter | undefined, building: ContextAreaFeatu
 }
 
 /** Whether a tile holds ground of a place. */
-export function touches(tile: Pick<TileFeatures, 'frame'>, { area }: Place): boolean {
+export function touches(tile: Pick<TileFeatures, 'frame'>, { area }: Pick<Place, 'area'>): boolean {
   const { minX, minY, maxX, maxY } = boxOf(inFrame(tile.frame, area));
   // A building reaches over the edge of the tile that owns it.
   const half = tile.frame.sideM / 2 + 200;
@@ -164,6 +168,15 @@ function raised(building: ContextAreaFeature, standing: Standing): ContextAreaFe
   };
 }
 
+/** The models that are drawn in a square, as far as their entries say where they stand. */
+export const modelsNear = (square: Pick<TileFeatures, 'frame'>, places: readonly Place[]) =>
+  places
+    .flatMap(({ entries }) => entries)
+    .filter((entry): entry is ModelEntry => isModel(entry) && stands(entry))
+    .filter(({ affects: { building } }) =>
+      touches(square, { area: building.outline ?? [building.at!] }),
+    );
+
 /** The entries of `places` brought to one tile. */
 export function applyPlaces(tile: TileFeatures, places: readonly Place[]): Applied {
   const told: Told[] = [];
@@ -173,8 +186,8 @@ export function applyPlaces(tile: TileFeatures, places: readonly Place[]): Appli
   const buildings = tile.features.filter(isBuildingFeature);
   const entries = places.filter((place) => touches(tile, place)).flatMap((p) => p.entries);
 
-  const reached = new Map<string, (AreaEntry | BuildingEntry)[]>();
-  const reach = (building: ContextAreaFeature, entry: AreaEntry | BuildingEntry) => {
+  const reached = new Map<string, (AreaEntry | BuildingEntry | ModelEntry)[]>();
+  const reach = (building: ContextAreaFeature, entry: AreaEntry | BuildingEntry | ModelEntry) => {
     const list = reached.get(building.ref!);
     if (list) list.push(entry);
     else reached.set(building.ref!, [entry]);
@@ -194,6 +207,7 @@ export function applyPlaces(tile: TileFeatures, places: readonly Place[]): Appli
           reach(building, entry);
     } else if (isBuilding(entry) || isModel(entry)) {
       const mark = entry.affects.building;
+      if (!touches(tile, { area: mark.outline ?? [mark.at!] })) continue;
       const outline = mark.outline && inFrame(tile.frame, mark.outline);
       const [at] = mark.at ? inFrame(tile.frame, [mark.at]) : [];
       const match = matchBuilding(mark, { ...(outline && { outline }), at }, buildings);
@@ -204,21 +218,18 @@ export function applyPlaces(tile: TileFeatures, places: readonly Place[]): Appli
         continue;
       }
       if (match.note) told.push({ entry: id, what: 'changed', note: match.note });
-      if (isModel(entry))
-        told.push({ entry: id, what: 'not drawn', note: 'the page cannot load a model yet' });
-      else {
-        reach(match.found, entry);
-        if (match.found.parts?.length && partsIgnore(entry))
-          told.push({
-            ...{ entry: id, what: 'not drawn' },
-            note: 'the building is mapped in parts, which keep their own heights and roofs',
-          });
-      }
+      reach(match.found, entry);
+      if (isBuilding(entry) && match.found.parts?.length && partsIgnore(entry))
+        told.push({
+          ...{ entry: id, what: 'not drawn' },
+          note: 'the building is mapped in parts, which keep their own heights and roofs',
+        });
     } else if (junctionIn(tile, entry))
       told.push({ entry: id, what: 'not drawn', note: 'the page cannot draw a junction yet' });
   }
 
-  if (!reached.size) return { tile, standings, told };
+  const models: ModelMark[] = [];
+  if (!reached.size) return { tile, standings, told, models };
   const open = new Set(tile.roofShapeUnmapped);
   /** Each edit once, with the buildings it is for. */
   const edits = new Map<string, { edit: RuleEdit; refs: string[] }>();
@@ -228,6 +239,14 @@ export function applyPlaces(tile: TileFeatures, places: readonly Place[]): Appli
     const ref = feature.ref!;
     const standing = standingOf(feature, own, open.has(ref));
     standings.set(ref, standing);
+    const { model } = standing;
+    if (model?.value)
+      models.push({
+        entry: model.entry!.history.id,
+        ref,
+        model: model.value,
+        ...middles.get(feature)!,
+      });
     const edit = ruleEditOf(standing);
     if (edit) {
       const key = JSON.stringify(edit);
@@ -244,7 +263,7 @@ export function applyPlaces(tile: TileFeatures, places: readonly Place[]): Appli
   if (open.size) made.roofShapeUnmapped = [...open];
   else delete made.roofShapeUnmapped;
   if (edits.size) made.edits = [...edits.values()];
-  return { tile: made, standings, told };
+  return { tile: made, standings, told, models };
 }
 
 const partsIgnore = ({ edit: { set = {} } }: BuildingEntry) =>

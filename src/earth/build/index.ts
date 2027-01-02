@@ -7,7 +7,6 @@ import {
 } from 'three';
 import { balconies } from '../../render3d/balconies';
 import { buildingSeed } from '../../render/lighting';
-import { lookOf } from '../../render3d/building-look';
 import {
   buildContext,
   facadeKinds,
@@ -20,8 +19,7 @@ import { rooftopProps } from '../../render3d/rooftops';
 import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import type { BuildTile, TileMesh } from '../contract';
-import { rulesByBuilding } from '../places/ruled';
-import { ruledBuildings } from '../rules/apply';
+import { looksOf, ruledEach } from '../places/ruled';
 import { asDrawn, finishColour, hexOf, kindOf, roofColour, shadeOf, wallColour } from './colour';
 import { trees } from './trees';
 import { drawWindows, gridOf, type Grid } from './windows';
@@ -46,20 +44,13 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   // At `light` the walls have plain windows, and the roofs nothing on them (materials.ts, windows.ts).
   const light = detail === 'light';
   // In the order of their refs, so that the order the tile came in says nothing.
-  const rulesOf = rulesByBuilding(tile, rules);
-  const buildings = tile.features
-    .filter(isBuilding)
-    .sort((a, b) => (a.ref! < b.ref! ? -1 : a.ref! > b.ref! ? 1 : 0));
-  // All of one set of rules at a time, each back in its place.
-  for (const own of new Set(buildings.map(({ ref }) => rulesOf(ref)))) {
-    const at = buildings.flatMap(({ ref }, i) => (rulesOf(ref) === own ? [i] : []));
-    const ruled = ruledBuildings(
-      at.map((i) => buildings[i]!),
-      own,
-      tile.roofShapeUnmapped,
-    );
-    at.forEach((i, k) => (buildings[i] = ruled[k]!));
-  }
+  const buildings = ruledEach(
+    tile.features
+      .filter(isBuilding)
+      .sort((a, b) => (a.ref! < b.ref! ? -1 : a.ref! > b.ref! ? 1 : 0)),
+    tile,
+    rules,
+  );
   const land = tile.features.filter((f) => f.class === 'landuse');
   const ids = buildings.map(({ ref }) => ref!);
   const place = new Map(ids.map((id, i) => [id, i]));
@@ -77,7 +68,7 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   const context = buildContext(
     [...land, ...buildings],
     ...([undefined, false, undefined, undefined, false, region, false, false] as const),
-    tile.edits ? ({ ref }) => lookOf(rulesOf(ref)) : lookOf(rules),
+    looksOf(tile, rules),
   );
   /** By the generator's own seed, the building pieces that are drawn otherwise. */
   const others = new Map(

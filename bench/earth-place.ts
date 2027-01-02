@@ -226,6 +226,12 @@ async function check(path: string | undefined) {
   }
   if (wrong.length) stop('To be put right:', ...wrong.map((one) => `  ${one}`));
   say(values.offline ? 'The map was not asked.' : 'Every building was found on the map.');
+  const [lon, lat] = pointsOf(place.entries.at(-1)!)[0] ?? place.area[0]!;
+  say(
+    'To see it: put the file, and its models, into src/earth/places/files/, run `npm run dev`, and open',
+    `  http://localhost:5173/earth.html#at=${lat.toFixed(5)},${lon.toFixed(5)},19,0,55&places=1`,
+    '  and the same with &scene=app, the other view.',
+  );
 }
 
 const [what, ...rest] = positionals;

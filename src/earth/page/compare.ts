@@ -3,6 +3,7 @@
 import './compare.css';
 import type { Map as GlMap } from 'maplibre-gl';
 import type { Camera, Rules, Stream } from '../contract';
+import type { PlacesOnPage } from '../places/on-page';
 import { Comparison } from './comparison';
 import { FIRST_NAMES } from './map-style';
 import { TownLayer, type BuildingAt } from './town-layer';
@@ -30,6 +31,8 @@ interface Parts {
   /** The side of the second shadow map, and whether it has shadows now. */
   shadowPx: number;
   shadows(): boolean;
+  /** What draws the models of the place files (../places), once it is there. */
+  dressed(): PlacesOnPage | undefined;
   /** The comparison or its rules are others. */
   onNews(): void;
 }
@@ -50,6 +53,7 @@ export function wireCompare({
   shadowPx,
   shadows,
   onNews,
+  dressed,
 }: Parts) {
   const box = document.createElement('div');
   box.className = 'compare';
@@ -72,7 +76,13 @@ export function wireCompare({
       before = new TownLayer({ id: 'town-before', beside: town, shadowPx, shadows });
       before.choose(chosen);
       map.addLayer(before, FIRST_NAMES);
-      return before;
+      const [layer, places] = [before, dressed()];
+      if (!places) return layer;
+      return {
+        add: (built) => void places.add(layer, built),
+        remove: (tile) => places.remove(layer, tile),
+        clipTo: (from, to) => layer.clipTo(from, to),
+      };
     },
     close() {
       map.removeLayer(before!.id);

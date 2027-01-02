@@ -59,6 +59,9 @@ export function move(
     return { ok: false, reason: 'Who made an entry does not accept it.' };
   if (said.reviewer === 'person')
     return state === to ? { ok: false, reason: `It is ${to} already.` } : as(to);
+  // Else the card could show a person's word on what an AI decided after them.
+  if (last.reviewer === 'person')
+    return { ok: false, reason: 'A person decided it last: a person has to decide.' };
   if (!ways[state].includes(to))
     return {
       ok: false,

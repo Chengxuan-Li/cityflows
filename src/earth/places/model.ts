@@ -43,11 +43,15 @@ export function boxOf(glb: ArrayBuffer): Box3 | undefined {
   const length = view.getUint32(12, true);
   if (20 + length > glb.byteLength) return undefined;
   const whole = new Box3();
+  // A node has one parent at most: a file where one comes twice is none, and could be endless.
+  const seen = new Set<number>();
   try {
     const gltf = JSON.parse(new TextDecoder().decode(new Uint8Array(glb, 20, length))) as Gltf;
     const visit = (at: number, above: Matrix4, deep = 0) => {
       const node = gltf.nodes?.[at];
-      if (!node || deep > 50) return;
+      if (!node) return;
+      if (seen.has(at) || deep > 50) throw new Error('not a tree');
+      seen.add(at);
       const own = node.matrix
         ? new Matrix4().fromArray(node.matrix)
         : new Matrix4().compose(

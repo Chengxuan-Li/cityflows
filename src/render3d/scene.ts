@@ -29,6 +29,7 @@ import {
   PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
+  Raycaster,
   Scene,
   ShaderMaterial,
   Shape,
@@ -3957,6 +3958,19 @@ export class Scene3D {
     this.plumes = undefined;
     delete this.canvas.dataset.plumesDrawn;
     this.styles.plumes = null;
+  }
+
+  /** Where the line of sight through a point of the canvas (parts of its width and height) meets the
+   * city's buildings or what stands as one in `outside` (src/earth), and its way there. */
+  hitBuilding({ x, y }: Vec2) {
+    const ray = new Raycaster();
+    ray.setFromCamera(new Vector2(2 * x - 1, 1 - 2 * y), this.camera);
+    const meshes: Object3D[] = this.buildings && this.buildingsVisible ? [this.buildings] : [];
+    this.outside.traverseVisible((o) => {
+      if (o.userData.element === 'building' || o.userData.isBuilding) meshes.push(o);
+    });
+    const [hit] = ray.intersectObjects(meshes, false);
+    return hit && { point: hit.point, along: ray.ray.direction };
   }
 
   /** Leaves the scene without a city, as before its first: only `outside` is drawn. How it is drawn (light,

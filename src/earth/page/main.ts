@@ -133,10 +133,15 @@ const wantsHeights = wantsTerrain(location.hash);
 /** And the third: what is said of single places (../places) is drawn, in this page's own drawing. */
 const wantsEntries = wantsPlaces(location.hash);
 const places = wantsEntries
-  ? Promise.all([import('../places/on-page'), import('../places/files')]).then(
-      ([{ PlacesOnPage }, { allPlaces }]) => new PlacesOnPage(allPlaces()),
-    )
+  ? Promise.all([import('../places/on-page'), import('../places/files')])
+      .then(async ([{ PlacesOnPage }, { placeFiles, modelUrl }]) => {
+        const { Models } = await import('../places/models');
+        return new PlacesOnPage(placeFiles, new Models(modelUrl));
+      })
+      .catch((error: unknown) => void console.warn('places', error))
   : undefined;
+let placesNow: Awaited<typeof places>;
+void places?.then((here) => (placesNow = here));
 /** The town in the app's scene, or this page's own. */
 const draws = new WhoDraws<AppView, { camera: Camera; soon?: Camera }>(
   inApp,
@@ -251,7 +256,7 @@ const inCountry = (features: TileFeatures): TileFeatures =>
     ? features
     : { ...features, country: place.country, subdivision: place.subdivision };
 const withPlaces = (fetchIt: FetchTile): FetchTile =>
-  places ? async (...asked) => (await places).on(fetchIt)(...asked) : fetchIt;
+  places ? async (...asked) => ((await places)?.on(fetchIt) ?? fetchIt)(...asked) : fetchIt;
 const withCountry =
   (fetchIt: FetchTile): FetchTile =>
   async (z, x, y, signal) => {
@@ -336,6 +341,7 @@ function lookFromAfar() {
 }
 /** The town under the place's own rules beside it, while the visitor compares. */
 const compare = wireCompare({
+  dressed: () => placesNow,
   map,
   town,
   panel: element('rules'),
@@ -360,6 +366,13 @@ const compare = wireCompare({
 });
 const card = wireCard({
   ...{ map, town, compare, panel: element('rules'), minZoom: MIN_ZOOM },
+  inApp(x, y) {
+    const { app } = draws;
+    if (!app || !draws.byApp || !places) return undefined;
+    return import('../places/picked').then(({ buildingAt }) =>
+      buildingAt(app.groundAt({ x, y }), withPlaces(fetchTile)),
+    );
+  },
   featureOf: ({ tile, id }) => fetchBuilding(tile, id).then(inCountry),
   told: rules.told,
   placed: async ({ tile, id }) => (await places)?.of(tile, id),
@@ -414,8 +427,12 @@ const look = () => {
 
 let again: ReturnType<typeof setTimeout> | undefined;
 stream.onChange = (change) => {
-  for (const tile of change.dropped) town.remove(tile);
-  for (const built of [...change.added, ...change.rebuilt]) town.add(built);
+  for (const tile of change.dropped)
+    if (placesNow) placesNow.remove(town, tile);
+    else town.remove(tile);
+  for (const built of [...change.added, ...change.rebuilt])
+    if (placesNow) void placesNow.add(town, built);
+    else town.add(built);
   guard.rest(performance.now());
   rules.heard(change);
   lookFromAfar();
@@ -595,6 +612,7 @@ if (inApp) {
       look: { shadowPx, shadows: () => guard.load.shadows },
       terrain: wantsHeights,
       place: () => (rules.isAway(bound ?? viewOf()) ? undefined : place),
+      ...(places && { places }),
       onNews: tell,
       ...(startLight && { light: startLight }),
       onLight: keepAddress,
@@ -914,6 +932,7 @@ window.earth = {
   report: () => ({
     ...town.report(),
     before: compare.report(),
+    ...(placesNow && { models: placesNow.models.report() }),
     blocks: blocks.report(),
     compiledAhead: compiledAhead(),
     room,

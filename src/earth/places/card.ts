@@ -4,7 +4,7 @@ import type { ContextAreaFeature } from '../../schema/city';
 import type { Line } from '../page/building-card';
 import type { Decided as DecidedFor, Explained, From } from '../rules/explain';
 import { areaRuleOf, type Claim, type Decided, type Part, type Standing } from './decide';
-import { reviewOf, type Entry, type Words } from './types';
+import { reviewOf, type Entry, type Model, type Words } from './types';
 
 /** The card's lines, and what each is called in a place file. */
 const parts: [line: string, part: Part, said: Exclude<keyof Explained, 'rules'>][] = [
@@ -73,7 +73,11 @@ export function placeLines(
   said: Explained,
   standing: Standing,
   building: Pick<ContextAreaFeature, 'sub' | 'rings'>,
+  asModel = false,
 ): { lines: Line[]; entries: Entry[] } {
+  const model = standing.model && modelLine(standing.model, asModel);
+  // Nothing of the generated building is seen.
+  if (model && asModel) return { lines: [model.line, model.height], entries: model.entries };
   const entries = new Set<Entry>();
   const flat = said.roofShape.value === 'flat';
   const next = lines.map((line): Line => {
@@ -105,7 +109,26 @@ export function placeLines(
       ...(conflict.length && { conflict: true }),
     };
   });
-  return { lines: next, entries: [...entries] };
+  return {
+    lines: [...(model ? [model.line] : []), ...next],
+    entries: [...new Set([...(model?.entries ?? []), ...entries])],
+  };
+}
+
+function modelLine({ entry, value, conflict = [] }: Decided<Model>, asModel: boolean) {
+  const others = conflict.map((claim) => claim.entry!);
+  const rivals = others.map(({ author, history }) => `${history.id} (${author})`).join('; ');
+  const line: Line = {
+    name: 'Model',
+    value: asModel ? 'A 3D model of this building' : 'It could not be loaded: this is generated',
+    from: [
+      `${layerWords.building}: ${entry!.author}`,
+      ...(rivals ? [`In conflict: ${rivals}. A person has to decide.`] : []),
+    ].join('\n'),
+    ...(rivals && { conflict: true as const }),
+  };
+  const height: Line = { name: 'Height', value: `${value!.heightM} m`, from: 'the model' };
+  return { line, height, entries: [entry!, ...others] };
 }
 
 /** One entry for the card. */
