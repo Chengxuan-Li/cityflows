@@ -70,7 +70,7 @@ import {
   type BuildingVerdict,
   type Outline,
 } from './facade-style';
-import { guessWithin } from './guessed-roofs';
+import { finishShape, guessWithin } from './guessed-roofs';
 import { buildingPieces, buildRoof, tagTopM } from './roofs';
 import {
   CHURCH_FROM,
@@ -916,7 +916,7 @@ export function buildContext(
                   ? terraceFinish(piece.rings[0]!, seed)
                   : roofFinish(
                       piece,
-                      roof.shape,
+                      finishShape(piece, roof.shape, look),
                       region,
                       seed,
                       verdict.age,

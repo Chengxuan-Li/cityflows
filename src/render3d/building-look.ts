@@ -12,7 +12,12 @@ export type BuildingLook = Pick<
   | 'roofColours'
   | 'flatRoofColours'
   | 'wallColours'
->;
+> & {
+  /** The look of a building type (src/earth/types): its shapes are meant for every building of it, so
+   * the generator's own limits of height and size for a guessed roof do not hold, and a block round a
+   * courtyard takes the shape too. */
+  typed?: boolean;
+};
 
 /** The order in which the shares lie on 0 to 1. It never changes: so a share that moves redraws
  * only the buildings between its old and its new bounds. */

@@ -133,14 +133,22 @@ export function guessRoof(
   // The rules' shares, where they give any and the building is of a kind that follows them.
   const block = !!look && isBlock(piece.sub, outlineM2(piece.rings));
   const ruled =
-    look && hasShapes(look, block) && ruledKind(sub)
+    // A type was chosen for the building with its use known: its shapes hold for an office too.
+    look && hasShapes(look, block) && (look.typed || ruledKind(sub))
       ? ruledShape(look, buildingSeed(piece), block)
       : undefined;
   if (ruled === 'flat') return;
   const heightM = tagTopM(piece);
   if (piece.rings.length !== 1)
     return verdict
-      ? courtyardRoof(piece, region, ruled ? 'old' : verdict.age, heightM, look)
+      ? courtyardRoof(
+          piece,
+          region,
+          ruled ? 'old' : verdict.age,
+          heightM,
+          look,
+          look?.typed ? ruled : undefined,
+        )
       : undefined;
   const ring = piece.rings[0]!;
   let area = 0,
@@ -160,7 +168,9 @@ export function guessRoof(
     blockKinds.has(sub) && verdict?.age === 'old' && (region === 'tile' || region === 'slate');
   const oldShed = industrialKinds.has(sub) && verdict?.age === 'old';
   if (ruled) {
-    if (heightM > 25 || heightM < 2.4 || area < 30 || area > 1500 || longest < 4) return;
+    // A type's roof is meant for all of its buildings: as large as a courtyard block may be.
+    const [tallest, largest] = look?.typed ? [Infinity, 12000] : [25, 1500];
+    if (heightM > tallest || heightM < 2.4 || area < 30 || area > largest || longest < 4) return;
     const depth = Math.min(area / longest, longest);
     const slope = (ruledSlope(look) ?? regionPitch[region]) * (0.9 + 0.2 * roll(seed, 4));
     return { shape: ruled, roofM: ruledRise(piece, ruled, depth, slope), heightM, seed };
@@ -290,9 +300,13 @@ function courtyardRoof(
   age: Age,
   heightM: number,
   look?: BuildingLook,
+  /** The shape that the block's type gives it (`BuildingLook.typed`): then it has a roof whatever its
+   * kind, age and height, a mansard where the type says so and the wings are 6 m deep, else hipped. */
+  wanted?: Shape,
 ) {
-  if (!['apartments', 'residential', 'yes', ''].includes(piece.sub ?? '')) return;
-  if (heightM < 6 || heightM > 25 || (age !== 'old' && age !== 'postwar')) return;
+  if (wanted ? heightM < 6 : !['apartments', 'residential', 'yes', ''].includes(piece.sub ?? ''))
+    return;
+  if (!wanted && (heightM < 6 || heightM > 25 || (age !== 'old' && age !== 'postwar'))) return;
   let area = 0,
     perimeter = 0;
   piece.rings.forEach((ring, r) => {
@@ -305,15 +319,18 @@ function courtyardRoof(
     }
     area += (r === 0 ? 1 : -1) * Math.abs(a / 2);
   });
-  if (area < 200 || area > 12000) return;
+  if (area < (wanted ? 100 : 200) || area > 12000) return;
   const seed = buildingSeed(piece);
   const share = (age === 'old' ? 0.8 : 0.4) * (region === 'tile' || region === 'slate' ? 1 : 0.5);
-  if (roll(seed, 1) >= share) return;
+  if (!wanted && roll(seed, 1) >= share) return;
   // The wings' depth: the area over half the outer and inner walls together.
   const depth = (2 * area) / perimeter;
-  if (depth < 6) return;
-  const shape: Shape =
-    region === 'slate' && depth >= 8 && heightM >= 12 && roll(seed, 2) < 0.45
+  if (depth < (wanted ? 4 : 6)) return;
+  const shape: Shape = wanted
+    ? wanted === 'mansard' && depth >= 6
+      ? 'mansard'
+      : 'hipped'
+    : region === 'slate' && depth >= 8 && heightM >= 12 && roll(seed, 2) < 0.45
       ? 'mansard'
       : 'hipped';
   const slope = (ruledSlope(look) ?? regionPitch[region]) * (0.9 + 0.2 * roll(seed, 4));
@@ -380,6 +397,17 @@ export function guessedRoof(source: RoofSource, region: RoofRegion) {
   return { built, guess };
 }
 
+/** The shape whose finish a roof of `shape` takes. A building whose type gives it a mansard and which
+ * stays flat, because no mansard can stand on it (too small, too low, no skeleton), keeps the mansard's
+ * finish: a flat top in zinc among the others, not in gravel. */
+export const finishShape = (piece: Area, shape: RoofShape, look?: BuildingLook): RoofShape =>
+  shape === 'flat' &&
+  look?.typed &&
+  !mappedRoofShape(piece.roof) &&
+  ruledShape(look, buildingSeed(piece), isBlock(piece.sub, outlineM2(piece.rings))) === 'mansard'
+    ? 'mansard'
+    : shape;
+
 /** The finish of the roof over `source` in the model city: by its outline's seed, so a building's
  * parts share one. */
 export const finishOf = (source: RoofSource, shape: RoofShape, region: RoofRegion) =>
@@ -388,7 +416,7 @@ export const finishOf = (source: RoofSource, shape: RoofShape, region: RoofRegio
     ? terraceFinish(source.piece.rings[0]!, buildingSeed(source.outline))
     : roofFinish(
         source.piece,
-        shape,
+        finishShape(source.piece, shape, source.look),
         region,
         buildingSeed(source.outline),
         source.style ? ageOfStyle(source.style[1]) : undefined,

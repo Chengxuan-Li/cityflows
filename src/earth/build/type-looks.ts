@@ -22,6 +22,7 @@ export function typedLook(type: BuildingType, rules: Rules): BuildingLook {
       : type.roof.shapes;
   const flat = changed('flatRoofColours') ? rules.flatRoofColours : undefined;
   return {
+    typed: true,
     roofShapes: changed('roofShapes') ? rules.roofShapes : type.roof.shapes,
     ...(flats && { apartmentRoofShapes: flats }),
     roofPitchDeg: changed('roofPitchDeg') ? rules.roofPitchDeg : type.roof.pitchDeg,

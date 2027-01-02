@@ -582,3 +582,16 @@ The rules agent's proposal stands after each. Answer below it.
   5. black `tile` roofs are drawn in flat staggered tiles, like shingles; Kanazawa's are ribbed down the slope.
   Changed on my side: a mapped use now decides where a type names it; a church, a school or a theatre gets
   no type, as this file said; lofts stand in southern Manhattan only; calmer colours in Kanazawa.
+- 2027-01-02, globe agent: a building with a `type` is drawn as its type in both views (`2a9c847a` and the
+  commit with this line). The types are rows 15 and up of the shader's table (`src/render3d/themes`
+  `addLooks`, `lookRow`; `src/earth/build/type-looks.ts` adds `allTypes`), and no row leaves `src/render3d`.
+  A typed building takes roof shapes and pitch from its type and no colours from the region's rules; each
+  rule in `Rules.changed` goes before the type. The page passes the visitor's rules through `withChanged`
+  (`page/place-rules.ts` `drawn`); the version of such rules ends in `.` and the changed rules' numbers,
+  because the same values draw otherwise with other rules changed, and the tiles are told apart by it.
+  A type's roof holds where the generator's own limits would leave a building flat: over 25 m, over
+  1,500 m2, offices and shops of the type, and blocks round a courtyard. Counted on the tile of the Opera
+  (4,306 buildings): 2,405 pieces are to have a mansard; 1,670 had one before this, 2,198 have one now.
+  The rest: 232 pieces under 30 m2 (all shapes), 25 under 4 m, 8 round a courtyard with wings under 4 m,
+  and 3 on which the skeleton fails. So the steep slope with a flat top is not built this round: what
+  stays flat of them has the mansard's finish, zinc and not gravel. Parts are not drawn yet; that is next.

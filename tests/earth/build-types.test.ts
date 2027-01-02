@@ -104,6 +104,27 @@ describe('a building with a type', () => {
     expect(shapes(typed('nyc-brownstone'), gabled)).toEqual(['flat', 'flat']);
   });
 
+  it('has the roof of its type where the generator would leave a building flat', () => {
+    // All mansards, so that the seed decides nothing.
+    const mansards: Rules = { ...current, roofShapes: { mansard: 1 }, changed: ['roofShapes'] };
+    const ring = (x: number, y: number, w: number, d: number) => building('', x, y, w, d).rings[0]!;
+    const hard = [
+      // Taller than 25 m, larger than 1,500 m2, an office, and a block round a courtyard.
+      building('tall', 0, 0, 14, 12, { heightM: 31 }),
+      building('large', 100, 0, 60, 40, { heightM: 20 }),
+      building('office', 200, 0, 14, 12, { heightM: 18, sub: 'office' }),
+      {
+        ...building('court', 300, 0, 40, 40, { heightM: 20 }),
+        rings: [ring(300, 0, 40, 40), [...ring(310, 10, 20, 20)].reverse()],
+      },
+    ];
+    const plain = shapes(tile(hard), mansards);
+    expect(plain.filter((shape) => shape === 'mansard')).toHaveLength(0);
+    expect(
+      shapes(tile(hard.map((house) => ({ ...house, type: 'paris-haussmann' }))), mansards),
+    ).toEqual(['mansard', 'mansard', 'mansard', 'mansard']);
+  });
+
   it('follows a rule that the visitor changed before its type', () => {
     const gabled: Rules = { ...current, roofShapes: { gabled: 1 }, changed: ['roofShapes'] };
     expect(shapes(typed('nyc-brownstone'), gabled)).toEqual(['gabled', 'gabled']);
@@ -122,6 +143,7 @@ describe('the look of a typed building', () => {
 
   it("is its type's where nothing was changed: shapes, pitch, and no colours of the rules", () => {
     expect(typedLook(type, regional)).toEqual({
+      typed: true,
       roofShapes: type.roof.shapes,
       apartmentRoofShapes: type.roof.shapes,
       roofPitchDeg: type.roof.pitchDeg,
@@ -133,6 +155,7 @@ describe('the look of a typed building', () => {
   it('takes each changed rule from the rules, and blocks follow changed houses', () => {
     const changed: Rules = { ...regional, changed: ['roofShapes', 'wallColours'] };
     expect(typedLook(type, changed)).toEqual({
+      typed: true,
       roofShapes: { hipped: 1 },
       roofPitchDeg: type.roof.pitchDeg,
       roofColours: [],
