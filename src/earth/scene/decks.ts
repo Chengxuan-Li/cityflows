@@ -29,6 +29,9 @@ const VALLEY_M = 2;
  * a track's with a street's, metres, and is looked at so often. */
 const ABREAST_M = 4;
 const ABREAST_STEP_M = 8;
+/** A track of another layer is looked at closer, and lies on the street's deck only along it, within 15 degrees. */
+const BESIDE_STEP_M = 2;
+const ALONG_SIN = Math.sin((15 * Math.PI) / 180);
 /** A path's bridge that lies under a street's from end to end hangs so far below it, metres: a deck's
  * thickness and the room for someone on a bicycle. */
 const HUNG_M = 3.3;
@@ -215,7 +218,7 @@ interface Wide {
   line: Deck<unknown>['line'];
   along: number[];
 }
-/** How far beyond a deck's edge a place lies, and the deck's height there. */
+/** How far beyond a deck's edge a place lies, and the deck's height and heading there. */
 function nearOn({ halfM, line, along }: Wide, p: Vec2) {
   const near = nearestOnPolyline(line, p);
   const i = Math.max(
@@ -224,19 +227,45 @@ function nearOn({ halfM, line, along }: Wide, p: Vec2) {
   );
   const [a, b] = [line[i - 1]!, line[i]!];
   const t = (near.along - along[i - 1]!) / (along[i]! - along[i - 1]! || 1);
-  return { awayM: near.away - halfM, h: a.h + (b.h - a.h) * Math.min(1, t) };
+  return {
+    awayM: near.away - halfM,
+    h: a.h + (b.h - a.h) * Math.min(1, t),
+    heading: Math.atan2(b.y - a.y, b.x - a.x),
+  };
 }
 
-/** The layer of a track's deck: that of a street's which it runs beside from end to end, nowhere over or under
- * it. A layer says only which of two is the higher where one covers the other. */
+/** The layer of a track's deck: its own where a street on it lies beside it from end to end, else the nearest
+ * such street's. It is nowhere over or under that street, and runs along it. A layer says only which of two is
+ * the higher where one covers the other. */
 function layerBeside<W extends Way>({ way, line }: Deck<W>, streets: readonly Wide[]) {
-  const beside = streets.find((street) =>
-    line.every((p) => {
-      const { awayM, h } = nearOn(street, p);
-      return awayM > 0 && awayM <= ABREAST_M && Math.abs(h - p.h) < HIGH_M;
-    }),
-  );
-  return beside?.layer ?? way.layer ?? 1;
+  const own = way.layer ?? 1;
+  let best = own,
+    nearestM = Infinity;
+  for (const layer of new Set([own, ...streets.map((street) => street.layer)])) {
+    const on = streets.filter((street) => street.layer === layer);
+    let sumM = 0;
+    const beside = line.slice(1).every((q, i) => {
+      const p = line[i]!;
+      const n = Math.max(1, Math.ceil(distance(p, q) / BESIDE_STEP_M));
+      const heading = Math.atan2(q.y - p.y, q.x - p.x);
+      return Array.from({ length: n + 1 }, (_, k) => k / n).every((t) => {
+        const x = { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, h: p.h + (q.h - p.h) * t };
+        const near = on
+          .map((street) => nearOn(street, x))
+          .reduce((a, b) => (b.awayM < a.awayM ? b : a), { awayM: Infinity, h: 0, heading: 0 });
+        sumM += near.awayM / n;
+        return (
+          near.awayM > 0 &&
+          near.awayM <= ABREAST_M &&
+          Math.abs(Math.sin(heading - near.heading)) <= ALONG_SIN &&
+          Math.abs(near.h - x.h) < HIGH_M
+        );
+      });
+    });
+    if (beside && layer === own) return own;
+    if (beside && sumM < nearestM) [best, nearestM] = [layer, sumM];
+  }
+  return best;
 }
 
 /** A path's deck under a street's that ends where it does. */

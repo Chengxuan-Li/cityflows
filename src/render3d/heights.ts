@@ -196,11 +196,23 @@ export function* heightParts(city: CompiledCity, source: CityGeometry) {
       // A track has the height of the road whose deck it lies on, and a walk beside it the track's:
       // the roads are made once before, for the tracks.
       const first = { roads: roads.map((road) => ({ ...road })), nodes: nodes.slice() };
-      const over = spansOf(first.roads, first.nodes);
-      profileBridges(city, features, water, first.roads, first.nodes, [], over, onRoads);
-      tops = onRoads.tops(terrain, (road, s) =>
-        surfaceOver(city, terrain, over, first.roads, road, s),
+      // A walk on a track's deck asks nothing of the road beside it here either: the tracks would
+      // else lie on a road that is made lower after them.
+      const { isBeside } = onRoads;
+      const over = spansOf(first.roads, first.nodes, (p, _, ...at) =>
+        isBeside(p, ...at) ? terrain.groundAt(p.x, p.y) : undefined,
       );
+      profileBridges(city, features, water, first.roads, first.nodes, [], over, onRoads);
+      const under = new Map<number, (s: number) => number>();
+      tops = onRoads.tops(terrain, (road, s) => {
+        const height = first.roads[road]!;
+        let ground = over?.roads[road] ?? under.get(road);
+        if (!ground) {
+          ground = easedGround(city, terrain, city.roads[road]!, height).ground;
+          under.set(road, ground);
+        }
+        return gradeAt(height, s) + ground(s);
+      });
     }
     railSpans = trackSpans(
       city.rail,
@@ -235,29 +247,9 @@ export function* heightParts(city: CompiledCity, source: CityGeometry) {
         height.spans = true;
         continue;
       }
-      const cumulative = cumulativeLengths(road.reference);
-      const at = (s: number) => {
-        const p = pointAtDistance(road.reference, cumulative, s + road.stations[0]!);
-        return terrain.groundAt(p.x, p.y);
-      };
-      const fromNode = city.nodes[road.from]!,
-        toNode = city.nodes[road.to]!;
-      const from = nodeGrades[road.from] ? terrain.groundAt(fromNode.pos.x, fromNode.pos.y) : at(0);
-      const to = nodeGrades[road.to]
-        ? terrain.groundAt(toNode.pos.x, toNode.pos.y)
-        : at(height.lengthM);
-      const linear = (s: number) =>
-        from + (to - from) * Math.max(0, Math.min(1, s / height.lengthM));
-      const amplitude = Math.max(
-        Math.abs(height.deckM),
-        Math.abs(height.fromM),
-        Math.abs(height.toM),
-        ...(height.lift ?? []),
-      );
-      const blend = (s: number) =>
-        amplitude ? Math.min(1, Math.abs(gradeAt(height, s)) / amplitude) : 0;
+      const { ground, at, blend } = easedGround(city, terrain, road, height);
       const level = levelRoad(height);
-      height.ground = amplitude ? (s) => at(s) * (1 - blend(s)) + linear(s) * blend(s) : at;
+      height.ground = ground;
       if (roadGrades[road.idx] === 0) {
         height.crossfall = (s, p) => (terrain.surfaceAt(p.x, p.y) - at(s)) * (1 - blend(s));
         if (level) height.surface = (p) => terrain.surfaceAt(p.x, p.y);
@@ -1488,15 +1480,23 @@ function trackSpans(
       }
     }
     const profiles = graph.tracks.map((t) => {
-      const approach = carried?.approaches.get(t.idx);
-      if (approach) return approach;
       const profile = rail.profiles[t.idx]!;
       const [a, b] = isBridge.has(t.idx)
         ? [shareOf(t.idx), shareOf(t.idx)]
         : [nodes.get(t.fromNode) ?? 1, nodes.get(t.toNode) ?? 1];
-      if ((a === 1 && b === 1) || !profile.some((h) => h > 0)) return profile;
+      const approach = carried?.approaches.get(t.idx);
+      if (!approach && ((a === 1 && b === 1) || !profile.some((h) => h > 0))) return profile;
       const points = profile.length > 1 ? profile : Float64Array.of(profile[0]!, profile[0]!);
-      return points.map((h, i) => (h > 0 ? h * (a + ((b - a) * i) / (points.length - 1)) : h));
+      const ramp = points.map((h, i) =>
+        h > 0 ? h * (a + ((b - a) * i) / (points.length - 1)) : h,
+      );
+      // Down from a road's deck, and up to the next bridge.
+      const fine = approach && approach.length >= ramp.length ? approach : ramp;
+      return approach
+        ? fine.map((_, i) =>
+            Math.max(...[approach, ramp].map((of) => sampledAt(of, i / (fine.length - 1)))),
+          )
+        : ramp;
     });
     return { ...rail, profiles };
   };
@@ -1699,19 +1699,29 @@ function together(ways: readonly SpanWay[], abutments: Iterable<number>, gapM: n
   return { lines, nodes, pairs, rise };
 }
 
-/** The top of road `road`'s bridge at station `s`, as the profiles that `bridgeSpans` and `profileBridges`
- * left have it. */
-function surfaceOver(
-  city: CompiledCity,
-  terrain: Terrain,
-  spans: BridgeSpans | undefined,
-  roads: readonly RoadHeight[],
-  road: number,
-  s: number,
-) {
-  const { reference, stations } = city.roads[road]!;
-  const p = pointAtDistance(reference, cumulativeLengths(reference), s + stations[0]!);
-  return gradeAt(roads[road]!, s) + (spans?.roads[road]?.(s) ?? terrain.groundAt(p.x, p.y));
+/** The ground under a road that spans nothing: as the terrain has it (`at`), and the further the road is over it
+ * (`blend`) the more straight from its one end to the other. */
+function easedGround(city: CompiledCity, terrain: Terrain, road: CRoad, height: RoadHeight) {
+  const cumulative = cumulativeLengths(road.reference);
+  const at = (s: number) => {
+    const p = pointAtDistance(road.reference, cumulative, s + road.stations[0]!);
+    return terrain.groundAt(p.x, p.y);
+  };
+  const [from, to] = [road.from, road.to].map((n, end) => {
+    const { grade, pos } = city.nodes[n]!;
+    return grade ? terrain.groundAt(pos.x, pos.y) : at(end ? height.lengthM : 0);
+  }) as [number, number];
+  const linear = (s: number) => from + (to - from) * Math.max(0, Math.min(1, s / height.lengthM));
+  const amplitude = Math.max(
+    Math.abs(height.deckM),
+    Math.abs(height.fromM),
+    Math.abs(height.toM),
+    ...(height.lift ?? []),
+  );
+  const blend = (s: number) =>
+    amplitude ? Math.min(1, Math.abs(gradeAt(height, s)) / amplitude) : 0;
+  const ground = amplitude ? (s: number) => at(s) * (1 - blend(s)) + linear(s) * blend(s) : at;
+  return { ground, at, blend };
 }
 
 /** The tracks that lie on a road's bridge, and the roads that carry one. */
@@ -1721,6 +1731,8 @@ export interface TracksOnRoads {
   roads: ReadonlyMap<number, number>;
   /** By track, the layer of the deck it lies on. */
   layers: ReadonlyMap<number, number>;
+  /** Whether a place lies beside one of them, as `trackSpans` has it for a walk. */
+  isBeside: (p: Vec2, layer?: number, heading?: number, halfM?: number) => boolean;
   tops: (terrain: Terrain, surface: (road: number, s: number) => number) => TrackTops;
 }
 interface TrackTops {
@@ -1750,7 +1762,8 @@ function tracksOnRoads(city: CompiledCity, graph: RailGraph): TracksOnRoads {
     lengthM: number;
     /** A road's paved edge. */
     ring?: readonly Vec2[];
-    /** Whether it comes to the ground at its start and at its end. */
+    /** The nodes at its start and its end, and whether it comes to the ground there. */
+    nodes: readonly [number, number];
     lands: readonly [boolean, boolean];
   }
   interface On {
@@ -1761,13 +1774,14 @@ function tracksOnRoads(city: CompiledCity, graph: RailGraph): TracksOnRoads {
   const beside = new Map<number, On[][]>();
   const roads = new Map<number, number>();
   const layers = new Map<number, number>();
-  /** Which end of a carrier lies beside a place, if it comes to the ground there. */
-  const endBeside = ({ on, s }: On) =>
-    s <= railDeckReachM && on.lands[0]
-      ? 0
-      : s >= on.lengthM - railDeckReachM && on.lands[1]
-        ? 1
-        : undefined;
+  /** The node where a carrier comes to the ground beside a place: of a short one's two the nearer. */
+  const landsBeside = ({ on, s }: On) => {
+    const gaps = [s, on.lengthM - s].map((m, end) =>
+      on.lands[end] && m <= railDeckReachM ? m : Infinity,
+    ) as [number, number];
+    return Math.min(...gaps) < Infinity ? on.nodes[gaps[1] < gaps[0] ? 1 : 0] : undefined;
+  };
+  const boxes = bridges.map((t) => boxOf(t.line));
   const findOn = (carriers: readonly Carrier[]) => {
     const index = new Flatbush(Math.max(1, carriers.length));
     for (const { ring, line } of carriers) {
@@ -1777,53 +1791,103 @@ function tracksOnRoads(city: CompiledCity, graph: RailGraph): TracksOnRoads {
     }
     if (!carriers.length) index.add(0, 0, 0, 0);
     index.finish();
-    const left = bridges.filter((t) => !beside.has(t.idx));
-    const share = new Map<number, [on: number, of: number]>();
-    const found = left.map((t) => {
-      let at = stationsOn(t.lengthM).map((s): On[] => {
-        const p = pointAtDistance(t.line, t.cumulative, s),
-          heading = headingAtDistance(t.line, t.cumulative, s);
-        return index.search(p.x, p.y, p.x, p.y).flatMap((i): On[] => {
-          const on = carriers[i];
-          if (!on) return [];
-          const near = nearestOnPolyline(on.line, p);
-          const along = near.along - on.start,
-            s = Math.max(0, Math.min(on.lengthM, along));
-          if (Math.abs(along - s) > railDeckReachM || !alike(heading, near.direction)) return [];
-          const awayM = !on.ring
-            ? near.away
-            : pointInPolygon(p, on.ring)
-              ? 0
-              : nearestOnPolyline(on.ring, p).away;
-          return awayM > railDeckReachM ? [] : [{ on, s, awayM }];
-        });
+    // A bridge is every carrier of a layer that is joined to the others through nodes over the ground.
+    const whole = new UnionFind(carriers.length);
+    const through = new Map<string, number>();
+    carriers.forEach(({ layer, nodes, lands }, i) =>
+      nodes.forEach((n, end) => {
+        if (lands[end]) return;
+        const other = through.get(`${layer}:${n}`);
+        if (other === undefined) through.set(`${layer}:${n}`, i);
+        else whole.join(i, other);
+      }),
+    );
+    const bridgeOf = new Map(carriers.map((on, i) => [on, whole.find(i)]));
+    const placesOf = (t: RailGraph['tracks'][number], s: number): On[] => {
+      const p = pointAtDistance(t.line, t.cumulative, s),
+        heading = headingAtDistance(t.line, t.cumulative, s);
+      return index.search(p.x, p.y, p.x, p.y).flatMap((i): On[] => {
+        const on = carriers[i];
+        if (!on) return [];
+        const near = nearestOnPolyline(on.line, p);
+        const along = near.along - on.start,
+          s = Math.max(0, Math.min(on.lengthM, along));
+        if (Math.abs(along - s) > railDeckReachM || !alike(heading, near.direction)) return [];
+        const awayM = !on.ring
+          ? near.away
+          : pointInPolygon(p, on.ring)
+            ? 0
+            : nearestOnPolyline(on.ring, p).away;
+        return awayM > railDeckReachM ? [] : [{ on, s, awayM }];
       });
-      const others = new Set(at.flat().flatMap(({ on }) => (on.layer === t.layer ? [] : [on])));
-      for (const on of others) {
-        const all = at.map((list) => list.find((place) => place.on === on));
-        const [a, b] = [all[0], all.at(-1)];
-        const ends = [a && endBeside(a), b && endBeside(b)];
-        if (
-          [t.fromNode, t.toNode].every((n) => abutments.has(n)) &&
-          ends.includes(0) &&
-          ends.includes(1) &&
-          all.every((place) => place && place.awayM > (on.ring ? 0 : bedWidthM(t)))
-        )
-          layers.set(t.idx, on.layer);
-      }
-      const layer = layers.get(t.idx) ?? t.layer;
-      at = at.map((list) => list.filter(({ on }) => on.layer === layer));
-      const [on, of] = share.get(group.find(t.idx)) ?? [0, 0];
-      const step = t.lengthM / (at.length - 1);
-      share.set(group.find(t.idx), [
-        on + step * at.filter((list) => list.length).length,
-        of + step * at.length,
-      ]);
-      return { t, at };
+    };
+    const groups = new Map<number, { t: RailGraph['tracks'][number]; at: On[][] }[]>();
+    bridges.forEach((t, i) => {
+      if (beside.has(t.idx)) return;
+      const { minX, minY, maxX, maxY } = boxes[i]!;
+      const any = carriers.length && index.search(minX, minY, maxX, maxY).length;
+      const at = stationsOn(t.lengthM).map((s) => (any ? placesOf(t, s) : []));
+      const g = group.find(t.idx);
+      groups.set(g, [...(groups.get(g) ?? []), { t, at }]);
     });
-    return found.filter(({ t }) => {
-      const [on, of] = share.get(group.find(t.idx))!;
+    /** Whether it runs for the most of its length where `is` has it. */
+    const mostly = (
+      links: readonly { t: RailGraph['tracks'][number]; at: On[][] }[],
+      is: (on: On, t: RailGraph['tracks'][number]) => boolean,
+    ) => {
+      // prettier-ignore
+      let on = 0,
+        of = 0;
+      for (const { t, at } of links) {
+        const step = t.lengthM / (at.length - 1);
+        on += step * at.filter((list) => list.some((place) => is(place, t))).length;
+        of += step * at.length;
+      }
       return on * 2 > of;
+    };
+    return [...groups.values()].flatMap((links) => {
+      const places = links.flatMap(({ at }) => at);
+      if (mostly(links, ({ on }, t) => on.layer === t.layer))
+        return links.map(({ t, at }) => ({
+          t,
+          at: at.map((list) => list.filter(({ on }) => on.layer === t.layer)),
+        }));
+      // Else the nearest bridge of another layer that it runs beside from the one end to the other.
+      let best: number | undefined,
+        nearestM = Infinity;
+      for (const bridge of new Set(places.flat().map(({ on }) => bridgeOf.get(on)!))) {
+        const nearOn = (list: readonly On[]) =>
+          list
+            .filter(({ on }) => bridgeOf.get(on) === bridge)
+            .reduce<On | undefined>((a, b) => (a && a.awayM <= b.awayM ? a : b), undefined);
+        let sumM = 0;
+        const clear = links.every(({ t, at }) =>
+          at.every((list) => {
+            const near = nearOn(list);
+            sumM += near?.awayM ?? 0;
+            return near && near.awayM > (near.on.ring ? 0 : bedWidthM(t));
+          }),
+        );
+        if (!clear || sumM >= nearestM) continue;
+        const ends = links.flatMap(({ t, at }) =>
+          [t.fromNode, t.toNode].flatMap((n, end) =>
+            abutments.has(n)
+              ? [at[end ? at.length - 1 : 0]!.filter(({ on }) => bridgeOf.get(on) === bridge).map(landsBeside)] // prettier-ignore
+              : [],
+          ),
+        );
+        const landings = new Set(ends.flat().filter((n) => n !== undefined));
+        if (landings.size < 2 || !ends.every((found) => found.some((n) => n !== undefined)))
+          continue;
+        [best, nearestM] = [bridge, sumM];
+      }
+      if (best === undefined) return [];
+      const { layer } = carriers[best]!;
+      for (const { t } of links) layers.set(t.idx, layer);
+      return links.map(({ t, at }) => ({
+        t,
+        at: at.map((list) => list.filter(({ on }) => on.layer === layer)),
+      }));
     });
   };
   let carriers = city.roads
@@ -1831,6 +1895,7 @@ function tracksOnRoads(city: CompiledCity, graph: RailGraph): TracksOnRoads {
     .map((r): Carrier => ({
       ...{ road: r.idx, layer: r.grade, line: r.reference, ring: [...r.surface, r.surface[0]!] },
       ...{ start: r.stations[0]!, lengthM: r.stations.at(-1)! - r.stations[0]! },
+      nodes: [r.from, r.to],
       lands: [city.nodes[r.from]!.grade < 1, city.nodes[r.to]!.grade < 1],
     }));
   while (carriers.length) {
@@ -1844,17 +1909,42 @@ function tracksOnRoads(city: CompiledCity, graph: RailGraph): TracksOnRoads {
     carriers = found.map(({ t }) => ({
       ...{ track: t.idx, line: t.line, start: 0, lengthM: t.lengthM },
       layer: layers.get(t.idx) ?? t.layer,
+      nodes: [t.fromNode, t.toNode],
       lands: [abutments.has(t.fromNode), abutments.has(t.toNode)],
     }));
   }
   const streets = city.roads.filter((r) => r.grade === 0 && r.surface.length > 2);
+  const streetIndex = new Flatbush(Math.max(1, streets.length));
+  for (const r of streets) {
+    const b = boxOf(r.surface);
+    streetIndex.add(b.minX, b.minY, b.maxX, b.maxY);
+  }
+  if (!streets.length) streetIndex.add(0, 0, 0, 0);
+  streetIndex.finish();
+  const streetsAt = (p: Vec2) =>
+    streetIndex
+      .search(p.x, p.y, p.x, p.y)
+      .flatMap((i) => (streets[i] && pointInPolygon(p, streets[i].surface) ? [streets[i]] : []));
   /** The heights over the ground, by track, down from a deck at its end at a node, and how much too high the
    * deck is there to reach the ground before a street, a station or another bridge. In the cell of the grid
-   * that the abutment ends in the ground is half the valley's, and so is a street's: none is taken there. */
+   * that the abutment ends in the ground is half the valley's, and so is a street's: there it has the height
+   * that it has further on. */
   const downFrom = (terrain: Terrain, node: number, deckM: number, bridge: number) => {
     const found = new Map<number, Float64Array>();
     let over = 0;
     const cellM = Math.SQRT2 * (terrain.grid?.cellM ?? 0);
+    const abutment = graph.nodes[node]!.pos;
+    /** The highest a street is, as far again from the abutment as the cell reaches. */
+    const furtherOn = ({ reference }: CRoad) => {
+      const cumulative = cumulativeLengths(reference);
+      let top = -Infinity;
+      for (const s of stationsOn(cumulative.at(-1)!)) {
+        const p = pointAtDistance(reference, cumulative, s);
+        const away = Math.hypot(p.x - abutment.x, p.y - abutment.y);
+        if (away > cellM && away <= 2 * cellM) top = Math.max(top, terrain.groundAt(p.x, p.y));
+      }
+      return top;
+    };
     const walk = (n: number, h: number, from: number, goneM = 0) => {
       const { tracks, pos } = graph.nodes[n]!;
       const onward = tracks.filter((i) => i !== from);
@@ -1875,9 +1965,15 @@ function tracksOnRoads(city: CompiledCity, graph: RailGraph): TracksOnRoads {
             const p = pointAtDistance(t.line, t.cumulative, atStart ? along : t.lengthM - along);
             const top = h - along * grade - terrain.groundAt(p.x, p.y);
             if (top <= 0) return false;
-            if (goneM + along > cellM && streets.some((r) => pointInPolygon(p, r.surface))) {
-              over = Math.max(over, top);
-              return false;
+            const crossed = streetsAt(p);
+            if (crossed.length) {
+              if (goneM + along > cellM) {
+                over = Math.max(over, top);
+                return false;
+              }
+              const street = Math.max(...crossed.map(furtherOn));
+              if (street > -Infinity)
+                over = Math.max(over, Math.min(top, h - along * grade - street));
             }
             heights[atStart ? k : stations.length - 1 - k] = top;
             return true;
@@ -1918,6 +2014,7 @@ function tracksOnRoads(city: CompiledCity, graph: RailGraph): TracksOnRoads {
         for (j = i + 1; j < at.length && !at[j]!.length === !at[i]!.length; j++);
         if (!at[i]!.length) continue;
         // From its own ground or line to the deck, and back.
+        const ramps: { end: number; way: number; e: number }[] = [];
         for (const [end, way, held] of [
           [i, 1, i > 0 || abutments.has(t.fromNode)],
           [j - 1, -1, j < at.length || abutments.has(t.toNode)],
@@ -1926,23 +2023,58 @@ function tracksOnRoads(city: CompiledCity, graph: RailGraph): TracksOnRoads {
           let e = off[end]!;
           // Outside the bridge, where the road comes to the ground beside it.
           const node = end === 0 ? t.fromNode : end === at.length - 1 ? t.toNode : undefined;
-          if (e > 0 && node !== undefined && at[end]!.some((on) => endBeside(on) !== undefined)) {
+          if (e > 0 && node !== undefined && at[end]!.some((on) => landsBeside(on) !== undefined)) {
             const deckM = top[end]!;
-            e = Math.min(e, downFrom(terrain, node, deckM, idx).over);
-            for (const [i, heights] of downFrom(terrain, node, deckM - e, idx).found) {
+            let down = downFrom(terrain, node, deckM, idx);
+            e = Math.min(e, down.over);
+            if (e > 0) down = downFrom(terrain, node, deckM - e, idx);
+            for (const [i, heights] of down.found) {
               const known = approaches.get(i);
               approaches.set(i, known ? heights.map((h, k) => Math.max(h, known[k]!)) : heights);
             }
           }
-          const reach = Math.min(Math.abs(e) / railGrade.maxGrade(t.kind) / step, (j - 1 - i) / 2);
-          for (let k = 0; k < reach; k++) top[end + way * k]! -= e * (1 - k / reach);
+          ramps.push({ end, way, e });
         }
+        const rise = railGrade.maxGrade(t.kind) * step;
+        if (ramps.reduce((sum, { e }) => sum + Math.abs(e) / rise, 0) <= j - 1 - i)
+          for (const { end, way, e } of ramps)
+            for (let k = 0; k * rise < Math.abs(e); k++)
+              top[end + way * k]! -= e * (1 - (k * rise) / Math.abs(e));
+        // Too short to come up to the deck and down again: as near to it as its grade lets it.
+        else
+          for (let k = i; k < j; k++) {
+            const reached = (sign: 1 | -1) =>
+              Math.min(
+                ...ramps.map(({ end, e }) => sign * (off[end]! - e) + rise * Math.abs(k - end)),
+              );
+            const [high, low] = [reached(1), -reached(-1)];
+            top[k] =
+              own[k]! + (high < low ? (high + low) / 2 : Math.min(high, Math.max(low, off[k]!)));
+          }
       }
       all.set(idx, top);
     }
     return { decks: all, approaches, layers };
   };
-  return { tracks: new Set(beside.keys()), layers, roads, tops };
+  const carried = bridges.filter((t) => beside.has(t.idx));
+  const index = new Flatbush(Math.max(1, carried.length));
+  for (const { line } of carried) {
+    const b = boxOf(line);
+    index.add(b.minX, b.minY, b.maxX, b.maxY);
+  }
+  if (!carried.length) index.add(0, 0, 0, 0);
+  index.finish();
+  const isBeside: TracksOnRoads['isBeside'] = (p, layer, heading, halfM = 0) => {
+    const r = railDeckReachM + halfM;
+    return index.search(p.x - r, p.y - r, p.x + r, p.y + r).some((i) => {
+      const t = carried[i];
+      if (!t || (layer !== undefined && (layers.get(t.idx) ?? t.layer) !== layer)) return false;
+      const { along, away, direction } = nearestOnPolyline(t.line, p);
+      if (along <= 0 || along >= t.lengthM || away > r) return false;
+      return heading === undefined || alike(heading, direction);
+    });
+  };
+  return { tracks: new Set(beside.keys()), layers, roads, isBeside, tops };
 }
 
 /** Disjoint sets of indices. */
@@ -1994,10 +2126,13 @@ function profileGraph(graph: RailGraph, usable: (t: RailGraph['tracks'][number])
       });
     }
   }
-  const spatial = new Flatbush(samples.length);
+  // None at all where every track lies on a road.
+  const spatial = new Flatbush(Math.max(1, samples.length));
   for (const { p } of samples) spatial.add(p.x, p.y, p.x, p.y);
+  if (!samples.length) spatial.add(0, 0, 0, 0);
   spatial.finish();
-  const near = (p: Vec2, r: number) => spatial.search(p.x - r, p.y - r, p.x + r, p.y + r);
+  const near = (p: Vec2, r: number) =>
+    samples.length ? spatial.search(p.x - r, p.y - r, p.x + r, p.y + r) : [];
   const parallel = Math.cos(Math.PI / 6);
   const ties = new Map<number, { i: number; d: number }>();
   const neighbors = (i: number, visit: (j: number, cost: number) => void) => {

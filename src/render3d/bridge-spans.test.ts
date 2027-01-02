@@ -257,3 +257,208 @@ it('keeps a tram over a street on its own deck', () => {
   const { deck, track } = gorgeCity(0, false, true, [{ southM: -6, layer: 2, endM: 150 }]);
   expect(track(0) - deck(0)).toBeGreaterThan(1);
 });
+
+interface Bridges {
+  /** The ground over 100 m. */
+  ground?: (x: number, y: number) => number;
+  /** Two-way streets along x with a bridge on their layer, of two links that meet over the ground if `split`. */
+  streets: { y?: number; from: number; to: number; layer?: number; split?: boolean }[];
+  /** Trams from x = -290 to 290 with their bridges, so far south of the first street's edge. */
+  trams: { southM: number; bridges: [from: number, to: number, layer: number][] }[];
+  /** A street across at x. */
+  acrossX?: number;
+  /** A canal under x = 0, and a footway beside the first tram from a raised junction down over it. */
+  canal?: boolean;
+}
+/** Streets and trams side by side: the height of each at x, and how far the tram's ground lies under it. */
+function sideBySide({ ground = () => 0, streets, trams, acrossX, canal }: Bridges) {
+  const { city, node, road, street } = buildCity('Side by side', 558);
+  for (const { y = 0, from, to, layer = 1, split } of streets) {
+    const ends = [from, ...(split ? [(from + to) / 2] : []), to];
+    const nodes = ends.map((x, i) => node(x, y, split && i === 1 ? layer : 0));
+    street(node(-290, y), nodes[0]!);
+    for (let i = 1; i < nodes.length; i++) road(nodes[i - 1]!, nodes[i]!).layer = layer;
+    street(nodes.at(-1)!, node(290, y));
+  }
+  if (acrossX !== undefined) street(node(acrossX, -290), node(acrossX, -3));
+  const plain = compile(city);
+  if (!plain.ok) throw new Error(JSON.stringify(plain.diagnostics.slice(0, 3)));
+  const edge = Math.min(
+    ...plain.compiled.roads.flatMap((r) =>
+      r.grade >= 1 && r.reference[0]!.y > -5 ? r.surface.map((p) => p.y) : [],
+    ),
+  );
+  const [cols, rows, cellM] = [61, 61, 10];
+  const bytes = Buffer.alloc(cols * rows * 2);
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++)
+      bytes.writeInt16LE(
+        Math.round(ground(-300 + c * cellM, -300 + r * cellM) * 10),
+        (r * cols + c) * 2,
+      );
+  city.terrain = {
+    ...{ source: 'Test elevations', originM: { x: -300, y: -300 }, cellM, cols, rows },
+    ...{ baseM: 100, heights: bytes.toString('base64') },
+  };
+  const provenance = { source: 'osm' as const };
+  const rail: NonNullable<City['rail']> = { nodes: {}, tracks: {}, platforms: {} };
+  trams.forEach(({ southM, bridges }, k) => {
+    const xs = [-290, ...bridges.flatMap(([from, to]) => [from, to]), 290];
+    xs.forEach((x, i) => {
+      const id = `rn:${k}-${i}`;
+      const pos = { x, y: edge - southM };
+      rail.nodes[id] = { ...{ id, pos, layer: 0, kind: 'plain' as const }, ...{ provenance } };
+      if (!i) return;
+      const layer = i % 2 ? undefined : bridges[i / 2 - 1]![2];
+      rail.tracks[`rt:${k}-${i}`] = {
+        ...{ id: `rt:${k}-${i}`, from: `rn:${k}-${i - 1}`, to: id, kind: 'tram', provenance },
+        line: [{ x: xs[i - 1]!, y: pos.y }, pos],
+        ...(layer ? { bridge: true, layer } : { layer: 0 }),
+      };
+    });
+  });
+  city.rail = rail;
+  if (canal) {
+    const line = [-200, 200].map((y) => ({ x: 0, y }));
+    city.context = { features: [{ kind: 'line', class: 'waterway', sub: 'canal', line }] };
+    const y = edge - trams[0]!.southM - 1;
+    const walk: Walk = { nodes: {}, links: {} };
+    for (const [id, x, south, layer] of [
+      ['wn:a', -3, 0, 1],
+      ['wn:b', 3, 0, 0],
+      ['wn:c', -9, 0, 0],
+      ['wn:d', -3, 6, 0],
+    ] as const) {
+      walk.nodes[id] = { id, pos: { x, y: y - south }, layer, provenance };
+      if (id !== 'wn:a')
+        walk.links[`wl:${id}`] = {
+          ...{ id: `wl:${id}`, from: 'wn:a', to: id, kind: 'footway', layer: 1, widthM: 2 },
+          line: [walk.nodes['wn:a']!.pos, walk.nodes[id]!.pos],
+          provenance,
+        };
+    }
+    city.walk = walk;
+  }
+  const result = compile(city);
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
+  const net = result.compiled;
+  const source = { ...city, spansByLayer: true };
+  const heights = cityHeights(net, source);
+  const rails = buildRail(net, source, heights).heights!;
+  const deck = (x: number, y = 0) => {
+    const r = net.roads.find((r) => {
+      const xs = r.reference.map((p) => p.x);
+      return Math.abs(r.reference[0]!.y - y) < 5 && Math.min(...xs) <= x && x <= Math.max(...xs);
+    })!;
+    return heightAt(heights.roads[r.idx]!, roadStation(r, { x, y }));
+  };
+  const track = (x: number, k = 0) => {
+    const t = net.rail!.tracks.find(
+      ({ id, line: [a, b] }) => id.startsWith(`rt:${k}-`) && a!.x <= x && x <= b!.x,
+    )!;
+    return railElevation(heights, rails, t, x - t.line[0]!.x, { x, y: t.line[0]!.y });
+  };
+  const groundAt = (x: number) => heights.terrain.groundAt(x, edge - trams[0]!.southM);
+  return { deck, track, groundAt };
+}
+/** From x to x in steps of a metre. */
+const along = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+it('has a tram on the deck of a street that spans nothing, over a dip', () => {
+  for (const dipM of [1, 1.5, 1.9]) {
+    const { deck, track } = sideBySide({
+      ground: (x) => -dipM * Math.max(0, Math.min(1, (30 - Math.abs(x)) / 10)),
+      streets: [{ from: -60, to: 60 }],
+      trams: [{ southM: 2, bridges: [[-60, 60, 1]] }],
+    });
+    for (const x of along(-55, 55)) expect(Math.abs(track(x) - deck(x))).toBeLessThan(0.1);
+  }
+});
+
+it('keeps the ramp up to the next bridge where a tram comes down from a street’s deck', () => {
+  // The ground falls to the south, so the tram lies lower than the street at the end of its bridge.
+  const { track } = sideBySide({
+    ground: (_, y) => 0.02 * y,
+    streets: [{ from: -60, to: 0 }],
+    trams: [
+      {
+        southM: 2,
+        bridges: [
+          [-60, 0, 1],
+          [140, 200, 1],
+        ],
+      },
+    ],
+  });
+  expect(track(170) - track(70)).toBeGreaterThan(3);
+  for (const x of along(-250, 250)) expect(Math.abs(track(x) - track(x - 1))).toBeLessThan(0.3);
+});
+
+it('has a lone tram of another layer on the deck of a street of two links', () => {
+  const { deck, track } = sideBySide({
+    streets: [{ from: -60, to: 60, split: true }],
+    trams: [{ southM: 2, bridges: [[-60, 60, 2]] }],
+  });
+  for (const x of along(-60, 60)) expect(Math.abs(track(x) - deck(x))).toBeLessThan(0.1);
+});
+
+it('has a tram of another layer on the deck of a very short bridge', () => {
+  const { deck, track } = sideBySide({
+    streets: [{ from: -3.5, to: 3.5 }],
+    trams: [{ southM: 2, bridges: [[-3.5, 3.5, 2]] }],
+  });
+  // Both rise 5 m in 3.5, and the track is drawn by fewer places.
+  for (const x of along(-3, 3)) expect(Math.abs(track(x) - deck(x))).toBeLessThan(0.6);
+});
+
+it('has a tram between two streets on the deck of its own layer', () => {
+  for (const [near, far] of [
+    [1, 2],
+    [2, 1],
+  ] as const) {
+    const { deck, track } = sideBySide({
+      streets: [
+        { from: -100, to: 100, layer: near },
+        { y: -15, from: -100, to: 100, layer: far },
+      ],
+      trams: [{ southM: 5, bridges: [[-100, 100, 2]] }],
+    });
+    expect(Math.abs(deck(0) - deck(0, -15))).toBeGreaterThan(1);
+    const own = near === 2 ? 0 : -15;
+    for (const x of along(-95, 95)) expect(Math.abs(track(x) - deck(x, own))).toBeLessThan(0.15);
+  }
+});
+
+it('does not take a tram down to a street that it runs beside for a few metres', () => {
+  // A long bridge over a valley, and deep in it a street with a short one.
+  const { track } = sideBySide({
+    ground: (x) => -12 * Math.max(0, Math.min(1, (100 - x) / 20, (x - 10) / 20)),
+    streets: [
+      { from: -100, to: 0 },
+      { y: -15, from: 40, to: 50 },
+    ],
+    trams: [{ southM: 5, bridges: [[-100, 100, 1]] }],
+  });
+  for (const x of along(10, 90)) expect(Math.abs(track(x) - track(x - 1))).toBeLessThan(0.1);
+});
+
+it('brings a tram down to a quay street close behind its bridge', () => {
+  // South of the street the ground falls by 4 m, and the quay with it.
+  const { track, groundAt } = sideBySide({
+    ground: (_, y) => -4 * Math.max(0, Math.min(1, (-y - 2) / 4)),
+    streets: [{ from: -60, to: 60 }],
+    trams: [{ southM: 4.5, bridges: [[-60, 60, 1]] }],
+    acrossX: 66,
+  });
+  for (const x of along(65, 67)) expect(track(x) - groundAt(x)).toBeLessThan(0.1);
+});
+
+it('has a tram on a low street bridge with a footway beside them', () => {
+  const { deck, track } = sideBySide({
+    streets: [{ from: -9, to: 9 }],
+    trams: [{ southM: 1, bridges: [[-9, 9, 1]] }],
+    canal: true,
+  });
+  for (const x of along(-8, 8)) expect(Math.abs(track(x) - deck(x))).toBeLessThan(0.1);
+});

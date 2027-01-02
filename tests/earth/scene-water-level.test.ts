@@ -357,6 +357,21 @@ describe('a bridge over the water of the plain town', () => {
     expect(lie(over(30, 3, 2, true)).map(({ h }) => h)).toEqual([10, 14]);
     for (const { x, h } of lie(over(40, 1))) expect(h).toBeCloseTo(12 + x / 30 - 3.3);
   });
+  it('has a track that crosses a street on its own deck, and one beside a street of two parts on its', () => {
+    const at = (node: number) =>
+      [places[0]!, { x: 0, y: 0 }, places[3]!, { x: -60, y: 6 }, { x: 60, y: -6 }, { x: 60, y: 6 }][
+        node
+      ];
+    const ground = ({ x, y }: { x: number; y: number }) =>
+      site.ground({ x }) - (y && x > 0 ? 3 : 0);
+    const street = (...nodes: number[]) => ({ ...way(true, ...nodes), layer: 1, halfM: 4 });
+    const track = (to: number) => ({ ...way(true, 3, to), layer: 2, halfM: 2, track: true });
+    const on = (...ways: ReturnType<typeof street>[]) =>
+      decksOf(ways, { ...site, at, ground }, 500).at(-1)!.line;
+    expect(on(street(0, 2), track(4)).map(({ h }) => h)).toEqual([10, 11]);
+    for (const { x, h } of on(street(0, 1), street(1, 2), track(5)))
+      expect(h).toBeCloseTo(12 + x / 30);
+  });
   it('goes straight over a valley without water', () => {
     const dry = {
       ...{ ...site, isWater: () => false },
