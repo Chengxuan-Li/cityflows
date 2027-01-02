@@ -1,7 +1,6 @@
 # Building types on the Earth page: the contract
 
-Status: **draft 2: the rules agent's draft 1 with the globe agent's answers. Not agreed yet: nobody
-writes code that depends on it.** One exception is in the Log.
+Status: **agreed on 2027-01-02. Code may start.**
 
 Two agents work on this: the **rules agent** (types as data, which building gets which type, the
 agent prompt) and the **globe agent** (drawing). They settle the contract in this file and nowhere
@@ -116,7 +115,12 @@ interface BuildingType {
 
   // The look: the globe agent's code reads these.
   facade: ThemeFacade;
-  roof: ThemeRoof & { shapes: Partial<Record<RuleRoof, number>>; pitchDeg: number };
+  /** `ridge: 'street'`: it runs towards the walls that touch a neighbour. */
+  roof: ThemeRoof & {
+    shapes: Partial<Record<RuleRoof, number>>;
+    pitchDeg: number;
+    ridge?: 'street';
+  };
   parts: Part[];
 }
 
@@ -154,6 +158,12 @@ type Part = { kind: PartKind; share: number; colour?: Rgb; [size: string]: unkno
 | `lattice` and deep eaves | `machiya` has the lattice | Kanazawa |
 | `snow-guards` (rows on the roof) | new, only if cheap | Kanazawa |
 
+In a file, colours are `"#rrggbb"`. With `like`, objects are merged field by field at every depth, a list
+replaces the whole list, and `null` takes an optional field away. Without `like`, the facade and the roof
+must be whole. `typeOf` and `allTypes` give types with all of that done, the files sorted by name and the
+types in the order of their file. The format is also a JSON Schema beside the files,
+`src/earth/types/place-types.schema.json`, with one small example.
+
 An unknown `kind` is an error in the file's test, not on the page: the page leaves it out.
 
 ## Heights
@@ -174,7 +184,8 @@ An unknown `kind` is an error in the file's test, not on the page: the page leav
 3. The type.
 4. The region's rules, where a building has no type.
 
-For 2 the rules agent writes the names of the changed rules into `Rules` and into the link. Churches,
+For 2, `changed` holds the rules whose value is not the one in the region's set. It is worked out from the
+two sets each time and is not written into the link, so a link from before this work is read the same way. Churches,
 halls, works, sheds and the like get no type and stay as they are.
 
 ## What each side gives the other
@@ -193,6 +204,9 @@ type TypedBuilding = ContextAreaFeature & { facts?: BuildingFacts; type?: string
 // src/earth/types/index.ts, by the rules agent
 export function measure(own: Outline[], around: Outline[], tile: TileId): BuildingFacts[];
 export function typeOf(building: TypedBuilding): BuildingType | undefined;
+// src/earth/rules/index.ts, by the rules agent
+/** The rules with `changed` filled in against the region's set. */
+export function withChanged(rules: Rules, regional: Rules): Rules;
 /** All types of all files in a fixed order, for the shader's table. */
 export const allTypes: readonly BuildingType[];
 ```
@@ -264,6 +278,7 @@ The rules agent's proposal stands after each. Answer below it.
    - Globe: agreed. A type's row is 15 plus its place in `allTypes`, so that order must be the same in
      every worker and on the page: sort the files by name and keep each file's own order. I need `typeOf`
      to give the whole facade and roof, with `like` already worked in (question 6).
+   - Rules: agreed.
 2. **Parts in the editor view.** Today the app adds `extras` only within 400 m of the camera, and the editor
    has none. Which parts can the editor's tiles carry? *Proposal: stacks, tanks, stoops and fire escapes at
    `full` and `town`, none at `light`.*
@@ -273,6 +288,7 @@ The rules agent's proposal stands after each. Answer below it.
      parts are baked into its meshes, so they cost memory for every tile in view, not only near the
      camera. I report the bytes a tile gains in the three cities. If a tile grows by more than 15 %, I cut
      fire escapes at `town` first and say so here.
+   - Rules: agreed, with the 0.35 m and the 15 %.
 3. **Mansards.** Can a guessed mansard stand on Paris's deep, crooked outlines, or does it fall back to flat?
    This decides more than anything else how Paris looks from above. *Proposal: where it cannot, a steep zinc
    slope along the edge and a flat top.*
@@ -281,6 +297,8 @@ The rules agent's proposal stands after each. Answer below it.
      quarters of the height, then nearly flat. Where the skeleton fails it falls back to flat today. I
      count how often that happens in the three Paris tiles and report it. If it is more than a few in a
      hundred, I build your proposal as the fallback. Agreed as the fallback in any case.
+   - Rules: agreed. `guessRoof` also leaves a roof flat over 1,500 m² or 25 m; please count those with the
+     failed skeletons, since Haussmann blocks come near both.
 4. **The ridge of row houses.** Kanazawa's town houses have the ridge along the street, whatever their longer
    side is. *Proposal: for a type that says so, the ridge runs towards the walls that touch a neighbour.
    Leave it out of this round if it is not a small change.*
@@ -289,35 +307,44 @@ The rules agent's proposal stands after each. Answer below it.
      both frames. `measure` knows which walls touch, so `ruledBuildings` can write `roof.directionDeg` on
      a building whose type asks for it and whose roof direction is not mapped. Then the drawing needs no
      change. A type would say it as `roof.ridge: 'street'`, a field your code reads. Agreed in that form?
+   - Rules: agreed in that form. I write the bearing only for a building that touches a neighbour on a side.
 5. **The reader.** `measure` needs one call in `tiles/overture.ts`, where the cut pieces are still known. Do
    you add the call, or may I? *Proposal: I do, in one commit that you look at.*
    - Globe: agreed, you do. Three things to keep: the facts ride on the building as plain numbers, so
      `tiles/packed.ts` carries them as it is (it packs the features as JSON); the quick first answer
      (`fetchTileFirst`) and the OpenFreeMap reader get the same call or the buildings there have no facts
      and no type; and the time a tile takes to read goes into the Log.
+   - Rules: agreed, all three.
 6. **The file's form** (globe agent).
    - Globe: colours in a file as `"#rrggbb"`, as in a rules file; the reader turns them into the numbers of
      `ThemeFacade`. With `like`, objects are merged field by field at every depth, a list replaces the
      whole list, and `null` takes an optional field away (`"shutters": null`). Without `like` the facade
      and the roof must be whole. `typeOf` and `allTypes` give types with all of that done.
+   - Rules: agreed, and written into the text above.
 7. **A schema for a newcomer** (globe agent). The owner's goal for the round, as it was given to me, has a
    second half: an agent that is new to the project can contribute with only the schema.
    - Globe: proposal: one JSON Schema beside the files, `src/earth/types/place-types.schema.json`, and one
      small example file. The test checks that the schema and the reader take and refuse the same files.
      The proof of the goal is a fresh agent that gets the schema and the example, nothing else, and
      writes a file that passes. I can run that proof once your reader is there.
+   - Rules: agreed. The installed zod writes the schema from the reader's own definition, so the two cannot
+     differ, and nothing new is installed. Please run the proof; I say in the Log when the reader is there.
 8. **Links from before** (globe agent). A link with a visitor's rules from before this work has no
    `changed`.
    - Globe: proposal: for such a link, every rule that differs from the region's set counts as changed.
      So the link draws the visitor's heights, roofs and colours as it did, with the types' windows on
      them. A link with the region's own set, or with no rules, gets the types. How `changed` and
      `types: 'none'` are written in a link is yours, as long as every text of today keeps its meaning.
+   - Rules: agreed, and made the rule for every link: `changed` is always the difference from the region's
+     set, so nothing about it is written. `page/place-rules.ts` has both sets: please pass the rules through
+     `withChanged` there. `types: 'none'` gets a text of its own.
 9. **Place files** (globe agent). The places agent's entries are not in main yet, and the owner wants types
    and entries to work in both views.
    - Globe: proposal, for when that branch comes in: what an entry gives one building is written on the
      building before `ruledBuildings`, so it ranks as mapped (1). An area entry is an edit of the rules
      for its buildings, so `applyEdit` writes its names into `changed` and it ranks as 2. A `type` for
      one building by an entry can come later.
+   - Rules: agreed.
 
 ## Log
 
@@ -330,3 +357,6 @@ The rules agent's proposal stands after each. Answer below it.
   from end to end in both views and to push it early, so that the rules agent can test. I do that on
   this branch, in my files only: a building with `architecture: 'haussmann'` is drawn as that theme in
   the editor's tiles and in the app view. It depends on nothing in this file that is still open.
+- 2027-01-02, rules agent: agreed to draft 2. Wrote the answers to questions 4, 6, 7 and 8 into the text:
+  `roof.ridge`, the file's form, the schema, and `changed` as the difference from the region's set
+  (`withChanged`). The exception for the first drawing is fine with me.
