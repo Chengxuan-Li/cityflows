@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { buildTile } from '../../src/earth/build';
 import type { TileBuilt, TileFeatures } from '../../src/earth/contract';
 import { current } from '../../src/earth/rules';
-import { pack } from '../../src/earth/tiles/packed';
-import { themeIn, withTheme } from '../../src/earth/tiles/try-theme';
 import { styleBits } from '../../src/render3d/facade-style';
 import { themeRow } from '../../src/render3d/themes';
 import { building, tile } from './made-up';
@@ -48,29 +46,5 @@ describe('a building that names a design theme', () => {
       )!.colours!;
     expect([...light(named('haussmann'))]).not.toEqual([...light(tile(houses))]);
     expect([...light(named('haussmann'))]).not.toEqual([...light(named('machiya'))]);
-  });
-});
-
-describe('the switch that tries a theme on a town', () => {
-  it('reads a theme from an address, and no other word', () => {
-    expect(themeIn('#at=1,2,3,4,5&theme=haussmann')).toBe('haussmann');
-    expect(themeIn('#at=1,2,3,4,5&theme=gothic')).toBeUndefined();
-    expect(themeIn('#at=1,2,3,4,5')).toBeUndefined();
-  });
-
-  it('names the theme on the buildings of a tile, packed or not, and leaves one in parts alone', async () => {
-    const parts = building('c', 40, 0, 20, 20, {
-      parts: [{ rings: building('p', 40, 0, 20, 10).rings, heightM: 9 }],
-    });
-    const whole = tile([...houses, parts]);
-    for (const given of [whole, pack(whole).value]) {
-      const got = await withTheme(() => Promise.resolve(given), 'haussmann')(14, 0, 0);
-      expect(got.features.map((f) => ('architecture' in f ? f.architecture : undefined))).toEqual([
-        'haussmann',
-        'haussmann',
-        undefined,
-      ]);
-    }
-    expect(await withTheme(() => Promise.resolve(whole), undefined)(14, 0, 0)).toBe(whole);
   });
 });

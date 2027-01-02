@@ -80,7 +80,6 @@ import {
   sceneIn,
   whichView,
 } from './which-view';
-import { themeIn, withTheme } from '../tiles/try-theme';
 import { warmPrograms } from './warm-programs';
 import { WhoDraws } from './who-draws';
 import type { AppView } from '../scene';
@@ -122,8 +121,6 @@ const element = <T extends HTMLElement>(id: string) => document.getElementById(i
 const said = element('said');
 
 const start = withOwn(location.hash, readAddress(location.hash));
-/** For tests: the design theme that the address asks for on every building (tiles/try-theme.ts). */
-const tried = themeIn(location.hash);
 /** The page opened by a switch from the other view. */
 const kept = takeSwitch(location.hash);
 let place = start?.place;
@@ -275,8 +272,7 @@ const inCountry = (features: TileFeatures): TileFeatures =>
 const withCountry =
   (fetchPlain: FetchTile): FetchTile =>
   async (z, x, y, signal) => {
-    const fetchIt = withTheme(fetchPlain, tried);
-    const features = await fetchIt(z, x, y, signal);
+    const features = await fetchPlain(z, x, y, signal);
     times.features.push({ at: performance.now(), tile: tileKey({ z, x, y }) });
     return inCountry(features);
   };
@@ -621,7 +617,6 @@ if (inApp) {
       room: () => Math.min(room, spared),
       look: { shadowPx, shadows: () => guard.load.shadows },
       terrain: wantsHeights,
-      ...(tried && { theme: tried }),
       place: () => (rules.isAway(bound ?? viewOf()) ? undefined : place),
       onNews: tell,
       ...(startLight && { light: startLight }),
@@ -946,7 +941,6 @@ window.earth = {
     blocks: blocks.report(),
     compiledAhead: compiledAhead(),
     room,
-    ...(tried && { theme: tried }),
     guard: { step: guard.step, frameMs: guard.frameMs },
     pending,
     failures,

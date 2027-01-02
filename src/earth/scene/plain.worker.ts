@@ -1,10 +1,8 @@
 /** Reads and builds the plain tiles round the piece, one after another (outskirts.ts asks). */
 import type { VisualSettings } from '../../render/lighting';
-import type { BuildingTheme } from '../../schema/city';
 import { TILE_Z, type Rules, type TileId } from '../contract';
 import { rulesFor } from '../rules/regional';
 import { createTiles } from '../tiles';
-import { withTheme } from '../tiles/try-theme';
 import { Elevation } from '../tiles/elevation';
 import { readTown, tileLand } from './land';
 import { buffersOf, plainTile, type PlainTile } from './plain';
@@ -27,8 +25,6 @@ export interface PlainRequest {
   look?: VisualSettings;
   /** The ground has its heights. */
   terrain?: boolean;
-  /** For tests: the design theme of every building (tiles/try-theme.ts). */
-  theme?: BuildingTheme;
 }
 export type PlainReply =
   | {
@@ -58,7 +54,7 @@ const regionOf = ({ country, subdivision }: NonNullable<PlainRequest['place']> =
   ...(subdivision && { subdivision }),
 });
 
-async function build({ tile, version, rules, place, look, fine, terrain, theme }: PlainRequest) {
+async function build({ tile, version, rules, place, look, fine, terrain }: PlainRequest) {
   const { x, y } = tile;
   const box = {
     minX: x * EXTENT,
@@ -69,7 +65,7 @@ async function build({ tile, version, rules, place, look, fine, terrain, theme }
   const asked = performance.now();
   const [facts, read, heights] = await Promise.all([
     readFacts(box, terrain ? WATER_OVER : 0),
-    withTheme(tiles.fetchTile, theme)(TILE_Z, x, y),
+    tiles.fetchTile(TILE_Z, x, y),
     terrain ? readTown(elevation, box) : undefined,
   ]);
   const start = performance.now();
