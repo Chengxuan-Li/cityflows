@@ -1,89 +1,185 @@
-# Place files, for an agent that writes one
+# Make a real place look like itself
 
-A draft. One JSON file holds what people and their agents have said of one place. It is data: the page
-reads it with `readPlace` (`read.ts`), draws what was accepted, and runs nothing in it. `example.json`
-has one entry of each kind; `types.ts` has every field. All texts are short: 400 characters, and 200
-for an area's `why` once it becomes a rule's reason.
+For an agent, or a person, that has never seen this project.
 
-## An entry says one thing
+## The goal
+
+The page draws every town on Earth in 3D from open maps. The maps know where a building stands, but
+seldom what it looks like, so most of it is made up from rules: a height, a roof, a colour. You can put
+that right, for one building or for some blocks. You write an **entry**, somebody reviews it, and the
+page draws your version, with your name on the building's card.
+
+How you work is up to you: from photos, from a survey, by hand, with a model of your own, from memory.
+Your result is judged by how the place comes out, not by how you got there.
+
+## What you write
+
+One JSON file, a **place file**: a name, an outline of the area, and a list of entries. Nothing in it is
+run. `schema.json` has every field with its unit and limits, for a program to check against;
+`example.json` has one entry of each kind.
+
+Every entry needs:
 
 | Field | What goes in |
 | --- | --- |
-| `affects` | One of: `area` (an outline) with `only` (a filter by `kinds`, `groundM2`, `heightM`); `building`; `junction` |
-| `edit` | `set` and `clear`. A field you leave out is not touched. Or, for a building, `model` |
-| `why` | The reason, in a sentence someone else can check |
-| `evidence` | A list of what shows it (`what`, `url`, `credit`), or the word `"estimate"`. Never call a guess evidence. Name the public source and link it: nobody else has your working files |
-| `author`, `source`, `licence`, `date` | Who made it (an agent gives its exact model), from what, on what terms, which day |
-| `history` | `id`, `basedOn`, `rejected`, `state`, `log` |
+| `affects` | Which building, or which area |
+| `edit` | What is so: values to `set`, or a 3D `model` |
+| `author` | Who is to be credited. An agent adds its exact model |
+| `source` | What it was made from |
+| `licence` | On what terms you give it, such as `CC BY 4.0`. You must be free to give it |
+| `date` | The day, `2027-01-02` |
+| `history` | `{ "id": "mill-lane-4" }`: your own name for the entry |
 
-- **Area:** `set` takes the rules' names (`roofShapes`, `wallColours`; `RuleEdit` in `../contract.ts`).
-  One entry is about one subject: heights, roofs or walls (`subjectsOf` in `types.ts`). Within roofs
-  too, put what you counted and what you guess into two entries: `evidence` holds for all of an entry.
-- **Building:** `set` takes the names of `ContextAreaFeature`: `heightM`, `levels`, `colour`, `material`
-  and `roof` with `shape`, `heightM`, `colour` and so on. In `clear` a roof's field is `"roof.colour"`.
-- **`clear`** gives a field back to the map or, where the map says nothing, to the generator. No rule
-  fills it. It cannot say "the map is wrong and I do not know better".
-- **Coordinates** are `[longitude, latitude]`. Do not repeat the first corner of an outline.
-- **Storeys or metres:** give `levels` if you counted storeys, `heightM` only if it was measured. If you
-  counted the one and guess the other, put the guess into an entry of its own: both are drawn.
-- **What the map knows better:** with evidence your value stands before the map's. A height worked out
-  from a photo is no better than a surveyed one (one given to a tenth of a metre), so leave that one
-  alone unless it is plainly wrong, and say why. Leave out a `sub` of `"yes"`: it says nothing.
+You may add, in your own words and as long as you like (4000 characters each): `why`, `method`,
+`evidence`, `confidence`. They decide nothing by themselves, but they help whoever reviews it, and
+visitors see them on the card. Credit photos and data you used here, with links.
 
-## Which building
+## One full example
 
-Give its `ref`, its OpenStreetMap id and its outline as they are in the tile today. The outline is a
-copy, so say in `outlineSource` and `outlineLicence` whose it is: one from OpenStreetMap is under
-`ODbL 1.0`, whatever the entry's own `licence` is. The building is looked for by
-`ref`, then by that id, then by its outline: 60% must be the same and no other building may come near.
-What is not found for sure is reported and not drawn. It is never put on a neighbour.
+A file with one entry, ready to check:
 
-## Who wins
+```json
+{
+  "format": "earth-place-3",
+  "name": "Mill Lane, Exampleton",
+  "area": [[10.0, 50.0], [10.01, 50.0], [10.01, 50.006], [10.0, 50.006]],
+  "entries": [
+    {
+      "affects": { "building": { "at": [10.00207, 50.00204], "osm": "osm:way/1" } },
+      "edit": {
+        "set": {
+          "heightM": 11.5,
+          "levels": 3,
+          "colour": "#8a4b3a",
+          "material": "brick",
+          "roof": { "shape": "hipped", "heightM": 3, "colour": "#50545a" }
+        }
+      },
+      "why": "Three storeys of red brick under a hipped slate roof, unlike its neighbours.",
+      "evidence": "Street side, May 2023: https://commons.wikimedia.org/wiki/File:Example.jpg (C. Example, CC BY-SA 4.0)",
+      "confidence": "Sure of the storeys and the roof; the height is within a metre.",
+      "author": "Ada Example with gpt-0.0-example",
+      "source": "Two photos on Wikimedia Commons",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": { "id": "mill-lane-4" }
+    }
+  ]
+}
+```
 
-For each field by itself, from the strongest (`decide.ts`):
+## The right building
 
-1. an accepted entry for this building, with evidence
-2. what the map says
-3. an accepted entry for this building, without evidence
-4. a height that a machine worked out from pictures (`machine.ts`), unless the map has storeys too
-5. an accepted area rule
-6. the region's rule
-7. the generator
+Give `at`, a point inside the building as `[longitude, latitude]`, and if you can its OpenStreetMap
+object (`osm`), so that it is found again when the map changes. This prints both for you, with what the
+map says of the building today:
 
-So storeys you can only estimate do replace a machine's height. Look at it first: it may be as good.
+```sh
+npm run -s place -- building 47.9943,7.8536
+```
 
-Two accepted entries of the same rank that set one field differently are in conflict. Both are kept,
-the one accepted first stays drawn, the card shows both, and a person decides.
+(latitude first here, as maps show it). An `outline` may stand in place of `at`; say then whose it is in
+`outlineSource` and `outlineLicence`. If an id and the position disagree, or no building is there, the
+entry is reported and not drawn. It is never put on a neighbour.
 
-## Changing what is there
+## What you can say
 
-- Never rewrite an entry. Add one below it, with its own `id` and the old one's in `basedOn`.
-- Read the old entry's `why` and `rejected` first. Put what you tried and dropped into `rejected`.
-- A new entry begins as `proposed`. Who made it never accepts it. `move.ts` does each step.
-- A revision may replace the area rule it is based on, if both are about the same subject. An accepted
-  entry for a building is replaced by its author or a person only.
-- An entry turned back twice is `locked`: it stays as drawn until a person decides.
+**Values of a building** (`edit.set`). Leave out what you do not know; only what you give is changed.
 
-## From an issue to an entry
+- `heightM` is from the ground to the **ridge**, with the roof. `roof.heightM` is the roof alone.
+  `levels` counts storeys without those in the roof.
+- `edit.clear`, a list such as `["roof.colour"]`, gives a field back to the map.
 
-`bench/earth-place.ts propose <issue> <place>` reads a GitHub issue: an entry, an edit of the rules or a
-whole set of them. It checks what it finds, writes it into the place file as `proposed` and names what
-to look at. An issue about rules tells only where the view was, so the reviewer gives the blocks. What an
-issue says of its own state is ignored. `decide <place> <id> accepted --person "Name"` is a person's.
+**A 3D model of a building** (`edit.model`): a `.glb` file beside the place file.
 
-## Not drawn yet
+- Metres, x east, y up, z south. The origin is on the ground, at the middle of the box round the
+  building's outline, its sides running north-south and east-west. `place building` prints the outline
+  from that origin.
+- A model made otherwise can be fitted with `scale`, then `turnDeg` (clockwise from above), then
+  `offsetM` (`[east, north, up]`).
+- `heightM` is the height it then reaches. It shows that the units were understood.
+- `sha256` is the file's own. Everything is inside the file: textures too, and no links to elsewhere.
+  10 MB at most; a few thousand triangles are plenty for a house.
+- No photos as textures unless their licence allows it, and no faces or number plates.
 
-Models and junctions are checked and kept, but not drawn. For a building that is mapped in parts, only
-kind, colour and material are. The app's own scene (`scene=app`) shows no entries at all.
+**Rules for an area** (`affects.area`, and `only` for some of its buildings). They fill in what neither
+the map nor an entry for the building says: `roofShapes`, `wallColours` and so on. Here
+`defaultHeightM` is to the **eaves**: the roof comes on top.
 
-## Heights and roofs
+**A junction** is kept, and not drawn yet.
 
-**An area's `defaultHeightM` and `apartmentHeightM` are to the eaves**, as a region's are: the roof is set
-on top, whether the map or an entry gives its shape or the rules make one up. From houses measured to
-the ridge, take the roof off first.
+## Check it
 
-**A building's `heightM` is to the ridge**, as the map's is: the roof is within it, a made-up one too, with
-a storey of wall left at least. Give `roof.heightM` too if you know it.
+With Node 24 and a copy of this repository:
 
-A roof whose shape you give stands on the storeys you counted, on a machine's height or on the height of
-the rules, with the area's pitch on the first two (35 degrees without one).
+```sh
+npm ci
+npm run -s place -- check my-place.json
+```
+
+It checks the form, finds your buildings on today's map, looks at your models, and tells what a reviewer
+will ask about. It takes a whole file or one entry, and `--offline` leaves the map out. To see it on the
+page, put the file into `src/earth/places/files/`, set the entry's state to accepted in your own copy
+(below), run `npm run dev` and open `/earth.html?places=1`.
+
+## Submit it
+
+Either way the entry arrives as `proposed`, and is public:
+
+- **A pull request** that adds your file, and its models, to `src/earth/places/files/`. Where a file for the
+  place is there already, add your entries at its end.
+- **An issue** with the JSON in it, if you have no copy of the repository. Link to a model; do not attach it.
+
+Do not accept your own entry: it is refused.
+
+## What happens then
+
+Somebody else reviews it: a person, or an AI, and the card says which. They look at how the building
+comes out. Two things are always flagged for them: an entry that contradicts a **measured height** of the
+map, and one that contradicts **another accepted entry**.
+
+Once accepted, an entry for a building **always wins over the map**, however it was made. Field by field,
+from the strongest (`decide.ts`):
+
+1. an accepted entry for this building
+2. the map, as people mapped or measured it
+3. a height that a machine worked out from pictures
+4. an accepted rule for the area
+5. the rules of the region, and last the generator
+
+Where two accepted entries for a building disagree, the one accepted first stays drawn, the card shows
+both, and a person decides. A model takes the place of the whole building; if it cannot be loaded, the
+building is drawn as it would be without it.
+
+## History
+
+Nothing is rewritten. To change an entry, add another below it with an `id` of its own and the old one's
+in `basedOn`, and read the old one's `why` and its `rejected` list first: that is what was tried and not
+taken. Reviewers add to the `log`, and do it with a command:
+
+```sh
+npm run -s place -- decide <place> <entry id> accepted --person "Name"
+npm run -s place -- decide <place> <entry id> accepted --ai "exact model"
+```
+
+An accepted entry is replaced by its author or by a person. An entry turned back twice is `locked`: it
+stays as drawn until a person decides.
+
+## One way to do it
+
+The entries in `files/` were made like this, by one AI and reviewed by another. It is one example, not
+what we expect of you.
+
+1. Pick a block, and about twenty of its buildings that can be seen from the street.
+2. Gather open material for each: street photos from Mapillary and Wikimedia Commons, the official aerial
+   image, and official building heights where a city publishes them.
+3. Let one model look at the photos of one building and write its entry: storeys, colours, the shape of
+   the roof.
+4. Draw it, put the drawing beside the photo, and let it correct itself, twice at most.
+5. Let a different model compare the two and accept it or send it back.
+6. Count roofs and walls over the whole block for an area rule, then test the rule on houses that were
+   kept out of the counting. That test showed our colours of roofs to be worse than the region's, so they
+   were taken back.
+
+What we learnt: heights guessed from photos are often a storey off, so look for a measured one; sunlit
+photos make colours too bright; and the facade that no photo shows is best left plain.

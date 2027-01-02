@@ -6,18 +6,19 @@ import type { RoofShape } from '../../schema/city';
 import {
   FORMAT,
   buildingFields,
-  hasEvidence,
   junctionFields,
   states,
-  subjectsOf,
+  wordFields,
+  type BuildingMark,
   type BuildingSet,
   type Entry,
-  type Evidence,
   type Filter,
   type History,
   type JunctionSet,
   type LonLat,
+  type Model,
   type Place,
+  type Words,
 } from './types';
 
 export const limits = {
@@ -25,10 +26,14 @@ export const limits = {
   file: 2_000_000,
   entries: 2000,
   corners: 500,
-  text: 400,
+  text: 1000,
+  /** Of what an entry says of itself. */
+  words: 4000,
   list: 50,
   levels: [0.5, 150],
   roofM: [0, 80],
+  scale: [0.0001, 10_000],
+  offsetM: [-500, 500],
   /** A place is a town at most, degrees from side to side. */
   acrossDeg: 0.5,
 } as const;
@@ -230,9 +235,6 @@ function target(r: Reading, at: string, entry: Json): Pick<Entry, 'affects' | 'e
     const given = r.object(`${at}.edit`, entry.edit, ['set', 'clear']);
     const edit = validateEdit({ ...given });
     if (!edit.ok) for (const error of edit.errors) r.say(`${at}.edit`, error);
-    const about = edit.ok ? subjectsOf(edit.edit) : [];
-    if (about.length > 1)
-      r.say(at, `says something of ${about.join(' and ')}: make an entry of each.`);
     return {
       affects: { area: r.outline(`${at}.affects.area`, affects.area), ...(only && { only }) },
       edit: edit.ok ? edit.edit : {},
@@ -253,18 +255,7 @@ function target(r: Reading, at: string, entry: Json): Pick<Entry, 'affects' | 'e
     };
   }
 
-  const where = `${at}.affects.building`;
-  const terms = ['outlineSource', 'outlineLicence'] as const;
-  const mark = r.object(where, affects.building, ['ref', 'osm', 'outline', ...terms]);
-  const building = {
-    ref: r.match(`${where}.ref`, mark.ref, /^[a-z]+:[\w./#-]{1,120}$/, 'overture:building/...'),
-    ...(mark.osm !== undefined && {
-      osm: r.match(`${where}.osm`, mark.osm, /^osm:(way|relation)\/\d+$/, 'osm:way/123'),
-    }),
-    outline: r.outline(`${where}.outline`, mark.outline),
-    outlineSource: r.text(`${where}.outlineSource`, mark.outlineSource),
-    outlineLicence: r.text(`${where}.outlineLicence`, mark.outlineLicence),
-  };
+  const building = markOf(r, `${at}.affects.building`, affects.building);
   const edit = r.object(`${at}.edit`, entry.edit, ['set', 'clear', 'model']);
   if (edit.model === undefined)
     return {
@@ -272,76 +263,99 @@ function target(r: Reading, at: string, entry: Json): Pick<Entry, 'affects' | 'e
       edit: changes(r, `${at}.edit`, edit, buildingFields, (at, v) => buildingSet(r, at, v)),
     };
   if (edit.set !== undefined || edit.clear !== undefined)
-    r.say(`${at}.edit`, 'is a model or values, not both.');
-  const model = r.object(`${at}.edit.model`, edit.model, ['file', 'sha256', 'heightM']);
+    r.say(`${at}.edit`, 'is a model or values, not both: make an entry of each.');
+  return { affects: { building }, edit: { model: modelOf(r, `${at}.edit.model`, edit.model) } };
+}
+
+function markOf(r: Reading, at: string, value: unknown): BuildingMark {
+  const terms = ['outlineSource', 'outlineLicence'] as const;
+  const given = r.object(at, value, ['at', 'osm', 'ref', 'outline', ...terms]);
+  const mark = fields<BuildingMark>(given, {
+    at: (v) => r.lonLat(`${at}.at`, v),
+    osm: (v) => r.match(`${at}.osm`, v, /^osm:(way|relation)\/\d+$/, 'osm:way/123'),
+    ref: (v) => r.match(`${at}.ref`, v, /^[a-z]+:[\w./#-]{1,120}$/, 'overture:building/...'),
+    outline: (v) => r.outline(`${at}.outline`, v),
+    outlineSource: (v) => r.text(`${at}.outlineSource`, v),
+    outlineLicence: (v) => r.text(`${at}.outlineLicence`, v),
+  });
+  if (!mark.at && !mark.outline)
+    r.say(
+      at,
+      'needs "at", a point within the building as [longitude, latitude], or its "outline".',
+    );
+  if (mark.outline && !terms.every((term) => mark[term]))
+    r.say(at, `an outline is copied from a map: say whose it is in ${terms.join(' and ')}.`);
+  return mark;
+}
+
+function modelOf(r: Reading, at: string, value: unknown): Model {
+  const given = r.object(at, value, ['file', 'sha256', 'heightM', 'scale', 'turnDeg', 'offsetM']);
   return {
-    affects: { building },
-    edit: {
-      model: {
-        // A name alone: no folder above, and no address of elsewhere.
-        file: r.match(`${at}.edit.model.file`, model.file, /^[a-z0-9-]{1,80}\.glb$/, 'hall.glb'),
-        sha256: r.match(`${at}.edit.model.sha256`, model.sha256, /^[0-9a-f]{64}$/, '64 hex digits'),
-        heightM: r.number(`${at}.edit.model.heightM`, model.heightM, ruleLimits.heightM),
+    // A name alone: no folder above, and no address of elsewhere.
+    file: r.match(`${at}.file`, given.file, /^[a-z0-9-]{1,80}\.glb$/, 'hall.glb'),
+    sha256: r.match(`${at}.sha256`, given.sha256, /^[0-9a-f]{64}$/, '64 hex digits'),
+    heightM: r.number(`${at}.heightM`, given.heightM, ruleLimits.heightM),
+    ...fields<Pick<Model, 'scale' | 'turnDeg' | 'offsetM'>>(given, {
+      scale: (v) => r.number(`${at}.scale`, v, limits.scale),
+      turnDeg: (v) => r.number(`${at}.turnDeg`, v, [-360, 360]),
+      offsetM: (v) => {
+        const list = r.list(`${at}.offsetM`, v, 3);
+        if (list.length !== 3) r.say(`${at}.offsetM`, 'must be [east, north, up], metres.');
+        const [east = 0, north = 0, up = 0] = list.map((n) =>
+          r.number(`${at}.offsetM`, n, limits.offsetM),
+        );
+        return [east, north, up];
       },
-    },
+    }),
   };
 }
 
-function evidence(r: Reading, at: string, value: unknown): 'estimate' | Evidence[] {
-  if (value === 'estimate') return value;
-  if (typeof value === 'string' || (Array.isArray(value) && !value.length)) {
-    r.say(at, 'must be the word "estimate" or a list of what shows it.');
-    return 'estimate';
-  }
-  return r.list(at, value, limits.list).map((one) =>
-    fields<Evidence>(r.object(at, one, ['what', 'url', 'credit']), {
-      what: (v) => r.text(`${at}.what`, v),
-      url: (v) => r.match(`${at}.url`, v, /^https:\/\/[^\s"'<>]{4,500}$/, 'https://...'),
-      credit: (v) => r.text(`${at}.credit`, v),
-    }),
-  );
-}
-
 const ID = /^[a-z0-9][a-z0-9-]{2,79}$/;
-function history(r: Reading, at: string, value: unknown): History {
+/** What is left out is a new entry's: a first one, proposed by its author on its day. */
+function history(r: Reading, at: string, value: unknown, by: string, date: string): History {
   const given = r.object(at, value, ['id', 'basedOn', 'rejected', 'state', 'log']);
-  const log = r.list(`${at}.log`, given.log, limits.list).map((one, i) => {
+  const log = given.log === undefined ? [{ state: 'proposed', by, date }] : given.log;
+  const steps = r.list(`${at}.log`, log, limits.list).map((one, i) => {
     const where = `${at}.log[${i}]`;
-    const step = r.object(where, one, ['state', 'by', 'person', 'date', 'why']);
-    if (step.person !== undefined && step.person !== true)
-      r.say(where, '"person" is true or left out.');
+    const step = r.object(where, one, ['state', 'by', 'reviewer', 'date', 'why']);
+    const state = r.oneOf(`${where}.state`, step.state, states);
+    if (state !== 'proposed' && step.reviewer === undefined)
+      r.say(where, 'needs "reviewer": "person" or "AI".');
     return {
-      state: r.oneOf(`${where}.state`, step.state, states),
+      state,
       by: r.text(`${where}.by`, step.by),
-      ...(step.person === true && { person: true as const }),
+      ...(step.reviewer !== undefined && {
+        reviewer: r.oneOf(`${where}.reviewer`, step.reviewer, ['person', 'AI'] as const),
+      }),
       date: r.day(`${where}.date`, step.date),
       ...(step.why !== undefined && { why: r.text(`${where}.why`, step.why) }),
     };
   });
-  const state = r.oneOf(`${at}.state`, given.state, states);
-  if (log[0]?.state !== 'proposed') r.say(`${at}.log`, 'must begin with "proposed".');
-  if (log.at(-1)?.state !== state) r.say(`${at}.state`, 'must be the last one of the log.');
-  if (log.some(({ date }, i) => i && date < log[i - 1]!.date))
+  const last = steps.at(-1)?.state ?? 'proposed';
+  if (steps[0]?.state !== 'proposed') r.say(`${at}.log`, 'must begin with "proposed".');
+  if (given.state !== undefined && given.state !== last)
+    r.say(`${at}.state`, 'must be the last one of the log.');
+  if (steps.some(({ date }, i) => i && date < steps[i - 1]!.date))
     r.say(`${at}.log`, 'must be in the order of its days.');
   return {
     id: r.match(`${at}.id`, given.id, ID, 'linden-120-roof'),
     basedOn:
-      given.basedOn === null ? null : r.match(`${at}.basedOn`, given.basedOn, ID, 'an id, or null'),
-    rejected: r.list(`${at}.rejected`, given.rejected, limits.list).map((one) => {
+      given.basedOn === undefined || given.basedOn === null
+        ? null
+        : r.match(`${at}.basedOn`, given.basedOn, ID, 'an id, or null'),
+    rejected: r.list(`${at}.rejected`, given.rejected ?? [], limits.list).map((one) => {
       const given = r.object(`${at}.rejected`, one, ['tried', 'why']);
       return {
         tried: r.text(`${at}.rejected.tried`, given.tried),
         why: r.text(`${at}.rejected.why`, given.why),
       };
     }),
-    state,
-    log,
+    state: last,
+    log: steps,
   };
 }
 
-const entryFields = [
-  ...['affects', 'edit', 'why', 'evidence', 'author', 'source', 'licence', 'date', 'history'],
-];
+const required = ['affects', 'edit', 'author', 'source', 'licence', 'date', 'history'];
 
 /** The text of a place file, or its parsed content. */
 export function readPlace(json: unknown): ReadPlace {
@@ -362,16 +376,24 @@ export function readPlace(json: unknown): ReadPlace {
   const entries = r.list('entries', file.entries, limits.entries).map((one, i) => {
     const id = isObject(one) && isObject(one.history) ? one.history.id : undefined;
     const at = typeof id === 'string' && ID.test(id) ? id : `entries[${i}]`;
-    const entry = r.object(at, one, entryFields);
+    const entry = r.object(at, one, [...required, ...wordFields]);
+    const author = r.text(`${at}.author`, entry.author);
+    const date = r.day(`${at}.date`, entry.date);
+    const said = (field: keyof Words) => (value: unknown) =>
+      r.text(`${at}.${field}`, value, limits.words);
     return {
       ...target(r, at, entry),
-      why: r.text(`${at}.why`, entry.why),
-      evidence: evidence(r, `${at}.evidence`, entry.evidence),
-      author: r.text(`${at}.author`, entry.author),
+      ...fields<Words>(entry, {
+        why: said('why'),
+        method: said('method'),
+        evidence: said('evidence'),
+        confidence: said('confidence'),
+      }),
+      author,
       source: r.text(`${at}.source`, entry.source),
       licence: r.text(`${at}.licence`, entry.licence),
-      date: r.day(`${at}.date`, entry.date),
-      history: history(r, `${at}.history`, entry.history),
+      date,
+      history: history(r, `${at}.history`, entry.history, author, date),
     } as Entry;
   });
   const place: Place = {
@@ -394,10 +416,8 @@ function together(r: Reading, { entries }: Place) {
     if (basedOn && !byId.has(basedOn))
       r.say(id, `is based on "${basedOn}", which is not above it.`);
     byId.set(id, entry);
-    for (const { state, by, person } of log)
-      if (state === 'accepted' && by === entry.author && !person)
-        r.say(id, 'was accepted by the run that made it.');
-    for (const one of hasEvidence(entry) ? (entry.evidence as Evidence[]) : [])
-      if (!one.what) r.say(id, 'has evidence that does not say what it shows.');
+    for (const { state, by } of log)
+      if (state === 'accepted' && by === entry.author)
+        r.say(id, 'was accepted by its own author: somebody else has to.');
   }
 }

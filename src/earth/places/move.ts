@@ -1,5 +1,5 @@
 /** An entry's way from a proposal to what is drawn. Pure: each step gives a new place. */
-import { isArea, subjectsOf, type Entry, type Place, type State, type Step } from './types';
+import { isArea, type AreaEntry, type Entry, type Place, type State, type Step } from './types';
 
 export type Moved = { ok: true; place: Place } | { ok: false; reason: string };
 
@@ -17,13 +17,19 @@ const ways: Record<State, readonly State[]> = {
   locked: [],
 };
 
+const rulesOf = ({ edit: { set = {}, clear = [] } }: AreaEntry) => [...Object.keys(set), ...clear];
+
 /** Moves an entry on. A second reversal is not done: it locks the entry as it was drawn, until a
- * person decides. `by` a person may do all but skip the log. */
+ * person decides. A person may do all but skip the log and accept what they made. */
 export function move(
   place: Place,
   id: string,
   to: Exclude<State, 'proposed' | 'locked'>,
-  step: Omit<Step, 'state'> & { /** The entry that takes its place. */ for?: string },
+  step: Omit<Step, 'state' | 'reviewer'> & {
+    reviewer: NonNullable<Step['reviewer']>;
+    /** The entry that takes its place. */
+    for?: string;
+  },
 ): Moved {
   const { for: successor, ...said } = step;
   const entry = place.entries.find(({ history }) => history.id === id);
@@ -49,15 +55,16 @@ export function move(
       ),
     },
   });
-  if (said.person) return state === to ? { ok: false, reason: `It is ${to} already.` } : as(to);
+  if (to === 'accepted' && said.by === entry.author)
+    return { ok: false, reason: 'Who made an entry does not accept it.' };
+  if (said.reviewer === 'person')
+    return state === to ? { ok: false, reason: `It is ${to} already.` } : as(to);
   if (!ways[state].includes(to))
     return {
       ok: false,
       reason:
         state === 'locked' ? 'It is locked: a person has to decide.' : `It is ${state}, not ${to}.`,
     };
-  if (to === 'accepted' && said.by === entry.author)
-    return { ok: false, reason: 'Who made an entry does not accept it.' };
   if (to === 'replaced' && state === 'accepted' && said.by !== entry.author) {
     // Else whoever comes second could end a conflict by taking the other entry away.
     const next = place.entries.find(({ history }) => history.id === successor);
@@ -66,12 +73,12 @@ export function move(
       next &&
       isArea(next) &&
       next.history.basedOn === id &&
-      subjectsOf(next.edit)[0] === subjectsOf(entry.edit)[0];
+      rulesOf(entry).every((rule) => rulesOf(next).includes(rule));
     if (!revises)
       return {
         ok: false,
         reason:
-          'Only a person, its author, or a revision of an area rule on the same subject replaces what is accepted.',
+          'Only a person, its author, or a revision of an area rule that says something of all its rules replaces what is accepted.',
       };
   }
   const again = entry.history.log.some((s) => s.state === to);

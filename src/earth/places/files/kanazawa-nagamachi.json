@@ -1,5 +1,5 @@
 {
-  "format": "earth-place-draft-2",
+  "format": "earth-place-3",
   "name": "Kanazawa: a street west of Nagamachi",
   "area": [
     [136.6461, 36.5635],
@@ -83,18 +83,7 @@
         }
       },
       "why": "Of 121 eligible buildings, 80 had readable roof colours. I distinguished 17 gabled, 3 hipped and 6 flat roofs. The 74 general colour readings favour dark grey and slate.",
-      "evidence": [
-        {
-          "what": "North-up aerial photograph of the block, 232 by 189 m. Paired roof faces are visible on 18, 50, 79 and 108, diagonal roof edges on 23 and 65, and raised perimeter edges on 14, 104 and 142. Capture date unavailable.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI), https://maps.gsi.go.jp/development/ichiran.html"
-        },
-        {
-          "what": "Roof interiors sampled across both halves of the photograph. Of 74 general readings, 51 fall in three darker grey groups, 10 are muted red, 12 are lighter grey or white and one is orange-brown. Six identified flat roofs were counted separately.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI), https://maps.gsi.go.jp/development/ichiran.html"
-        }
-      ],
+      "evidence": "North-up aerial photograph of the block, 232 by 189 m. Paired roof faces are visible on 18, 50, 79 and 108, diagonal roof edges on 23 and 65, and raised perimeter edges on 14, 104 and 142. Capture date unavailable. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI), https://maps.gsi.go.jp/development/ichiran.html) https://maps.gsi.go.jp/development/ichiran.html Roof interiors sampled across both halves of the photograph. Of 74 general readings, 51 fall in three darker grey groups, 10 are muted red, 12 are lighter grey or white and one is orange-brown. Six identified flat roofs were counted separately. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI), https://maps.gsi.go.jp/development/ichiran.html) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "GSI seamless aerial photograph and supplied building outlines and mapped attributes. Roof colours grouped from interior pixel medians with a conservative correction for blue haze.",
       "licence": "CC0 1.0",
@@ -138,12 +127,14 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Shapes and colours compared with the enlarged aerial image, roof by roof"
           },
           {
             "state": "replaced",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Replaced by nagamachi-roofs-learnt"
           }
@@ -169,33 +160,7 @@
         }
       },
       "why": "Eight photographed two-storey homes average 6.43 m to the eaves after subtracting roof rises from surveyed heights. The median is 6.45 m. Use 6.4 m for comparable buildings.",
-      "evidence": [
-        {
-          "what": "Surveyed total height minus photograph-derived roof rise gives the following heights to the eaves. Building 45: 8.3 − 1.5 = 6.8 m. Building 47: 8.7 − 2.0 = 6.7 m. Building 51: 8.2 − 2.0 = 6.2 m. Building 56: 6.9 − 2.0 = 4.9 m.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "Building 61: 8.6 − 0 = 8.6 m. Building 66: 6.8 − 0 = 6.8 m. Building 73: 9.9 − 4.0 = 5.9 m. Building 75: 7.5 − 2.0 = 5.5 m. Buildings 61 and 66 have flat roofs, so their surveyed top heights supply the wall heights directly.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "All eight residential buildings have two photographed storeys, surveyed total heights and roof rises recorded as seen. Their wall heights sum to 51.4 m, giving a mean of 6.425 m and a median of 6.45 m. No guessed roof heights or unverified total heights enter this calculation.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "Excluded from the residential mean are retail building 42 at 6.9 m, carport 46 at 4.0 m, commercial building 60 at 11.7 m, retail building 76 at 5.3 m and pharmacy 78 at 4.2 m to the eaves. Building 95 has a photographed flat top of 9.0 m but no surveyed height.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "The numbered aerial photograph establishes the positions and footprint sizes of the eight homes. Small detached structures including 43 and carport 46, and large compound buildings 31, 35, 81 and 98 support retaining the restricted footprint range.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI). Capture date unavailable."
-        },
-        {
-          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 42 = nagamachi-21, 45 = nagamachi-11, 46 = nagamachi-23, 47 = nagamachi-12, 51 = nagamachi-24, 56 = nagamachi-26, 60 = nagamachi-14, 61 = nagamachi-27, 66 = nagamachi-15, 73 = nagamachi-17, 75 = nagamachi-18, 76 = nagamachi-29, 78 = nagamachi-30, 95 = nagamachi-20.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        }
-      ],
+      "evidence": "Surveyed total height minus photograph-derived roof rise gives the following heights to the eaves. Building 45: 8.3 − 1.5 = 6.8 m. Building 47: 8.7 − 2.0 = 6.7 m. Building 51: 8.2 − 2.0 = 6.2 m. Building 56: 6.9 − 2.0 = 4.9 m. (kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0) Building 61: 8.6 − 0 = 8.6 m. Building 66: 6.8 − 0 = 6.8 m. Building 73: 9.9 − 4.0 = 5.9 m. Building 75: 7.5 − 2.0 = 5.5 m. Buildings 61 and 66 have flat roofs, so their surveyed top heights supply the wall heights directly. (kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0) All eight residential buildings have two photographed storeys, surveyed total heights and roof rises recorded as seen. Their wall heights sum to 51.4 m, giving a mean of 6.425 m and a median of 6.45 m. No guessed roof heights or unverified total heights enter this calculation. (kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0) Excluded from the residential mean are retail building 42 at 6.9 m, carport 46 at 4.0 m, commercial building 60 at 11.7 m, retail building 76 at 5.3 m and pharmacy 78 at 4.2 m to the eaves. Building 95 has a photographed flat top of 9.0 m but no surveyed height. (kukuri on Mapillary, CC BY-SA 4.0; surveyed heights: OpenStreetMap contributors, ODbL 1.0) The numbered aerial photograph establishes the positions and footprint sizes of the eight homes. Small detached structures including 43 and carport 46, and large compound buildings 31, 35, 81 and 98 support retaining the restricted footprint range. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI). Capture date unavailable) https://maps.gsi.go.jp/development/ichiran.html The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 42 = nagamachi-21, 45 = nagamachi-11, 46 = nagamachi-23, 47 = nagamachi-12, 51 = nagamachi-24, 56 = nagamachi-26, 60 = nagamachi-14, 61 = nagamachi-27, 66 = nagamachi-15, 73 = nagamachi-17, 75 = nagamachi-18, 76 = nagamachi-29, 78 = nagamachi-30, 95 = nagamachi-20. (kukuri on Mapillary, CC BY-SA 4.0)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Mapped survey heights and street-photograph roof measurements and all.json, with the GSI seamless aerial photograph for footprint context. Wall height calculated by subtracting roof rise from total height.",
       "licence": "CC0 1.0",
@@ -235,6 +200,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
           }
@@ -321,47 +287,7 @@
         }
       },
       "why": "Six photographed gables give a median pitch of 22.3°. Retain 26 aerial shape readings and 74 general colour weights. Three tile colours support darker charcoal and one house adds pale flat roofing.",
-      "evidence": [
-        {
-          "what": "Street photographs show gables at 47, 51, 56, 73, 75 and 76. Their estimated rises are 2, 2, 2, 4, 2 and 3 m respectively. The ridge runs along the outline at 47 and across it at the other five. Building 76 is a tiled shop used only as an additional pitch comparison.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "Across-ridge spans from oriented outline rectangles and calculated pitches are 47: 14.28 m, 15.6°; 51: 7.97 m, 26.7°; 56: 8.28 m, 25.8°; 73: 19.07 m, 22.8°; 75: 15.68 m, 14.3°; 76: 15.04 m, 21.8°. The median is 22.3°. Each angle uses atan(2 × rise / span).",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "Building 45 has a single slope falling 1.5 m across 10.51 m, giving 8.1° using the full run. Flat roofs at 42, 46, 60, 61, 66, 78 and 95 have zero recorded rise and 0° model pitch. Of eight ordinary homes, five are gabled, two flat and one single-slope.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Seen charcoal roof colours at 51 (#414348), 73 (#383a3c) and 75 (#45474b) average #3f4145. The notes also describe charcoal tiles at 47 and 56, whose guessed colour codes are excluded. The single-slope roof at 45 is medium grey #898b91.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Flat house roofs are dark blue-grey at 61 (#555e6b) and pale silver-grey at 66 (#b7bec4). The latter adds one pale weight. Light roofs at 60 (#bbc1c4) and 95 (#a6adb5) corroborate the finish. Their commercial uses exclude them from the residential weights.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Retained nagamachi-roofs shape counts from the aerial photograph. Paired roof faces occur at 18, 50, 79 and 108, diagonal hip edges at 23 and 65, and raised flat-roof edges at 14, 104 and 142. The accepted count was 17 gabled, 3 hipped and 6 flat among 26 readable shapes.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI). Capture date unavailable."
-        },
-        {
-          "what": "Retained the aerial distribution of 74 general roof colours. Examples include dark roofs 51, 71 and 119, slate 50, 53 and 79, middle grey 45 and 93, muted red 54, 77, 82, 110 and 111, pale grey 40 and 41, lighter grey 69 and 108, near-white 124 and 133, and orange-brown 144.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "GSI seamless aerial photograph and accepted nagamachi-roofs entry. The original individual colour assignments were not supplied."
-        },
-        {
-          "what": "The accepted six flat-roof readings supply the original four grey weights. Raised edges at 14, 104 and 142 illustrate that sample. The present revision preserves those weights and adds the pale finish seen at 66.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI), and the accepted nagamachi-roofs entry."
-        },
-        {
-          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 42 = nagamachi-21, 45 = nagamachi-11, 46 = nagamachi-23, 47 = nagamachi-12, 51 = nagamachi-24, 56 = nagamachi-26, 60 = nagamachi-14, 61 = nagamachi-27, 66 = nagamachi-15, 73 = nagamachi-17, 75 = nagamachi-18, 76 = nagamachi-29, 78 = nagamachi-30, 95 = nagamachi-20.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        }
-      ],
+      "evidence": "Street photographs show gables at 47, 51, 56, 73, 75 and 76. Their estimated rises are 2, 2, 2, 4, 2 and 3 m respectively. The ridge runs along the outline at 47 and across it at the other five. Building 76 is a tiled shop used only as an additional pitch comparison. (kukuri on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0) Across-ridge spans from oriented outline rectangles and calculated pitches are 47: 14.28 m, 15.6°; 51: 7.97 m, 26.7°; 56: 8.28 m, 25.8°; 73: 19.07 m, 22.8°; 75: 15.68 m, 14.3°; 76: 15.04 m, 21.8°. The median is 22.3°. Each angle uses atan(2 × rise / span). (kukuri on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0) Building 45 has a single slope falling 1.5 m across 10.51 m, giving 8.1° using the full run. Flat roofs at 42, 46, 60, 61, 66, 78 and 95 have zero recorded rise and 0° model pitch. Of eight ordinary homes, five are gabled, two flat and one single-slope. (kukuri on Mapillary, CC BY-SA 4.0) Seen charcoal roof colours at 51 (#414348), 73 (#383a3c) and 75 (#45474b) average #3f4145. The notes also describe charcoal tiles at 47 and 56, whose guessed colour codes are excluded. The single-slope roof at 45 is medium grey #898b91. (kukuri on Mapillary, CC BY-SA 4.0) Flat house roofs are dark blue-grey at 61 (#555e6b) and pale silver-grey at 66 (#b7bec4). The latter adds one pale weight. Light roofs at 60 (#bbc1c4) and 95 (#a6adb5) corroborate the finish. Their commercial uses exclude them from the residential weights. (kukuri on Mapillary, CC BY-SA 4.0) Retained nagamachi-roofs shape counts from the aerial photograph. Paired roof faces occur at 18, 50, 79 and 108, diagonal hip edges at 23 and 65, and raised flat-roof edges at 14, 104 and 142. The accepted count was 17 gabled, 3 hipped and 6 flat among 26 readable shapes. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI). Capture date unavailable) https://maps.gsi.go.jp/development/ichiran.html Retained the aerial distribution of 74 general roof colours. Examples include dark roofs 51, 71 and 119, slate 50, 53 and 79, middle grey 45 and 93, muted red 54, 77, 82, 110 and 111, pale grey 40 and 41, lighter grey 69 and 108, near-white 124 and 133, and orange-brown 144. (GSI seamless aerial photograph and accepted nagamachi-roofs entry. The original individual colour assignments were not supplied) https://maps.gsi.go.jp/development/ichiran.html The accepted six flat-roof readings supply the original four grey weights. Raised edges at 14, 104 and 142 illustrate that sample. The present revision preserves those weights and adds the pale finish seen at 66. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI), and the accepted nagamachi-roofs entry) https://maps.gsi.go.jp/development/ichiran.html The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 42 = nagamachi-21, 45 = nagamachi-11, 46 = nagamachi-23, 47 = nagamachi-12, 51 = nagamachi-24, 56 = nagamachi-26, 60 = nagamachi-14, 61 = nagamachi-27, 66 = nagamachi-15, 73 = nagamachi-17, 75 = nagamachi-18, 76 = nagamachi-29, 78 = nagamachi-30, 95 = nagamachi-20. (kukuri on Mapillary, CC BY-SA 4.0)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Revision of nagamachi-roofs using building reviewers' street-photograph observations, oriented footprint dimensions from all.json and the GSI seamless aerial photograph. Retains the accepted shape mix and general colour weights.",
       "licence": "CC0 1.0",
@@ -391,7 +317,7 @@
             "why": "The recorded across orientation at 51, 56, 73, 75 and 76 puts the roof run along the longer outline dimension. Using the short dimension would make the narrow houses excessively steep."
           }
         ],
-        "state": "accepted",
+        "state": "replaced",
         "log": [
           {
             "state": "proposed",
@@ -401,8 +327,16 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
+          },
+          {
+            "state": "replaced",
+            "by": "Cheng, the owner of the project",
+            "reviewer": "person",
+            "date": "2027-01-02",
+            "why": "The learnt roof colours go back to the region’s."
           }
         ]
       }
@@ -448,29 +382,7 @@
         }
       },
       "why": "Of eight two-storey homes along this street, three have dark timber fronts, one warm brown boarding, two light grey walls, one buff and one olive-grey. Limit the mix to comparable frontages.",
-      "evidence": [
-        {
-          "what": "Building 51 supplies the observed dark brown timber colour #594538. The photographs of 47 and 56 describe the same dark brown framing, screens or boarding. These provide two further observations of the colour family. Their guessed hexadecimal values are excluded.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Building 45 has warm medium-brown horizontal timber boarding across both floors (#956f4c). Its charcoal side walls and recessed black garage door are secondary finishes.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Buildings 66 and 75 have light grey wall finishes, respectively #c5c5b8 and #b1b2b4. Their rounded mean gives #bbbcb6. Building 73 supplies warm buff #beac90 and 61 supplies matt olive-grey #969678. The readings describe exposed wall faces, excluding dark openings and shaded sides.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The numbered aerial photograph locates the observed buildings on both sides of the diagonal main street. The same frontage contains unreviewed 53, 54, 69 and 71 within the size and mapped-height limits. The photograph establishes proximity and street alignment only.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI), with supplied numbered building outlines. Capture date unavailable."
-        },
-        {
-          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 42 = nagamachi-21, 45 = nagamachi-11, 46 = nagamachi-23, 47 = nagamachi-12, 51 = nagamachi-24, 56 = nagamachi-26, 60 = nagamachi-14, 61 = nagamachi-27, 66 = nagamachi-15, 73 = nagamachi-17, 75 = nagamachi-18, 76 = nagamachi-29, 78 = nagamachi-30, 95 = nagamachi-20.",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        }
-      ],
+      "evidence": "Building 51 supplies the observed dark brown timber colour #594538. The photographs of 47 and 56 describe the same dark brown framing, screens or boarding. These provide two further observations of the colour family. Their guessed hexadecimal values are excluded. (kukuri on Mapillary, CC BY-SA 4.0) Building 45 has warm medium-brown horizontal timber boarding across both floors (#956f4c). Its charcoal side walls and recessed black garage door are secondary finishes. (kukuri on Mapillary, CC BY-SA 4.0) Buildings 66 and 75 have light grey wall finishes, respectively #c5c5b8 and #b1b2b4. Their rounded mean gives #bbbcb6. Building 73 supplies warm buff #beac90 and 61 supplies matt olive-grey #969678. The readings describe exposed wall faces, excluding dark openings and shaded sides. (kukuri on Mapillary, CC BY-SA 4.0) The numbered aerial photograph locates the observed buildings on both sides of the diagonal main street. The same frontage contains unreviewed 53, 54, 69 and 71 within the size and mapped-height limits. The photograph establishes proximity and street alignment only. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI), with supplied numbered building outlines. Capture date unavailable) https://maps.gsi.go.jp/development/ichiran.html The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 42 = nagamachi-21, 45 = nagamachi-11, 46 = nagamachi-23, 47 = nagamachi-12, 51 = nagamachi-24, 56 = nagamachi-26, 60 = nagamachi-14, 61 = nagamachi-27, 66 = nagamachi-15, 73 = nagamachi-17, 75 = nagamachi-18, 76 = nagamachi-29, 78 = nagamachi-30, 95 = nagamachi-20. (kukuri on Mapillary, CC BY-SA 4.0)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Daylight wall descriptions and directly observed colours in the building reviewers' street-photograph notes. The GSI aerial photograph and outlines establish the extent of the street frontage.",
       "licence": "CC0 1.0",
@@ -506,6 +418,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
           }
@@ -542,28 +455,7 @@
         }
       },
       "why": "The house has horizontal brown timber cladding and a shallow single-slope roof. The high edge runs parallel to the street, falling about 1.5 m towards the northeast. The two visible storeys and frontage proportions agree with the mapped two levels and surveyed height of 8.3 m.",
-      "evidence": [
-        {
-          "what": "2026-10-22. The first house beyond the open corner has two recessed upper openings, timber boards, a stepped entrance and a garage. Its proportions against the 12 m frontage agree with the surveyed height.",
-          "url": "https://www.mapillary.com/app/?pKey=1440141794849369",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22. Opposite oblique view shows the dark southeast wall, individual upper windows and a straight roof edge descending towards the rear. Its fall exceeds the perspective convergence of the window heads.",
-          "url": "https://www.mapillary.com/app/?pKey=1098203536340435",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22. A further view confirms the two-storey timber frontage, high street roof edge, dark side wall and position between the intersection and the older neighbouring house.",
-          "url": "https://www.mapillary.com/app/?pKey=1009335728852199",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The aerial shows a nearly rectangular, uniform medium-grey roof beside the intersection, with no discernible central ridge or separate roof wings. Capture date unavailable.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "2026-10-22. The first house beyond the open corner has two recessed upper openings, timber boards, a stepped entrance and a garage. Its proportions against the 12 m frontage agree with the surveyed height. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1440141794849369 2026-10-22. Opposite oblique view shows the dark southeast wall, individual upper windows and a straight roof edge descending towards the rear. Its fall exceeds the perspective convergence of the window heads. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1098203536340435 2026-10-22. A further view confirms the two-storey timber frontage, high street roof edge, dark side wall and position between the intersection and the older neighbouring house. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1009335728852199 The aerial shows a nearly rectangular, uniform medium-grey roof beside the intersection, with no discernible central ridge or separate roof wings. Capture date unavailable. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1440141794849369, 1098203536340435 and 1009335728852199 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
@@ -607,6 +499,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -636,7 +529,7 @@
         }
       },
       "why": "The shallow pitch, thin edge flashing and continuous grey aerial surface suggest sheet metal. The covering itself is too distant to identify directly.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1440141794849369, 1098203536340435 and 1009335728852199 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
@@ -664,6 +557,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -705,28 +599,7 @@
         }
       },
       "why": "The timber frontage has two storeys matching the map and a tiled gable at the southeast end. The visible gable rise is approximately 23% of the surveyed 8.7 m building height, giving a roof height of 2 m.",
-      "evidence": [
-        {
-          "what": "22 October 2026. The long dark timber frontage has two rows of openings, projecting eaves and a low shuttered section adjoining the pale modern house.",
-          "url": "https://www.mapillary.com/app/?pKey=1009335728852199",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. The exposed southeast gable establishes the ridge direction. The ridge is about 65 image pixels above the projected eaves line at its position, approximately 23% of the corresponding total height.",
-          "url": "https://www.mapillary.com/app/?pKey=1587884489273358",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Broad view of the two-storey elevation, dark wooden screens, grouped upper windows, intervening plaster and long street-parallel eaves.",
-          "url": "https://www.mapillary.com/app/?pKey=1845194303385117",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The elongated grey roof follows the southwest street frontage, with additional roof areas behind it and a contrasting neighbouring roof to the southeast. Aerial acquisition date is not supplied.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. The long dark timber frontage has two rows of openings, projecting eaves and a low shuttered section adjoining the pale modern house. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1009335728852199 22 October 2026. The exposed southeast gable establishes the ridge direction. The ridge is about 65 image pixels above the projected eaves line at its position, approximately 23% of the corresponding total height. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1587884489273358 22 October 2026. Broad view of the two-storey elevation, dark wooden screens, grouped upper windows, intervening plaster and long street-parallel eaves. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1845194303385117 The elongated grey roof follows the southwest street frontage, with additional roof areas behind it and a contrasting neighbouring roof to the southeast. Aerial acquisition date is not supplied. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, GSI Seamless aerial photo, aerial.png and aerial-marked.png, and mapped survey height in facts.json.",
       "licence": "CC0 1.0",
@@ -766,6 +639,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -805,7 +679,7 @@
         }
       },
       "why": "The residential mapping, screened domestic entrance and divided upper windows suggest a house. The colours approximate the weathered dark brown timber and charcoal tiles in daylight, allowing for the deep shade in the photographs.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -837,6 +711,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -876,28 +751,7 @@
         }
       },
       "why": "The ivory house has a street-parallel ridge and a gable facing the lane. The visible gable accounts for around one fifth of the total height, giving a 1.5 m roof when scaled to the surveyed 8.1 m. The aerial shows a reddish-brown covering. The photographs confirm the mapped two storeys.",
-      "evidence": [
-        {
-          "what": "22 October 2026. The pale two-storey house follows the long dark timber frontage and precedes the taller building across the lane. Two separate upper windows, a single entrance and a garage identify the house.",
-          "url": "https://www.mapillary.com/app/?pKey=1587884489273358",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Nearly frontal view showing the warm off-white walls, continuous front eaves and two storeys. Approximately 425 pixels from ground to eaves against 505 pixels across the full frontage.",
-          "url": "https://www.mapillary.com/app/?pKey=1647575147381867",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. The lane-facing wall ends in a triangular gable. Its ridge rises about 95 pixels above the line joining the eaves, against approximately 482 pixels from ground to ridge at the same position.",
-          "url": "https://www.mapillary.com/app/?pKey=1886394239025427",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Undated aerial. The marked footprint covers the reddish-brown roof immediately beside the dark roof on the left and the narrow lane on the right. The building extends considerably farther inland than its street frontage.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. The pale two-storey house follows the long dark timber frontage and precedes the taller building across the lane. Two separate upper windows, a single entrance and a garage identify the house. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1587884489273358 22 October 2026. Nearly frontal view showing the warm off-white walls, continuous front eaves and two storeys. Approximately 425 pixels from ground to eaves against 505 pixels across the full frontage. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1647575147381867 22 October 2026. The lane-facing wall ends in a triangular gable. Its ridge rises about 95 pixels above the line joining the eaves, against approximately 482 pixels from ground to ridge at the same position. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1886394239025427 Undated aerial. The marked footprint covers the reddish-brown roof immediately beside the dark roof on the left and the narrow lane on the right. The building extends considerably farther inland than its street frontage. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-10-22, by kukuri, including the panorama in strip.jpg. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -949,6 +803,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -984,7 +839,7 @@
         }
       },
       "why": "The smooth, nearly seamless painted exterior looks closest to plaster. The regularly rippled eaves, raised ridge end and reddish aerial appearance suggest a tiled covering. The photographs lack sufficient detail to establish either material conclusively.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-10-22, by kukuri, including the panorama in strip.jpg. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -1012,6 +867,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1046,28 +902,7 @@
         }
       },
       "why": "The warm ivory frontage and straight parapet match the pale, apparently flat roof in the aerial. Two enclosed floors above parking agree with the mapped three storeys. The photos do not establish a sufficiently large error in the surveyed 11.7 m height to replace it.",
-      "evidence": [
-        {
-          "what": "22 October 2026. The street sequence identifies the tall narrow building between a shutter-fronted neighbour and a lower grey house. Its open parking level, ivory facing and straight roof edge are visible.",
-          "url": "https://www.mapillary.com/app/?pKey=1108179558674436",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Oblique view of the northwest wall and southwest frontage showing horizontal facing panels, dark corner posts, a straight parapet and two continuous window bands above parking.",
-          "url": "https://www.mapillary.com/app/?pKey=1647575147381867",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Near-frontal view shows two cars beneath two enclosed storeys, pale ivory horizontal cladding and dark-framed glazing. The upper left roof corner is cropped.",
-          "url": "https://www.mapillary.com/app/?pKey=1886394239025427",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The narrow pale grey roof beside the access gap corresponds to the marked outline. There is no clear ridge or division into pitched roof planes. The aerial capture date was not supplied.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. The street sequence identifies the tall narrow building between a shutter-fronted neighbour and a lower grey house. Its open parking level, ivory facing and straight roof edge are visible. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1108179558674436 22 October 2026. Oblique view of the northwest wall and southwest frontage showing horizontal facing panels, dark corner posts, a straight parapet and two continuous window bands above parking. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1647575147381867 22 October 2026. Near-frontal view shows two cars beneath two enclosed storeys, pale ivory horizontal cladding and dark-framed glazing. The upper left roof corner is cropped. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1886394239025427 The narrow pale grey roof beside the access gap corresponds to the marked outline. There is no clear ridge or division into pitched roof planes. The aerial capture date was not supplied. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1108179558674436, 1647575147381867 and 1886394239025427 by kukuri, 2026-10-22, and the GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
@@ -1115,6 +950,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1147,7 +983,7 @@
         }
       },
       "why": "The regular narrow horizontal joints across the frontage suggest painted metal siding. The light grey roof with a brighter lengthwise strip could be sheet metal laid at a shallow fall. Both material identifications are estimates.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1108179558674436, 1647575147381867 and 1886394239025427 by kukuri, 2026-10-22, and the GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
@@ -1179,6 +1015,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1216,28 +1053,7 @@
         }
       },
       "why": "The stepped house has pale warm-grey walls, nearly level eaves and a pale grey roof without a discernible ridge. The two visible storeys and photographic height of about 7.0 m agree with the mapped two storeys and surveyed 6.8 m.",
-      "evidence": [
-        {
-          "what": "22 October 2026. Frontal view and wider panorama show two storeys, a single recessed entrance, light grey walls, horizontal eaves and the adjoining taller building on the left. The projecting front provides the height scale.",
-          "url": "https://www.mapillary.com/app/?pKey=1108179558674436",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Oblique view shows the broad projecting upper room, shallow roof edge and setback balcony beside the brown neighbouring house.",
-          "url": "https://www.mapillary.com/app/?pKey=2210453573211658",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Opposite oblique view confirms the two-part frontage, residential gate, lower window, balcony and absence of a visible gable.",
-          "url": "https://www.mapillary.com/app/?pKey=4472839046290563",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The pale grey roof follows the stepped footprint between the neighbouring roofs. No clear ridge or contrasting pitched roof planes are visible. Capture date unspecified.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. Frontal view and wider panorama show two storeys, a single recessed entrance, light grey walls, horizontal eaves and the adjoining taller building on the left. The projecting front provides the height scale. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1108179558674436 22 October 2026. Oblique view shows the broad projecting upper room, shallow roof edge and setback balcony beside the brown neighbouring house. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2210453573211658 22 October 2026. Opposite oblique view confirms the two-part frontage, residential gate, lower window, balcony and absence of a visible gable. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=4472839046290563 The pale grey roof follows the stepped footprint between the neighbouring roofs. No clear ridge or contrasting pitched roof planes are visible. Capture date unspecified. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -1281,6 +1097,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1315,7 +1132,7 @@
         }
       },
       "why": "Plaster best approximates the smooth, uniformly coloured exterior visible in the photographs. A light metal covering is plausible from the shallow roof profile, thin fascia and pale grey aerial appearance. Neither material can be identified conclusively.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -1347,6 +1164,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1382,28 +1200,7 @@
         }
       },
       "why": "The narrow brown house has two residential floors, a railed upper window and tiled eaves facing the street. The exposed side roof edge and the transverse change in roof tone in the aerial support a ridge across the long footprint.",
-      "evidence": [
-        {
-          "what": "22 October 2026. Frontal view showing two floors, warm brown wall finish, broad upper window with dark railing, continuous tiled eaves and a separate lower canopy.",
-          "url": "https://www.mapillary.com/app/?pKey=2407589303383494",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Oblique view confirms the narrow residential frontage, the recessed entrance and the boundary between this house and the pale balcony house to its left.",
-          "url": "https://www.mapillary.com/app/?pKey=992906956476044",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. The exposed upper edge of the left side rises towards the back from the street eave. The wider building with covered parking is a separate neighbour.",
-          "url": "https://www.mapillary.com/app/?pKey=4472839046290563",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Aerial image, capture date unspecified. The long narrow roof lies between a pale roof and a much broader dark roof. Its tone changes across the footprint near mid-depth, consistent with the street-facing roof slope.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. Frontal view showing two floors, warm brown wall finish, broad upper window with dark railing, continuous tiled eaves and a separate lower canopy. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2407589303383494 22 October 2026. Oblique view confirms the narrow residential frontage, the recessed entrance and the boundary between this house and the pale balcony house to its left. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=992906956476044 22 October 2026. The exposed upper edge of the left side rises towards the back from the street eave. The wider building with covered parking is a separate neighbour. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=4472839046290563 Aerial image, capture date unspecified. The long narrow roof lies between a pale roof and a much broader dark roof. Its tone changes across the footprint near mid-depth, consistent with the street-facing roof slope. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2407589303383494, 992906956476044 and 4472839046290563 by kukuri, 2026-10-22, CC BY-SA 4.0. Seamless aerial photo, Geospatial Information Authority of Japan (GSI).",
       "licence": "CC0 1.0",
@@ -1439,6 +1236,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1469,7 +1267,7 @@
         }
       },
       "why": "The surveyed height is 9.1 m. Scaling the facade against its 5.4 m width gives approximately 5.5 m to the eaves, leaving 3.6 m for the roof, rounded to 3.5 m. This gives a plausible 22 degree pitch over an 8.8 m run. The smooth brown wall surface appears consistent with painted plaster.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2407589303383494, 992906956476044 and 4472839046290563 by kukuri, 2026-10-22, CC BY-SA 4.0. Seamless aerial photo, Geospatial Information Authority of Japan (GSI). Mapped survey height from facts.json.",
       "licence": "CC0 1.0",
@@ -1501,6 +1299,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1538,28 +1337,7 @@
         }
       },
       "why": "The beige house has paired domestic windows and a tiled ridge parallel to the street. Its two storeys agree with the map. The 10.1 m frontage gives an eaves height near 5.8 m, leaving approximately 4 m of roof rise within the surveyed 9.9 m total.",
-      "evidence": [
-        {
-          "what": "22 October 2026. Frontal view of two storeys, warm beige walls, paired upper windows, dark railings, projecting tiled eaves and a lower canopy. The frontage gives the scale for the eaves height.",
-          "url": "https://www.mapillary.com/app/?pKey=2286147425515444",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Oblique view showing two cars beneath the upper storey, the lower entrance roof to the left, and the main ridge set behind the projecting front eaves.",
-          "url": "https://www.mapillary.com/app/?pKey=992906956476044",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Opposite oblique view showing the long raised ridge, tiled edge and deep overhang. The changing displacement of the ridge relative to the eaves confirms that the roof extends well behind the facade.",
-          "url": "https://www.mapillary.com/app/?pKey=2043424649690151",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Aerial view, capture date unspecified. The broad street end and narrower rear identify the stepped building between its neighbours. The dark roof has a transverse division approximately parallel to the street.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. Frontal view of two storeys, warm beige walls, paired upper windows, dark railings, projecting tiled eaves and a lower canopy. The frontage gives the scale for the eaves height. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2286147425515444 22 October 2026. Oblique view showing two cars beneath the upper storey, the lower entrance roof to the left, and the main ridge set behind the projecting front eaves. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=992906956476044 22 October 2026. Opposite oblique view showing the long raised ridge, tiled edge and deep overhang. The changing displacement of the ridge relative to the eaves confirms that the roof extends well behind the facade. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2043424649690151 Aerial view, capture date unspecified. The broad street end and narrower rear identify the stepped building between its neighbours. The dark roof has a transverse division approximately parallel to the street. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2286147425515444, 992906956476044 and 2043424649690151 by kukuri, 2026-10-22, GSI Seamless aerial photo, and the supplied mapped survey height.",
       "licence": "CC0 1.0",
@@ -1607,6 +1385,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1636,7 +1415,7 @@
         }
       },
       "why": "The broad beige panels appear smooth and matte, with no clearly visible masonry joints or horizontal boards. Plaster is a plausible approximation of the exposed finish.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2286147425515444, 992906956476044 and 2043424649690151 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
@@ -1664,6 +1443,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1698,28 +1478,7 @@
         }
       },
       "why": "The narrow grey two-storey house beside the driveway has a transverse ridge visible above its southeast wall. Its photographed roof rise is about two-sevenths of the total height, giving a rounded 2 m rise at the surveyed height of 7.5 m.",
-      "evidence": [
-        {
-          "what": "Mapillary, 2026-10-22. The frontal view shows the grey upper facade, four-light window, straight parapet and recessed ground floor. The wider panorama places it immediately left of the driveway beside KUMON.",
-          "url": "https://www.mapillary.com/app/?pKey=1112077395129316",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Mapillary, 2026-10-22. The opposite approach confirms the narrow two-storey frontage, pale grey finish and separate entrance and shutter beneath the upper floor.",
-          "url": "https://www.mapillary.com/app/?pKey=2043424649690151",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Mapillary, 2026-10-22. The exposed southeast wall reveals the high point behind the parapet, the roof descending towards the rear and a second lower dark tiled gable. The side profile provides the ridge and eaves proportions.",
-          "url": "https://www.mapillary.com/app/?pKey=2183813605531592",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "GSI seamless aerial photograph, acquisition date unspecified. The long narrow roof occupies the last frontage before the open driveway, with a dark street-end roof and a change in covering farther back.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "Mapillary, 2026-10-22. The frontal view shows the grey upper facade, four-light window, straight parapet and recessed ground floor. The wider panorama places it immediately left of the driveway beside KUMON. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1112077395129316 Mapillary, 2026-10-22. The opposite approach confirms the narrow two-storey frontage, pale grey finish and separate entrance and shutter beneath the upper floor. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2043424649690151 Mapillary, 2026-10-22. The exposed southeast wall reveals the high point behind the parapet, the roof descending towards the rear and a second lower dark tiled gable. The side profile provides the ridge and eaves proportions. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2183813605531592 GSI seamless aerial photograph, acquisition date unspecified. The long narrow roof occupies the last frontage before the open driveway, with a dark street-end roof and a change in covering farther back. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs 1112077395129316, 2043424649690151 and 2183813605531592 by kukuri, 2026-10-22, including the first panorama strip. GSI seamless aerial photograph and marked outline.",
       "licence": "CC0 1.0",
@@ -1763,6 +1522,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1793,7 +1553,7 @@
         }
       },
       "why": "The smooth uninterrupted grey finish looks like painted render. The exposed rear roof has distinct rows of dark tiles, making tiles a reasonable choice for the combined roof, although the front covering is mostly hidden.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs 1112077395129316, 2043424649690151 and 2183813605531592 by kukuri, 2026-10-22, including the first panorama strip. GSI seamless aerial photograph and marked outline.",
       "licence": "CC0 1.0",
@@ -1821,6 +1581,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1859,28 +1620,7 @@
         }
       },
       "why": "Four full storeys are visible beneath a flat parapet, correcting the mapped two. The repeated upper balconies support the mapped apartment kind. Peach-pink walls cover most of the exterior. The surveyed 12.6 m height accommodates all four floors without a pitched roof.",
-      "evidence": [
-        {
-          "what": "2026-10-22. Frontal view and wider panorama show the KUMON frontage, recessed ground floor, two matching upper floors and flat parapet. The panorama provides the frontage and height comparison.",
-          "url": "https://www.mapillary.com/app/?pKey=994469956285838",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22. Oblique view from the parking-lot side shows four storeys, stacked recessed balconies, smooth peach-pink walls and the straight roof edge at the side.",
-          "url": "https://www.mapillary.com/app/?pKey=1111845155143143",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22. Opposite oblique view confirms the projecting upper floors, mostly plain side wall, dark lower frontage and position beside the lower houses.",
-          "url": "https://www.mapillary.com/app/?pKey=2183813605531592",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Seamless aerial photograph, capture date unspecified. The irregular footprint beside the parking spaces has a pale grey roof without a visible ridge or distinct pitched faces.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "2026-10-22. Frontal view and wider panorama show the KUMON frontage, recessed ground floor, two matching upper floors and flat parapet. The panorama provides the frontage and height comparison. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=994469956285838 2026-10-22. Oblique view from the parking-lot side shows four storeys, stacked recessed balconies, smooth peach-pink walls and the straight roof edge at the side. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1111845155143143 2026-10-22. Opposite oblique view confirms the projecting upper floors, mostly plain side wall, dark lower frontage and position beside the lower houses. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2183813605531592 Seamless aerial photograph, capture date unspecified. The irregular footprint beside the parking spaces has a pale grey roof without a visible ridge or distinct pitched faces. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png. Building dimensions and mapped kind from facts.json.",
       "licence": "CC0 1.0",
@@ -1920,6 +1660,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -1951,7 +1692,7 @@
         }
       },
       "why": "Plaster is the closest available finish for the broad, smooth painted upper and side walls. The photographs do not resolve the underlying construction or exact coating.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri. GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -1983,6 +1724,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2021,28 +1763,7 @@
         }
       },
       "why": "The building beside the parking lot has a glazed shopfront and two upper storeys of cream walls and broad windows. Its 8.2 m frontage gives a measured height of about 9 m. The map lacks both height and storeys. The level parapet and aerial roof surface agree on a flat roof.",
-      "evidence": [
-        {
-          "what": "2026-10-22, photo-1. Nearly frontal view of the DOLCE CAMPAGNE shop, two complete upper window rows, pale beige walls and level roofline. The mapped southwest frontage provides the scale for the height measurement.",
-          "url": "https://www.mapillary.com/app/?pKey=1610732614405563",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22, photo-2. Oblique view confirms three storeys, recessed ground-floor glazing, round columns, broad upper windows and a shallow curved feature in the parapet.",
-          "url": "https://www.mapillary.com/app/?pKey=1467767045226765",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22, photo-3. The same red storefront stands beside the parking lot. The upper wall has regular horizontal courses, recessed side balconies and a flat-topped parapet.",
-          "url": "https://www.mapillary.com/app/?pKey=1771556220803646",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The long footprint immediately southeast of the parking spaces has a uniform pale grey roof with no discernible ridge or division into pitched planes. The aerial capture date was not supplied.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "2026-10-22, photo-1. Nearly frontal view of the DOLCE CAMPAGNE shop, two complete upper window rows, pale beige walls and level roofline. The mapped southwest frontage provides the scale for the height measurement. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1610732614405563 2026-10-22, photo-2. Oblique view confirms three storeys, recessed ground-floor glazing, round columns, broad upper windows and a shallow curved feature in the parapet. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1467767045226765 2026-10-22, photo-3. The same red storefront stands beside the parking lot. The upper wall has regular horizontal courses, recessed side balconies and a flat-topped parapet. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1771556220803646 The long footprint immediately southeast of the parking spaces has a uniform pale grey roof with no discernible ridge or division into pitched planes. The aerial capture date was not supplied. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2082,6 +1803,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2113,7 +1835,7 @@
         }
       },
       "why": "The small, regularly coursed cream facing resembles rectangular ceramic tiles. Brick is the closest available material for representing their visible joint pattern. The underlying construction cannot be identified.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2141,6 +1863,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2176,28 +1899,7 @@
         }
       },
       "why": "The shop has a broad glazed frontage, pale warm-grey panelled walls and a level parapet. The aerial shows a blue-grey roof with no visible ridge. The two observed storeys and photographic height measurement agree with the mapped two storeys and surveyed 6.9 m height.",
-      "evidence": [
-        {
-          "what": "22 October 2026. Nearly frontal view shows both storeys, the level parapet and the green-awning shopfront. The visible height is about 493 pixels against a mean frontage width of 681 pixels.",
-          "url": "https://www.mapillary.com/app/?pKey=1009335728852199",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. The unobstructed upper facade shows two window groups, horizontal panel joints and a weathered parapet. The ground floor has six tall glazed sections and a separate dark right-hand opening.",
-          "url": "https://www.mapillary.com/app/?pKey=1098203536340435",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Oblique view shows the pale panelled side wall adjoining the parking area and the boundary with the taller building on the right.",
-          "url": "https://www.mapillary.com/app/?pKey=1845194303385117",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The aerial shows a continuous muted blue-grey roof over the stepped outline, with no distinct ridge or hips. The parking area borders its southeast side. Imagery date unavailable.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. Nearly frontal view shows both storeys, the level parapet and the green-awning shopfront. The visible height is about 493 pixels against a mean frontage width of 681 pixels. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1009335728852199 22 October 2026. The unobstructed upper facade shows two window groups, horizontal panel joints and a weathered parapet. The ground floor has six tall glazed sections and a separate dark right-hand opening. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1098203536340435 22 October 2026. Oblique view shows the pale panelled side wall adjoining the parking area and the boundary with the taller building on the right. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1845194303385117 The aerial shows a continuous muted blue-grey roof over the stepped outline, with no distinct ridge or hips. The parking area borders its southeast side. Imagery date unavailable. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, and the GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2249,6 +1951,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2278,7 +1981,7 @@
         }
       },
       "why": "The broad, regularly jointed panels on the front and exposed side, with dark runoff staining at the parapet, suggest painted precast or lightweight concrete panels. Their composition cannot be confirmed from the photographs.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, and the GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2310,6 +2013,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2343,28 +2047,7 @@
         }
       },
       "why": "The three-storey frontage beside the parking area has pale warm grey textured render. Its thin horizontal roof edge and uniformly pale aerial roof support a flat roof without a measurable ridge rise. The mapped 9.3 m height and three storeys agree with the photographs.",
-      "evidence": [
-        {
-          "what": "22 October 2026. Nearly frontal view of the three-storey building, pale roughcast walls, two upper window rows, green shopfront and thin roof edge.",
-          "url": "https://www.mapillary.com/app/?pKey=1757368052219024",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Oblique view showing both upper window bays, the shallow projecting roof edge, striped entrance awning and open ground immediately to the right.",
-          "url": "https://www.mapillary.com/app/?pKey=1098203536340435",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. The taller shop is directly beside the wider two-storey building with a green awning. Its separate frontage, ground-floor glazing and two upper floors are visible.",
-          "url": "https://www.mapillary.com/app/?pKey=1417060070561999",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The marked footprint covers the compact pale grey roof between the larger darker roof to the southeast and open space to the northwest. No distinct ridge or contrasting roof slopes are visible. Image date unavailable.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. Nearly frontal view of the three-storey building, pale roughcast walls, two upper window rows, green shopfront and thin roof edge. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1757368052219024 22 October 2026. Oblique view showing both upper window bays, the shallow projecting roof edge, striped entrance awning and open ground immediately to the right. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1098203536340435 22 October 2026. The taller shop is directly beside the wider two-storey building with a green awning. Its separate frontage, ground-floor glazing and two upper floors are visible. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1417060070561999 The marked footprint covers the compact pale grey roof between the larger darker roof to the southeast and open space to the northwest. No distinct ridge or contrasting roof slopes are visible. Image date unavailable. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1757368052219024, 1098203536340435 and 1417060070561999 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
@@ -2404,6 +2087,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2433,7 +2117,7 @@
         }
       },
       "why": "The thin projecting edge and light grey, apparently continuous roof surface suggest a shallow sheet-metal covering. The aerial resolution is insufficient to distinguish seams.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1757368052219024, 1098203536340435 and 1417060070561999 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
@@ -2461,6 +2145,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2494,28 +2179,7 @@
         }
       },
       "why": "The marked footprint matches the flat parking canopy between uncovered bays. Its frame and side screen are dark brown, and the aerial shows a pale grey roof. The single visible level agrees with the map.",
-      "evidence": [
-        {
-          "what": "22 October 2026. Front view of the open parking canopy, brown fascia, corner posts and side screen. The roof edge is nearly horizontal with no visible ridge.",
-          "url": "https://www.mapillary.com/app/?pKey=2204767147050316",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Oblique view shows the parking spaces under the flat canopy, horizontal right-hand screen and separate tiled buildings beyond the boundary wall.",
-          "url": "https://www.mapillary.com/app/?pKey=1587884489273358",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Opposite oblique view confirms the open frontage, shallow roof edge and uncovered parking alongside the white vehicle.",
-          "url": "https://www.mapillary.com/app/?pKey=2403159593835339",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Seamless aerial photo, capture date unspecified. A light grey rectangular canopy fills the marked footprint at the street edge, with uncovered parking on either side and no visible roof ridge.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. Front view of the open parking canopy, brown fascia, corner posts and side screen. The roof edge is nearly horizontal with no visible ridge. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2204767147050316 22 October 2026. Oblique view shows the parking spaces under the flat canopy, horizontal right-hand screen and separate tiled buildings beyond the boundary wall. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1587884489273358 22 October 2026. Opposite oblique view confirms the open frontage, shallow roof edge and uncovered parking alongside the white vehicle. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2403159593835339 Seamless aerial photo, capture date unspecified. A light grey rectangular canopy fills the marked footprint at the street edge, with uncovered parking on either side and no visible roof ridge. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2204767147050316, 1587884489273358 and 2403159593835339 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
@@ -2559,6 +2223,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2589,7 +2254,7 @@
         }
       },
       "why": "The slim straight posts, uniform brown framing, horizontal screen and shallow pale roof suggest a prefabricated metal carport with sheet roofing. The photographs do not resolve the surface textures.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 2204767147050316, 1587884489273358 and 2403159593835339 by kukuri, 2026-10-22, CC BY-SA 4.0, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
@@ -2617,6 +2282,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2653,28 +2319,7 @@
         }
       },
       "why": "The house adjoining the parking lot has a dark timber frontage and a tiled gable roof with its ridge parallel to the 7.1 m northeast frontage. The photographed roof occupies about a quarter of the total height, giving a 2 m rise at the surveyed height of 8.2 m.",
-      "evidence": [
-        {
-          "what": "22 October 2026. Nearly frontal view of the taller house beside the parking lot, showing two storeys, brown timber framing, tiled eaves and the full ridge. The frontage and ridge spans provide the separate photographic scales used to measure the roof proportion.",
-          "url": "https://www.mapillary.com/app/?pKey=1886394239025427",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. The change in roof height and the downpipe separate this house from the white-shuttered neighbour. The upper window groups and entrance are visible.",
-          "url": "https://www.mapillary.com/app/?pKey=2210453573211658",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Oblique view from the parking-lot end showing the projecting tiled roof, long street-parallel ridge, timber frontage and ground-floor canopy.",
-          "url": "https://www.mapillary.com/app/?pKey=1647575147381867",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The dark roof at the northwest end of the attached street row borders marked parking spaces. Its street edge matches the northeast side of the supplied outline. Aerial capture date unspecified.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. Nearly frontal view of the taller house beside the parking lot, showing two storeys, brown timber framing, tiled eaves and the full ridge. The frontage and ridge spans provide the separate photographic scales used to measure the roof proportion. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1886394239025427 22 October 2026. The change in roof height and the downpipe separate this house from the white-shuttered neighbour. The upper window groups and entrance are visible. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2210453573211658 22 October 2026. Oblique view from the parking-lot end showing the projecting tiled roof, long street-parallel ridge, timber frontage and ground-floor canopy. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1647575147381867 The dark roof at the northwest end of the attached street row borders marked parking spaces. Its street edge matches the northeast side of the supplied outline. Aerial capture date unspecified. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the panorama in strip.jpg, and GSI Seamless aerial photo in aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2726,6 +2371,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2761,28 +2407,7 @@
         }
       },
       "why": "The middle frontage has dark timber walls and grey tiles. The exposed left gable and continuous street-facing eaves establish the ridge direction. The measured eaves height of about 5.8 m and surveyed overall height of 7.6 m give a roof rise of approximately 2 m.",
-      "evidence": [
-        {
-          "what": "22 October 2026. Nearly frontal view of the middle timber building, its two window levels, dark tiled roof and pale ground-floor shutter. The 6.7 m frontage provides the eaves-height scale.",
-          "url": "https://www.mapillary.com/app/?pKey=1108179558674436",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. The tree clears much of the upper frontage in this view, revealing the divided windows, pale infill, dark timber and continuous rows of tiles above.",
-          "url": "https://www.mapillary.com/app/?pKey=2210453573211658",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Oblique view exposes the left gable above the lower neighbour and shows the tiled slope descending towards the street.",
-          "url": "https://www.mapillary.com/app/?pKey=4472839046290563",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The aerial shows the middle roof of the adjoining row, with its shorter side facing the road and the building extending back towards the southwest. It confirms the frontage order and footprint proportions. Image date unavailable.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. Nearly frontal view of the middle timber building, its two window levels, dark tiled roof and pale ground-floor shutter. The 6.7 m frontage provides the eaves-height scale. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1108179558674436 22 October 2026. The tree clears much of the upper frontage in this view, revealing the divided windows, pale infill, dark timber and continuous rows of tiles above. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2210453573211658 22 October 2026. Oblique view exposes the left gable above the lower neighbour and shows the tiled slope descending towards the street. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=4472839046290563 The aerial shows the middle roof of the adjoining row, with its shorter side facing the road and the building extending back towards the southwest. It confirms the frontage order and footprint proportions. Image date unavailable. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1108179558674436, 2210453573211658 and 4472839046290563 by kukuri, 2026-10-22, including the street panorama strip. GSI Seamless aerial photo, supplied footprint dimensions and mapped survey height.",
       "licence": "CC0 1.0",
@@ -2842,6 +2467,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2880,28 +2506,7 @@
         }
       },
       "why": "The timber house beside the gated passage has a tiled ridge parallel to its 4.5 m street front. The photographed frontage gives approximately 4.9 m to the eaves, leaving a 2 m roof rise within the surveyed 6.9 m height.",
-      "evidence": [
-        {
-          "what": "22 October 2026. The gated passage immediately left of the green-awning house establishes its position in the street. The adjoining building to the right has a higher, separate ridge.",
-          "url": "https://www.mapillary.com/app/?pKey=2407589303383494",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Near-frontal view shows two storeys, exposed wooden boarding, a broad divided upper window and a tiled roof. The main eaves span approximately 345 pixels against about 375 pixels from pavement to eaves.",
-          "url": "https://www.mapillary.com/app/?pKey=4472839046290563",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. The oblique view exposes the sloping left roof edge, the raised street-parallel ridge and the lower canopy. Its change in perspective from the frontal view helps establish the ridge setback and roof pitch.",
-          "url": "https://www.mapillary.com/app/?pKey=1108179558674436",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The aerial shows a narrow, deep roof beside an open passage, consistent with the marked 4.5 m northeast frontage and 7.3 m principal side walls. The passage separates this row from the building opposite it.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. The gated passage immediately left of the green-awning house establishes its position in the street. The adjoining building to the right has a higher, separate ridge. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2407589303383494 22 October 2026. Near-frontal view shows two storeys, exposed wooden boarding, a broad divided upper window and a tiled roof. The main eaves span approximately 345 pixels against about 375 pixels from pavement to eaves. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=4472839046290563 22 October 2026. The oblique view exposes the sloping left roof edge, the raised street-parallel ridge and the lower canopy. Its change in perspective from the frontal view helps establish the ridge setback and roof pitch. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1108179558674436 The aerial shows a narrow, deep roof beside an open passage, consistent with the marked 4.5 m northeast frontage and 7.3 m principal side walls. The passage separates this row from the building opposite it. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, CC BY-SA 4.0; strip.jpg from photo 1; GSI Seamless aerial photo, aerial.png and aerial-marked.png; supplied building measurements in facts.json.",
       "licence": "CC0 1.0",
@@ -2945,6 +2550,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -2979,7 +2585,7 @@
         }
       },
       "why": "The visible timber is deep warm brown and the tiles are charcoal grey. These daylight colours compensate approximately for the heavy shade on the street facade.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, CC BY-SA 4.0; strip.jpg from photo 1; GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -3011,6 +2617,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3045,28 +2652,7 @@
         }
       },
       "why": "The olive-grey frontage has a level parapet and no visible ridge. The aerial supports a dark blue-grey flat roof. Its modelled rise remains zero at the surveyed height of 8.6 m. The two observed storeys agree with the map.",
-      "evidence": [
-        {
-          "what": "22 October 2026. Nearly frontal view showing the olive-grey facade, long upstairs window, dark ground-floor closure and level parapet.",
-          "url": "https://www.mapillary.com/app/?pKey=2286147425515444",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Oblique view showing the uninterrupted rectangular front, four-pane upper window, narrow side clearance and separate tiled gateway immediately to the right.",
-          "url": "https://www.mapillary.com/app/?pKey=992906956476044",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Opposite oblique view showing the dark side wall, adjacent parking space with a white car and the straight upper edge of the front.",
-          "url": "https://www.mapillary.com/app/?pKey=2043424649690151",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The narrow, deep, dark blue-grey roof beside the white car matches the marked outline and street sequence. No pronounced longitudinal ridge or paired roof slopes are apparent. Capture date unavailable.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. Nearly frontal view showing the olive-grey facade, long upstairs window, dark ground-floor closure and level parapet. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2286147425515444 22 October 2026. Oblique view showing the uninterrupted rectangular front, four-pane upper window, narrow side clearance and separate tiled gateway immediately to the right. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=992906956476044 22 October 2026. Opposite oblique view showing the dark side wall, adjacent parking space with a white car and the straight upper edge of the front. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2043424649690151 The narrow, deep, dark blue-grey roof beside the white car matches the marked outline and street sequence. No pronounced longitudinal ridge or paired roof slopes are apparent. Capture date unavailable. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri, CC BY-SA 4.0. GSI Seamless aerial photo, aerial.png and aerial-marked.png. Surveyed height and frontage from facts.json.",
       "licence": "CC0 1.0",
@@ -3110,6 +2696,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3139,7 +2726,7 @@
         }
       },
       "why": "The smooth, apparently jointless painted frontage suggests plaster. The rendered olive-grey finish is a reasonable approximation of the photographed facade.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg, 2026-10-22, kukuri, CC BY-SA 4.0. GSI Seamless aerial photo, aerial.png and aerial-marked.png. Mapped kind from facts.json.",
       "licence": "CC0 1.0",
@@ -3179,6 +2766,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3215,28 +2803,7 @@
         }
       },
       "why": "The brown two-storey frontage has dark tiled roofs with street-parallel ridges. The mapped two storeys agree with the photographs. The surveyed height of 8.8 m and measured eaves near 5.5 m give a roof rise of about 3.5 m.",
-      "evidence": [
-        {
-          "what": "22 October 2026. Oblique view shows the dark brown upper wall, two adjacent air-conditioning units, curved tile courses and the raised end of the adjoining roof section.",
-          "url": "https://www.mapillary.com/app/?pKey=1112077395129316",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Nearly frontal view shows the two-storey facade, shuttered ground floor and full frontage between the narrow neighbour and the driveway. Scaling the eaves against the 9.2 m frontage gives approximately 5.5 m.",
-          "url": "https://www.mapillary.com/app/?pKey=2183813605531592",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. Opposite oblique view exposes the left upper windows, capped ridge and sloping tiled roof. The change in viewpoint confirms that the ridges run parallel to the street.",
-          "url": "https://www.mapillary.com/app/?pKey=994469956285838",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The north-up aerial shows a dark roof on the deep, slightly stepped footprint beside the parking gap with a white vehicle. The long footprint axis runs inland from the street. Capture date was not supplied.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. Oblique view shows the dark brown upper wall, two adjacent air-conditioning units, curved tile courses and the raised end of the adjoining roof section. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1112077395129316 22 October 2026. Nearly frontal view shows the two-storey facade, shuttered ground floor and full frontage between the narrow neighbour and the driveway. Scaling the eaves against the 9.2 m frontage gives approximately 5.5 m. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2183813605531592 22 October 2026. Opposite oblique view exposes the left upper windows, capped ridge and sloping tiled roof. The change in viewpoint confirms that the ridges run parallel to the street. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=994469956285838 The north-up aerial shows a dark roof on the deep, slightly stepped footprint beside the parking gap with a white vehicle. The long footprint axis runs inland from the street. Capture date was not supplied. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1112077395129316, 2183813605531592 and 994469956285838 by kukuri, 2026-10-22, GSI Seamless aerial photo and the supplied mapped survey height.",
       "licence": "CC0 1.0",
@@ -3284,6 +2851,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3314,7 +2882,7 @@
         }
       },
       "why": "The separate domestic-scale upper windows favour the house window pattern. The fine, regular horizontal ribs and reflective brown surface suggest metal siding, although the photographs do not resolve its construction.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1112077395129316, 2183813605531592 and 994469956285838 by kukuri, 2026-10-22, and GSI Seamless aerial photo.",
       "licence": "CC0 1.0",
@@ -3346,6 +2914,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3385,28 +2954,7 @@
         }
       },
       "why": "The two shop-house fronts have pale siding, broad glazing and dark tiled roofing with a ridge parallel to the street. The measured eaves are about 5.5 m high, giving a 3 m roof rise against the surveyed 8.3 m total. Both visible storeys agree with the map.",
-      "evidence": [
-        {
-          "what": "22 October 2026. The frontal view shows both storeys, cream horizontal siding, a glazed shopfront, the adjoining brown panels and turquoise upper glazing, and dark tiled roofing.",
-          "url": "https://www.mapillary.com/app/?pKey=1111845155143143",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. The oblique view from the left shows the tiled slope above the cream front, the ridge set back from the eaves and the boundary with the shuttered premises.",
-          "url": "https://www.mapillary.com/app/?pKey=1680294860476065",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "22 October 2026. The opposite oblique view exposes the triangular gable, ridge end and tiled roof slope. The cream and brown fronts stand immediately beside the low modern shop and its parking space.",
-          "url": "https://www.mapillary.com/app/?pKey=994469956285838",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The aerial shows the narrow, deep site between adjoining roofs, the kink in its street edge and a pair of light objects near the front corresponding to the rooftop units. The supplied image has no acquisition date.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "22 October 2026. The frontal view shows both storeys, cream horizontal siding, a glazed shopfront, the adjoining brown panels and turquoise upper glazing, and dark tiled roofing. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1111845155143143 22 October 2026. The oblique view from the left shows the tiled slope above the cream front, the ridge set back from the eaves and the boundary with the shuttered premises. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1680294860476065 22 October 2026. The opposite oblique view exposes the triangular gable, ridge end and tiled roof slope. The cream and brown fronts stand immediately beside the low modern shop and its parking space. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=994469956285838 The aerial shows the narrow, deep site between adjoining roofs, the kink in its street edge and a pair of light objects near the front corresponding to the rooftop units. The supplied image has no acquisition date. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -3458,6 +3006,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3489,7 +3038,7 @@
         }
       },
       "why": "The cream frontage has closely spaced horizontal laps, narrow corner coverings and a smooth painted finish consistent with lightweight metal siding. The photographs do not resolve the underlying material.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by kukuri, 2026-10-22, including the strip.jpg panorama, and GSI Seamless aerial photo, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -3517,6 +3066,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3553,28 +3103,7 @@
         }
       },
       "why": "The pharmacy has one glazed retail storey beneath a flat grey roof, with pale grey-white walls. The mapped two storeys conflict with all three street views. The surveyed 4.2 m height agrees with the photographic proportions and is retained.",
-      "evidence": [
-        {
-          "what": "2026-10-22. Nearly frontal view of the pharmacy, with one glazed storey beneath a straight parapet. The projecting frontage is approximately 390 pixels wide and 320 pixels high, giving 3.86 m against its mapped width of 4.7 m.",
-          "url": "https://www.mapillary.com/app/?pKey=1610732614405563",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22. Oblique view shows the pharmacy sign, full-height glazing, pale wall panels, flat roofline and deep setback beside the entrance. The taller clinic immediately to the left is a separate building.",
-          "url": "https://www.mapillary.com/app/?pKey=1855689255599246",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22. The projecting entrance and recessed wall share the same pale finish and horizontal lighting. There is no second row of windows. The pitched tiled roof on the right belongs to the neighbour.",
-          "url": "https://www.mapillary.com/app/?pKey=3756070721214996",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The aerial shows a predominantly uniform blue-grey roof over the L-shaped footprint, with the street-facing notch corresponding to the parking space. No substantial pitched roof or ridge is apparent. Capture date unavailable.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "2026-10-22. Nearly frontal view of the pharmacy, with one glazed storey beneath a straight parapet. The projecting frontage is approximately 390 pixels wide and 320 pixels high, giving 3.86 m against its mapped width of 4.7 m. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1610732614405563 2026-10-22. Oblique view shows the pharmacy sign, full-height glazing, pale wall panels, flat roofline and deep setback beside the entrance. The taller clinic immediately to the left is a separate building. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1855689255599246 2026-10-22. The projecting entrance and recessed wall share the same pale finish and horizontal lighting. There is no second row of windows. The pitched tiled roof on the right belongs to the neighbour. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=3756070721214996 The aerial shows a predominantly uniform blue-grey roof over the L-shaped footprint, with the street-facing notch corresponding to the parking space. No substantial pitched roof or ridge is apparent. Capture date unavailable. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs 1610732614405563, 1855689255599246 and 3756070721214996 by kukuri, 2026-10-22, including the panoramic strip, and GSI seamless aerial photography.",
       "licence": "CC0 1.0",
@@ -3618,6 +3147,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3647,7 +3177,7 @@
         }
       },
       "why": "The broad smooth panels, straight horizontal joints and sharply folded-looking edges suggest painted metal cladding. The photographs do not resolve the panel material closely enough to confirm it.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs 1610732614405563, 1855689255599246 and 3756070721214996 by kukuri, 2026-10-22, including the panoramic strip, and GSI seamless aerial photography.",
       "licence": "CC0 1.0",
@@ -3679,6 +3209,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3716,31 +3247,7 @@
         }
       },
       "why": "The tiled lean-to, grouped sliding windows, timber latticework and lower shuttered bay require separate geometry. The surveyed height is 8.7 m.",
-      "evidence": [
-        {
-          "what": "Air survey measuring 8.7 m above ground, recorded on OpenStreetMap way 1558545948.",
-          "url": "https://www.openstreetmap.org/way/1558545948",
-          "credit": "Height 8.7 m: OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "2026-10-22. Oblique view along the timber frontage showing the long dark screens, pale rendered base, narrow transom lights and continuous projecting roof between the storeys.",
-          "url": "https://www.mapillary.com/app/?pKey=1009335728852199",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22. Right-hand view showing the shallow tiled gable, projecting verge, upper corner windows, two window groups, recessed entrance and lower pale rolling-shutter bay.",
-          "url": "https://www.mapillary.com/app/?pKey=1587884489273358",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22. Broad frontal view showing the relative storey heights, deep eaves, contrasting plaster, shuttered and curtained openings, entrance position and extent of the single-storey extension.",
-          "url": "https://www.mapillary.com/app/?pKey=1845194303385117",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The supplied aerial image and marked outline show the long street-facing building and stepped rear footprint. The image is too blurred to establish individual rear roof slopes. Capture date and imagery credit were not supplied."
-        }
-      ],
+      "evidence": "Air survey measuring 8.7 m above ground, recorded on OpenStreetMap way 1558545948. (Height 8.7 m: OpenStreetMap contributors, ODbL 1.0) https://www.openstreetmap.org/way/1558545948 2026-10-22. Oblique view along the timber frontage showing the long dark screens, pale rendered base, narrow transom lights and continuous projecting roof between the storeys. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1009335728852199 2026-10-22. Right-hand view showing the shallow tiled gable, projecting verge, upper corner windows, two window groups, recessed entrance and lower pale rolling-shutter bay. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1587884489273358 2026-10-22. Broad frontal view showing the relative storey heights, deep eaves, contrasting plaster, shuttered and curtained openings, entrance position and extent of the single-storey extension. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1845194303385117 The supplied aerial image and marked outline show the long street-facing building and stepped rear footprint. The image is too blurred to establish individual rear roof slopes. Capture date and imagery credit were not supplied.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original geometry from the supplied Mapillary photographs, aerial imagery and OpenStreetMap outline through Overture Maps. Relative dimensions from photographs. Air survey. Height 8.7 m: OpenStreetMap contributors, ODbL 1.0",
       "licence": "CC0 1.0",
@@ -3769,6 +3276,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3802,31 +3310,7 @@
         }
       },
       "why": "The photographs show four stepped storeys, recessed corner balconies and a curved shop opening. The surveyed height is 12.6 m.",
-      "evidence": [
-        {
-          "what": "2026-10-22. The nearly straight-on view shows the recessed shop, shallow arch, dark piers, turquoise fascia, wide second-floor glazing and the unequal window and balcony bays above.",
-          "url": "https://www.mapillary.com/app/?pKey=994469956285838",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22. The parking-side view shows the four storeys, stacked balcony recesses, stepped right corner, projecting upper wall, separate narrow entrance and small side windows.",
-          "url": "https://www.mapillary.com/app/?pKey=1111845155143143",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22. The opposite oblique view shows the depth of the upper overhang, pale left wall, dark shop surround, curved opening and solid pink balcony fronts.",
-          "url": "https://www.mapillary.com/app/?pKey=2183813605531592",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Supplied aerial.png and aerial-marked.png show the irregular plan beside the parking area and a pale roof without a discernible ridge. Acquisition date and image attribution were not supplied."
-        },
-        {
-          "what": "Mapped height above ground of 12.6 m, identified by the reviewer as an air survey measurement.",
-          "url": "https://www.openstreetmap.org/way/1558545926",
-          "credit": "Height 12.6 m: OpenStreetMap contributors, ODbL 1.0"
-        }
-      ],
+      "evidence": "2026-10-22. The nearly straight-on view shows the recessed shop, shallow arch, dark piers, turquoise fascia, wide second-floor glazing and the unequal window and balcony bays above. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=994469956285838 2026-10-22. The parking-side view shows the four storeys, stacked balcony recesses, stepped right corner, projecting upper wall, separate narrow entrance and small side windows. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1111845155143143 2026-10-22. The opposite oblique view shows the depth of the upper overhang, pale left wall, dark shop surround, curved opening and solid pink balcony fronts. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2183813605531592 Supplied aerial.png and aerial-marked.png show the irregular plan beside the parking area and a pale roof without a discernible ridge. Acquisition date and image attribution were not supplied. Mapped height above ground of 12.6 m, identified by the reviewer as an air survey measurement. (Height 12.6 m: OpenStreetMap contributors, ODbL 1.0) https://www.openstreetmap.org/way/1558545926",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original simplified geometry from the three cited Mapillary photographs, supplied aerial views, mapped outline and photographic proportions and colours. Height 12.6 m: OpenStreetMap contributors, ODbL 1.0",
       "licence": "CC0 1.0",
@@ -3859,6 +3343,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; the map's surveyed height left in force"
           }
@@ -3888,33 +3373,7 @@
         }
       },
       "why": "Vehicle signals control the junction. Zebra crossings span the northeast side street and the southeast arm of Chūō-dōri. The supplied map has no junction control or crossing tags to confirm or contradict these observations.",
-      "evidence": [
-        {
-          "what": "2026-10-22, photo-1.jpg, looking 290°. Green vehicle signal above the road on the right, red pedestrian signals on both sides, zebra crossing across the foreground and another across the side street on the right.",
-          "url": "https://www.mapillary.com/app/?pKey=1417060070561999",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22, photo-2.jpg, looking 134°. Green vehicle signal at upper left, red side-facing vehicle signal near centre-right and green pedestrian signal on the left. Zebra stripes cross the side street at lower left and the main road ahead.",
-          "url": "https://www.mapillary.com/app/?pKey=1463436129000737",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22, photo-3.jpg, looking 130°. The side street opens on the left. A zebra crossing spans Chūō-dōri beyond that opening. There is no corresponding band of stripes on the nearer northwest approach.",
-          "url": "https://www.mapillary.com/app/?pKey=2052127062154737",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-10-22, photo-4.jpg, looking 279°. Broad zebra stripes fill the foreground across Chūō-dōri. The side-street crossing is visible at the right edge beneath a green pedestrian signal.",
-          "url": "https://www.mapillary.com/app/?pKey=1440141794849369",
-          "credit": "kukuri on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "North-up aerial.png, 44 m across, capture date unspecified. Two zebra crossings form an angle northeast and southeast of the junction centre. The northwest stretch of Chūō-dōri has no zebra crossing.",
-          "url": "https://maps.gsi.go.jp/development/ichiran.html",
-          "credit": "Seamless aerial photo, Geospatial Information Authority of Japan (GSI)"
-        }
-      ],
+      "evidence": "2026-10-22, photo-1.jpg, looking 290°. Green vehicle signal above the road on the right, red pedestrian signals on both sides, zebra crossing across the foreground and another across the side street on the right. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1417060070561999 2026-10-22, photo-2.jpg, looking 134°. Green vehicle signal at upper left, red side-facing vehicle signal near centre-right and green pedestrian signal on the left. Zebra stripes cross the side street at lower left and the main road ahead. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1463436129000737 2026-10-22, photo-3.jpg, looking 130°. The side street opens on the left. A zebra crossing spans Chūō-dōri beyond that opening. There is no corresponding band of stripes on the nearer northwest approach. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2052127062154737 2026-10-22, photo-4.jpg, looking 279°. Broad zebra stripes fill the foreground across Chūō-dōri. The side-street crossing is visible at the right edge beneath a green pedestrian signal. (kukuri on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1440141794849369 North-up aerial.png, 44 m across, capture date unspecified. Two zebra crossings form an angle northeast and southeast of the junction centre. The northwest stretch of Chūō-dōri has no zebra crossing. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI)) https://maps.gsi.go.jp/development/ichiran.html",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Supplied Mapillary photographs by kukuri (CC BY-SA 4.0), GSI seamless aerial photograph and facts.json. OpenStreetMap node and way IDs and junction coordinates © OpenStreetMap contributors, ODbL 1.0.",
       "licence": "CC0 1.0",
@@ -3950,8 +3409,64 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Signals and both zebra crossings seen on the photographs; the map has neither"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [136.6461, 36.5635],
+          [136.6487, 36.5635],
+          [136.6487, 36.5652],
+          [136.6461, 36.5652]
+        ],
+        "only": {
+          "kinds": ["house", "residential", "untagged"],
+          "groundM2": [30, 250]
+        }
+      },
+      "edit": {
+        "set": {
+          "roofShapes": {
+            "gabled": 17,
+            "hipped": 3,
+            "flat": 6
+          },
+          "roofPitchDeg": 22
+        }
+      },
+      "why": "The roofs as counted before, without their colours. On houses kept out of the learning those colours were further from the photos than the region’s.",
+      "evidence": "Street photographs show gables at 47, 51, 56, 73, 75 and 76. Their estimated rises are 2, 2, 2, 4, 2 and 3 m respectively. The ridge runs along the outline at 47 and across it at the other five. Building 76 is a tiled shop used only as an additional pitch comparison. (kukuri on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0) Across-ridge spans from oriented outline rectangles and calculated pitches are 47: 14.28 m, 15.6°; 51: 7.97 m, 26.7°; 56: 8.28 m, 25.8°; 73: 19.07 m, 22.8°; 75: 15.68 m, 14.3°; 76: 15.04 m, 21.8°. The median is 22.3°. Each angle uses atan(2 × rise / span). (kukuri on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0) Building 45 has a single slope falling 1.5 m across 10.51 m, giving 8.1° using the full run. Flat roofs at 42, 46, 60, 61, 66, 78 and 95 have zero recorded rise and 0° model pitch. Of eight ordinary homes, five are gabled, two flat and one single-slope. (kukuri on Mapillary, CC BY-SA 4.0) Seen charcoal roof colours at 51 (#414348), 73 (#383a3c) and 75 (#45474b) average #3f4145. The notes also describe charcoal tiles at 47 and 56, whose guessed colour codes are excluded. The single-slope roof at 45 is medium grey #898b91. (kukuri on Mapillary, CC BY-SA 4.0) Flat house roofs are dark blue-grey at 61 (#555e6b) and pale silver-grey at 66 (#b7bec4). The latter adds one pale weight. Light roofs at 60 (#bbc1c4) and 95 (#a6adb5) corroborate the finish. Their commercial uses exclude them from the residential weights. (kukuri on Mapillary, CC BY-SA 4.0) Retained nagamachi-roofs shape counts from the aerial photograph. Paired roof faces occur at 18, 50, 79 and 108, diagonal hip edges at 23 and 65, and raised flat-roof edges at 14, 104 and 142. The accepted count was 17 gabled, 3 hipped and 6 flat among 26 readable shapes. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI). Capture date unavailable) https://maps.gsi.go.jp/development/ichiran.html Retained the aerial distribution of 74 general roof colours. Examples include dark roofs 51, 71 and 119, slate 50, 53 and 79, middle grey 45 and 93, muted red 54, 77, 82, 110 and 111, pale grey 40 and 41, lighter grey 69 and 108, near-white 124 and 133, and orange-brown 144. (GSI seamless aerial photograph and accepted nagamachi-roofs entry. The original individual colour assignments were not supplied) https://maps.gsi.go.jp/development/ichiran.html The accepted six flat-roof readings supply the original four grey weights. Raised edges at 14, 104 and 142 illustrate that sample. The present revision preserves those weights and adds the pale finish seen at 66. (Seamless aerial photo, Geospatial Information Authority of Japan (GSI), and the accepted nagamachi-roofs entry) https://maps.gsi.go.jp/development/ichiran.html The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 42 = nagamachi-21, 45 = nagamachi-11, 46 = nagamachi-23, 47 = nagamachi-12, 51 = nagamachi-24, 56 = nagamachi-26, 60 = nagamachi-14, 61 = nagamachi-27, 66 = nagamachi-15, 73 = nagamachi-17, 75 = nagamachi-18, 76 = nagamachi-29, 78 = nagamachi-30, 95 = nagamachi-20. (kukuri on Mapillary, CC BY-SA 4.0)",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
+      "source": "Revision of nagamachi-roofs using building reviewers' street-photograph observations, oriented footprint dimensions from all.json and the GSI seamless aerial photograph. Retains the accepted shape mix and general colour weights.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "nagamachi-roofs-learnt-regional-colours",
+        "basedOn": "nagamachi-roofs-learnt",
+        "rejected": [
+          {
+            "tried": "The roof colours learnt in nagamachi-roofs-learnt",
+            "why": "Further from the photos than the region’s, on houses kept out of the learning."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
+            "date": "2027-01-02"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
+            "date": "2027-01-02",
+            "why": "The shapes and the pitch are as they were accepted before; the owner decided on the colours."
           }
         ]
       }

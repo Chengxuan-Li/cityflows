@@ -273,7 +273,7 @@ export function wireCard(parts: Parts) {
         'p',
         'card-end',
         placed
-          ? 'An entry for this building with evidence wins over the map, and the map over the rest. Only a height that a machine estimated gives way to an accepted estimate.'
+          ? 'An accepted entry for this building wins over the map, and the map over the rest.'
           : 'Mapped values always win. Edit the map, or change the rules.',
       ),
     );

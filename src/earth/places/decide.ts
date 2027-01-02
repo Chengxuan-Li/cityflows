@@ -3,14 +3,14 @@ import { isBlock, outlineM2 } from '../../render/building-height';
 import type { ContextAreaFeature } from '../../schema/city';
 import type { RuleEdit, RuleName } from '../contract';
 import { machineSources } from './machine';
-import { hasEvidence, isArea, type AreaEntry, type BuildingEntry, type Entry } from './types';
+import { isArea, type AreaEntry, type BuildingEntry, type Entry } from './types';
 
 /** From the strongest to the weakest. */
 export const layers = [
-  ...(['correction', 'mapped', 'exception', 'machine', 'area', 'region', 'generator'] as const),
+  ...(['building', 'mapped', 'machine', 'area', 'region', 'generator'] as const),
 ] as const;
-/** `correction`: an accepted entry for this building, with evidence; `exception`: one without;
- * `machine`: a height of the map that was only worked out by a machine. */
+/** `building`: an accepted entry for this building, however it was made; `machine`: a height of the map
+ * that was only worked out by a machine. */
 export type Layer = (typeof layers)[number];
 
 export interface Claim<V = unknown> {
@@ -22,8 +22,6 @@ export interface Claim<V = unknown> {
 export interface Decided<V = unknown> extends Claim<V> {
   /** Other entries of the same standing that say otherwise: a person has to decide. */
   conflict?: Claim<V>[];
-  /** Entries that a stronger layer overrules. */
-  overruled?: Claim<V>[];
   /** Of a height: another entry for the building that gave what this one left open, the metres beside
    * the storeys or the storeys beside the metres. */
   besides?: Claim<V>;
@@ -48,12 +46,7 @@ export function decide<V>(claims: readonly Claim<V>[]): Decided<V> | undefined {
         (acceptedOn(a) < acceptedOn(b) ? -1 : acceptedOn(a) > acceptedOn(b) ? 1 : 0),
     );
   const conflict = others.filter(({ value }) => !same(value, won!.value));
-  const overruled = claims.filter(({ layer, entry }) => entry && layer !== first);
-  return {
-    ...won!,
-    ...(conflict.length && { conflict }),
-    ...(overruled.length && { overruled }),
-  };
+  return { ...won!, ...(conflict.length && { conflict }) };
 }
 
 type Measured = { heightM?: number; levels?: number };
@@ -70,11 +63,9 @@ function completed(decided: Decided, claims: readonly Claim[]): Decided {
   const against = ({ value }: Claim) =>
     !value || Object.entries(value).some(([key, one]) => whole[key as keyof Measured] !== one);
   const conflict = decided.conflict?.filter(against);
-  const overruled = decided.overruled?.filter(against);
   return {
     ...{ layer: decided.layer, entry: decided.entry, value: whole },
     ...(conflict?.length && { conflict }),
-    ...(overruled?.length && { overruled }),
     ...{ besides: { layer: besides.layer, entry: besides.entry, value: besides.value } },
   };
 }
@@ -146,6 +137,23 @@ export interface Standing {
   /** Of a pitched roof that an entry gave without its height: the pitch it was drawn with, and where
    * it stands on a machine's height, that height (apply.ts `raised`). */
   roof?: { pitchDeg: number; eavesM?: number };
+  /** The map's measured height, where an entry is drawn that says otherwise. */
+  surveyedM?: number;
+}
+
+/** So far an entry's height may be from a measured one, metres or a part of it: another roof edge or
+ * another ground is as much. */
+const NEAR_M = 1,
+  NEAR = 0.1;
+/** What a storey may be high with its share of the roof, metres. */
+const STOREY_M = [2.5, 6] as const;
+/** Whether metres or storeys that an entry gives contradict a measured height. */
+export function contradicts({ heightM, levels }: Measured, surveyedM: number): boolean {
+  if (heightM !== undefined)
+    return Math.abs(heightM - surveyedM) > Math.max(NEAR_M, NEAR * surveyedM);
+  if (levels === undefined) return false;
+  const each = surveyedM / levels;
+  return each < STOREY_M[0] || each > STOREY_M[1];
 }
 
 /** What holds for one building. `entries` are those that stand and reach it; `shapeOpen`: its roof
@@ -165,7 +173,7 @@ export function standingOf(
     for (const entry of own) {
       const value = valueOf(entry.edit.set ?? {}, part);
       if (value !== undefined || clears(entry, part))
-        claims.push({ layer: hasEvidence(entry) ? 'correction' : 'exception', value, entry });
+        claims.push({ layer: 'building', value, entry });
     }
     let decided = decide(claims);
     if (decided && (part === 'height' || part === 'roof.height'))
@@ -178,6 +186,14 @@ export function standingOf(
       };
     if (decided) Object.assign(standing.values, { [part]: decided });
   }
+  const { height } = standing.values;
+  if (
+    height?.entry &&
+    building.heightM !== undefined &&
+    !machineSources.has(building.sources?.heightM?.source ?? '') &&
+    contradicts(height.value!, building.heightM)
+  )
+    standing.surveyedM = building.heightM;
   const names = new Set(
     areas.flatMap(({ edit }) => [...Object.keys(edit.set ?? {}), ...(edit.clear ?? [])]),
   ) as Set<RuleName>;
@@ -224,4 +240,16 @@ export function areaRuleOf(
   // A rule for houses alone leaves the blocks as they were (rules/edit.ts `applyEdit`).
   const name = byOther && other ? other : usual;
   return name && rules[name];
+}
+
+/** What a reviewer has to look at: entries that contradict each other or a measured height. */
+export function flagsOf({ values, rules, surveyedM }: Standing): string[] {
+  const words = ({ entry, value }: Claim) => `${entry!.history.id} says ${JSON.stringify(value)}`;
+  const flags = Object.entries({ ...values, ...rules } as Record<string, Decided>).flatMap(
+    ([name, { conflict, ...won }]) =>
+      conflict ? [`${name}: ${[won, ...conflict].map(words).join(', ')}`] : [],
+  );
+  if (surveyedM !== undefined)
+    flags.push(`height: ${words(values.height!)}, the map has ${surveyedM} m, measured`);
+  return flags;
 }

@@ -6,7 +6,7 @@ import { valuesOf, validateEdit, validateRules } from '../rules';
 import { cleanText, isObject, limits as ruleLimits } from '../rules/validate';
 import { move, type Moved } from './move';
 import { limits, readPlace } from './read';
-import { FORMAT, subjectsOf, type Entry, type LonLat, type Place, type Step } from './types';
+import { FORMAT, type Entry, type LonLat, type Place, type Step } from './types';
 
 export interface Issue {
   number: number;
@@ -59,20 +59,7 @@ function editBetween(region: Rules, rules: Rules): RuleEdit {
   );
   return { set };
 }
-/** An edit in parts, each about one subject, as an area's entry has to be. */
-function bySubject({ set = {}, clear = [] }: RuleEdit) {
-  const parts = new Map<string, Pick<RuleEdit, 'set' | 'clear'>>();
-  const part = (name: RuleName) => {
-    const [subject] = subjectsOf({ clear: [name] }) as [string];
-    return parts.get(subject) ?? parts.set(subject, {}).get(subject)!;
-  };
-  for (const name of Object.keys(set) as RuleName[])
-    Object.assign((part(name).set ??= {}), { [name]: set[name] });
-  for (const name of clear) (part(name).clear ??= []).push(name);
-  return parts;
-}
-
-/** The entries of an issue. It holds an entry of a place file, an edit of the rules, or a whole set of
+/** The entries of an issue. It holds a place file or one entry, an edit of the rules, or a whole set of
  * rules; for the last two `area` says for which blocks, since an issue tells only where the view was.
  * `region`: the rules that are drawn there now. */
 export function proposalOf(
@@ -91,9 +78,9 @@ export function proposalOf(
   const notes: string[] = [];
   // The name to credit is only claimed; the login is GitHub's, and stands beside it.
   const claimed = fieldOf(issue.body, 'Your name (as it should be credited)');
-  const author = claimed
-    ? `${claimed.slice(0, 200)} (GitHub: ${issue.login})`
-    : `${issue.login} (GitHub)`;
+  const credited = (name?: string) =>
+    name ? `${name.slice(0, 200)} (GitHub: ${issue.login})` : `${issue.login} (GitHub)`;
+  const author = credited(claimed);
   const common = { author, source: `Proposal ${issue.url}`, licence: 'CC BY 4.0' };
   const log: Step[] = [{ state: 'proposed', by: author, date: issue.date }];
   const historyOf = (id: string, more: object = {}) => ({
@@ -102,26 +89,36 @@ export function proposalOf(
     ...{ state: 'proposed', log },
   });
 
-  if ('affects' in json) {
-    const { history, ...said } = json;
-    const own = isObject(history) ? history : {};
-    if (own.state !== undefined && own.state !== 'proposed')
-      notes.push('It called itself something else than proposed; it begins as proposed.');
-    const id = typeof own.id === 'string' ? own.id : `issue-${issue.number}`;
-    if (said.evidence !== 'estimate' && isObject(said.affects) && 'building' in said.affects)
-      notes.push('It claims evidence, and would win over the map: look at the evidence itself.');
-    const entry = {
-      ...said,
-      // What it was made from is the author's to say; who, where and when, the issue's.
-      ...{ author, licence: said.licence ?? common.licence },
-      source: typeof said.source === 'string' ? `${common.source}. ${said.source}` : common.source,
-      date: issue.date,
-      history: historyOf(id, {
-        ...(own.basedOn !== undefined && { basedOn: own.basedOn }),
-        ...(own.rejected !== undefined && { rejected: own.rejected }),
-      }),
-    };
-    return checked([entry], notes, place);
+  const given = 'affects' in json ? [json] : json.entries;
+  if (given !== undefined) {
+    if (!Array.isArray(given) || !given.length || !given.every(isObject))
+      return failed('The issue holds a place file without entries.');
+    const entries = given.map(({ history, ...said }, i) => {
+      const own = isObject(history) ? history : {};
+      if (own.state !== undefined && own.state !== 'proposed')
+        notes.push('It called itself something else than proposed; it begins as proposed.');
+      const many = given.length > 1 ? `-${i + 1}` : '';
+      const id = typeof own.id === 'string' ? own.id : `issue-${issue.number}${many}`;
+      const by = typeof said.author === 'string' ? credited(cleanText(said.author)) : author;
+      return {
+        ...said,
+        // What it was made from is the author's to say; who sent it and when, the issue's.
+        ...{ author: by, licence: said.licence ?? common.licence },
+        source:
+          typeof said.source === 'string' ? `${common.source}. ${said.source}` : common.source,
+        date: issue.date,
+        history: {
+          ...historyOf(id, {
+            ...(own.basedOn !== undefined && { basedOn: own.basedOn }),
+            ...(own.rejected !== undefined && { rejected: own.rejected }),
+          }),
+          log: [{ state: 'proposed', by, date: issue.date }],
+        },
+      };
+    });
+    if (given.some(({ affects }) => isObject(affects) && 'building' in affects))
+      notes.push('Once accepted it wins over the map: judge how the building comes out.');
+    return checked(entries, [...new Set(notes)], place);
   }
 
   const isEdit = 'set' in json || 'clear' in json;
@@ -141,20 +138,19 @@ export function proposalOf(
     return failed('An issue tells only where the view was: say for which blocks with an area.');
   const why = edit.why ?? fieldOf(issue.body, 'What they improve, and what you know it from');
   if (!why) notes.push('The issue gives no reason.');
-  const known = edit.evidence && edit.evidence !== 'estimate' ? edit.evidence : undefined;
-  const url = known && /https:\/\/[^\s"'<>)]{4,500}/.exec(known)?.[0];
-  const entries = [...bySubject(edit)].map(([subject, part]) => ({
-    ...{ affects: { area }, edit: part },
-    why: (why ?? `Proposed in issue ${issue.number} without a reason`).slice(0, limits.text),
-    evidence: known ? [{ what: known, ...(url && { url }) }] : 'estimate',
+  const { set, clear, evidence } = edit;
+  const entry = {
+    affects: { area },
+    edit: { ...(set && { set }), ...(clear && { clear }) },
+    ...(why && { why: why.slice(0, limits.words) }),
+    ...(evidence && { evidence }),
     ...common,
     date: issue.date,
-    history: historyOf(`issue-${issue.number}-${subject}`),
-  }));
-  if (entries.length > 1) notes.push('It is parted, for an entry is about one subject.');
+    history: historyOf(`issue-${issue.number}`),
+  };
   if (why && why.length > ruleLimits.text)
     notes.push(`Its reason is over ${ruleLimits.text} characters: the building card cuts it.`);
-  return checked(entries, notes, place);
+  return checked([entry], notes, place);
 }
 
 const within = (ring: readonly LonLat[], point: LonLat) =>
@@ -166,7 +162,7 @@ const pointsOf = ({ affects }: Entry): LonLat[] =>
   'area' in affects
     ? affects.area
     : 'building' in affects
-      ? affects.building.outline
+      ? (affects.building.outline ?? [affects.building.at!])
       : [affects.junction.at];
 
 /** The entries as a place file's check leaves them, with the entries of `place` above them. */
@@ -201,7 +197,7 @@ export function decidedByPerson(
   if (!person) return { ok: false, reason: 'A person has to decide: give their name.' };
   const { date, why } = step;
   return move(place, id, to, {
-    ...{ by: person, person: true as const, date },
+    ...{ by: person, reviewer: 'person' as const, date },
     ...(why && { why }),
     ...(step.for && { for: step.for }),
   });

@@ -194,10 +194,11 @@ export function applyPlaces(tile: TileFeatures, places: readonly Place[]): Appli
           reach(building, entry);
     } else if (isBuilding(entry) || isModel(entry)) {
       const mark = entry.affects.building;
-      const outline = inFrame(tile.frame, mark.outline);
-      const match = matchBuilding(mark, outline, buildings);
+      const outline = mark.outline && inFrame(tile.frame, mark.outline);
+      const [at] = mark.at ? inFrame(tile.frame, [mark.at]) : [];
+      const match = matchBuilding(mark, { ...(outline && { outline }), at }, buildings);
       // Every tile near the place is asked; the one where the building stood tells what is missing.
-      const home = tileKey(ownerOf(tile.tile, boxOf(outline))) === tileKey(tile.tile);
+      const home = tileKey(ownerOf(tile.tile, boxOf(outline ?? [at!]))) === tileKey(tile.tile);
       if (!match.found) {
         if (home && !tile.partial) told.push({ entry: id, what: 'missing', note: match.note });
         continue;

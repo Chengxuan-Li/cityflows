@@ -25,7 +25,7 @@ export const box = (minX: number, minY: number, maxX: number, maxY: number) =>
     { x: minX, y: maxY },
   ]);
 
-const photo = [{ what: 'A photo of the street side, 2024', url: 'https://example.org/a.jpg' }];
+const photo = 'A photo of the street side, 2024. https://example.org/a.jpg';
 type Made = Partial<Omit<Entry, 'history' | 'affects' | 'edit'>> & {
   state?: 'proposed' | 'accepted' | 'replaced' | 'locked';
   accepted?: string;
@@ -41,9 +41,14 @@ const common = (id: string, { state = 'accepted', accepted, basedOn, ...more }: 
       { state: 'proposed' as const, by: 'Agent One', date: '2027-01-01' },
       ...(state === 'proposed'
         ? []
-        : [{ state: 'accepted' as const, by: 'Agent Two', date: accepted ?? '2027-01-02' }]),
+        : [
+            {
+              ...{ state: 'accepted' as const, by: 'Agent Two', reviewer: 'AI' as const },
+              date: accepted ?? '2027-01-02',
+            },
+          ]),
       ...(state === 'replaced' || state === 'locked'
-        ? [{ state, by: 'Cheng', person: true as const, date: '2027-01-03' }]
+        ? [{ state, by: 'Cheng', reviewer: 'person' as const, date: '2027-01-03' }]
         : []),
     ],
   },

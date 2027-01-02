@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildTile } from '../../src/earth/build';
 import { changedBetween } from '../../src/earth/contract';
 import { applyPlaces } from '../../src/earth/places/apply';
-import { decide, standingOf, type Claim } from '../../src/earth/places/decide';
+import { decide, flagsOf, standingOf, type Claim } from '../../src/earth/places/decide';
 import { rulesByBuilding } from '../../src/earth/places/ruled';
 import { ruledBuildings } from '../../src/earth/rules/apply';
 import { rulesFor } from '../../src/earth/rules/regional';
@@ -32,9 +32,8 @@ describe('who wins', () => {
     { layer: 'region', value: 2 },
     { layer: 'area', value: 3, entry },
     { layer: 'machine', value: 4 },
-    { layer: 'exception', value: 5, entry },
-    { layer: 'mapped', value: 6 },
-    { layer: 'correction', value: 7, entry },
+    { layer: 'mapped', value: 5 },
+    { layer: 'building', value: 6, entry },
   ];
   it('goes down the order, whatever order the claims come in', () => {
     for (let n = claims.length; n; n--) {
@@ -45,16 +44,27 @@ describe('who wins', () => {
     expect(decide([])).toBeUndefined();
   });
 
-  it('with evidence an entry wins over the map, without it loses', () => {
-    const proven = after(one('h', 'b', { set: { heightM: 20 } }));
-    expect(building(proven, 'b').heightM).toBe(20);
-    const guessed = after(one('h', 'b', { set: { heightM: 20 } }, { evidence: 'estimate' }));
-    expect(building(guessed, 'b').heightM).toBe(14);
-    const { height } = guessed.standings.get('made:b')!.values;
-    expect(height).toMatchObject({ layer: 'mapped', overruled: [{ value: { heightM: 20 } }] });
+  it('an accepted entry for a building wins over the map, however sure it is of itself', () => {
+    const applied = after(one('h', 'b', { set: { heightM: 20 } }, { confidence: 'A guess' }));
+    expect(building(applied, 'b').heightM).toBe(20);
   });
 
-  it('a height that a machine estimated loses to an accepted estimate, and wins over an area', () => {
+  it('flags what contradicts a measured height or another entry, for the reviewer', () => {
+    const flags = (...entries: Parameters<typeof place>) => {
+      const standing = after(...entries).standings.get('made:b')!;
+      return flagsOf(standing).join('; ');
+    };
+    // The map has 14 m and 4 storeys for `b`.
+    expect(flags(one('h', 'b', { set: { heightM: 15 } }))).toBe('');
+    expect(flags(one('h', 'b', { set: { heightM: 20 } }))).toMatch(/h says .*20.*14 m, measured/);
+    expect(flags(one('s', 'b', { set: { levels: 4 } }))).toBe('');
+    expect(flags(one('s', 'b', { set: { levels: 1 } }))).toMatch(/14 m, measured/);
+    const roofs = ['gabled', 'hipped'] as const;
+    const two = roofs.map((shape) => one(shape, 'b', { set: { roof: { shape } } }));
+    expect(flags(...two)).toMatch(/roof\.shape: gabled says .*hipped says/);
+  });
+
+  it('a height that a machine estimated wins over an area’s, as a mapped one does', () => {
     const source = 'Microsoft ML Buildings';
     const estimated = (from: string, more: Partial<ContextAreaFeature> = {}) => ({
       ...tile,
@@ -64,21 +74,20 @@ describe('who wins', () => {
           : f,
       ) as typeof tile.features,
     });
-    const guess = one('g', 'b', { set: { levels: 2 } }, { evidence: 'estimate' });
+    const guess = one('g', 'b', { set: { levels: 2 } });
     const rule = area('h', { set: { defaultHeightM: 5 } });
     const heightIn = (on: typeof tile, ...entries: Parameters<typeof place>) => {
       const applied = applyPlaces(on, [place(...entries)]);
       const { heightM, levels } = building(applied, 'b');
       return [heightM, levels, applied.standings.get('made:b')!.values.height?.layer];
     };
-    expect(heightIn(estimated(source), guess)).toEqual([undefined, 2, 'exception']);
+    expect(heightIn(estimated(source), guess)).toEqual([undefined, 2, 'building']);
     expect(heightIn(estimated(source), rule)).toEqual([14, undefined, 'machine']);
     // Given back to the map, it is the machine's again and no more than that.
-    const back = one('c', 'b', { clear: ['heightM'] }, { evidence: 'estimate' });
+    const back = one('c', 'b', { clear: ['heightM'] });
     expect(heightIn(estimated(source), back)).toEqual([14, undefined, 'machine']);
-    // Measured, or with storeys that somebody mapped, it is the map's.
-    expect(heightIn(estimated('USGS Lidar'), guess)).toEqual([14, undefined, 'mapped']);
-    expect(heightIn(estimated(source, { levels: 4 }), guess)).toEqual([14, 4, 'mapped']);
+    // With storeys that somebody mapped, it is the map's.
+    expect(heightIn(estimated(source, { levels: 4 }), rule)).toEqual([14, 4, 'mapped']);
   });
 
   it('storeys counted on a photo win over a mapped height, and are not lost beside it', () => {
@@ -93,7 +102,7 @@ describe('who wins', () => {
   it('puts metres that one entry guessed beside the storeys that another counted', () => {
     const counted = one('s', 'b', { set: { levels: 2, roof: { shape: 'gabled' } } });
     const set = { heightM: 9.5, roof: { heightM: 3 } };
-    const guess = one('h', 'b', { set }, { evidence: 'estimate' });
+    const guess = one('h', 'b', { set });
     for (const order of [
       [counted, guess],
       [guess, counted],
@@ -103,13 +112,13 @@ describe('who wins', () => {
         ...{ heightM: 9.5, levels: 2, roof: { shape: 'gabled', heightM: 3 } },
       });
       const { height } = applied.standings.get('made:b')!.values;
-      expect(height).toMatchObject({ layer: 'correction', besides: { layer: 'exception' } });
-      expect(height!.overruled).toBeUndefined();
+      expect(height).toMatchObject({ layer: 'building', besides: { layer: 'building' } });
+      expect(height!.conflict).toBeUndefined();
     }
-    // What it says otherwise is still not taken.
-    const other = one('o', 'b', { set: { levels: 3, heightM: 12 } }, { evidence: 'estimate' });
+    // What it says otherwise is in conflict.
+    const other = one('o', 'b', { set: { levels: 3, heightM: 12 } });
     const { height } = after(counted, other).standings.get('made:b')!.values;
-    expect(height).toMatchObject({ value: { heightM: 12, levels: 2 }, overruled: [{}] });
+    expect(height).toMatchObject({ value: { heightM: 12, levels: 2 }, conflict: [{}] });
   });
 
   it('keeps both of two that differ, draws the one that was accepted first, and says so', () => {

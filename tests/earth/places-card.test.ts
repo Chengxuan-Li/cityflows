@@ -31,18 +31,18 @@ it('says of each value whether it is the map’s, a rule’s, an area’s or the
   const walls = area('walls', { set: { wallColours: [{ colour: '#224466', share: 1 }] } });
   const roof = one('roof', 'b', { set: { roof: { shape: 'hipped' } } }, { author: 'Agent Three' });
   const { line, entries, said } = (await card('b', walls, roof))!;
-  expect(said.roofShape.by).toMatchObject({ layer: 'correction', author: 'Agent Three' });
+  expect(said.roofShape.by).toMatchObject({ layer: 'building', author: 'Agent Three' });
   expect(said.heightM.by).toEqual({ layer: 'mapped' });
   expect(line('Height')).toMatchObject({ value: '14 m', from: 'mapped' });
   expect(line('Roof shape')).toMatchObject({
-    ...{ value: 'Hipped', from: 'this building alone, with evidence: Agent Three' },
+    ...{ value: 'Hipped', from: 'this building alone: Agent Three' },
   });
   expect(line('Wall colour')).toMatchObject({ value: '#224466', from: 'area rule: Agent One' });
   expect(line('Roof colour').from).toBe('rule: Baden');
   expect(entries.map(({ history }) => history.id).sort()).toEqual(['roof', 'walls']);
 });
 
-it('shows a conflict, and what the map overruled', async () => {
+it('shows a conflict, a measured height that was overruled, and who reviewed an entry', async () => {
   const shape = (id: string, shape: 'gabled' | 'mansard', accepted: string) =>
     one(id, 'a', { set: { roof: { shape } } }, { accepted, author: `Agent of ${id}` });
   const both = await card(
@@ -55,12 +55,18 @@ it('shows a conflict, and what the map overruled', async () => {
   expect(line.from).toMatch(/mansard \(Agent of r2\)\. A person has to decide/);
   expect(both!.entries).toHaveLength(2);
 
-  const guess = one('g', 'b', { set: { levels: 9 } }, { evidence: 'estimate', source: 'A photo.' });
+  const words = { confidence: 'A guess', source: 'A photo.' };
+  const guess = one('g', 'b', { set: { levels: 9 } }, words);
   expect((await card('b', guess))!.line('Height').from).toBe(
-    'mapped\nNot taken: 9 storeys (Agent One)',
+    'this building alone: Agent One\nThe map has 14 m, measured.',
   );
   expect(noteOf(guess)).toMatchObject({
-    ...{ why: 'Because of g', evidence: 'an estimate' },
+    review: 'Reviewed by an AI alone (Agent Two).',
+    said: [
+      ['', 'Because of g'],
+      ['Evidence', expect.stringMatching(/photo/) as string],
+      ['How sure', 'A guess'],
+    ],
     terms: 'From A photo. CC BY 4.0. Its outline: OpenStreetMap contributors, ODbL 1.0. Entry g.',
   });
   expect(noteOf(area('w', { set: { roofPitchDeg: 30 } })).terms).toBe(

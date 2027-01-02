@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { frameOf } from '../../src/earth/contract';
 import { applyPlaces } from '../../src/earth/places/apply';
 import { matchBuilding, overlap } from '../../src/earth/places/match';
@@ -37,11 +38,51 @@ describe('a place file', () => {
   it('is read as it was written: the example holds each kind of entry', () => {
     const read = readPlace(example);
     expect(errorsOf(example)).toEqual([]);
-    expect(read.ok && read.place).toEqual(JSON.parse(example));
+    expect(read.ok && read.place).toMatchObject(JSON.parse(example) as object);
     const kinds = (read as { place: Place }).place.entries.map(({ affects, edit }) =>
       'model' in edit ? 'model' : Object.keys(affects)[0],
     );
     expect(new Set(kinds)).toEqual(new Set(['area', 'building', 'model', 'junction']));
+  });
+
+  it('needs no more of an entry than what it is about, what it says and whose it is', () => {
+    const { affects, edit } = one('x', 'a', { set: { levels: 2 } });
+    const { at } = { at: (affects.building.outline ?? [])[0]! };
+    const least = {
+      ...{ affects: { building: { at } }, edit, history: { id: 'my-house' } },
+      ...{ author: 'Zoë', source: 'A visit', licence: 'CC0 1.0', date: '2027-01-04' },
+    };
+    const read = readPlace({ ...place(), entries: [least] });
+    expect(errorsOf({ ...place(), entries: [least] })).toEqual([]);
+    expect(read.ok && read.place.entries[0]!.history).toEqual({
+      ...{ id: 'my-house', basedOn: null, rejected: [], state: 'proposed' },
+      log: [{ state: 'proposed', by: 'Zoë', date: '2027-01-04' }],
+    });
+  });
+  it('says the same in schema.json, for a program', () => {
+    const text = readFileSync(
+      new URL('../../src/earth/places/schema.json', import.meta.url),
+      'utf8',
+    );
+    const schema = z.fromJSONSchema(JSON.parse(text) as Parameters<typeof z.fromJSONSchema>[0]);
+    for (const json of [
+      example,
+      ...names.map((name) => readFileSync(new URL(name, files), 'utf8')),
+    ])
+      expect(schema.safeParse(JSON.parse(json)).error).toBeUndefined();
+    const wrong = [
+      { edit: { set: { chimneys: 2 } } },
+      { licence: undefined },
+      { affects: { building: { osm: 'osm:way/1' } } },
+      { edit: { model: { file: '../x.glb' } } },
+      { affects: {} },
+    ];
+    const [entry] = (JSON.parse(example) as Place).entries;
+    for (const change of wrong) {
+      const file = { ...JSON.parse(example), entries: [{ ...entry, ...change }] } as object;
+      expect(schema.safeParse(JSON.parse(JSON.stringify(file))).success).toBe(false);
+      expect(errorsOf(JSON.stringify(file))).not.toEqual([]);
+    }
   });
 
   const good = () =>
@@ -70,11 +111,6 @@ describe('a place file', () => {
       /wallColours/,
     ],
     [
-      'an area rule about walls and roofs',
-      (rule) => (rule.edit = { set: { roofPitchDeg: 30 }, clear: ['wallColours'] }),
-      /rule: says something of roofs and walls: make an entry of each/,
-    ],
-    [
       'an outline without its own terms',
       (_, roof) => delete (roof.affects!.building as Record<string, unknown>).outlineLicence,
       /outlineLicence/,
@@ -93,11 +129,17 @@ describe('a place file', () => {
       (_, r) => (r.edit = { model: { file: '../x.glb', sha256: 'a'.repeat(64), heightM: 9 } }),
       /file/,
     ],
-    ['evidence in other words', (_, r) => Object.assign(r, { evidence: 'trust me' }), /estimate/],
+    ['no author', (_, r) => Object.assign(r, { author: undefined }), /author/],
+    ['evidence that is no text', (_, r) => Object.assign(r, { evidence: ['x'] }), /evidence/],
     [
-      'a script as evidence',
-      (_, r) => Object.assign(r, { evidence: [{ what: 'x', url: 'javascript:1' }] }),
-      /https/,
+      'a building without a place',
+      (_, r) => (r.affects = { building: { osm: 'osm:way/1' } }),
+      /"at"/,
+    ],
+    [
+      'a decision of nobody knows whom',
+      (r) => delete (r.history!.log as { reviewer?: string }[])[1]!.reviewer,
+      /reviewer/,
     ],
     ['two entries with one id', (rule) => (rule.history!.id = 'roof'), /twice/],
     ['a base that is not there', (_, roof) => (roof.history!.basedOn = 'gone'), /gone/],
@@ -109,7 +151,7 @@ describe('a place file', () => {
     [
       'one who accepts their own',
       (rule) => ((rule.history!.log as { by: string }[])[1]!.by = 'Agent One'),
-      /accepted by the run/,
+      /accepted by its own author/,
     ],
     [
       'an area as large as a country',
@@ -139,9 +181,14 @@ describe('finding a building again', () => {
 
   it('goes by the id first, then by the map object, then by where it stands', () => {
     const [byRef, byOsm, there] = [square(mark.ref, 1), square('new', 1, osm), square('near', 0)];
-    expect(matchBuilding(mark, ring, [there, byOsm, byRef])).toMatchObject({ by: 'ref' });
-    expect(matchBuilding(mark, ring, [there, byOsm])).toMatchObject({ by: 'osm', found: byOsm });
-    const last = matchBuilding(mark, ring, [there]);
+    expect(matchBuilding(mark, { outline: ring }, [there, byOsm, byRef])).toMatchObject({
+      by: 'ref',
+    });
+    expect(matchBuilding(mark, { outline: ring }, [there, byOsm])).toMatchObject({
+      by: 'osm',
+      found: byOsm,
+    });
+    const last = matchBuilding(mark, { outline: ring }, [there]);
     expect(last).toMatchObject({ by: 'overlap', found: there });
     expect(last.note).toMatch(/now near/);
   });
@@ -153,14 +200,35 @@ describe('finding a building again', () => {
       [[square('aside', 4)], /surely/],
       [[square(mark.ref, 400), square('near', 0)], /elsewhere/],
     ] as const)
-      expect(matchBuilding(mark, ring, buildings)).toEqual({
+      expect(matchBuilding(mark, { outline: ring }, buildings)).toEqual({
         note: expect.stringMatching(note) as string,
       });
+  });
+  it('goes by a point within it, where that is all there is', () => {
+    const at = { x: 5, y: 5 };
+    const [here, next] = [square('here', 0), square('next', 10)];
+    expect(matchBuilding({}, { at }, [here, next])).toEqual({ found: here, by: 'point' });
+    expect(
+      matchBuilding({ osm: 'osm:way/7' }, { at }, [square('b', 0, osm), next]).found?.ref,
+    ).toBe('b');
+    // A wrong id is found out, whether it is of another building or of none.
+    expect(matchBuilding({ osm: 'osm:way/7' }, { at }, [here, square('b', 10, osm)])).toEqual({
+      note: expect.stringMatching(/elsewhere/) as string,
+    });
+    expect(matchBuilding({ osm: 'osm:way/8' }, { at }, [here])).toMatchObject({
+      ...{ found: here, note: expect.stringMatching(/of no building here/) as string },
+    });
+    expect(matchBuilding({}, { at }, [square('far', 50)])).toEqual({
+      note: 'no building stands there',
+    });
   });
   it('tells of an outline that was drawn anew', () => {
     const wider = building(mark.ref, 0, 0, 16, 10);
     expect(overlap(ring, wider.rings[0]!)).toBeCloseTo(0.625, 3);
-    expect(matchBuilding(mark, ring, [wider])).toMatchObject({ found: wider, note: /62%|63%/ });
+    expect(matchBuilding(mark, { outline: ring }, [wider])).toMatchObject({
+      found: wider,
+      note: /62%|63%/,
+    });
   });
   it('of an entry that fits no building, none is drawn and it is told', () => {
     const { told, tile: made } = applyPlaces(tile([building('made:z', 500, 500, 10, 10)]), [
@@ -191,23 +259,25 @@ describe('the way of an entry', () => {
     place.entries.find(({ history }) => history.id === id)!.history.state;
 
   it('needs another than its author to be accepted', () => {
-    expect(move(start, 'rule', 'accepted', { by: 'Agent One', date: day(1) })).toMatchObject({
+    expect(
+      move(start, 'rule', 'accepted', { by: 'Agent One', reviewer: 'AI', date: day(1) }),
+    ).toMatchObject({
       ok: false,
     });
-    const taken = go(start, 'rule', 'accepted', { by: 'Agent Two', date: day(1) });
+    const taken = go(start, 'rule', 'accepted', { by: 'Agent Two', reviewer: 'AI', date: day(1) });
     expect(stateOf(taken, 'rule')).toBe('accepted');
     expect(stateOf(start, 'rule')).toBe('proposed');
     expect(errorsOf(JSON.stringify(taken))).toEqual([]);
   });
   it('lets a revision take the place of an area rule, and no rival that of a building’s entry', () => {
-    const taken = go(start, 'rule', 'accepted', { by: 'Agent Two', date: day(1) });
-    const by = { by: 'Agent Two', date: day(2) };
+    const taken = go(start, 'rule', 'accepted', { by: 'Agent Two', reviewer: 'AI', date: day(1) });
+    const by = { by: 'Agent Two', reviewer: 'AI' as const, date: day(2) };
     expect(move(taken, 'rule', 'replaced', by)).toMatchObject({ ok: false });
     expect(stateOf(go(taken, 'rule', 'replaced', { ...by, for: 'rule-2' }), 'rule')).toBe(
       'replaced',
     );
     expect(move(start, 'roof', 'replaced', { ...by, for: 'rival' })).toMatchObject({ ok: false });
-    expect(stateOf(go(start, 'roof', 'replaced', { ...by, person: true }), 'roof')).toBe(
+    expect(stateOf(go(start, 'roof', 'replaced', { ...by, reviewer: 'person' }), 'roof')).toBe(
       'replaced',
     );
   });
@@ -217,19 +287,19 @@ describe('the way of an entry', () => {
       area('roofs', { set: { roofPitchDeg: 30 } }),
       area('walls', walls, { basedOn: 'roofs' }),
     );
-    const step = { by: 'Agent Two', date: day(2), for: 'walls' };
+    const step = { by: 'Agent Two', reviewer: 'AI' as const, date: day(2), for: 'walls' };
     expect(move(both, 'roofs', 'replaced', step)).toMatchObject({ ok: false });
   });
   it('locks an entry at its second reversal, still drawn, until a person decides', () => {
     const to = (place: Place, state: 'accepted' | 'replaced', n: number) =>
-      go(place, 'rule', state, { by: 'Agent Two', date: day(n), for: 'rule-2' });
+      go(place, 'rule', state, { by: 'Agent Two', reviewer: 'AI', date: day(n), for: 'rule-2' });
     const back = to(to(to(start, 'accepted', 1), 'replaced', 2), 'accepted', 3);
     expect(reversals(back.entries[0]!)).toBe(1);
     const locked = to(back, 'replaced', 4);
     expect(stateOf(locked, 'rule')).toBe('locked');
-    const again = { by: 'Agent Two', date: day(5) };
+    const again = { by: 'Agent Two', reviewer: 'AI' as const, date: day(5) };
     expect(move(locked, 'rule', 'replaced', again)).toMatchObject({ ok: false });
-    expect(stateOf(go(locked, 'rule', 'replaced', { ...again, person: true }), 'rule')).toBe(
+    expect(stateOf(go(locked, 'rule', 'replaced', { ...again, reviewer: 'person' }), 'rule')).toBe(
       'replaced',
     );
   });

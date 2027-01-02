@@ -1,5 +1,5 @@
 {
-  "format": "earth-place-draft-2",
+  "format": "earth-place-3",
   "name": "Ithaca, Collegetown: Catherine and Cook Streets",
   "area": [
     [-76.48745, 42.4395],
@@ -64,27 +64,7 @@
         }
       },
       "why": "Of 22 roofs, 8 read as gabled, 5 hipped, 1 pyramidal, 1 flat and 7 unclear. Of 19 ordinary pitched-roof colours, 8 are light, 3 neutral, 4 cool and 4 warm. One additional roof is green.",
-      "evidence": [
-        {
-          "what": "New York State orthoimagery, spring 2023. Inspect the 124 m square centred at 42.44015, -76.48655 in Ithaca. Of 22 larger roofs, 15 have classifiable main forms. The counts are 8 gabled, 5 hipped, 1 pyramidal and 1 flat. Seven are obscured or too complex to classify confidently.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        },
-        {
-          "what": "New York State orthoimagery, spring 2023. By Overture building UUID prefix, gables are c1eedee3, 8be59169, 433011d2, 5d4b45ed, 89ca7d48, 2d0a0291, 646c88c1 and 9b13491c. Hips are 95507ab6, 52f8bcbc, 1a9f01aa, a2029e0f and 4ed775ad. The pyramidal roof is 5a18d0f1. The flat roof is 69f5e044.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        },
-        {
-          "what": "New York State orthoimagery, spring 2023. Of 19 ordinary pitched-roof colour readings, 3 are light cool grey, 5 pale grey, 3 neutral grey, 4 darker cool grey, 3 warm grey and 1 tan. The exceptional green roof is at 42.44038, -76.48682. The dark blue-grey flat roof is near 42.44057, -76.48639. Trees obscure the colour of 60d84d63.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        },
-        {
-          "what": "Overture Maps release drawn on the page. Within the area outline, the 22 sampled buildings are mapped as house or untagged. Their rounded footprints range from 47 to 273 m². The largest, 95507ab6, exceeds 273 m² before rounding.",
-          "credit": "Overture Maps, with building outlines from OpenStreetMap contributors"
-        }
-      ],
+      "evidence": "New York State orthoimagery, spring 2023. Inspect the 124 m square centred at 42.44015, -76.48655 in Ithaca. Of 22 larger roofs, 15 have classifiable main forms. The counts are 8 gabled, 5 hipped, 1 pyramidal and 1 flat. Seven are obscured or too complex to classify confidently. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer New York State orthoimagery, spring 2023. By Overture building UUID prefix, gables are c1eedee3, 8be59169, 433011d2, 5d4b45ed, 89ca7d48, 2d0a0291, 646c88c1 and 9b13491c. Hips are 95507ab6, 52f8bcbc, 1a9f01aa, a2029e0f and 4ed775ad. The pyramidal roof is 5a18d0f1. The flat roof is 69f5e044. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer New York State orthoimagery, spring 2023. Of 19 ordinary pitched-roof colour readings, 3 are light cool grey, 5 pale grey, 3 neutral grey, 4 darker cool grey, 3 warm grey and 1 tan. The exceptional green roof is at 42.44038, -76.48682. The dark blue-grey flat roof is near 42.44057, -76.48639. Trees obscure the colour of 60d84d63. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer Overture Maps release drawn on the page. Within the area outline, the 22 sampled buildings are mapped as house or untagged. Their rounded footprints range from 47 to 273 m². The largest, 95507ab6, exceeds 273 m² before rounding. (Overture Maps, with building outlines from OpenStreetMap contributors)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, centred at 42.44015, -76.48655 in Ithaca, NY. Building footprints from the Overture Maps release drawn on the page, from OpenStreetMap contributors.",
       "licence": "CC0 1.0",
@@ -148,12 +128,14 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Counts checked on the enlarged image; the drawn colours came nearer to the aerial on most roofs"
           },
           {
             "state": "replaced",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Replaced by collegetown-roofs-learnt"
           }
@@ -185,17 +167,7 @@
         }
       },
       "why": "The long ridge runs nearly north–south and stops short of both ends. Diagonal boundaries lead to the corners. The roof is a subdued warm grey.",
-      "evidence": [
-        {
-          "what": "New York State orthoimagery, spring 2023. The long rectangular house at 42.44044, -76.48618 in Ithaca has a central roof division turning diagonally at the north and south ends. Its lighter eastern plane is a muted warm grey.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        },
-        {
-          "what": "Overture Maps release drawn on the page, OpenStreetMap way 547211271. The footprint is approximately 12 m east–west by 23 m north–south, placing the visible ridge along the long axis.",
-          "credit": "Overture Maps and OpenStreetMap contributors"
-        }
-      ],
+      "evidence": "New York State orthoimagery, spring 2023. The long rectangular house at 42.44044, -76.48618 in Ithaca has a central roof division turning diagonally at the north and south ends. Its lighter eastern plane is a muted warm grey. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer Overture Maps release drawn on the page, OpenStreetMap way 547211271. The footprint is approximately 12 m east–west by 23 m north–south, placing the visible ridge along the long axis. (Overture Maps and OpenStreetMap contributors)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, at 42.44044, -76.48618. Overture Maps release drawn on the page, from OpenStreetMap way 547211271. Height cross-check from Microsoft ML Buildings. NYS Tax Parcels Public, 2025 roll, parcel 68.-4-12, https://gis.ny.gov/parcels",
       "licence": "CC0 1.0",
@@ -231,6 +203,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Shape and colour compared with the enlarged aerial image"
           }
@@ -262,17 +235,7 @@
         }
       },
       "why": "The larger eastern roof has blue-green planes meeting along a short roughly north–south ridge with diagonal hips. That ridge crosses the slightly wider east–west mapped footprint.",
-      "evidence": [
-        {
-          "what": "New York State orthoimagery, spring 2023. At 42.44038, -76.48682 in Ithaca, the eastern roof has a distinctive blue-green cast, a diagonal junction from the northeast and another at the southwest. A paler narrow roof lies immediately west of it.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        },
-        {
-          "what": "Overture Maps release drawn on the page, OpenStreetMap way 1525972341. The single mapped footprint spans both visible roof sections and measures approximately 12.6 m east–west by 11.9 m north–south.",
-          "credit": "Overture Maps and OpenStreetMap contributors"
-        }
-      ],
+      "evidence": "New York State orthoimagery, spring 2023. At 42.44038, -76.48682 in Ithaca, the eastern roof has a distinctive blue-green cast, a diagonal junction from the northeast and another at the southwest. A paler narrow roof lies immediately west of it. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer Overture Maps release drawn on the page, OpenStreetMap way 1525972341. The single mapped footprint spans both visible roof sections and measures approximately 12.6 m east–west by 11.9 m north–south. (Overture Maps and OpenStreetMap contributors)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, at 42.44038, -76.48682. Overture Maps release drawn on the page, from OpenStreetMap way 1525972341. Height cross-check from Microsoft ML Buildings. NYS Tax Parcels Public, 2025 roll, parcel 68.-4-15, https://gis.ny.gov/parcels",
       "licence": "CC0 1.0",
@@ -320,6 +283,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Shape and colour compared with the enlarged aerial image"
           }
@@ -350,17 +314,7 @@
         }
       },
       "why": "The nearly square roof has diagonal hips converging near its centre, with no substantial continuous ridge. Its exposed southern and eastern planes are pale grey.",
-      "evidence": [
-        {
-          "what": "New York State orthoimagery, spring 2023. The house at 42.44017, -76.48591 in Ithaca has a prominent southwest–northeast diagonal meeting the other roof planes near the middle. Smaller projections break up the shaded slopes. The exposed slopes are pale grey.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        },
-        {
-          "what": "Overture Maps release drawn on the page, OpenStreetMap way 547211272. All four footprint edges measure approximately 10.6 m.",
-          "credit": "Overture Maps and OpenStreetMap contributors"
-        }
-      ],
+      "evidence": "New York State orthoimagery, spring 2023. The house at 42.44017, -76.48591 in Ithaca has a prominent southwest–northeast diagonal meeting the other roof planes near the middle. Smaller projections break up the shaded slopes. The exposed slopes are pale grey. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer Overture Maps release drawn on the page, OpenStreetMap way 547211272. All four footprint edges measure approximately 10.6 m. (Overture Maps and OpenStreetMap contributors)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, at 42.44017, -76.48591. Overture Maps release drawn on the page, from OpenStreetMap way 547211272. Height cross-check from Microsoft ML Buildings. NYS Tax Parcels Public, 2025 roll, parcel 68.-5-7, https://gis.ny.gov/parcels",
       "licence": "CC0 1.0",
@@ -404,6 +358,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Shape and colour compared with the enlarged aerial image"
           }
@@ -435,17 +390,7 @@
         }
       },
       "why": "A continuous north–south ridge separates the shaded west and lighter east planes. Transverse projections interrupt both sides of a medium grey main gable.",
-      "evidence": [
-        {
-          "what": "New York State orthoimagery, spring 2023. At 42.44014, -76.48678 in Ithaca, the main ridge reaches the northern and southern edges. Smaller opposing roof sections meet it at different positions. The exposed eastern plane is neutral grey.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        },
-        {
-          "what": "Overture Maps release drawn on the page, OpenStreetMap way 547211280. The footprint is approximately 9 m across and 13 m long, with the long dimension nearly north–south.",
-          "credit": "Overture Maps and OpenStreetMap contributors"
-        }
-      ],
+      "evidence": "New York State orthoimagery, spring 2023. At 42.44014, -76.48678 in Ithaca, the main ridge reaches the northern and southern edges. Smaller opposing roof sections meet it at different positions. The exposed eastern plane is neutral grey. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer Overture Maps release drawn on the page, OpenStreetMap way 547211280. The footprint is approximately 9 m across and 13 m long, with the long dimension nearly north–south. (Overture Maps and OpenStreetMap contributors)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, at 42.44014, -76.48678 in Ithaca, NY. Building outline from the Overture Maps release drawn on the page, from OpenStreetMap way 547211280.",
       "licence": "CC0 1.0",
@@ -477,6 +422,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Shape and colour compared with the enlarged aerial image"
           }
@@ -504,7 +450,7 @@
         }
       },
       "why": "Two storeys are plausible from the 6.0 m mapped estimate and parcel 68.-5-2's 230 m² of floor area against 117 m² of main footprint. The smaller building 89ca7d48 shares the parcel.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "NYS Tax Parcels Public, 2025 roll, Ithaca parcel 68.-5-2, 2,481 ft² gross floor area, https://gis.ny.gov/parcels. Microsoft ML Buildings height for the house at 42.44014, -76.48678. Footprints from the Overture Maps release drawn on the page, OpenStreetMap way 547211280 and Overture building 89ca7d48.",
       "licence": "CC0 1.0",
@@ -536,6 +482,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "A fair estimate, marked as one; the mapped height stays drawn"
           }
@@ -567,17 +514,7 @@
         }
       },
       "why": "Diagonal hips shorten the nearly north–south ridge. Several smaller roof sections project from the main slopes. The dominant covering reads as cool blue-grey.",
-      "evidence": [
-        {
-          "what": "New York State orthoimagery, spring 2023. The house at 42.44014, -76.48639 in Ithaca has diagonal junctions running inward from the corners around a short central ridge. Smaller triangular sections appear on the north, west and east. The principal planes are cool blue-grey.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        },
-        {
-          "what": "Overture Maps release drawn on the page, OpenStreetMap way 547211282. The footprint measures approximately 11.5 m east–west and 13.7 m north–south.",
-          "credit": "Overture Maps and OpenStreetMap contributors"
-        }
-      ],
+      "evidence": "New York State orthoimagery, spring 2023. The house at 42.44014, -76.48639 in Ithaca has diagonal junctions running inward from the corners around a short central ridge. Smaller triangular sections appear on the north, west and east. The principal planes are cool blue-grey. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer Overture Maps release drawn on the page, OpenStreetMap way 547211282. The footprint measures approximately 11.5 m east–west and 13.7 m north–south. (Overture Maps and OpenStreetMap contributors)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, spring 2023, at 42.44014, -76.48639 in Ithaca, NY. Building outline from the Overture Maps release drawn on the page, from OpenStreetMap way 547211282.",
       "licence": "CC0 1.0",
@@ -621,6 +558,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Shape and colour compared with the enlarged aerial image"
           }
@@ -648,7 +586,7 @@
         }
       },
       "why": "Parcel 68.-5-4 has 338 m² of gross floor area over 157 m² of footprint, giving 2.15 footprint equivalents. Together with the 6.0 m mapped estimate, this favours two full storeys.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "NYS Tax Parcels Public, 2025 roll, Ithaca parcel 68.-5-4, 3,640 ft² gross floor area, https://gis.ny.gov/parcels. Microsoft ML Buildings height for the house at 42.44014, -76.48639. Footprint from the Overture Maps release drawn on the page, from OpenStreetMap way 547211282.",
       "licence": "CC0 1.0",
@@ -684,6 +622,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "A fair estimate, marked as one; the mapped height stays drawn"
           }
@@ -710,7 +649,7 @@
         }
       },
       "why": "The sole building without a height suggests three floors: about 743 m² of gross floor area over 234 m² of ground.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
       "source": "NYS Tax Parcels Public, 2025 roll, https://gis.ny.gov/parcels. Microsoft ML Buildings heights and Overture footprints.",
       "licence": "CC0 1.0",
@@ -743,6 +682,7 @@
           {
             "state": "replaced",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Replaced by collegetown-heights-learnt"
           }
@@ -768,7 +708,7 @@
         }
       },
       "why": "Estimate a shallower pitch to expose more wall under mapped heights.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
       "source": "Design estimate from the current rendering. Microsoft ML Buildings heights and Overture footprints. Roofs seen in NYS ITS Geospatial Services, spring 2023, https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer.",
       "licence": "CC0 1.0",
@@ -801,6 +741,7 @@
           {
             "state": "replaced",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Twelve measured roofs give about 34 degrees, not 23"
           }
@@ -859,7 +800,7 @@
         }
       },
       "why": "18 of 21 parcels are rooming houses or converted apartments. Estimate painted walls.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
       "source": "NYS Tax Parcels Public, 2025 roll, https://gis.ny.gov/parcels. Wall palette is a design estimate from the requested period and current rendering.",
       "licence": "CC0 1.0",
@@ -892,6 +833,7 @@
           {
             "state": "replaced",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Replaced by collegetown-walls-learnt"
           }
@@ -923,23 +865,7 @@
         }
       },
       "why": "The mapped outline combines a pale sage western section with a wider blue-green eastern hip. A lighter, less saturated green represents both coverings when the renderer gives them one colour.",
-      "evidence": [
-        {
-          "what": "Spring 2023 orthoimagery at 42.44038, -76.48682 in Ithaca. The narrow western section occupies roughly one-third of the combined roof width. Its exposed southern plane is markedly paler than the exposed eastern plane of the larger roof.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        },
-        {
-          "what": "In the 1240-pixel, 124 m square centred at 42.44015, -76.48655, north up, exposed roof patches from pixel (344,365), 29 by 37 pixels, and (441,355), 24 by 44 pixels, average approximately #9fa9a0 and #799898. Weighting the western patch once and eastern twice gives #869e9b. Pixel coordinates start at the upper left.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "NYS ITS Geospatial Services, spring 2023. Colour sampling and averaging by the proposing agent."
-        },
-        {
-          "what": "The larger eastern section has diagonal plane boundaries at its northeast and southwest and a short approximately north–south central division. The mapped outline is slightly wider east–west than north–south.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "NYS ITS Geospatial Services, spring 2023. Footprint from Overture Maps and OpenStreetMap contributors, way 1525972341."
-        }
-      ],
+      "evidence": "Spring 2023 orthoimagery at 42.44038, -76.48682 in Ithaca. The narrow western section occupies roughly one-third of the combined roof width. Its exposed southern plane is markedly paler than the exposed eastern plane of the larger roof. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer In the 1240-pixel, 124 m square centred at 42.44015, -76.48655, north up, exposed roof patches from pixel (344,365), 29 by 37 pixels, and (441,355), 24 by 44 pixels, average approximately #9fa9a0 and #799898. Weighting the western patch once and eastern twice gives #869e9b. Pixel coordinates start at the upper left. (NYS ITS Geospatial Services, spring 2023. Colour sampling and averaging by the proposing agent) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer The larger eastern section has diagonal plane boundaries at its northeast and southwest and a short approximately north–south central division. The mapped outline is slightly wider east–west than north–south. (NYS ITS Geospatial Services, spring 2023. Footprint from Overture Maps and OpenStreetMap contributors, way 1525972341) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), second agent",
       "source": "NYS ITS Geospatial Services, spring 2023 orthoimagery at 42.44038, -76.48682, https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer. Overture Maps footprint from OpenStreetMap way 1525972341. Colour derived from exposed planes of both visible roof sections.",
       "licence": "CC0 1.0",
@@ -969,7 +895,7 @@
             "why": "The aerial establishes pitched surfaces without measuring their rise. The parcel's gross floor area cannot supply the missing vertical measurement."
           }
         ],
-        "state": "accepted",
+        "state": "replaced",
         "log": [
           {
             "state": "proposed",
@@ -979,8 +905,16 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "A fair second reading of the same image; which of the two is drawn is for a person to decide"
+          },
+          {
+            "state": "replaced",
+            "by": "Cheng, the owner of the project",
+            "reviewer": "person",
+            "date": "2027-01-02",
+            "why": "The building keeps #68898e."
           }
         ]
       }
@@ -1042,30 +976,7 @@
         }
       },
       "why": "All 4 Cook houses have gables. Two measured rises are 3.5 m. Together with 11 East State rises they support about 34°. Retain the accepted aerial shapes and colours.",
-      "evidence": [
-        {
-          "what": "Cook Street photographs show gables on 17, 18, 20 and 22. Roofs are light grey on 17, dark grey on 18, brown on 20 and medium grey on 22. Building 17 gives 39.8° from a 3.5 m rise and 8.4 m span. Building 20 has 3.5 m rise across an east-west ridge. Its north-south span is unavailable.",
-          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "East State measurements across mapped outlines give pitches of 42.2°, 22.0°, 37.0°, 36.8°, 39.9°, 24.2°, 26.4°, 27.9°, 42.2°, 33.8° and 32.5° on 32, 35, 36, 38, 39, 41, 42, 45, 47, 48 and 50. Their mean with Cook 17 is 33.7°.",
-          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "Spring 2023 aerial. The accepted count has gables on c1eedee3, 8be59169, 433011d2, 5d4b45ed, 89ca7d48, 2d0a0291, 646c88c1 and 9b13491c. Hips occur on 95507ab6, 52f8bcbc, 1a9f01aa, a2029e0f and 4ed775ad. The pyramid is 5a18d0f1 and the flat roof is 69f5e044. These are Overture ID prefixes.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "New York State orthoimagery, NYS ITS Geospatial Services"
-        },
-        {
-          "what": "The accepted spring 2023 aerial review counts 19 ordinary pitched coverings, comprising 3 neutral greys, 3 warm greys, 1 tan, 3 light cool greys, 4 darker cool greys and 5 pale greys. The blue-grey flat covering is near 42.44057, -76.48639. Carry forward these colours and the exclusion of the exceptional green roof.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "New York State orthoimagery, NYS ITS Geospatial Services"
-        },
-        {
-          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: collegetown-… 17, 18, 20, 22; east-state-… 32, 33, 35, 36, 38, 39, 41, 42, 44, 45, 47, 48, 50.",
-          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
-        }
-      ],
+      "evidence": "Cook Street photographs show gables on 17, 18, 20 and 22. Roofs are light grey on 17, dark grey on 18, brown on 20 and medium grey on 22. Building 17 gives 39.8° from a 3.5 m rise and 8.4 m span. Building 20 has 3.5 m rise across an east-west ridge. Its north-south span is unavailable. (quickness805, russnelson on Mapillary, CC BY-SA 4.0) East State measurements across mapped outlines give pitches of 42.2°, 22.0°, 37.0°, 36.8°, 39.9°, 24.2°, 26.4°, 27.9°, 42.2°, 33.8° and 32.5° on 32, 35, 36, 38, 39, 41, 42, 45, 47, 48 and 50. Their mean with Cook 17 is 33.7°. (quickness805, russnelson on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0) Spring 2023 aerial. The accepted count has gables on c1eedee3, 8be59169, 433011d2, 5d4b45ed, 89ca7d48, 2d0a0291, 646c88c1 and 9b13491c. Hips occur on 95507ab6, 52f8bcbc, 1a9f01aa, a2029e0f and 4ed775ad. The pyramid is 5a18d0f1 and the flat roof is 69f5e044. These are Overture ID prefixes. (New York State orthoimagery, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer The accepted spring 2023 aerial review counts 19 ordinary pitched coverings, comprising 3 neutral greys, 3 warm greys, 1 tan, 3 light cool greys, 4 darker cool greys and 5 pale greys. The blue-grey flat covering is near 42.44057, -76.48639. Carry forward these colours and the exclusion of the exceptional green roof. (New York State orthoimagery, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer The single buildings it was learnt from, by the number used here and the entries that hold their photographs: collegetown-… 17, 18, 20, 22; east-state-… 32, 33, 35, 36, 38, 39, 41, 42, 44, 45, 47, 48, 50. (quickness805, russnelson on Mapillary, CC BY-SA 4.0)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Cook and East State street photograph observations, Overture outlines and the accepted collegetown-catherine-cook-roofs aerial review.",
       "licence": "CC0 1.0",
@@ -1087,7 +998,7 @@
             "why": "The photographs support grey and warm coverings. They do not provide enough independent roofs to revise the 19 aerial colour readings or the separate flat covering."
           }
         ],
-        "state": "accepted",
+        "state": "replaced",
         "log": [
           {
             "state": "proposed",
@@ -1097,8 +1008,16 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
+          },
+          {
+            "state": "replaced",
+            "by": "Cheng, the owner of the project",
+            "reviewer": "person",
+            "date": "2027-01-02",
+            "why": "The learnt roof colours go back to the region’s."
           }
         ]
       }
@@ -1155,30 +1074,7 @@
         }
       },
       "why": "3 of 4 Cook houses are nearly white and 1 is sage. Give these four and the 13 nearby East State houses equal total weight to retain local light colours and plausible variation.",
-      "evidence": [
-        {
-          "what": "Cook Street photographs show white clapboards on 17, very pale blue-grey siding on 18, muted sage shingles on 20 and warm off-white siding on 22. These support the earlier proposal's emphasis on painted walls. Each Cook house contributes 13 units.",
-          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "East State comparison, four units per house and two per contrasting storey. Pale lower walls on 32 and 39 join Cook 17, 18 and 22. Warm grey 33 joins sage 20. Buff comes from 35 and lower 42. Brown-grey comes from 41 and upper 32, 39 and 42. Green comes from 38 and 47, dark blue from 36 and 50, light blue from 44 and brick from 45 and 48.",
-          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Spring 2023 aerial of Catherine and Cook and the previous review identify 22 house or untagged outlines of 47–273 m². The four photographed Cook houses cover 100–196 m². The proposed filter limits transfer to houses close to the observed sizes. The image provides footprint context only.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "New York State orthoimagery, NYS ITS Geospatial Services, and Overture building outlines"
-        },
-        {
-          "what": "The East State aerial places the comparison houses along the same type of residential street, at map numbers 2, 5, 9, 12, 13, 15, 17, 21, 24, 26, 33, 35 and 38. Wall colours come from the street observations.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
-        },
-        {
-          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: collegetown-… 17, 18, 20, 22; east-state-… 32, 33, 35, 36, 38, 39, 41, 42, 44, 45, 47, 48, 50.",
-          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
-        }
-      ],
+      "evidence": "Cook Street photographs show white clapboards on 17, very pale blue-grey siding on 18, muted sage shingles on 20 and warm off-white siding on 22. These support the earlier proposal's emphasis on painted walls. Each Cook house contributes 13 units. (quickness805, russnelson on Mapillary, CC BY-SA 4.0) East State comparison, four units per house and two per contrasting storey. Pale lower walls on 32 and 39 join Cook 17, 18 and 22. Warm grey 33 joins sage 20. Buff comes from 35 and lower 42. Brown-grey comes from 41 and upper 32, 39 and 42. Green comes from 38 and 47, dark blue from 36 and 50, light blue from 44 and brick from 45 and 48. (quickness805, russnelson on Mapillary, CC BY-SA 4.0) Spring 2023 aerial of Catherine and Cook and the previous review identify 22 house or untagged outlines of 47–273 m². The four photographed Cook houses cover 100–196 m². The proposed filter limits transfer to houses close to the observed sizes. The image provides footprint context only. (New York State orthoimagery, NYS ITS Geospatial Services, and Overture building outlines) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer The East State aerial places the comparison houses along the same type of residential street, at map numbers 2, 5, 9, 12, 13, 15, 17, 21, 24, 26, 33, 35 and 38. Wall colours come from the street observations. (New York State orthoimagery, latest, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer The single buildings it was learnt from, by the number used here and the entries that hold their photographs: collegetown-… 17, 18, 20, 22; east-state-… 32, 33, 35, 36, 38, 39, 41, 42, 44, 45, 47, 48, 50. (quickness805, russnelson on Mapillary, CC BY-SA 4.0)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Daylight wall finishes described in the Cook and East State street photograph observations, with the aerial reviews for location and building size.",
       "licence": "CC0 1.0",
@@ -1210,6 +1106,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
           }
@@ -1247,18 +1144,7 @@
         }
       },
       "why": "The street photograph shows a white house with two full storeys and a windowed attic beneath a grey front gable. Scaling the ridge and eaves against the 8.4 m frontage gives 11 m overall and 3.5 m of roof. The aerial supports a ridge along the long axis.",
-      "evidence": [
-        {
-          "what": "South frontage on 2018-04-13. White horizontal siding, raised residential porch, two full storeys, paired attic windows and a grey gabled roof. The frontage provides the scale for the height measurements.",
-          "url": "https://www.mapillary.com/app/?pKey=276086484239598",
-          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery, acquisition date unspecified. The long grey roof runs approximately north-south, with smaller intersecting slopes, a driveway to the west and an entrance walk to the south.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "South frontage on 2018-04-13. White horizontal siding, raised residential porch, two full storeys, paired attic windows and a grey gabled roof. The frontage provides the scale for the height measurements. (russnelson on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=276086484239598 Latest New York State orthoimagery, acquisition date unspecified. The long grey roof runs approximately north-south, with smaller intersecting slopes, a driveway to the west and an entrance walk to the south. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 276086484239598, 2018-04-13, and aerial.png and aerial-marked.png, New York State orthoimagery, latest",
       "licence": "CC0 1.0",
@@ -1294,6 +1180,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1324,7 +1211,7 @@
         }
       },
       "why": "Wood is the closest available match for the narrow painted lap siding. The small, regularly staggered grey shingles visible on the lower roof slopes suggest asphalt shingles on the main roof as well.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 276086484239598, 2018-04-13, and aerial.png and aerial-marked.png, New York State orthoimagery, latest",
       "licence": "CC0 1.0",
@@ -1352,6 +1239,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1386,18 +1274,7 @@
         }
       },
       "why": "The pale house identified as 110 Cook Street has two visible window rows, individual residential windows, pale blue-grey siding and a dark grey front-facing gable. A longitudinal ridge preserves the visible street-facing gable.",
-      "evidence": [
-        {
-          "what": "13 April 2018. The pale house left of the dark brown porch house, partly hidden by the orange-leaved tree, has two aligned windows, pale horizontal siding, a sheltered entrance and a dark pitched roof with a front gable.",
-          "url": "https://www.mapillary.com/app/?pKey=458666938533779",
-          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery, acquisition date unspecified. The marked outline is deeper north–south than it is wide east–west, with the street along its southern frontage. The overhead view shows several adjoining roof forms.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "13 April 2018. The pale house left of the dark brown porch house, partly hidden by the orange-leaved tree, has two aligned windows, pale horizontal siding, a sheltered entrance and a dark pitched roof with a front gable. (russnelson on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=458666938533779 Latest New York State orthoimagery, acquisition date unspecified. The marked outline is deeper north–south than it is wide east–west, with the street along its southern frontage. The overhead view shows several adjoining roof forms. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, image 458666938533779, 2018-04-13, and New York State orthoimagery, aerial.png and aerial-marked.png. Building identification corrected by the reviewer.",
       "licence": "CC0 1.0",
@@ -1437,6 +1314,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1469,7 +1347,7 @@
         }
       },
       "why": "The visible window spacing suggests about 9 m to the ridge and 3 m of roof rise when scaled using an assumed 3 m storey. Painted wood siding and asphalt shingles are plausible approximations of the visible surfaces.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, image 458666938533779, 2018-04-13, and New York State orthoimagery, aerial.png and aerial-marked.png. Building identification corrected by the reviewer.",
       "licence": "CC0 1.0",
@@ -1505,6 +1383,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1540,18 +1419,7 @@
         }
       },
       "why": "The narrow dark house has two residential window rows below a windowed attic, with a prominent gable facing the driveway and a grey roof slope facing the street.",
-      "evidence": [
-        {
-          "what": "Street photograph of 2018-04-13 showing the dark-sided house, white porch, individual windows, two main floors, attic windows, grey shingles and the large driveway-facing gable.",
-          "url": "https://www.mapillary.com/app/?pKey=458666938533779",
-          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery showing the narrow building west of the driveway, the transverse roof break and its position between a pale roof and a wider brown roof.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "Street photograph of 2018-04-13 showing the dark-sided house, white porch, individual windows, two main floors, attic windows, grey shingles and the large driveway-facing gable. (russnelson on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=458666938533779 Latest New York State orthoimagery showing the narrow building west of the driveway, the transverse roof break and its position between a pale roof and a wider brown roof. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 458666938533779, 2018-04-13, and New York State orthoimagery, latest, aerial.png and aerial-marked.png",
       "licence": "CC0 1.0",
@@ -1587,6 +1455,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1619,7 +1488,7 @@
         }
       },
       "why": "The photographed floor spacing suggests two approximately 3 m storeys above a raised base. Allowing 6.5 m to the eaves and 4 m for the roof gives 10.5 m overall. The siding and overlapping roof shingles appear consistent with wood and asphalt.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 458666938533779, 2018-04-13, and New York State orthoimagery, latest, aerial.png and aerial-marked.png",
       "licence": "CC0 1.0",
@@ -1659,6 +1528,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1696,23 +1566,7 @@
         }
       },
       "why": "Both views show a green two-storey house with individual windows and a windowed attic under a brown cross-gabled roof. Scaling the two views against the 10.1 m frontage gives approximately 7.5 m to the eaves and 11 m overall. The main ridge runs parallel to the street.",
-      "evidence": [
-        {
-          "what": "13 April 2018. The house on the right has an open porch, two full storeys, sage-green shingle siding, a projecting upper bay, a large windowed front gable and a smaller dormer. The sunlit surfaces show the wall and roof colours.",
-          "url": "https://www.mapillary.com/app/?pKey=458666938533779",
-          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "13 April 2018. The green house on the left shows the same bay, attic gable, porch and shrub. Its east gable end and the ridge behind the front gable establish the main roof orientation. The driveway separates it from the white house.",
-          "url": "https://www.mapillary.com/app/?pKey=276086484239598",
-          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest state orthoimagery, acquisition date unspecified. The central brown roof has a transverse ridge, front roof projections and a pale porch along the south edge. Its position relative to the neighbouring roofs and eastern driveway matches both street views.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services, New York State orthoimagery"
-        }
-      ],
+      "evidence": "13 April 2018. The house on the right has an open porch, two full storeys, sage-green shingle siding, a projecting upper bay, a large windowed front gable and a smaller dormer. The sunlit surfaces show the wall and roof colours. (russnelson on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=458666938533779 13 April 2018. The green house on the left shows the same bay, attic gable, porch and shrub. Its east gable end and the ridge behind the front gable establish the main roof orientation. The driveway separates it from the white house. (russnelson on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=276086484239598 Latest state orthoimagery, acquisition date unspecified. The central brown roof has a transverse ridge, front roof projections and a pale porch along the south edge. Its position relative to the neighbouring roofs and eastern driveway matches both street views. (NYS ITS Geospatial Services, New York State orthoimagery) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 458666938533779 and 276086484239598, 2018-04-13, and New York State orthoimagery, Latest, NYS ITS Geospatial Services",
       "licence": "CC0 1.0",
@@ -1752,6 +1606,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1782,7 +1637,7 @@
         }
       },
       "why": "The painted rectangular wall shingles and horizontal boards look like wood. The fine, overlapping brown roof courses look like asphalt shingles. The photographs resolve the covering patterns but cannot establish their composition.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 458666938533779 and 276086484239598, 2018-04-13, and New York State orthoimagery, Latest, NYS ITS Geospatial Services",
       "licence": "CC0 1.0",
@@ -1814,6 +1669,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1852,18 +1708,7 @@
         }
       },
       "why": "The street photograph shows a two-storey white-sided house with a projecting front gable and residential porch. The aerial confirms the stepped frontage and the longitudinal roof over the eastern section.",
-      "evidence": [
-        {
-          "what": "13 April 2018. The house on the right has a white porch, pale horizontal siding, two storeys and a grey shingled roof with a gable facing the street.",
-          "url": "https://www.mapillary.com/app/?pKey=228589925684991",
-          "credit": "russnelson on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery. The outlined house has a pale complex roof, a north-south ridge on its eastern section and a setback on the southwest. A larger brown-roofed building stands to the east.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "13 April 2018. The house on the right has a white porch, pale horizontal siding, two storeys and a grey shingled roof with a gable facing the street. (russnelson on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=228589925684991 Latest New York State orthoimagery. The outlined house has a pale complex roof, a north-south ridge on its eastern section and a setback on the southwest. A larger brown-roofed building stands to the east. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 228589925684991, 2018-04-13, and aerial.png and aerial-marked.png, latest New York State orthoimagery.",
       "licence": "CC0 1.0",
@@ -1899,6 +1744,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1935,7 +1781,7 @@
         }
       },
       "why": "Scaling the oblique view of the 4.4 m projecting frontage suggests 6.5 m of walls and 3 m of roof. The siding resembles painted clapboard and the small, staggered roofing courses resemble asphalt shingles.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "photo-1.jpg, Mapillary 228589925684991, 2018-04-13, and aerial.png and aerial-marked.png, latest New York State orthoimagery. Dimensions from facts.json.",
       "licence": "CC0 1.0",
@@ -1967,6 +1813,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1992,25 +1839,7 @@
         }
       },
       "why": "Both measured Cook houses reach 7.5 m to the eaves. All 4 have two full storeys. The 10 independently measured East State houses also average 7.5 m to the eaves.",
-      "evidence": [
-        {
-          "what": "Cook Street photographs. Building 17 measures 11 m overall with 3.5 m of roof, giving 7.5 m to the eaves. The observer scaled photo-1.jpg against its 8.4 m frontage. Building 20 measures 11 m overall with 3.5 m of roof, giving 7.5 m to the eaves from two views. Both measurements on both houses are recorded as seen.",
-          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Independent East State comparison from street photographs. Measured eaves heights in metres are 32 7.5, 35 8.5, 36 8, 38 6.5, 39 6, 41 6.5, 42 6.5, 45 8.5, 47 7.5 and 50 9.5. The mean and median are both 7.5 m.",
-          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Spring 2023 Catherine and Cook aerial and the earlier footprint review cover 22 houses or untagged buildings. The earlier height proposal identifies the sole missing height as a 234 m² building, 69f5e044, with a flat roof. It falls outside this narrower house sample.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer",
-          "credit": "New York State orthoimagery, NYS ITS Geospatial Services, and Overture building outlines"
-        },
-        {
-          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: collegetown-… 17, 18, 20, 22; east-state-… 32, 33, 35, 36, 38, 39, 41, 42, 44, 45, 47, 48, 50.",
-          "credit": "quickness805, russnelson on Mapillary, CC BY-SA 4.0"
-        }
-      ],
+      "evidence": "Cook Street photographs. Building 17 measures 11 m overall with 3.5 m of roof, giving 7.5 m to the eaves. The observer scaled photo-1.jpg against its 8.4 m frontage. Building 20 measures 11 m overall with 3.5 m of roof, giving 7.5 m to the eaves from two views. Both measurements on both houses are recorded as seen. (quickness805, russnelson on Mapillary, CC BY-SA 4.0) Independent East State comparison from street photographs. Measured eaves heights in metres are 32 7.5, 35 8.5, 36 8, 38 6.5, 39 6, 41 6.5, 42 6.5, 45 8.5, 47 7.5 and 50 9.5. The mean and median are both 7.5 m. (quickness805, russnelson on Mapillary, CC BY-SA 4.0) Spring 2023 Catherine and Cook aerial and the earlier footprint review cover 22 houses or untagged buildings. The earlier height proposal identifies the sole missing height as a 234 m² building, 69f5e044, with a flat roof. It falls outside this narrower house sample. (New York State orthoimagery, NYS ITS Geospatial Services, and Overture building outlines) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer The single buildings it was learnt from, by the number used here and the entries that hold their photographs: collegetown-… 17, 18, 20, 22; east-state-… 32, 33, 35, 36, 38, 39, 41, 42, 44, 45, 47, 48, 50. (quickness805, russnelson on Mapillary, CC BY-SA 4.0)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Cook and East State street photograph measurements and the Collegetown area review of spring 2023 New York State orthoimagery. Eaves heights calculated by subtracting observed roof rises from observed total heights.",
       "licence": "CC0 1.0",
@@ -2046,8 +1875,65 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Heights to the eaves recomputed from the named houses, each total less its roof. An earlier 11 m was to the ridge and was withdrawn before publication"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [-76.48726, 42.43961],
+          [-76.48581, 42.43961],
+          [-76.48581, 42.4407],
+          [-76.48726, 42.4407]
+        ],
+        "only": {
+          "kinds": ["house", "untagged"],
+          "groundM2": [45, 280]
+        }
+      },
+      "edit": {
+        "set": {
+          "roofShapes": {
+            "gabled": 0.5333,
+            "flat": 0.0667,
+            "hipped": 0.3333,
+            "pyramidal": 0.0667
+          },
+          "roofPitchDeg": 34
+        }
+      },
+      "why": "The roofs as counted before, without their colours. On houses kept out of the learning those colours were further from the photos than the region’s.",
+      "evidence": "Cook Street photographs show gables on 17, 18, 20 and 22. Roofs are light grey on 17, dark grey on 18, brown on 20 and medium grey on 22. Building 17 gives 39.8° from a 3.5 m rise and 8.4 m span. Building 20 has 3.5 m rise across an east-west ridge. Its north-south span is unavailable. (quickness805, russnelson on Mapillary, CC BY-SA 4.0) East State measurements across mapped outlines give pitches of 42.2°, 22.0°, 37.0°, 36.8°, 39.9°, 24.2°, 26.4°, 27.9°, 42.2°, 33.8° and 32.5° on 32, 35, 36, 38, 39, 41, 42, 45, 47, 48 and 50. Their mean with Cook 17 is 33.7°. (quickness805, russnelson on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0) Spring 2023 aerial. The accepted count has gables on c1eedee3, 8be59169, 433011d2, 5d4b45ed, 89ca7d48, 2d0a0291, 646c88c1 and 9b13491c. Hips occur on 95507ab6, 52f8bcbc, 1a9f01aa, a2029e0f and 4ed775ad. The pyramid is 5a18d0f1 and the flat roof is 69f5e044. These are Overture ID prefixes. (New York State orthoimagery, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer The accepted spring 2023 aerial review counts 19 ordinary pitched coverings, comprising 3 neutral greys, 3 warm greys, 1 tan, 3 light cool greys, 4 darker cool greys and 5 pale greys. The blue-grey flat covering is near 42.44057, -76.48639. Carry forward these colours and the exclusion of the exceptional green roof. (New York State orthoimagery, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/2023/MapServer The single buildings it was learnt from, by the number used here and the entries that hold their photographs: collegetown-… 17, 18, 20, 22; east-state-… 32, 33, 35, 36, 38, 39, 41, 42, 44, 45, 47, 48, 50. (quickness805, russnelson on Mapillary, CC BY-SA 4.0)",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
+      "source": "Cook and East State street photograph observations, Overture outlines and the accepted collegetown-catherine-cook-roofs aerial review.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "collegetown-roofs-learnt-regional-colours",
+        "basedOn": "collegetown-roofs-learnt",
+        "rejected": [
+          {
+            "tried": "The roof colours learnt in collegetown-roofs-learnt",
+            "why": "Further from the photos than the region’s, on houses kept out of the learning."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
+            "date": "2027-01-02"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
+            "date": "2027-01-02",
+            "why": "The shapes and the pitch are as they were accepted before; the owner decided on the colours."
           }
         ]
       }

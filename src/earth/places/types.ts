@@ -1,11 +1,11 @@
 /** A place file: what people and their agents have said of one place, one entry for each thing said.
- * Plain data, one JSON file a place, read by `readPlace` (read.ts) and never run. A draft: README.md
- * explains it to an agent. */
-import type { RuleEdit, RuleName } from '../contract';
+ * Plain data, one JSON file a place, read by `readPlace` (read.ts) and never run. README.md explains it
+ * to an agent, and schema.json is the same for a program. */
+import type { RuleEdit } from '../contract';
 import type { Control, RoofShape } from '../../schema/city';
 
-/** The draft's number; a file of another draft is refused. */
-export const FORMAT = 'earth-place-draft-2';
+/** A file of another format is refused. */
+export const FORMAT = 'earth-place-3';
 
 /** Degrees: longitude, then latitude. */
 export type LonLat = [lon: number, lat: number];
@@ -20,10 +20,7 @@ export interface Place {
 
 export type Entry = AreaEntry | BuildingEntry | ModelEntry | JunctionEntry;
 
-interface Common {
-  why: string;
-  /** What shows that it is so, or the word `estimate`. */
-  evidence: 'estimate' | Evidence[];
+interface Common extends Words {
   /** Who made it, as they are to be credited; of an agent, the exact model too. */
   author: string;
   /** What it was made from. */
@@ -33,30 +30,16 @@ interface Common {
   date: string;
   history: History;
 }
-export interface Evidence {
-  /** What is to be seen there, and when it was taken. */
-  what: string;
-  url?: string;
-  /** Who made it, and its terms. */
-  credit?: string;
-}
+/** What an entry says of itself, in words, as much as its author likes. Nothing of it decides what is
+ * drawn: that is for whoever reviews the entry. */
+export const wordFields = ['why', 'method', 'evidence', 'confidence'] as const;
+export type Words = Partial<Record<(typeof wordFields)[number], string>>;
 
 /** The rules of some blocks, for those of their buildings that the filter lets through. */
 export interface AreaEntry extends Common {
   affects: { area: LonLat[]; only?: Filter };
-  /** Of one subject (`subjectsOf`): else a guess at the walls would make an estimate of roofs that
-   * were counted, and nobody could revise the one without the other. */
   edit: Pick<RuleEdit, 'set' | 'clear'>;
 }
-const subjects: Record<RuleName, 'heights' | 'roofs' | 'walls'> = {
-  ...{ defaultHeightM: 'heights', apartmentHeightM: 'heights' },
-  ...{ roofShapes: 'roofs', apartmentRoofShapes: 'roofs', roofPitchDeg: 'roofs' },
-  ...{ roofColours: 'roofs', flatRoofColours: 'roofs', wallColours: 'walls' },
-};
-/** What an area's edit says something of. */
-export const subjectsOf = ({ set = {}, clear = [] }: AreaEntry['edit']) => [
-  ...new Set([...(Object.keys(set) as RuleName[]), ...clear].map((name) => subjects[name])),
-];
 /** All that is given must hold. */
 export interface Filter {
   /** The building's kind as mapped (`house`, `apartments`); `untagged` for one without. */
@@ -77,17 +60,20 @@ export interface ModelEntry extends Common {
   affects: { building: BuildingMark };
   edit: { model: Model };
 }
-/** How a building is found again: by its ids, then by where it stands. */
+/** How a building is found again: by its ids, then by where it stands. One of `at` and `outline` is
+ * there, so that an id of another building is found out. */
 export interface BuildingMark {
-  /** `ContextAreaFeature.ref`: `overture:building/...`. */
-  ref: string;
+  /** A point within it. */
+  at?: LonLat;
   /** The map object its outline is from: `osm:way/...`. */
   osm?: string;
+  /** `ContextAreaFeature.ref`: `overture:building/...`. */
+  ref?: string;
   /** Its outline when the entry was made, the first corner not repeated. */
-  outline: LonLat[];
+  outline?: LonLat[];
   /** Whose the outline is and on what terms: it is copied, so the entry's own licence is not its. */
-  outlineSource: string;
-  outlineLicence: string;
+  outlineSource?: string;
+  outlineLicence?: string;
 }
 /** The fields of `ContextAreaFeature` by their names; each part of its roof is a field of its own. */
 export interface BuildingSet {
@@ -115,12 +101,17 @@ export const buildingFields = [
 ] as const;
 export type BuildingField = (typeof buildingFields)[number];
 export interface Model {
-  /** A `.glb` beside the place file, in the building's own frame: metres, x east, y up, z south, its
-   * origin at the middle of the box round the outline, on the ground. */
+  /** A `.glb` beside the place file. In metres, x east, y up, z south, its origin at the middle of the
+   * box round the building's outline, on the ground; what follows is for one that is made otherwise. */
   file: string;
   /** SHA-256 of the file, hex. */
   sha256: string;
+  /** Of its highest point over the ground, as it stands: shows that its units were understood. */
   heightM: number;
+  /** So many times its own size, then turned clockwise as seen from above, then moved. */
+  scale?: number;
+  turnDeg?: number;
+  offsetM?: [east: number, north: number, up: number];
 }
 
 /** One junction as it is. */
@@ -142,13 +133,14 @@ export type JunctionField = (typeof junctionFields)[number];
 
 export const states = ['proposed', 'accepted', 'replaced', 'locked'] as const;
 export type State = (typeof states)[number];
-/** An entry is never rewritten: a change is an entry of its own, based on the one before. */
+/** An entry is never rewritten: a change is an entry of its own, based on the one before. In a file all
+ * but `id` may be left out: the entry is then a first one, and proposed. */
 export interface History {
   /** Its own, for good: small letters, digits and hyphens. */
   id: string;
   /** The entry it was made from; null for a first one. */
   basedOn: string | null;
-  /** What was tried and not taken, so that nobody tries it again. */
+  /** What was tried and not taken, for whoever comes next. */
   rejected: { tried: string; why: string }[];
   /** As the last line of the log has it. */
   state: State;
@@ -158,8 +150,8 @@ export interface Step {
   state: State;
   /** Who did it; of an agent, the exact model. */
   by: string;
-  /** `by` is a person. */
-  person?: true;
+  /** Of whoever decided: a person or an AI. */
+  reviewer?: 'person' | 'AI';
   date: string;
   why?: string;
 }
@@ -168,6 +160,10 @@ export const isArea = (entry: Entry): entry is AreaEntry => 'area' in entry.affe
 export const isModel = (entry: Entry): entry is ModelEntry => 'model' in entry.edit;
 export const isBuilding = (entry: Entry): entry is BuildingEntry =>
   'building' in entry.affects && !isModel(entry);
-export const hasEvidence = ({ evidence }: Entry) => evidence !== 'estimate';
+/** Who accepted it: a person, wherever one did. */
+export const reviewOf = ({ history: { log } }: Entry): Step | undefined => {
+  const taken = log.filter(({ state }) => state === 'accepted');
+  return taken.find(({ reviewer }) => reviewer === 'person') ?? taken.at(-1);
+};
 /** Whether it is drawn: a locked entry was accepted and stays until a person decides. */
 export const stands = ({ history: { state } }: Entry) => state === 'accepted' || state === 'locked';

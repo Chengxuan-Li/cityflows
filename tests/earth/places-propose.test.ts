@@ -36,17 +36,15 @@ describe('an issue as the page writes it', () => {
     expect(spotOf(body)).toEqual({ at: [7.852, 47.996], country: 'DE', subdivision: 'DE-BW' });
     expect(fieldOf(body, 'Your name (as it should be credited)')).toBe('Zoë');
   });
-  it('becomes one proposed entry a subject, of what it changes alone', () => {
+  it('becomes one proposed entry, of what it changes alone', () => {
     const { entries } = made(body);
     expect(entries.map(({ edit, history }) => [history.id, edit])).toEqual([
-      ['issue-7-roofs', { set: { roofPitchDeg: 50 } }],
-      ['issue-7-walls', { set: { wallColours: walls } }],
+      ['issue-7', { set: { roofPitchDeg: 50, wallColours: walls } }],
     ]);
     for (const entry of entries) {
       expect(entry).toMatchObject({
         author: 'Zoë (GitHub: zoe)',
         licence: 'CC BY 4.0',
-        evidence: 'estimate',
       });
       expect(entry.history.log).toEqual([
         { state: 'proposed', by: entry.author, date: '2027-01-02' },
@@ -71,7 +69,7 @@ it('takes an edit with its reason and evidence', () => {
   const [entry] = made(fenced(edit)).entries;
   expect(entry).toMatchObject({
     ...{ why: 'Steep', author: 'zoe (GitHub)' },
-    evidence: [{ what: edit.evidence, url: 'https://x.test/a.jpg' }],
+    evidence: edit.evidence,
   });
 });
 
@@ -81,14 +79,23 @@ describe('an entry in an issue', () => {
     const { entries, notes } = made(fenced(roof), { place: place() });
     expect(entries[0]!.history).toMatchObject({
       ...{ id: 'roof', state: 'proposed' },
-      log: [{ state: 'proposed', by: 'zoe (GitHub)', date: '2027-01-02' }],
+      log: [{ state: 'proposed', by: 'Agent One (GitHub: zoe)', date: '2027-01-02' }],
     });
-    expect(notes.join(' ')).toMatch(/called itself.*claims evidence/);
+    expect(notes.join(' ')).toMatch(/called itself.*wins over the map/);
     // The name and the source it gives for itself do not hide where it came from.
-    expect(entries[0]!.author).toBe('zoe (GitHub)');
+    expect(entries[0]!.author).toBe('Agent One (GitHub: zoe)');
     expect(entries[0]!.source).toBe(
       'Proposal https://github.com/Chengxuan-Li/cityflows/issues/7. A photo',
     );
+  });
+  it('may come with others, as a place file', () => {
+    const walls = one('walls', 'b', { set: { colour: '#aabbcc' } });
+    const { entries } = made(fenced(place(roof, walls)), { place: place() });
+    expect(entries.map(({ history }) => [history.id, history.state])).toEqual([
+      ['roof', 'proposed'],
+      ['walls', 'proposed'],
+    ]);
+    expect(read(fenced(place()))).toMatchObject({ ok: false });
   });
   it('is refused as a place file would be: a script, an id that is taken, another town', () => {
     const errors = (json: object, more = {}) => {
@@ -110,7 +117,7 @@ describe('an entry in an issue', () => {
     const moved = decidedByPerson(start, 'roof', 'accepted', { person: 'Cheng', date });
     expect(moved).toMatchObject({ ok: true });
     expect(moved.ok && moved.place.entries[0]!.history.log.at(-1)).toMatchObject({
-      ...{ state: 'accepted', by: 'Cheng', person: true },
+      ...{ state: 'accepted', by: 'Cheng', reviewer: 'person' },
     });
   });
 });

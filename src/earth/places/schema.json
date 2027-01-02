@@ -1,0 +1,1019 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A place file",
+  "description": "What people and their agents have said of one place, one entry for each thing said. README.md beside this file explains it.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "earth-place-3"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "The place, for a person."
+    },
+    "area": {
+      "$ref": "#/$defs/outline",
+      "description": "What the file is about: its entries lie within it."
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "required": ["format", "name", "area", "entries"],
+  "additionalProperties": false,
+  "$defs": {
+    "lonLat": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        {
+          "type": "number",
+          "minimum": -85,
+          "maximum": 85
+        }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "[longitude, latitude], degrees."
+    },
+    "outline": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/lonLat"
+      },
+      "minItems": 3,
+      "maxItems": 500,
+      "description": "Corners in turn; the first one is not repeated."
+    },
+    "building": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/lonLat",
+          "description": "A point within the building."
+        },
+        "osm": {
+          "type": "string",
+          "pattern": "^osm:(way|relation)/\\d+$",
+          "description": "Its OpenStreetMap object."
+        },
+        "ref": {
+          "type": "string",
+          "pattern": "^[a-z]+:[\\w./#-]{1,120}$",
+          "description": "Its id on the page: overture:building/..."
+        },
+        "outline": {
+          "$ref": "#/$defs/outline",
+          "description": "Its outline, where you copied one."
+        },
+        "outlineSource": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Whose the outline is."
+        },
+        "outlineLicence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "On what terms, as ODbL 1.0."
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "at": {}
+          },
+          "required": ["at"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outline": {}
+          },
+          "required": ["outline"]
+        }
+      ],
+      "description": "Needs at or outline. An id beside it finds the building again when the map changes."
+    },
+    "area": {
+      "type": "object",
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/outline"
+        },
+        "only": {
+          "type": "object",
+          "description": "Which buildings of the area; all that is given must hold.",
+          "properties": {
+            "kinds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z_]{2,40}$"
+              },
+              "minItems": 0,
+              "maxItems": 50,
+              "description": "Kinds of building as OpenStreetMap has them; untagged for one without."
+            },
+            "groundM2": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "The ground it covers, from and up to, square metres."
+            },
+            "heightM": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "Its mapped height, from and up to, metres."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": ["area"],
+      "additionalProperties": false
+    },
+    "values": {
+      "type": "object",
+      "description": "What one building is like. A field you leave out is not touched.",
+      "properties": {
+        "set": {
+          "type": "object",
+          "properties": {
+            "sub": {
+              "type": "string",
+              "pattern": "^[a-z_]{2,40}$",
+              "description": "Its kind, as house, apartments or retail."
+            },
+            "heightM": {
+              "type": "number",
+              "minimum": 2,
+              "maximum": 300,
+              "description": "From the ground to the ridge, metres."
+            },
+            "levels": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 150,
+              "description": "Storeys, without those in the roof."
+            },
+            "colour": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "description": "Of the walls."
+            },
+            "material": {
+              "enum": [
+                "brick",
+                "bricks",
+                "clay",
+                "plaster",
+                "render",
+                "stucco",
+                "cement_block",
+                "stone",
+                "sandstone",
+                "limestone",
+                "granite",
+                "marble",
+                "concrete",
+                "reinforced_concrete",
+                "panel",
+                "metal",
+                "steel",
+                "glass",
+                "wood",
+                "timber_framing"
+              ],
+              "description": "Of the walls."
+            },
+            "roof": {
+              "type": "object",
+              "properties": {
+                "shape": {
+                  "enum": [
+                    "flat",
+                    "gabled",
+                    "hipped",
+                    "pyramidal",
+                    "skillion",
+                    "mansard",
+                    "gambrel",
+                    "half-hipped",
+                    "round",
+                    "dome",
+                    "onion"
+                  ]
+                },
+                "heightM": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 80,
+                  "description": "From the eaves to the ridge, metres."
+                },
+                "levels": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 150,
+                  "description": "Storeys in the roof."
+                },
+                "colour": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$",
+                  "description": "Of the roof."
+                },
+                "material": {
+                  "enum": [
+                    "tile",
+                    "tiles",
+                    "roof_tiles",
+                    "metal",
+                    "concrete",
+                    "slate",
+                    "glass",
+                    "gravel",
+                    "copper",
+                    "zinc",
+                    "asphalt",
+                    "asphalt_shingle",
+                    "tar_paper",
+                    "bitumen",
+                    "wood",
+                    "grass"
+                  ]
+                },
+                "orientation": {
+                  "enum": ["along", "across"],
+                  "description": "The ridge runs along the longer side of the building, or across it."
+                },
+                "directionDeg": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 360,
+                  "description": "Which way the roof falls, clockwise from north."
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "clear": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "sub",
+              "heightM",
+              "levels",
+              "colour",
+              "material",
+              "roof.shape",
+              "roof.heightM",
+              "roof.levels",
+              "roof.colour",
+              "roof.material",
+              "roof.orientation",
+              "roof.directionDeg"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 12,
+          "description": "Fields given back to the map or, where it says nothing, to the generator."
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "model": {
+      "type": "object",
+      "description": "One building as a 3D model. In metres, x east, y up, z south, the origin on the ground at the middle of the box round the building's outline; scale, turnDeg and offsetM are for a model made otherwise.",
+      "properties": {
+        "model": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{1,80}\\.glb$",
+              "description": "A .glb beside the place file, with everything in it."
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "heightM": {
+              "type": "number",
+              "minimum": 2,
+              "maximum": 300,
+              "description": "Its highest point over the ground, as it stands, metres."
+            },
+            "scale": {
+              "type": "number",
+              "minimum": 0.0001,
+              "maximum": 10000,
+              "description": "So many times its own size. Default 1."
+            },
+            "turnDeg": {
+              "type": "number",
+              "minimum": -360,
+              "maximum": 360,
+              "description": "Turned clockwise, seen from above. Default 0."
+            },
+            "offsetM": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -500,
+                "maximum": 500
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "Moved [east, north, up], metres. Default [0, 0, 0]."
+            }
+          },
+          "required": ["file", "sha256", "heightM"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["model"],
+      "additionalProperties": false
+    },
+    "rules": {
+      "type": "object",
+      "description": "How buildings of an area look where nobody said more of one.",
+      "properties": {
+        "set": {
+          "type": "object",
+          "properties": {
+            "defaultHeightM": {
+              "type": "number",
+              "minimum": 2,
+              "maximum": 300,
+              "description": "Mean height to the eaves, metres: the roof comes on top."
+            },
+            "apartmentHeightM": {
+              "type": "number",
+              "minimum": 2,
+              "maximum": 300,
+              "description": "The same for blocks of flats and other large buildings."
+            },
+            "roofShapes": {
+              "type": "object",
+              "properties": {
+                "flat": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "gabled": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "hipped": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "half-hipped": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "gambrel": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "pyramidal": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "mansard": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "skillion": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                }
+              },
+              "additionalProperties": false,
+              "description": "How many of the roofs have each shape, as shares."
+            },
+            "apartmentRoofShapes": {
+              "type": "object",
+              "properties": {
+                "flat": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "gabled": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "hipped": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "half-hipped": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "gambrel": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "pyramidal": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "mansard": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "skillion": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                }
+              },
+              "additionalProperties": false,
+              "description": "The same for blocks of flats."
+            },
+            "roofPitchDeg": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 70,
+              "description": "Degrees; 0 keeps the generator's own."
+            },
+            "roofColours": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "colour": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$",
+                    "description": "#rrggbb"
+                  },
+                  "share": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000
+                  }
+                },
+                "required": ["colour", "share"],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 12,
+              "description": "Colours of pitched roofs, with shares."
+            },
+            "flatRoofColours": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "colour": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$",
+                    "description": "#rrggbb"
+                  },
+                  "share": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000
+                  }
+                },
+                "required": ["colour", "share"],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 12,
+              "description": "Colours of flat roofs, with shares."
+            },
+            "wallColours": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "colour": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$",
+                    "description": "#rrggbb"
+                  },
+                  "share": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000
+                  }
+                },
+                "required": ["colour", "share"],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 12,
+              "description": "Colours of walls, with shares."
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "clear": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "defaultHeightM",
+              "apartmentHeightM",
+              "roofShapes",
+              "apartmentRoofShapes",
+              "roofPitchDeg",
+              "roofColours",
+              "flatRoofColours",
+              "wallColours"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "description": "Fields given back to the map or, where it says nothing, to the generator."
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "junction": {
+      "type": "object",
+      "properties": {
+        "junction": {
+          "type": "object",
+          "properties": {
+            "osm": {
+              "type": "string",
+              "pattern": "^osm:node/\\d+$"
+            },
+            "at": {
+              "$ref": "#/$defs/lonLat"
+            }
+          },
+          "required": ["osm", "at"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["junction"],
+      "additionalProperties": false
+    },
+    "junctionEdit": {
+      "type": "object",
+      "description": "How a junction works.",
+      "properties": {
+        "set": {
+          "type": "object",
+          "properties": {
+            "control": {
+              "enum": ["uncontrolled", "yield", "stop", "signal"]
+            },
+            "minorWays": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^osm:way/\\d+$"
+              },
+              "minItems": 0,
+              "maxItems": 50,
+              "description": "Of yield and stop: the ways that give way."
+            },
+            "crossings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "way": {
+                    "type": "string",
+                    "pattern": "^osm:way/\\d+$"
+                  },
+                  "crossing": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["way", "crossing"],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 50,
+              "description": "Whether each way has a crossing here."
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "clear": {
+          "type": "array",
+          "items": {
+            "enum": ["control", "minorWays", "crossings"]
+          },
+          "minItems": 1,
+          "maxItems": 3,
+          "description": "Fields given back to the map or, where it says nothing, to the generator."
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "history": {
+      "type": "object",
+      "description": "Give the id alone: the rest is for those who review.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,79}$",
+          "description": "Your own name for the entry, for good."
+        },
+        "basedOn": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{2,79}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The entry it was made from, which stands above it in the file."
+        },
+        "rejected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tried": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              }
+            },
+            "required": ["tried", "why"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 50,
+          "description": "What you tried and did not take."
+        },
+        "state": {
+          "enum": ["proposed", "accepted", "replaced", "locked"]
+        },
+        "log": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "enum": ["proposed", "accepted", "replaced", "locked"]
+              },
+              "by": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "description": "Who did it."
+              },
+              "reviewer": {
+                "enum": ["person", "AI"]
+              },
+              "date": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$",
+                "description": "ISO 8601, a day."
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              }
+            },
+            "required": ["state", "by", "date"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 50,
+          "description": "Each step, the last one being the state."
+        }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "entry": {
+      "anyOf": [
+        {
+          "title": "A building by its values",
+          "type": "object",
+          "properties": {
+            "affects": {
+              "type": "object",
+              "properties": {
+                "building": {
+                  "$ref": "#/$defs/building"
+                }
+              },
+              "required": ["building"],
+              "additionalProperties": false
+            },
+            "edit": {
+              "$ref": "#/$defs/values"
+            },
+            "why": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "Why it is so, or why it is better than what was there."
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "How it was made. Any way is good."
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "What shows it: photos, plans, measurements, with links and credit."
+            },
+            "confidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "How sure you are, and of what."
+            },
+            "author": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "Who made it, as they are to be credited; of an agent, its exact model."
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "What it was made from."
+            },
+            "licence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "On what terms you give it, as CC BY 4.0 or CC0 1.0."
+            },
+            "date": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d\\d-\\d\\d$",
+              "description": "ISO 8601, a day."
+            },
+            "history": {
+              "$ref": "#/$defs/history"
+            }
+          },
+          "required": ["affects", "edit", "author", "source", "licence", "date", "history"],
+          "additionalProperties": false
+        },
+        {
+          "title": "A building as a model",
+          "type": "object",
+          "properties": {
+            "affects": {
+              "type": "object",
+              "properties": {
+                "building": {
+                  "$ref": "#/$defs/building"
+                }
+              },
+              "required": ["building"],
+              "additionalProperties": false
+            },
+            "edit": {
+              "$ref": "#/$defs/model"
+            },
+            "why": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "Why it is so, or why it is better than what was there."
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "How it was made. Any way is good."
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "What shows it: photos, plans, measurements, with links and credit."
+            },
+            "confidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "How sure you are, and of what."
+            },
+            "author": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "Who made it, as they are to be credited; of an agent, its exact model."
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "What it was made from."
+            },
+            "licence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "On what terms you give it, as CC BY 4.0 or CC0 1.0."
+            },
+            "date": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d\\d-\\d\\d$",
+              "description": "ISO 8601, a day."
+            },
+            "history": {
+              "$ref": "#/$defs/history"
+            }
+          },
+          "required": ["affects", "edit", "author", "source", "licence", "date", "history"],
+          "additionalProperties": false
+        },
+        {
+          "title": "An area",
+          "type": "object",
+          "properties": {
+            "affects": {
+              "$ref": "#/$defs/area"
+            },
+            "edit": {
+              "$ref": "#/$defs/rules"
+            },
+            "why": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "Why it is so, or why it is better than what was there."
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "How it was made. Any way is good."
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "What shows it: photos, plans, measurements, with links and credit."
+            },
+            "confidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "How sure you are, and of what."
+            },
+            "author": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "Who made it, as they are to be credited; of an agent, its exact model."
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "What it was made from."
+            },
+            "licence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "On what terms you give it, as CC BY 4.0 or CC0 1.0."
+            },
+            "date": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d\\d-\\d\\d$",
+              "description": "ISO 8601, a day."
+            },
+            "history": {
+              "$ref": "#/$defs/history"
+            }
+          },
+          "required": ["affects", "edit", "author", "source", "licence", "date", "history"],
+          "additionalProperties": false
+        },
+        {
+          "title": "A junction",
+          "type": "object",
+          "properties": {
+            "affects": {
+              "$ref": "#/$defs/junction"
+            },
+            "edit": {
+              "$ref": "#/$defs/junctionEdit"
+            },
+            "why": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "Why it is so, or why it is better than what was there."
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "How it was made. Any way is good."
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "What shows it: photos, plans, measurements, with links and credit."
+            },
+            "confidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "How sure you are, and of what."
+            },
+            "author": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "Who made it, as they are to be credited; of an agent, its exact model."
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "What it was made from."
+            },
+            "licence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "On what terms you give it, as CC BY 4.0 or CC0 1.0."
+            },
+            "date": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d\\d-\\d\\d$",
+              "description": "ISO 8601, a day."
+            },
+            "history": {
+              "$ref": "#/$defs/history"
+            }
+          },
+          "required": ["affects", "edit", "author", "source", "licence", "date", "history"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

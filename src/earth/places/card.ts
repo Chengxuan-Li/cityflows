@@ -4,7 +4,7 @@ import type { ContextAreaFeature } from '../../schema/city';
 import type { Line } from '../page/building-card';
 import type { Decided as DecidedFor, Explained, From } from '../rules/explain';
 import { areaRuleOf, type Claim, type Decided, type Part, type Standing } from './decide';
-import { hasEvidence, type Entry, type Evidence } from './types';
+import { reviewOf, type Entry, type Words } from './types';
 
 /** The card's lines, and what each is called in a place file. */
 const parts: [line: string, part: Part, said: Exclude<keyof Explained, 'rules'>][] = [
@@ -53,20 +53,16 @@ export const decidedFor =
     const part = parts.find(([, , said]) => said === value)![1];
     const { layer, entry } = decidedBy(standing, part, from, building, flat) ?? {};
     if (!layer || !entry) return undefined;
-    const evidence = hasEvidence(entry)
-      ? (entry.evidence as Evidence[]).map(({ what }) => what).join(' ')
-      : 'estimate';
+    const { author, why, evidence } = entry;
     return {
-      layer: layer === 'machine' ? 'mapped' : layer,
-      author: entry.author,
-      why: entry.why,
-      evidence,
+      ...{ layer: layer === 'machine' ? 'mapped' : layer, author },
+      ...(why && { why }),
+      ...(evidence && { evidence }),
     };
   };
 
 const layerWords: Partial<Record<Claim['layer'], string>> = {
-  correction: 'this building alone, with evidence',
-  exception: 'this building alone, an estimate',
+  building: 'this building alone',
   area: 'area rule',
 };
 const named = ({ entry, value }: Claim) => `${wordsOf(value)} (${entry!.author})`;
@@ -92,9 +88,8 @@ export function placeLines(
         : line;
     const decided = part && decidedBy(standing, part, from!, building, flat);
     if (!decided) return shown;
-    const { layer, entry, conflict = [], overruled = [], besides } = decided;
-    for (const claim of [decided, besides, ...conflict, ...overruled])
-      if (claim?.entry) entries.add(claim.entry);
+    const { layer, entry, conflict = [], besides } = decided;
+    for (const claim of [decided, besides, ...conflict]) if (claim?.entry) entries.add(claim.entry);
     return {
       ...shown,
       from: [
@@ -102,8 +97,10 @@ export function placeLines(
         ...(conflict.length
           ? [`In conflict: ${conflict.map(named).join('; ')}. A person has to decide.`]
           : []),
-        ...(besides ? [`With ${layerWords[besides.layer]}: ${named(besides)}`] : []),
-        ...overruled.map((claim) => `Not taken: ${named(claim)}`),
+        ...(besides ? [`With another entry: ${named(besides)}`] : []),
+        ...(part === 'height' && standing.surveyedM !== undefined
+          ? [`The map has ${standing.surveyedM} m, measured.`]
+          : []),
       ].join('\n'),
       ...(conflict.length && { conflict: true }),
     };
@@ -114,26 +111,46 @@ export function placeLines(
 /** One entry for the card. */
 export interface Note {
   title: string;
-  why: string;
-  evidence: 'an estimate' | Evidence[];
+  /** Who accepted it. */
+  review: string;
+  said: [name: string, text: string][];
   terms: string;
 }
-export const noteOf = (entry: Entry): Note => ({
-  title: [entry.author, entry.date, ...(entry.history.state === 'locked' ? ['locked'] : [])].join(
-    ', ',
-  ),
-  why: entry.why,
-  evidence: hasEvidence(entry) ? (entry.evidence as Evidence[]) : 'an estimate',
-  terms: [
-    `From ${entry.source.replace(/\.$/, '')}. ${entry.licence}.`,
-    ...('building' in entry.affects
-      ? [
-          `Its outline: ${entry.affects.building.outlineSource}, ${entry.affects.building.outlineLicence}.`,
-        ]
-      : []),
-    `Entry ${entry.history.id}.`,
-  ].join(' '),
-});
+const saidNames: Record<keyof Words, string> = {
+  ...{ why: '', method: 'How', evidence: 'Evidence', confidence: 'How sure' },
+};
+export function noteOf(entry: Entry): Note {
+  const { affects, history } = entry;
+  const review = reviewOf(entry);
+  const mark = 'building' in affects ? affects.building : undefined;
+  return {
+    title: [entry.author, entry.date, ...(history.state === 'locked' ? ['locked'] : [])].join(', '),
+    review: !review
+      ? 'Not reviewed yet.'
+      : review.reviewer === 'person'
+        ? `Reviewed by ${review.by}.`
+        : `Reviewed by an AI alone (${review.by}).`,
+    said: (Object.keys(saidNames) as (keyof Words)[]).flatMap((name) => {
+      const text = entry[name];
+      return text ? [[saidNames[name], text] as [string, string]] : [];
+    }),
+    terms: [
+      `From ${entry.source.replace(/\.$/, '')}. ${entry.licence}.`,
+      ...(mark?.outline ? [`Its outline: ${mark.outlineSource}, ${mark.outlineLicence}.`] : []),
+      `Entry ${history.id}.`,
+    ].join(' '),
+  };
+}
+
+/** A text with its web addresses as links. */
+function linked(text: string): (Node | string)[] {
+  return text.split(/(https:\/\/[^\s"'<>)\]]{4,500}[^\s"'<>)\].,;:])/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const link = document.createElement('a');
+    Object.assign(link, { href: part, target: '_blank', rel: 'noopener', textContent: part });
+    return link;
+  });
+}
 
 /** The notes as the card shows them: the texts are anyone's, and go in as text. */
 export function notesOf(entries: readonly Entry[]): HTMLElement[] {
@@ -144,19 +161,15 @@ export function notesOf(entries: readonly Entry[]): HTMLElement[] {
     return p;
   };
   return entries.map((entry) => {
-    const { title, why, evidence, terms } = noteOf(entry);
-    const shown =
-      evidence === 'an estimate'
-        ? [line('', 'An estimate, without evidence.')]
-        : evidence.map(({ what, url, credit }) => {
-            const link = document.createElement('a');
-            if (url) Object.assign(link, { href: url, target: '_blank', rel: 'noopener' });
-            link.textContent = what;
-            return line('', 'Evidence: ', link, ...(credit ? [` (${credit})`] : []));
-          });
+    const { title, review, said, terms } = noteOf(entry);
     const section = document.createElement('section');
     section.className = 'card-entry';
-    section.append(line('card-who', title), line('', why), ...shown, line('card-id', terms));
+    section.append(
+      line('card-who', title),
+      line('', review),
+      ...said.map(([name, text]) => line('', ...(name ? [`${name}: `] : []), ...linked(text))),
+      line('card-id', ...linked(terms)),
+    );
     return section;
   });
 }

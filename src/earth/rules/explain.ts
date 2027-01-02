@@ -34,7 +34,7 @@ export interface Said<T> {
 /** Who decided a value, the first of these layers that had one (src/earth/places), and why. The words
  * are of whoever made the entry or the edit. */
 export interface By extends RuleReason {
-  layer: 'correction' | 'mapped' | 'exception' | 'area' | 'region' | 'generator';
+  layer: 'building' | 'mapped' | 'area' | 'region' | 'generator';
   author?: string;
 }
 export type ExplainedValue = 'heightM' | 'roofShape' | 'roofPitchDeg' | 'roofColour' | 'wallColour';

@@ -1,6 +1,7 @@
 /** Finds the building an entry is about among those of a tile: by its map id, then by where it stands.
  * What is found in no sure way is told, and the entry is not drawn on another building. */
 import { FillRule, areaPaths, intersect, type Paths64 } from 'clipper2-ts';
+import { pointInPolygon } from '../../geo/polyline';
 import { createGeoReference, lonLatToLocal } from '../../geo/projection';
 import type { Vec2 } from '../../geo/vec2';
 import type { ContextAreaFeature } from '../../schema/city';
@@ -34,19 +35,28 @@ const RIVAL = 0.3;
 const REDRAWN = 0.8;
 
 export type Match =
-  | { found: ContextAreaFeature; by: 'ref' | 'osm' | 'overlap'; /** To be told. */ note?: string }
+  | {
+      found: ContextAreaFeature;
+      by: 'ref' | 'osm' | 'overlap' | 'point';
+      /** To be told. */
+      note?: string;
+    }
   | { found?: undefined; note: string };
 
-/** `outline`: the mark's own, in the tile's frame. */
+/** `outline` and `at`: the mark's own, in the tile's frame; one of them is there. */
 export function matchBuilding(
-  mark: BuildingMark,
-  outline: readonly Vec2[],
+  mark: Pick<BuildingMark, 'ref' | 'osm'>,
+  { outline, at }: { outline?: readonly Vec2[]; at?: Vec2 | undefined },
   buildings: readonly ContextAreaFeature[],
 ): Match {
-  const shared = (building: ContextAreaFeature) => overlap(outline, building.rings[0] ?? []);
+  const holds = (ring: readonly Vec2[]) => !!at && pointInPolygon(at, [...ring, ring[0]!]);
+  const shared = ({ rings }: ContextAreaFeature) => {
+    const ring = rings[0] ?? [];
+    return outline ? overlap(outline, ring) : Number(ring.length > 2 && holds(ring));
+  };
   const percent = (part: number) => `${Math.round(part * 100)}%`;
   const ids = [
-    ['ref', (b: ContextAreaFeature) => b.ref === mark.ref],
+    ['ref', (b: ContextAreaFeature) => !!mark.ref && b.ref === mark.ref],
     ['osm', (b: ContextAreaFeature) => !!mark.osm && b.sources?.rings?.source === mark.osm],
   ] as const;
   for (const [by, has] of ids) {
@@ -54,10 +64,12 @@ export function matchBuilding(
     if (named.length !== 1) continue;
     const [found] = named as [ContextAreaFeature];
     const part = shared(found);
-    // An id that the map gave to something elsewhere.
-    if (part === 0) return { note: `its id is now of a building elsewhere (${found.ref})` };
+    // An id that the map gave to something elsewhere, or that was written down wrong.
+    if (part === 0) return { note: `its id is of a building elsewhere (${found.ref})` };
     const notes = [
-      ...(by === 'osm' ? [`found by its OpenStreetMap id; it is now ${found.ref}`] : []),
+      ...(by === 'osm' && mark.ref
+        ? [`found by its OpenStreetMap id; it is now ${found.ref}`]
+        : []),
       ...(part < REDRAWN ? [`its outline was changed: ${percent(part)} is the same`] : []),
     ];
     return { found, by, ...(notes.length && { note: notes.join('; ') }) };
@@ -72,9 +84,14 @@ export function matchBuilding(
     return {
       note: `no building is surely the same: ${near.map((n) => `${n.building.ref} (${percent(n.part)})`).join(', ')}`,
     };
-  return {
-    found: best.building,
-    by: 'overlap',
-    note: `found by its outline alone (${percent(best.part)} the same); it is now ${best.building.ref}`,
-  };
+  const lost = mark.ref || mark.osm ? 'its ids are of no building here; ' : '';
+  return outline
+    ? {
+        ...{ found: best.building, by: 'overlap' },
+        note: `found by its outline alone (${percent(best.part)} the same); it is now ${best.building.ref}`,
+      }
+    : {
+        ...{ found: best.building, by: 'point' },
+        ...(lost && { note: `${lost}found by its point alone: ${best.building.ref}` }),
+      };
 }

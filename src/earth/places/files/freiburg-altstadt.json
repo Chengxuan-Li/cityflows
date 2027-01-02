@@ -1,5 +1,5 @@
 {
-  "format": "earth-place-draft-2",
+  "format": "earth-place-3",
   "name": "Freiburg im Breisgau, Altstadt: Schusterstraße and Salzstraße",
   "area": [
     [7.8522, 47.9937],
@@ -66,13 +66,7 @@
         }
       },
       "why": "Of 68 roofs without mapped shapes at 30–300 m², 42 were readable. I counted 30 gabled, 4 hipped and 8 flat. Colour counts in order were 15/8/8/1/1/1 pitched and 6/2 flat.",
-      "evidence": [
-        {
-          "what": "The 20 cm orthophoto shows paired roof slopes along the streets, hipped ends at several corners and flat roofs among courtyard buildings. Of 42 readable eligible roofs, 34 were pitched and 8 flat. The supplied credit gives 2027, without a separate flight date.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        }
-      ],
+      "evidence": "The 20 cm orthophoto shows paired roof slopes along the streets, hipped ends at several corners and flat roofs among courtyard buildings. Of 42 readable eligible roofs, 34 were pitched and 8 flat. The supplied credit gives 2027, without a separate flight date. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "LGL-BW digital orthophoto of Baden-Württemberg, 20 cm, credited 2027. Building outlines and mapped roof fields from the supplied all.json were used to identify eligible buildings.",
       "licence": "CC0 1.0",
@@ -106,7 +100,7 @@
             "why": "The overhead views provide insufficient evidence for these fields."
           }
         ],
-        "state": "accepted",
+        "state": "replaced",
         "log": [
           {
             "state": "proposed",
@@ -116,8 +110,16 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Shapes and colours compared with the enlarged aerial image, roof by roof"
+          },
+          {
+            "state": "replaced",
+            "by": "Cheng, the owner of the project",
+            "reviewer": "person",
+            "date": "2027-01-02",
+            "why": "The learnt roof colours go back to the region’s."
           }
         ]
       }
@@ -149,37 +151,7 @@
         }
       },
       "why": "Of 14 street buildings, 9 have both heights observed. Subtracting roof rise gives 11.0 m to the eaves for 1 untagged building and a mean of 11.5 m for 8 apartment buildings.",
-      "evidence": [
-        {
-          "what": "Untagged building 36 has both values observed. Its ridge of 15.5 m minus 4.5 m roof rise gives 11.0 m to the eaves. Photographic scaling independently gives 11 m and the official LoD2 lowest eaves are 11.2 m.",
-          "credit": "RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0; heights: LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "Untagged cross-checks with estimated roof rises, in metres. Building 26 gives 18.2 − 7.5 = 10.7, against photographic street eaves of 10.5 and LoD2 lowest eaves of 9.4. Building 31 gives 15.2 − 4.5 = 10.7, against photographic eaves of 11.5 and LoD2 lowest eaves of 8.4. Both lower official values may describe other roof sections.",
-          "credit": "RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0; heights: LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "Apartment buildings with both values observed, showing ridge minus roof rise in metres. Building 18 gives 20.7 − 8.8 = 11.9, building 20 gives 19.5 − 9.0 = 10.5, building 34 gives 18.5 − 4.5 = 14.0 and building 50 gives 17.1 − 4.6 = 12.5. Their official eaves are respectively 11.9, 10.7, 14.0 and 12.5 m.",
-          "credit": "RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Further apartment buildings with both values observed. Building 55 gives 20.4 − 9.5 = 10.9 m, building 56 gives 18.0 − 7.5 = 10.5 m, building 66 gives 13.1 − 3.0 = 10.1 m and building 84 gives 18.4 − 7.0 = 11.4 m. Their official eaves are respectively 11.0, 10.4, 10.1 and 11.3 m.",
-          "credit": "RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Apartment cross-checks with estimated roof rises. Building 41 gives 17.8 − 5.5 = 12.3 m, close to official eaves of 12.2 m. Building 43 gives 17.8 − 5.0 = 12.8 m, close to 12.9 m. Building 49 gives 18.0 − 5.5 = 12.5 m, matching its photographed four-storey frontage. Its official lowest eaves of 8.9 m appear to belong to another roof section.",
-          "credit": "RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The orthophoto locates the 14 inspected buildings along the two street fronts. The polygon follows these rows and excludes the central courtyard group. Comparable uninspected buildings without mapped heights or levels include 2, 9, 21, 40, 54, 60, 67, 76 and 80.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 18 = altstadt-23, 20 = altstadt-24, 26 = altstadt-11, 31 = altstadt-18, 34 = altstadt-26, 36 = altstadt-12, 41 = altstadt-27, 43 = altstadt-14, 49 = altstadt-15, 50 = altstadt-29, 55 = altstadt-20, 56 = altstadt-21, 66 = altstadt-30, 84 = altstadt-17.",
-          "credit": "RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0"
-        }
-      ],
+      "evidence": "Untagged building 36 has both values observed. Its ridge of 15.5 m minus 4.5 m roof rise gives 11.0 m to the eaves. Photographic scaling independently gives 11 m and the official LoD2 lowest eaves are 11.2 m. (RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0; heights: LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) Untagged cross-checks with estimated roof rises, in metres. Building 26 gives 18.2 − 7.5 = 10.7, against photographic street eaves of 10.5 and LoD2 lowest eaves of 9.4. Building 31 gives 15.2 − 4.5 = 10.7, against photographic eaves of 11.5 and LoD2 lowest eaves of 8.4. Both lower official values may describe other roof sections. (RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0; heights: LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) Apartment buildings with both values observed, showing ridge minus roof rise in metres. Building 18 gives 20.7 − 8.8 = 11.9, building 20 gives 19.5 − 9.0 = 10.5, building 34 gives 18.5 − 4.5 = 14.0 and building 50 gives 17.1 − 4.6 = 12.5. Their official eaves are respectively 11.9, 10.7, 14.0 and 12.5 m. (RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0) Further apartment buildings with both values observed. Building 55 gives 20.4 − 9.5 = 10.9 m, building 56 gives 18.0 − 7.5 = 10.5 m, building 66 gives 13.1 − 3.0 = 10.1 m and building 84 gives 18.4 − 7.0 = 11.4 m. Their official eaves are respectively 11.0, 10.4, 10.1 and 11.3 m. (RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0) Apartment cross-checks with estimated roof rises. Building 41 gives 17.8 − 5.5 = 12.3 m, close to official eaves of 12.2 m. Building 43 gives 17.8 − 5.0 = 12.8 m, close to 12.9 m. Building 49 gives 18.0 − 5.5 = 12.5 m, matching its photographed four-storey frontage. Its official lowest eaves of 8.9 m appear to belong to another roof section. (RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0) The orthophoto locates the 14 inspected buildings along the two street fronts. The polygon follows these rows and excludes the central courtyard group. Comparable uninspected buildings without mapped heights or levels include 2, 9, 21, 40, 54, 60, 67, 76 and 80. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/ The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 18 = altstadt-23, 20 = altstadt-24, 26 = altstadt-11, 31 = altstadt-18, 34 = altstadt-26, 36 = altstadt-12, 41 = altstadt-27, 43 = altstadt-14, 49 = altstadt-15, 50 = altstadt-29, 55 = altstadt-20, 56 = altstadt-21, 66 = altstadt-30, 84 = altstadt-17. (RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Street photograph observations and official LoD2 measurements matched to the map outlines and LGL-BW orthophoto credited 2027. Eaves heights calculated from total height minus roof rise.",
       "licence": "CC0 1.0",
@@ -219,6 +191,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it, and its heights compared with the official models of the houses nobody had looked at"
           }
@@ -276,25 +249,7 @@
         }
       },
       "why": "13 of 14 photographed fronts have plaster. Daylight finishes group into 4 ivory, 3 pale green, 3 pink, 1 white, 1 cool grey and 1 yellow. The remaining front is exposed brick.",
-      "evidence": [
-        {
-          "what": "Street photographs show ivory or cream plaster at 18, 20, 26 and 43, averaged to #ede4d4. Pale grey-green or yellow-green plaster at 36, 56 and 66 gives #c9cebb. Salmon, blush and dusty-pink plaster at 31, 34 and 41 gives #e1c6c0. Each frontage contributes once.",
-          "credit": "RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The observed upper walls of 84 are nearly white #f2f1ed, those of 49 cool grey #c8cacc and those of 55 buttery yellow #f5df9b. The photographs distinguish the plaster from dark shopfronts, shutters and contrasting surrounds. Building 50 alone has exposed golden brick.",
-          "credit": "RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The orthophoto identifies the two rows containing 18, 20, 26, 31, 34, 36, 41, 43, 49, 50, 55, 56, 66 and 84. It establishes the street-front scope of the palette. The wall colours come from street photographs.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 18 = altstadt-23, 20 = altstadt-24, 26 = altstadt-11, 31 = altstadt-18, 34 = altstadt-26, 36 = altstadt-12, 41 = altstadt-27, 43 = altstadt-14, 49 = altstadt-15, 50 = altstadt-29, 55 = altstadt-20, 56 = altstadt-21, 66 = altstadt-30, 84 = altstadt-17.",
-          "credit": "RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0"
-        }
-      ],
+      "evidence": "Street photographs show ivory or cream plaster at 18, 20, 26 and 43, averaged to #ede4d4. Pale grey-green or yellow-green plaster at 36, 56 and 66 gives #c9cebb. Salmon, blush and dusty-pink plaster at 31, 34 and 41 gives #e1c6c0. Each frontage contributes once. (RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0) The observed upper walls of 84 are nearly white #f2f1ed, those of 49 cool grey #c8cacc and those of 55 buttery yellow #f5df9b. The photographs distinguish the plaster from dark shopfronts, shutters and contrasting surrounds. Building 50 alone has exposed golden brick. (RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0) The orthophoto identifies the two rows containing 18, 20, 26, 31, 34, 36, 41, 43, 49, 50, 55, 56, 66 and 84. It establishes the street-front scope of the palette. The wall colours come from street photographs. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/ The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 18 = altstadt-23, 20 = altstadt-24, 26 = altstadt-11, 31 = altstadt-18, 34 = altstadt-26, 36 = altstadt-12, 41 = altstadt-27, 43 = altstadt-14, 49 = altstadt-15, 50 = altstadt-29, 55 = altstadt-20, 56 = altstadt-21, 66 = altstadt-30, 84 = altstadt-17. (RicardaH, comstar, thomersch on Mapillary, CC BY-SA 4.0)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Daylight facade descriptions and observed colours matched to the map outlines and LGL-BW orthophoto credited 2027.",
       "licence": "CC0 1.0",
@@ -326,6 +281,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it, and its heights compared with the official models of the houses nobody had looked at"
           }
@@ -365,33 +321,7 @@
         }
       },
       "why": "The cream frontage has three full storeys. The official ridge height is 18.2 m. Its main slopes face approximately north and south, confirming the street-parallel ridge visible in the aerial. A transverse gabled roof represents the principal slopes of the mixed roof.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 18.2 m over the ground, lowest eaves 9.4 m, mixed roof, mean pitch 35.6 degrees, main slopes facing 10 degrees or the opposite. Outline coverage 99%.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. The cream plaster, pink window surrounds, arched passage and projecting upper bay are visible beside the narrower peach frontage.",
-          "url": "https://www.mapillary.com/app/?pKey=824470127325179",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. Three paired windows across the cream section, the glazed upper storey, shopfront and passage establish the floor count and facade division.",
-          "url": "https://www.mapillary.com/app/?pKey=26349229761339785",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The oblique view shows the eastern boundary against the grey neighbour and the complete sequence of three pink-framed window pairs beneath the eaves.",
-          "url": "https://www.mapillary.com/app/?pKey=1544916023252068",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The supplied north-up orthophoto shows two differently illuminated red roof slopes meeting along a street-parallel ridge. The marked footprint occupies the eastern end beside a grey roof. Capture date unspecified.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 18.2 m over the ground, lowest eaves 9.4 m, mixed roof, mean pitch 35.6 degrees, main slopes facing 10 degrees or the opposite. Outline coverage 99%. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. The cream plaster, pink window surrounds, arched passage and projecting upper bay are visible beside the narrower peach frontage. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=824470127325179 3 March 2026. Three paired windows across the cream section, the glazed upper storey, shopfront and passage establish the floor count and facade division. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=26349229761339785 3 March 2026. The oblique view shows the eastern boundary against the grey neighbour and the complete sequence of three pink-framed window pairs beneath the eaves. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1544916023252068 The supplied north-up orthophoto shows two differently illuminated red roof slopes meeting along a street-parallel ridge. The marked footprint occupies the eastern end beside a grey roof. Capture date unspecified. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03, with strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -439,6 +369,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -473,7 +404,7 @@
         }
       },
       "why": "The official 18.2 m ridge and photographic street eaves near 10.5 m imply a 7.7 m rise, rounded to 7.5 m. This leaves 10.7 m for the three photographed storeys. The mixed roof's lowest eaves and mean pitch do not establish the street slope precisely. The covering resembles clay tiles.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03, with strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png. Dimensions from facts.json.",
       "licence": "CC0 1.0",
@@ -509,6 +440,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -545,28 +477,7 @@
         }
       },
       "why": "The photographed three-storey facade measures approximately 11 m to the eaves, agreeing with the official 11.2 m. The official ridge height gives a 4.3 m roof rise, rounded to 4.5 m. Main slopes facing 10° and 190° establish a transverse ridge. The aerial shows predominantly grey roof covering.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 15.5 m over the ground, lowest eaves 11.2 m, mixed roof, mean pitch 25.2°, main slopes facing 10° or the opposite. Outline correspondence 98%.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. Number 39 has a blue-grey shopfront, two pale plaster upper floors with three individually framed windows each, and three dormers above the cornice. The wider view establishes its position between the two distinctive neighbours.",
-          "url": "https://www.mapillary.com/app/?pKey=1246387683598591",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The opposite oblique view shows the three-bay frontage, ground-floor display window and entrances, pale grey-green upper walls and continuous eaves. Perspective correction using the 6.8 m frontage gives approximately 11 m to the eaves.",
-          "url": "https://www.mapillary.com/app/?pKey=1544916023252068",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The supplied 40 m orthophoto shows a narrow, deep plot with a grey central roof area and a reddish strip at the rear. The changes in roof surface run approximately parallel to the street. Capture date unspecified.",
-          "url": "https://www.lgl-bw.de",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 15.5 m over the ground, lowest eaves 11.2 m, mixed roof, mean pitch 25.2°, main slopes facing 10° or the opposite. Outline correspondence 98%. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. Number 39 has a blue-grey shopfront, two pale plaster upper floors with three individually framed windows each, and three dormers above the cornice. The wider view establishes its position between the two distinctive neighbours. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1246387683598591 3 March 2026. The opposite oblique view shows the three-bay frontage, ground-floor display window and entrances, pale grey-green upper walls and continuous eaves. Perspective correction using the 6.8 m frontage gives approximately 11 m to the eaves. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1544916023252068 The supplied 40 m orthophoto shows a narrow, deep plot with a grey central roof area and a reddish strip at the rear. The changes in roof surface run approximately parallel to the street. Capture date unspecified. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photos 1246387683598591 and 1544916023252068, 2026-03-03, including the supplied panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027).",
       "licence": "CC0 1.0",
@@ -606,6 +517,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -636,7 +548,7 @@
         }
       },
       "why": "A transverse gable approximates the two opposed main slopes of the officially classified mixed roof. The house setting reproduces the three separate window bays on each upper floor in the checked drawing.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photos 1246387683598591 and 1544916023252068, 2026-03-03, including the supplied panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027).",
       "licence": "CC0 1.0",
@@ -672,6 +584,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -710,33 +623,7 @@
         }
       },
       "why": "Number 38 has three full storeys and individually framed upper windows. Official LoD2 gives a 17.3 m ridge and 10.0 m eaves. The 7.3 m difference agrees with the 46-degree pitch over the building depth. North-facing and south-facing slopes establish an east-west ridge across the longer axis.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.3 m over the ground, lowest eaves 10.0 m, gabled roof, mean pitch 46.0 degrees, main slopes facing north and south. The model covers 97% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "Photo-1 and its wider strip, 2026-03-03. Building 13 is the narrow three-bay facade immediately right of Zum Deutschen Haus, with a dark shopfront and three dormers.",
-          "url": "https://www.mapillary.com/app/?pKey=1242037637441088",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Photo-2, 2026-03-03. Number 38 is visible beside the left entrance. The nearly frontal view shows the plaster finish, two distinct upper window rows, cornice and three dormers.",
-          "url": "https://www.mapillary.com/app/?pKey=1246387683598591",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Photo-3, 2026-03-03. Confirms the three window axes, pale upper plaster, contrasting shop floor and the position between the green-shuttered house and the projecting windows.",
-          "url": "https://www.mapillary.com/app/?pKey=881337307860238",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The marked orthophoto shows three dormer roofs on the shaded northern slope and a reddish southern slope. The ridge crosses the long axis of the footprint. No separate lower rear wing is apparent. Acquisition date unspecified.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.3 m over the ground, lowest eaves 10.0 m, gabled roof, mean pitch 46.0 degrees, main slopes facing north and south. The model covers 97% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de Photo-1 and its wider strip, 2026-03-03. Building 13 is the narrow three-bay facade immediately right of Zum Deutschen Haus, with a dark shopfront and three dormers. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1242037637441088 Photo-2, 2026-03-03. Number 38 is visible beside the left entrance. The nearly frontal view shows the plaster finish, two distinct upper window rows, cornice and three dormers. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1246387683598591 Photo-3, 2026-03-03. Confirms the three window axes, pale upper plaster, contrasting shop floor and the position between the green-shuttered house and the projecting windows. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=881337307860238 The marked orthophoto shows three dormer roofs on the shaded northern slope and a reddish southern slope. The ridge crosses the long axis of the footprint. No separate lower rear wing is apparent. Acquisition date unspecified. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025 (LGL-BW), photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg (RicardaH, Mapillary, 2026-03-03), aerial.png and aerial-marked.png (LGL-BW, 2027), facts.json",
       "licence": "CC0 1.0",
@@ -788,6 +675,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -817,7 +705,7 @@
         }
       },
       "why": "The reddish covering on the southern slope and the steep pitched roof suggest clay roof tiles. Individual tiles cannot be resolved in the supplied images.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025 (LGL-BW), photo-1.jpg, photo-2.jpg, photo-3.jpg and strip.jpg (RicardaH, Mapillary, 2026-03-03), aerial.png and aerial-marked.png (LGL-BW, 2027), facts.json",
       "licence": "CC0 1.0",
@@ -845,6 +733,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -882,28 +771,7 @@
         }
       },
       "why": "The photographs show three full storeys of cream plaster with individual shuttered windows. The official model establishes the ridge height and confirms a gabled roof with its ridge across the longer axis of the outline.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.8 m over the ground, lowest eaves 12.9 m, gabled roof, mean pitch 32.0 degrees, main slopes facing 10 degrees and its opposite. The model matches 96% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "Street photograph of 2026-03-03. The cream house with green shutters and a hanging lantern is immediately to the right of La Casa Latina. Two upper window rows and the street-facing eaves are visible.",
-          "url": "https://www.mapillary.com/app/?pKey=1402541707799929",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Street photograph of 2026-03-03. Zum Deutschen Haus has three bays, pale plaster, pink surrounds, a left-hand entrance and two dormers. The adjoining grey house has three dormers.",
-          "url": "https://www.mapillary.com/app/?pKey=1242037637441088",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Digital orthophoto, 20 cm resolution, supplied with 2027 attribution. The outlined narrow roof has two street-side dormers, a ridge across the long axis and a muted red rear slope. The roof immediately west has three dormers.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.8 m over the ground, lowest eaves 12.9 m, gabled roof, mean pitch 32.0 degrees, main slopes facing 10 degrees and its opposite. The model matches 96% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de Street photograph of 2026-03-03. The cream house with green shutters and a hanging lantern is immediately to the right of La Casa Latina. Two upper window rows and the street-facing eaves are visible. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1402541707799929 Street photograph of 2026-03-03. Zum Deutschen Haus has three bays, pale plaster, pink surrounds, a left-hand entrance and two dormers. The adjoining grey house has three dormers. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1242037637441088 Digital orthophoto, 20 cm resolution, supplied with 2027 attribution. The outlined narrow roof has two street-side dormers, a ridge across the long axis and a muted red rear slope. The roof immediately west has three dormers. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH Mapillary photos 1402541707799929 and 1242037637441088, 2026-03-03, including the supplied panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027).",
       "licence": "CC0 1.0",
@@ -947,6 +815,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -977,7 +846,7 @@
         }
       },
       "why": "The official ridge and lowest eaves differ by 4.9 m. The measured pitch and building depth independently suggest 4.5–4.9 m. A 5 m roof is the closest half-metre estimate. The photographs leave uncertainty over the street eaves and show a reddish covering consistent with tiles.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH Mapillary photos 1402541707799929 and 1242037637441088, 2026-03-03, including the supplied panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027).",
       "licence": "CC0 1.0",
@@ -1013,6 +882,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1049,28 +919,7 @@
         }
       },
       "why": "The grey three-bay frontage has three rows of separate windows above a shop, consistent with the mapped apartments kind. The official model establishes the ridge height and north-south slopes. A transverse gabled roof represents the principal roof planes visible in the aerial.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 18.0 m over the ground, lowest eaves 8.9 m, mixed roof, mean pitch 49.5 degrees, principal slopes facing 0 degrees or the opposite. The model covers 96% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. The grey frontage has three vertically aligned rows of windows beneath straight eaves. The wider view shows its red-framed shop between the green shopfront and the green-shuttered house.",
-          "url": "https://www.mapillary.com/app/?pKey=1341170397772336",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The more frontal view shows three bays, smaller top-floor windows, smooth light-grey render, pale surrounds and a red shop fascia. The adjoining house on the left has paired windows.",
-          "url": "https://www.mapillary.com/app/?pKey=1402541707799929",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The marked 5.2 m frontage occupies the western of two adjoining roofs with broad pale northern sections. The boundary between shaded and reddish slopes runs approximately east-west, parallel to the street. Acquisition date unspecified.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 18.0 m over the ground, lowest eaves 8.9 m, mixed roof, mean pitch 49.5 degrees, principal slopes facing 0 degrees or the opposite. The model covers 96% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. The grey frontage has three vertically aligned rows of windows beneath straight eaves. The wider view shows its red-framed shop between the green shopfront and the green-shuttered house. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1341170397772336 3 March 2026. The more frontal view shows three bays, smaller top-floor windows, smooth light-grey render, pale surrounds and a red shop fascia. The adjoining house on the left has paired windows. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1402541707799929 The marked 5.2 m frontage occupies the western of two adjoining roofs with broad pale northern sections. The boundary between shaded and reddish slopes runs approximately east-west, parallel to the street. Acquisition date unspecified. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photo-1.jpg and photo-2.jpg, 2026-03-03, including strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png. Mapped building kind and frontage from facts.json.",
       "licence": "CC0 1.0",
@@ -1114,6 +963,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1144,7 +994,7 @@
         }
       },
       "why": "The official 18 m ridge minus the photographically estimated 12.5 m street eaves gives a 5.5 m effective rise. The mixed roof has lower eaves elsewhere and cannot be represented exactly by one gable. The reddish rear covering resembles clay tiles.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photo-1.jpg and photo-2.jpg, 2026-03-03, with strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png. Frontage and depth from facts.json.",
       "licence": "CC0 1.0",
@@ -1180,6 +1030,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1217,28 +1068,7 @@
         }
       },
       "why": "The photographs show four storeys of pale render. LoD2 gives a 17.1 m ridge and north-south slopes. Its 34.9-degree pitch over the mapped depth implies a 4.5 m roof rise, consistent with the photographed street eaves. A transverse gable represents the principal roof planes.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.1 m over the ground, lowest eaves 8.0 m, mixed roof, mean pitch 34.9 degrees and main slopes facing 0 degrees or the opposite. The model covers 98% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. The wider view from this position shows the Isele shop, three pink-trimmed window bays and the adjoining two-bay shop. The upward view shows the right-hand part of the frontage and its cornice.",
-          "url": "https://www.mapillary.com/app/?pKey=1955557985352867",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The oblique view shows the three upper window rows, smooth pale render, pink surrounds, horizontal band and projecting eaves above the grey shop fascia.",
-          "url": "https://www.mapillary.com/app/?pKey=1341170397772336",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The marked aerial shows the wider of two adjoining roofs with broad pale street-side features, a ridge running approximately east-west and a reddish rear slope.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.1 m over the ground, lowest eaves 8.0 m, mixed roof, mean pitch 34.9 degrees and main slopes facing 0 degrees or the opposite. The model covers 98% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. The wider view from this position shows the Isele shop, three pink-trimmed window bays and the adjoining two-bay shop. The upward view shows the right-hand part of the frontage and its cornice. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1955557985352867 3 March 2026. The oblique view shows the three upper window rows, smooth pale render, pink surrounds, horizontal band and projecting eaves above the grey shop fascia. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1341170397772336 The marked aerial shows the wider of two adjoining roofs with broad pale street-side features, a ridge running approximately east-west and a reddish rear slope. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photo-1.jpg and photo-2.jpg, 2026-03-03, and strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png (2027). Building classification and dimensions from facts.json.",
       "licence": "CC0 1.0",
@@ -1287,6 +1117,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1316,7 +1147,7 @@
         }
       },
       "why": "The reddish covering on the better illuminated rear roof slope and the measured pitch suggest clay roof tiles. Individual tiles cannot be resolved in the supplied aerial.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH, Mapillary photo-1.jpg and photo-2.jpg, 2026-03-03, and strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png (2027).",
       "licence": "CC0 1.0",
@@ -1348,6 +1179,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1388,33 +1220,7 @@
         }
       },
       "why": "LoD2 establishes the 18.4 m ridge and supports a 7 m roof above three full storeys. Its principal slopes face approximately north and south, putting the ridge along the long frontage. A hipped roof best represents the photographed street corner of the mixed roof.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 18.4 m over the ground, lowest eaves 11.3 m over the ground, 100% outline coverage, mixed roof, mean pitch 57.0°, principal slopes facing 10° or the opposite. The 7.1 m difference supports a rounded roof rise of 7 m.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. The white corner house has two upper window rows, stacked balconies, a long return with individual windows and a dark Clarks fascia wrapping around the corner.",
-          "url": "https://www.mapillary.com/app/?pKey=909046408671739",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "20 February 2026. The frontage beside the lilac house shows the glazed shop at pavement level, two balcony floors, smooth pale plaster and the painted inscription above the fascia.",
-          "url": "https://www.mapillary.com/app/?pKey=1435342934937872",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The near-frontal view shows two upper bays, continuous horizontal eaves across the short frontage, a broad glazed attic dormer and the roof falling away towards the right corner.",
-          "url": "https://www.mapillary.com/app/?pKey=2273320899860314",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The 20 cm orthophoto shows the long roof running roughly east–west, a diagonal hip towards the northeast street corner, a broad dormer on the east slope and muted red-brown covering on the illuminated slope. Capture date not supplied.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 18.4 m over the ground, lowest eaves 11.3 m over the ground, 100% outline coverage, mixed roof, mean pitch 57.0°, principal slopes facing 10° or the opposite. The 7.1 m difference supports a rounded roof rise of 7 m. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. The white corner house has two upper window rows, stacked balconies, a long return with individual windows and a dark Clarks fascia wrapping around the corner. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=909046408671739 20 February 2026. The frontage beside the lilac house shows the glazed shop at pavement level, two balcony floors, smooth pale plaster and the painted inscription above the fascia. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1435342934937872 3 March 2026. The near-frontal view shows two upper bays, continuous horizontal eaves across the short frontage, a broad glazed attic dormer and the roof falling away towards the right corner. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2273320899860314 The 20 cm orthophoto shows the long roof running roughly east–west, a diagonal hip towards the northeast street corner, a broad dormer on the east slope and muted red-brown covering on the illuminated slope. Capture date not supplied. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), dl-de/by-2-0; RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, February–March 2026, CC BY-SA 4.0; LGL-BW 20 cm digital orthophoto, aerial.png and aerial-marked.png (2027), dl-de/by-2-0.",
       "licence": "CC0 1.0",
@@ -1462,6 +1268,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1493,7 +1300,7 @@
         }
       },
       "why": "The muted reddish brown covering on the illuminated aerial slope and the steep roof geometry suggest clay roof tiles. Individual tiles cannot be resolved, and the official geometry does not establish the covering material.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), dl-de/by-2-0; RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, February–March 2026, CC BY-SA 4.0; LGL-BW 20 cm digital orthophoto, aerial.png and aerial-marked.png (2027), dl-de/by-2-0.",
       "licence": "CC0 1.0",
@@ -1521,6 +1328,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1559,33 +1367,7 @@
         }
       },
       "why": "The official model establishes the ridge height and north–south slope directions. The photographs show four full storeys, pink plaster and an east-facing gable. A transverse gabled roof represents the principal form of the mixed roof.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 15.2 m over the ground, lowest eaves 8.4 m, mixed roof, mean pitch 41.9°, main slopes facing 0° or the opposite. The model covers 95% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. The pink building on the left of the alley shows the east gable, irregular roof shoulder, upper window rows, attic opening, shop windows and arched side entrance.",
-          "url": "https://www.mapillary.com/app/?pKey=881337307860238",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. Close view of the pink plaster corner, Leder Rees entrance, striped awning and shuttered windows. The green-shuttered building stands separately across the alley.",
-          "url": "https://www.mapillary.com/app/?pKey=1246387683598591",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The south elevation shows the shop, paired shuttered windows on the floors above, part of the uppermost row, the wall finish and the matching hanging sign.",
-          "url": "https://www.mapillary.com/app/?pKey=1544916023252068",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Official 20 cm orthophoto, supplied with 2027 attribution. The 10 m street front ends at the alley on the east. The roof has a reddish central area and a contrasting grey southern section.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 15.2 m over the ground, lowest eaves 8.4 m, mixed roof, mean pitch 41.9°, main slopes facing 0° or the opposite. The model covers 95% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. The pink building on the left of the alley shows the east gable, irregular roof shoulder, upper window rows, attic opening, shop windows and arched side entrance. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=881337307860238 3 March 2026. Close view of the pink plaster corner, Leder Rees entrance, striped awning and shuttered windows. The green-shuttered building stands separately across the alley. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1246387683598591 3 March 2026. The south elevation shows the shop, paired shuttered windows on the floors above, part of the uppermost row, the wall finish and the matching hanging sign. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1544916023252068 Official 20 cm orthophoto, supplied with 2027 attribution. The 10 m street front ends at the alley on the east. The roof has a reddish central area and a contrasting grey southern section. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, 3 March 2026, photos 881337307860238, 1246387683598591 and 1544916023252068. LGL-BW (2027), Digital orthophoto of Baden-Württemberg, 20 cm.",
       "licence": "CC0 1.0",
@@ -1630,6 +1412,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1662,7 +1445,7 @@
         }
       },
       "why": "A 4.5 m rise leaves 10.7 m for the four full street-facing storeys. The photographed roof shoulder shortens the southern pitched section, consistent with a steeper local slope than the simplified full-span gable. The reddish covering suggests clay tiles.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, 3 March 2026, photos 881337307860238, 1246387683598591 and 1544916023252068. LGL-BW (2027), Digital orthophoto of Baden-Württemberg, 20 cm.",
       "licence": "CC0 1.0",
@@ -1699,6 +1482,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1741,33 +1525,7 @@
         }
       },
       "why": "The shops share one pale plaster upper storey. Official ridge and eaves heights give a 3.7 m rise, consistent with the aerial roof run and 36-degree pitch. The main ridge crosses the longer north-south sides. A hipped roof represents the exposed western end.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 10.8 m over the ground, lowest eaves 7.1 m, mixed roof, mean pitch 36.0 degrees, main slopes facing 10 and 190 degrees. The model covers 97% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. Hut-Dickten has one row of shuttered upper windows above the display windows, pale plaster walls and deep eaves.",
-          "url": "https://www.mapillary.com/app/?pKey=1402541707799929",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The projecting Hut-Dickten sign marks the transition from the brown shopfront to the neighbouring yellow clothing shop.",
-          "url": "https://www.mapillary.com/app/?pKey=1341170397772336",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The view from the west shows the corner return and continuous low eaves over both shops, followed by a taller yellow building.",
-          "url": "https://www.mapillary.com/app/?pKey=1246387683598591",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The 20 cm orthophoto shows the red-brown street-facing roof slope, three dormers, a ridge approximately parallel to the south frontage, a western hip and roughly 5 m of horizontal run between the ridge and southern eaves.",
-          "url": "https://www.lgl-bw.de",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 10.8 m over the ground, lowest eaves 7.1 m, mixed roof, mean pitch 36.0 degrees, main slopes facing 10 and 190 degrees. The model covers 97% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. Hut-Dickten has one row of shuttered upper windows above the display windows, pale plaster walls and deep eaves. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1402541707799929 3 March 2026. The projecting Hut-Dickten sign marks the transition from the brown shopfront to the neighbouring yellow clothing shop. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1341170397772336 3 March 2026. The view from the west shows the corner return and continuous low eaves over both shops, followed by a taller yellow building. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1246387683598591 The 20 cm orthophoto shows the red-brown street-facing roof slope, three dormers, a ridge approximately parallel to the south frontage, a western hip and roughly 5 m of horizontal run between the ridge and southern eaves. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03, and panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027), aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -1816,6 +1574,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1852,7 +1611,7 @@
         }
       },
       "why": "The red-brown covering, pitched roof and single row of three dormers suggest roof tiles and one attic level. The official dimensions are compatible with that arrangement.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03, and panorama strip. LGL-BW digital orthophoto of Baden-Württemberg, 20 cm (2027), aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -1885,6 +1644,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -1922,33 +1682,7 @@
         }
       },
       "why": "Two window rows rise above the shop. The official ridge and lowest eaves differ by 9.4 m, consistent with three tall storeys and a 47-degree roof over half the building depth. The main slopes face approximately north and south, placing the ridge across the long outline.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 20.4 m over the ground, lowest eaves 11.0 m, mixed roof, mean pitch 47.0 degrees, main slopes facing 10 degrees and the opposite direction. The model matches 97% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. The yellow COLINE frontage beside Hut Dickten, two upper window rows with shutters, smooth painted walls and the eave above.",
-          "url": "https://www.mapillary.com/app/?pKey=1402541707799929",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The glazed shop entrance, display windows and striped awning extending to the boundary with the next pale facade.",
-          "url": "https://www.mapillary.com/app/?pKey=1341170397772336",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The eastern end of the yellow shop and its junction with the neighbouring arched door and windows.",
-          "url": "https://www.mapillary.com/app/?pKey=1955557985352867",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The marked 7 m wide building has a reddish street-facing roof slope spanning the frontage, a transverse ridge and a dark rear slope. The neighbouring roofs have different widths and roof openings.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 20.4 m over the ground, lowest eaves 11.0 m, mixed roof, mean pitch 47.0 degrees, main slopes facing 10 degrees and the opposite direction. The model matches 97% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. The yellow COLINE frontage beside Hut Dickten, two upper window rows with shutters, smooth painted walls and the eave above. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1402541707799929 3 March 2026. The glazed shop entrance, display windows and striped awning extending to the boundary with the next pale facade. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1341170397772336 3 March 2026. The eastern end of the yellow shop and its junction with the neighbouring arched door and windows. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1955557985352867 The marked 7 m wide building has a reddish street-facing roof slope spanning the frontage, a transverse ridge and a dark rear slope. The neighbouring roofs have different widths and roof openings. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027); RicardaH, Mapillary photos 1402541707799929, 1341170397772336 and 1955557985352867, 2026-03-03, including the panorama strip; LGL-BW (2027) 20 cm orthophoto, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2000,6 +1734,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2031,7 +1766,7 @@
         }
       },
       "why": "The reddish covering resembles clay tiles. Two staggered tiers of apparent roof openings and the substantial roof rise suggest two attic levels.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027); RicardaH, Mapillary photos 1402541707799929, 1341170397772336 and 1955557985352867, 2026-03-03, including the panorama strip; LGL-BW (2027) 20 cm orthophoto, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2059,6 +1794,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2097,28 +1833,7 @@
         }
       },
       "why": "The photos show three storeys and grey-green plaster. The official ridge and eaves differ by 7.4 m, matching the rise calculated from the 45.5° pitch and building depth. Eaves at 10.4 m accommodate the three visible storeys. The slope directions place the ridge across the longer footprint axis.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.8 m over the ground, lowest eaves 10.4 m, gabled roof, mean pitch 45.5°, main slopes facing 20° and 200°. The model covers 95% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "Street view, 2026-03-03. The grey-green facade ends at the blue neighbour. Four arched ground-floor openings, dark woodwork, white surrounds and separate shuttered windows above.",
-          "url": "https://www.mapillary.com/app/?pKey=2419144285178440",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Two upward views from the same panorama, 2026-03-03. Two full rows of shuttered windows above the shop moulding, continuous eaves and the boundary with the yellow house on the left.",
-          "url": "https://www.mapillary.com/app/?pKey=1537367967351303",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The 20 cm orthophoto shows the marked building's muted reddish-brown street-facing roof slope and a ridge running approximately parallel to the street, across the longer footprint axis.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.8 m over the ground, lowest eaves 10.4 m, gabled roof, mean pitch 45.5°, main slopes facing 20° and 200°. The model covers 95% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de Street view, 2026-03-03. The grey-green facade ends at the blue neighbour. Four arched ground-floor openings, dark woodwork, white surrounds and separate shuttered windows above. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2419144285178440 Two upward views from the same panorama, 2026-03-03. Two full rows of shuttered windows above the shop moulding, continuous eaves and the boundary with the yellow house on the left. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1537367967351303 The 20 cm orthophoto shows the marked building's muted reddish-brown street-facing roof slope and a ridge running approximately parallel to the street, across the longer footprint axis. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03. LGL-BW digital orthophoto, aerial.png and aerial-marked.png. Supplied OpenStreetMap and Overture building facts.",
       "licence": "CC0 1.0",
@@ -2163,6 +1878,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2193,7 +1909,7 @@
         }
       },
       "why": "The weathered reddish-brown covering resembles clay roof tiles. Individual tiles are unresolved in the aerial, and the supplied official model information establishes geometry without identifying the covering.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03. LGL-BW digital orthophoto, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2222,6 +1938,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2263,28 +1980,7 @@
         }
       },
       "why": "The photographs show two upper window rows above the arched shop. The dominant LoD2 gable rises 5.9 m above 10.5 m eaves, consistent with three full storeys. Its slopes face 10° and 190°, placing the ridge parallel to the street and across the long footprint.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 16.4 m over the ground, lowest eaves 10.5 m, gabled roof covering 54% of the outline, mean pitch 42.6°, principal slopes facing 10° and 190°. The other sections have mixed and flat roofs.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "On 2026-03-03 the pale house immediately right of the blue neighbour shows two upper window rows with red surrounds above the arched shop and glass canopy.",
-          "url": "https://www.mapillary.com/app/?pKey=1405458147544123",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Two views from 2026-03-03 show the glazed shoe shop, successive round sandstone arches, pale rendered wall and continuous canopy with projecting metal supports.",
-          "url": "https://www.mapillary.com/app/?pKey=910797611665237",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The supplied 20 cm orthophoto shows an orange-red street-facing roof slope across the marked 8.5 m frontage. The principal ridge follows the street, with different roof surfaces behind.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 16.4 m over the ground, lowest eaves 10.5 m, gabled roof covering 54% of the outline, mean pitch 42.6°, principal slopes facing 10° and 190°. The other sections have mixed and flat roofs. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de On 2026-03-03 the pale house immediately right of the blue neighbour shows two upper window rows with red surrounds above the arched shop and glass canopy. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1405458147544123 Two views from 2026-03-03 show the glazed shoe shop, successive round sandstone arches, pale rendered wall and continuous canopy with projecting metal supports. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=910797611665237 The supplied 20 cm orthophoto shows an orange-red street-facing roof slope across the marked 8.5 m frontage. The principal ridge follows the street, with different roof surfaces behind. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03. LGL-BW digital orthophoto aerial.png and aerial-marked.png (2027).",
       "licence": "CC0 1.0",
@@ -2332,6 +2028,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2366,7 +2063,7 @@
         }
       },
       "why": "The orange-red covering on the steep principal roof is consistent with terracotta tiles. Individual tiles cannot be resolved confidently in the supplied aerial.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03. LGL-BW digital orthophoto aerial.png and aerial-marked.png (2027). Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027).",
       "licence": "CC0 1.0",
@@ -2394,6 +2091,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2431,28 +2129,7 @@
         }
       },
       "why": "Number 33 has three storeys of cream plaster beneath a red gabled roof. The official ridge and eaves give an 8.8 m rise, consistent with the measured pitch over the building depth. The main slopes face approximately north-northeast and south-southwest, placing the ridge parallel to the street.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 20.7 m over the ground, lowest eaves 11.9 m, gabled roof, mean pitch 50.5 degrees, main slopes facing 20 degrees and 200 degrees. Coverage is 100% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "Street photograph of 3 March 2026 showing the Mephisto frontage, recessed entrance numbered 33, ivory plaster, projecting window trim and the boundary with the green neighbouring house.",
-          "url": "https://www.mapillary.com/app/?pKey=2137556567000931",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Reverse oblique view of 3 March 2026. The cream frontage and upper windows are visible left of the downpipe. The entrance numbered 35 and black shop sign belong to the adjoining building.",
-          "url": "https://www.mapillary.com/app/?pKey=924122210018205",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Digital orthophoto, 20 cm resolution. The outlined narrow roof has a terracotta-red front slope, three apparent dormers and a transverse ridge about halfway through the building depth. Capture date unspecified.",
-          "url": "https://www.lgl-bw.de",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 20.7 m over the ground, lowest eaves 11.9 m, gabled roof, mean pitch 50.5 degrees, main slopes facing 20 degrees and 200 degrees. Coverage is 100% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de Street photograph of 3 March 2026 showing the Mephisto frontage, recessed entrance numbered 33, ivory plaster, projecting window trim and the boundary with the green neighbouring house. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2137556567000931 Reverse oblique view of 3 March 2026. The cream frontage and upper windows are visible left of the downpipe. The entrance numbered 35 and black shop sign belong to the adjoining building. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=924122210018205 Digital orthophoto, 20 cm resolution. The outlined narrow roof has a terracotta-red front slope, three apparent dormers and a transverse ridge about halfway through the building depth. Capture date unspecified. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW. RicardaH on Mapillary, photo-1.jpg and photo-2.jpg, 2026-03-03, and strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png. Supplied OpenStreetMap and Overture Maps building facts.",
       "licence": "CC0 1.0",
@@ -2504,6 +2181,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2533,7 +2211,7 @@
         }
       },
       "why": "The muted terracotta colour and appearance of the steep street-facing slope suggest clay roof tiles. Individual tiles cannot be resolved confidently in the orthophoto.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW. RicardaH on Mapillary, photo-1.jpg and photo-2.jpg, 2026-03-03, and strip.jpg. LGL-BW digital orthophoto, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2565,6 +2243,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2600,33 +2279,7 @@
         }
       },
       "why": "The official ridge and eaves heights agree with the three photographed storeys and a steep roof spanning the narrow dimension. The principal slopes face the long side walls. The street façade is ivory plaster and the visible roof covering is terracotta red.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 19.5 m over the ground, lowest eaves 10.7 m, mixed roof, mean pitch 66.0°, principal slopes facing 110° or the opposite. Outline overlap 98%. The 8.8 m roof rise rounds to 9 m.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "Street view, 2026-03-03. The ivory façade above the dark shop window has two upper window rows, ornamental surrounds and a deep horizontal shop cornice. The downpipe marks its left boundary.",
-          "url": "https://www.mapillary.com/app/?pKey=930685726095751",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Reverse street view, 2026-03-03. The ivory house beyond the lantern has three upper window bays beneath a continuous street-facing eave. The green house with the black shop awning is immediately beside it.",
-          "url": "https://www.mapillary.com/app/?pKey=924122210018205",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Oblique street view, 2026-03-03. The downpipe and adjoining pilasters separate the illuminated shoe shop from the grey-framed frontage and ornate ivory upper wall on the right.",
-          "url": "https://www.mapillary.com/app/?pKey=808690214901444",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Digital orthophoto, 20 cm resolution. The marked footprint contains a reddish street-facing roof section with small openings. A wider grey roof adjoins it to the east.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 19.5 m over the ground, lowest eaves 10.7 m, mixed roof, mean pitch 66.0°, principal slopes facing 110° or the opposite. Outline overlap 98%. The 8.8 m roof rise rounds to 9 m. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de Street view, 2026-03-03. The ivory façade above the dark shop window has two upper window rows, ornamental surrounds and a deep horizontal shop cornice. The downpipe marks its left boundary. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=930685726095751 Reverse street view, 2026-03-03. The ivory house beyond the lantern has three upper window bays beneath a continuous street-facing eave. The green house with the black shop awning is immediately beside it. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=924122210018205 Oblique street view, 2026-03-03. The downpipe and adjoining pilasters separate the illuminated shoe shop from the grey-framed frontage and ornate ivory upper wall on the right. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=808690214901444 Digital orthophoto, 20 cm resolution. The marked footprint contains a reddish street-facing roof section with small openings. A wider grey roof adjoins it to the east. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), https://opengeodata.lgl-bw.de. RicardaH on Mapillary, photos 1–3 of 2026-03-03 and street strip. LGL-BW (2027) Digital orthophoto of Baden-Württemberg, 20 cm, www.lgl-bw.de.",
       "licence": "CC0 1.0",
@@ -2666,6 +2319,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2696,7 +2350,7 @@
         }
       },
       "why": "A longitudinal hipped roof approximates the official mixed roof while retaining the photographed horizontal street eave and the aerial's sloping red street-facing section. The colour and appearance suggest clay roof tiles.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), https://opengeodata.lgl-bw.de. RicardaH on Mapillary, photos 1–3 of 2026-03-03 and street strip. LGL-BW (2027) Digital orthophoto of Baden-Württemberg, 20 cm, www.lgl-bw.de.",
       "licence": "CC0 1.0",
@@ -2728,6 +2382,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2763,33 +2418,7 @@
         }
       },
       "why": "The photographs show three storeys of pale plaster beneath continuous street eaves. LoD2 establishes the 17.8 m ridge and gabled roof. Its slopes face 20 and 200 degrees, placing the ridge parallel to the street and across the longer footprint axis.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.8 m over the ground, lowest eaves 8.4 m, gabled roof, mean pitch 45.3 degrees, main slopes facing 20 degrees and the opposite direction. The model matches 100% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. Blaue Lilie shop window, pale plaster, moulded surrounds and the right-hand boundary with the darker neighbouring building.",
-          "url": "https://www.mapillary.com/app/?pKey=2115287449238377",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. Oblique view along the frontage showing the two upper storeys, repeated individual windows, continuous cornice and horizontal eaves.",
-          "url": "https://www.mapillary.com/app/?pKey=930685726095751",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. Numbers 37 and 39 on the pier beside Blaue Lilie, the recessed entrance, decorated upper windows and a small roof dormer above the eaves.",
-          "url": "https://www.mapillary.com/app/?pKey=1289471889662680",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The 20 cm orthophoto shows a grey pitched roof between the reddish roof to the west and the adjoining roof to the east. Small projections line the street-facing slope. The marked footprint identifies the 13.1 m frontage.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.8 m over the ground, lowest eaves 8.4 m, gabled roof, mean pitch 45.3 degrees, main slopes facing 20 degrees and the opposite direction. The model matches 100% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. Blaue Lilie shop window, pale plaster, moulded surrounds and the right-hand boundary with the darker neighbouring building. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2115287449238377 3 March 2026. Oblique view along the frontage showing the two upper storeys, repeated individual windows, continuous cornice and horizontal eaves. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=930685726095751 3 March 2026. Numbers 37 and 39 on the pier beside Blaue Lilie, the recessed entrance, decorated upper windows and a small roof dormer above the eaves. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1289471889662680 The 20 cm orthophoto shows a grey pitched roof between the reddish roof to the west and the adjoining roof to the east. Small projections line the street-facing slope. The marked footprint identifies the 13.1 m frontage. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW. Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, RicardaH, 2026-03-03, with strip.jpg and the LGL-BW 20 cm orthophoto aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2837,6 +2466,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2866,7 +2496,7 @@
         }
       },
       "why": "The mean projected depth is about 15.6 m. A 7.8 m run at the official 45.3 degree pitch gives about 8 m of rise. This leaves 9.8 m for the three visible storeys. The official minimum eaves height does not identify the street eaves.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW. Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, RicardaH, 2026-03-03, with strip.jpg, aerial.png, aerial-marked.png and the footprint dimensions in facts.json.",
       "licence": "CC0 1.0",
@@ -2898,6 +2528,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -2935,33 +2566,7 @@
         }
       },
       "why": "The official model gives an 18.5 m ridge and 14 m lowest eaves, consistent with four photographed storeys and a 4.5 m roof rise. Its north-south slopes confirm an east-west ridge. A transverse gabled roof best represents the principal roof planes within the available shapes. Pale plaster dominates the facade.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 18.5 m over the ground, lowest eaves 14.0 m, covering 96% of the outline. Roof type other, mean pitch 29.6°, principal slopes facing 0° and the opposite direction. The resulting ridge runs east-west.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. Musicus, entrance 41 and the edge of Marc Cain beneath continuous pale plaster, individually framed windows and three upper rows. The accompanying panoramic strip establishes the frontage sequence.",
-          "url": "https://www.mapillary.com/app/?pKey=1148655423949020",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The opposite angle over Marc Cain shows the same inscription, ornamental window heads, three upper storeys and a projecting continuous eaves line. The floor proportions support an approximately 14 m facade.",
-          "url": "https://www.mapillary.com/app/?pKey=1237554335211603",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "21 May 2014. The matching Marc Cain frontage at the right edge, with its grey shop surround and low ventilation grilles, corroborates the western end of the frontage and its position along the tram street.",
-          "url": "https://www.mapillary.com/app/?pKey=150550387072675",
-          "credit": "comstar on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The 40 m aerial and marked outline show a grey street-facing roof plane with three regularly spaced projections and a transverse roof line behind them. The grey roof continues east beyond the outline. The supplied map record gives apartments, four levels and a gabled roof.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 18.5 m over the ground, lowest eaves 14.0 m, covering 96% of the outline. Roof type other, mean pitch 29.6°, principal slopes facing 0° and the opposite direction. The resulting ridge runs east-west. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. Musicus, entrance 41 and the edge of Marc Cain beneath continuous pale plaster, individually framed windows and three upper rows. The accompanying panoramic strip establishes the frontage sequence. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1148655423949020 3 March 2026. The opposite angle over Marc Cain shows the same inscription, ornamental window heads, three upper storeys and a projecting continuous eaves line. The floor proportions support an approximately 14 m facade. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1237554335211603 21 May 2014. The matching Marc Cain frontage at the right edge, with its grey shop surround and low ventilation grilles, corroborates the western end of the frontage and its position along the tram street. (comstar on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=150550387072675 The 40 m aerial and marked outline show a grey street-facing roof plane with three regularly spaced projections and a transverse roof line behind them. The grey roof continues east beyond the outline. The supplied map record gives apartments, four levels and a gabled roof. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), https://opengeodata.lgl-bw.de. Mapillary photos 1148655423949020, 1237554335211603 and 150550387072675, panoramic strip from photo 1, LGL-BW digital orthophoto 20 cm (2027), supplied OpenStreetMap building record through Overture Maps.",
       "licence": "CC0 1.0",
@@ -3009,6 +2614,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3038,7 +2644,7 @@
         }
       },
       "why": "Grey roof tiles remain a plausible covering for the pitched roof. The aerial establishes the colour but lacks sufficient detail to distinguish tiles confidently from slate or another grey covering.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027), https://opengeodata.lgl-bw.de. Mapillary photos 1148655423949020, 1237554335211603 and 150550387072675, panoramic strip from photo 1 and LGL-BW digital orthophoto 20 cm (2027).",
       "licence": "CC0 1.0",
@@ -3066,6 +2672,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3104,23 +2711,7 @@
         }
       },
       "why": "The Musicus display has two visible upper window rows in pink plaster. The official model establishes the ridge height and predominantly east-west facing roof slopes, placing the principal ridge along the longer axis of the footprint.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.8 m over the ground, lowest eaves 12.2 m, mixed roof, mean pitch 47.0 degrees and main slopes facing 100 degrees or the opposite. The model covers 97% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. The Musicus guitar display, pink plaster, two upper window rows and adjoining recessed entrance are visible. The wider panorama establishes their order along the street.",
-          "url": "https://www.mapillary.com/app/?pKey=1280057397374100",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The 20 cm orthophoto shows a grey street-facing roof surface over the western part of the footprint, with a change of roof surface towards the eastern boundary.",
-          "url": "https://www.lgl-bw.de",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.8 m over the ground, lowest eaves 12.2 m, mixed roof, mean pitch 47.0 degrees and main slopes facing 100 degrees or the opposite. The model covers 97% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. The Musicus guitar display, pink plaster, two upper window rows and adjoining recessed entrance are visible. The wider panorama establishes their order along the street. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1280057397374100 The 20 cm orthophoto shows a grey street-facing roof surface over the western part of the footprint, with a change of roof surface towards the eastern boundary. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). Mapillary photo-2.jpg (1280057397374100), strip.jpg and LGL-BW aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -3164,6 +2755,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3199,7 +2791,7 @@
         }
       },
       "why": "A hipped roof approximates the official mixed roof with its opposing main slopes and the additional street-facing slope visible from above. The 5.6 m difference between ridge and lowest eaves supports a 5.5 m rise, although the street eaves may be higher. Grey tiles remain plausible.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). Mapillary photo-2.jpg (1280057397374100), strip.jpg, LGL-BW aerial.png and aerial-marked.png, and the dimensions in facts.json.",
       "licence": "CC0 1.0",
@@ -3235,6 +2827,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3276,28 +2869,7 @@
         }
       },
       "why": "The official model establishes the ridge height and main slope direction. The ridge runs approximately 100° across the long plot, parallel to the café frontage. A gabled roof represents the main street-facing portion of the mixed roof. The photographs establish two full storeys and pale rendered walls.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 15.3 m over the ground, lowest eaves 2.9 m, mixed roof, mean pitch 47.2°, main slopes facing 10° or the opposite. Coverage is 94% of the outline.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. The low pale building beside the brick shop has a café below one upper window row, a continuous projecting cornice and two small gabled dormers.",
-          "url": "https://www.mapillary.com/app/?pKey=927462263261714",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. Three white-framed windows with pink surrounds in off-white plaster above the café glazing and awning. The downpipe separates this frontage from the taller brick building.",
-          "url": "https://www.mapillary.com/app/?pKey=1217347873903537",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The marked outline contains the narrow reddish roof with two street-facing dormers immediately west of the wider neighbouring roof. The ridge runs approximately parallel to the street frontage.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 15.3 m over the ground, lowest eaves 2.9 m, mixed roof, mean pitch 47.2°, main slopes facing 10° or the opposite. Coverage is 94% of the outline. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. The low pale building beside the brick shop has a café below one upper window row, a continuous projecting cornice and two small gabled dormers. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=927462263261714 3 March 2026. Three white-framed windows with pink surrounds in off-white plaster above the café glazing and awning. The downpipe separates this frontage from the taller brick building. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1217347873903537 The marked outline contains the narrow reddish roof with two street-facing dormers immediately west of the wider neighbouring roof. The ridge runs approximately parallel to the street frontage. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, and digital orthophoto, 20 cm, LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de. RicardaH, Mapillary photos 927462263261714 and 1217347873903537, 2026-03-03, CC BY-SA 4.0.",
       "licence": "CC0 1.0",
@@ -3341,6 +2913,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3377,7 +2950,7 @@
         }
       },
       "why": "Subtracting roughly 9 m of photographed street frontage from the official 15.3 m ridge gives a roof rise of approximately 6.5 m. The steep official mean pitch supports this scale, but the mixed roof prevents an exact calculation. The visible dormers and terracotta covering suggest one attic storey and tiles.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, and digital orthophoto, 20 cm, LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de. RicardaH, Mapillary photos 927462263261714 and 1217347873903537, 2026-03-03, CC BY-SA 4.0.",
       "licence": "CC0 1.0",
@@ -3417,6 +2990,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3461,33 +3035,7 @@
         }
       },
       "why": "The five-bay ochre brick building has shops and two upper storeys. The dominant LoD2 section gives a 17.1 m ridge and 12.5 m eaves, hence a 4.6 m roof rise. Its slopes face 20 and 200 degrees, consistent with the street-parallel ridge visible in the aerial.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.1 m over the ground, lowest eaves 12.5 m, gabled roof, mean pitch 44.5 degrees, slopes facing 20 and 200 degrees, covering 87% of the outline. A smaller 9% section has a 14.0 m ridge and 9.4 m eaves.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "4 October 2014. Sunlit golden brickwork, contrasting reddish masonry details, two upper window rows above shops and three dormers rising above the cornice.",
-          "url": "https://www.mapillary.com/app/?pKey=933220364094943",
-          "credit": "thomersch on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The brick facade between the narrower pale house and the cream clothing shop shows three substantial full storeys, five upper bays and a straight street-facing eaves line.",
-          "url": "https://www.mapillary.com/app/?pKey=794772103671659",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. Close view resolves the exposed brick courses, reddish window surrounds, central railing, arched entrance and glazed shops on either side. The tall upper openings support the measured eaves height.",
-          "url": "https://www.mapillary.com/app/?pKey=927462263261714",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The supplied 40 m orthophoto shows a terracotta-red street slope with three dormers and a ridge parallel to the frontage. The approximately 5 m horizontal roof run agrees with the official pitch and roof rise.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 17.1 m over the ground, lowest eaves 12.5 m, gabled roof, mean pitch 44.5 degrees, slopes facing 20 and 200 degrees, covering 87% of the outline. A smaller 9% section has a 14.0 m ridge and 9.4 m eaves. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 4 October 2014. Sunlit golden brickwork, contrasting reddish masonry details, two upper window rows above shops and three dormers rising above the cornice. (thomersch on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=933220364094943 3 March 2026. The brick facade between the narrower pale house and the cream clothing shop shows three substantial full storeys, five upper bays and a straight street-facing eaves line. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=794772103671659 3 March 2026. Close view resolves the exposed brick courses, reddish window surrounds, central railing, arched entrance and glazed shops on either side. The tall upper openings support the measured eaves height. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=927462263261714 The supplied 40 m orthophoto shows a terracotta-red street slope with three dormers and a ridge parallel to the frontage. The approximately 5 m horizontal roof run agrees with the official pitch and roof rise. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Official LoD2 building model of Baden-Württemberg, state of 2025, LGL-BW (2027). Mapillary photo-1.jpg (2014-10-04), photo-2.jpg and photo-3.jpg (2026-03-03), supplied strip.jpg, LGL-BW aerial.png and aerial-marked.png (2027), and mapped building facts.json.",
       "licence": "CC0 1.0",
@@ -3539,6 +3087,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3574,7 +3123,7 @@
         }
       },
       "why": "The terracotta-red roof covering, dormers and measured 44.5-degree main pitch suggest clay roof tiles. The supplied images do not resolve individual tiles sufficiently for positive identification.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg (2014-10-04), photo-2.jpg and photo-3.jpg (2026-03-03), LGL-BW aerial.png and aerial-marked.png (2027), and the official LoD2 building model of Baden-Württemberg, state of 2025.",
       "licence": "CC0 1.0",
@@ -3602,6 +3151,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3644,33 +3194,7 @@
         }
       },
       "why": "Two rows of individual windows stand over a shop. Official LoD2 confirms the three-storey proportions and a 3 m roof rise. Its principal slopes face northeast and southwest, matching the street-facing pitched roof and northwest–southeast ridge.",
-      "evidence": [
-        {
-          "what": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 13.1 m over the ground, lowest eaves 10.1 m, 97% outline match, mixed roof, mean pitch 17.6°, principal slopes facing 60° and 240°.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        },
-        {
-          "what": "3 March 2026. Pale plaster façade with two upper window rows above the shop, between the brick house and number 51. The frontage provides a scale for checking the eaves height.",
-          "url": "https://www.mapillary.com/app/?pKey=935841685976169",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. The wider street view confirms the order of the buildings, the separate Macaronnerie frontage and the continuous eaves of the pale house.",
-          "url": "https://www.mapillary.com/app/?pKey=1003237462874701",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. Three window axes, pale greenish plaster, ornamental cornice, central dormer and clothing shop are visible from the opposite direction.",
-          "url": "https://www.mapillary.com/app/?pKey=3881269218671705",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The 20 cm orthophoto shows the red-brown street roof, central dormer and roof alignment approximately parallel to the southwest frontage. The rear has different roof surfaces.",
-          "url": "https://www.lgl-bw.de/",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de."
-        }
-      ],
+      "evidence": "Official LoD2 building model of Baden-Württemberg, state of 2025: ridge 13.1 m over the ground, lowest eaves 10.1 m, 97% outline match, mixed roof, mean pitch 17.6°, principal slopes facing 60° and 240°. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de 3 March 2026. Pale plaster façade with two upper window rows above the shop, between the brick house and number 51. The frontage provides a scale for checking the eaves height. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=935841685976169 3 March 2026. The wider street view confirms the order of the buildings, the separate Macaronnerie frontage and the continuous eaves of the pale house. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1003237462874701 3 March 2026. Three window axes, pale greenish plaster, ornamental cornice, central dormer and clothing shop are visible from the opposite direction. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=3881269218671705 The 20 cm orthophoto shows the red-brown street roof, central dormer and roof alignment approximately parallel to the southwest frontage. The rear has different roof surfaces. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03; LGL-BW digital orthophoto, aerial.png and aerial-marked.png (2027); Official LoD2 building model of Baden-Württemberg, state of 2025; mapped attributes in facts.json.",
       "licence": "CC0 1.0",
@@ -3722,6 +3246,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3756,7 +3281,7 @@
         }
       },
       "why": "The weathered terracotta colour and pitched street roof suggest roof tiles. Individual units cannot be resolved reliably in the supplied imagery.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "RicardaH on Mapillary, photo-1.jpg, photo-2.jpg and photo-3.jpg, 2026-03-03; LGL-BW digital orthophoto, aerial.png and aerial-marked.png (2027); Official LoD2 building model of Baden-Württemberg, state of 2025.",
       "licence": "CC0 1.0",
@@ -3780,6 +3305,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3809,27 +3335,7 @@
         }
       },
       "why": "The narrow three-bay house has a separately painted blue shop floor, a broad arched display, two recessed entrances, curved ivory window heads and three dormers. A dedicated model preserves these features and the measured roof height.",
-      "evidence": [
-        {
-          "what": "2026-03-03, oblique street view from bearing 18 degrees. Three upper bays in each of two rows, segmental window heads, projecting sills, dentilled eaves and three dark dormers above the grey-green facade.",
-          "url": "https://www.mapillary.com/app/?pKey=1246387683598591",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-03-03, street view from bearing 336 degrees. Blue-grey ground floor with a central arched display and pale keystone, dark left doorway, recessed right entrance and projecting bracket. The lower upper-storey windows are taller.",
-          "url": "https://www.mapillary.com/app/?pKey=1544916023252068",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Supplied aerial image and marked footprint. The narrow building extends back between adjoining houses. A grey roof area surrounds a darker rectangular interruption, with a reddish slope at the rear.",
-          "credit": "Supplied aerial.png and aerial-marked.png. Provider, capture date and licence were not identified in the supplied facts."
-        },
-        {
-          "what": "Official 3D building model of Baden-Württemberg, LoD2, state of 2025. The principal part covers 98 percent and records a 15.5 m ridge, 11.2 m lowest eaves, mixed roof, 25.2 degree pitch and slope towards bearing 10 degrees.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        }
-      ],
+      "evidence": "2026-03-03, oblique street view from bearing 18 degrees. Three upper bays in each of two rows, segmental window heads, projecting sills, dentilled eaves and three dark dormers above the grey-green facade. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1246387683598591 2026-03-03, street view from bearing 336 degrees. Blue-grey ground floor with a central arched display and pale keystone, dark left doorway, recessed right entrance and projecting bracket. The lower upper-storey windows are taller. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1544916023252068 Supplied aerial image and marked footprint. The narrow building extends back between adjoining houses. A grey roof area surrounds a darker rectangular interruption, with a reddish slope at the rear. (Supplied aerial.png and aerial-marked.png. Provider, capture date and licence were not identified in the supplied facts) Official 3D building model of Baden-Württemberg, LoD2, state of 2025. The principal part covers 98 percent and records a 15.5 m ridge, 11.2 m lowest eaves, mixed roof, 25.2 degree pitch and slope towards bearing 10 degrees. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original geometry from the supplied OpenStreetMap outline through Overture Maps, two credited Mapillary street photographs, aerial imagery and LGL-BW LoD2 heights. Rear openings and the detailed roof recess are estimated.",
       "licence": "CC0 1.0",
@@ -3858,6 +3364,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3887,31 +3394,7 @@
         }
       },
       "why": "The inn has three shuttered bays, a left entrance, divided ground-floor windows, rose surrounds and a deep timber eave. These features distinguish it in the street. The supplied outline and official ridge constrain the model.",
-      "evidence": [
-        {
-          "what": "3 March 2026. Oblique street view showing the inn's cream plaster, green shutters, projecting lantern, left entrance and deep eave within the continuous row.",
-          "url": "https://www.mapillary.com/app/?pKey=1242037637441088",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. Near-frontal view showing three upper bays on each floor, two ground-floor windows, pink surrounds, painted base and low roof projections. The adjacent blue-grey shop is visible on the right.",
-          "url": "https://www.mapillary.com/app/?pKey=1246387683598591",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "3 March 2026. Street view showing the divided white frames, green louvred upper shutters, solid ground-floor shutters, hanging lantern and projecting dark eave.",
-          "url": "https://www.mapillary.com/app/?pKey=881337307860238",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Supplied aerial and marked aerial show the narrow, slightly tapered footprint in a closed row, a transverse ridge, a red rear roof slope and three features on the street slope. Capture date was not supplied."
-        },
-        {
-          "what": "Official 3D building model of Baden-Württemberg, LoD2, state of 2025. The principal part covers 97% of the building and gives a 17.3 m ridge, 10.0 m eaves, gabled roof and 46 degree pitch.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        }
-      ],
+      "evidence": "3 March 2026. Oblique street view showing the inn's cream plaster, green shutters, projecting lantern, left entrance and deep eave within the continuous row. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1242037637441088 3 March 2026. Near-frontal view showing three upper bays on each floor, two ground-floor windows, pink surrounds, painted base and low roof projections. The adjacent blue-grey shop is visible on the right. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1246387683598591 3 March 2026. Street view showing the divided white frames, green louvred upper shutters, solid ground-floor shutters, hanging lantern and projecting dark eave. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=881337307860238 Supplied aerial and marked aerial show the narrow, slightly tapered footprint in a closed row, a transverse ridge, a red rear roof slope and three features on the street slope. Capture date was not supplied. Official 3D building model of Baden-Württemberg, LoD2, state of 2025. The principal part covers 97% of the building and gives a 17.3 m ridge, 10.0 m eaves, gabled roof and 46 degree pitch. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original geometric interpretation of the supplied Mapillary photographs, aerial views, OpenStreetMap outline through Overture Maps and official Baden-Württemberg LoD2 heights. No photographic textures.",
       "licence": "CC0 1.0",
@@ -3940,6 +3423,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -3975,32 +3459,7 @@
         }
       },
       "why": "The five-bay ochre brick frontage bends along Salzstraße and has sandstone quoins, projecting window heads, a guarded central opening, an arched shop entrance, a bracketed cornice and three dormers that the ordinary building values cannot describe.",
-      "evidence": [
-        {
-          "what": "2014-10-04. The oblique view along the street identifies the golden brick house between pale neighbours and shows its three dark dormers, projecting cornice, upper windows and separate shop awnings.",
-          "url": "https://www.mapillary.com/app/?pKey=933220364094943",
-          "credit": "thomersch on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-03-03. The view from the street shows the three full storeys, five upper bays, contrasting masonry courses, pale shutters and the two shopfronts beneath the brick elevation.",
-          "url": "https://www.mapillary.com/app/?pKey=794772103671659",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2026-03-03. The close view shows individual brick courses, stepped corner stones, dressed window heads and sills, white divided frames, the low central opening with ironwork, the round-headed entrance and cornice brackets.",
-          "url": "https://www.mapillary.com/app/?pKey=927462263261714",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The aerial and its marked copy show the street-parallel ridge, red front slope with three dormers, darker rear slope, stepped rear wing and adjoining roofs on both sides. The capture date was not supplied.",
-          "credit": "Supplied aerial imagery, aerial.png and aerial-marked.png. Provider and licence unspecified."
-        },
-        {
-          "what": "Official 3D building model (LoD2) of Baden-Württemberg, state of 2025. The principal gable has a 17.1 m ridge, 12.5 m eaves and 44.5° pitch. A smaller gabled part has a 14.0 m ridge, 9.4 m lowest eaves and 57.6° pitch.",
-          "url": "https://opengeodata.lgl-bw.de",
-          "credit": "LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        }
-      ],
+      "evidence": "2014-10-04. The oblique view along the street identifies the golden brick house between pale neighbours and shows its three dark dormers, projecting cornice, upper windows and separate shop awnings. (thomersch on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=933220364094943 2026-03-03. The view from the street shows the three full storeys, five upper bays, contrasting masonry courses, pale shutters and the two shopfronts beneath the brick elevation. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=794772103671659 2026-03-03. The close view shows individual brick courses, stepped corner stones, dressed window heads and sills, white divided frames, the low central opening with ironwork, the round-headed entrance and cornice brackets. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=927462263261714 The aerial and its marked copy show the street-parallel ridge, red front slope with three dormers, darker rear slope, stepped rear wing and adjoining roofs on both sides. The capture date was not supplied. (Supplied aerial imagery, aerial.png and aerial-marked.png. Provider and licence unspecified) Official 3D building model (LoD2) of Baden-Württemberg, state of 2025. The principal gable has a 17.1 m ridge, 12.5 m eaves and 44.5° pitch. A smaller gabled part has a 14.0 m ridge, 9.4 m lowest eaves and 57.6° pitch. (LGL-BW (2027), Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://opengeodata.lgl-bw.de",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original geometric reconstruction from the supplied Mapillary photographs, aerial imagery, OpenStreetMap outline through Overture Maps and LGL-BW LoD2 heights. Colours and architectural details are interpreted from the photographs. No photographic textures are included.",
       "licence": "CC0 1.0",
@@ -4029,6 +3488,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Compared with its photographs and the drawing, after two rounds; height and roof checked against the official building model"
           }
@@ -4058,32 +3518,7 @@
         }
       },
       "why": "Views along Salzstraße in both directions show no traffic signals, stop signs or give-way signs and no distinct pedestrian crossing over the SSW entrance or the ESE arm. The map has no control tag at the junction. Its nearby barrier-free, unlit rail crossing agrees with the photographs.",
-      "evidence": [
-        {
-          "what": "Photo-1.jpg, 2026-03-03, looking 122°. Centre and right show the tram rails, the yellow building and the junction without visible traffic controls. Beyond the entrance, the ESE arm has continuous unmarked cobbles.",
-          "url": "https://www.mapillary.com/app/?pKey=2229933714199834",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Photo-2.jpg, 2026-03-03, looking 286°. Left of centre, the paved opening between the yellow building and the white building with a round window has no visible crossing markings, stop sign, give-way sign or signal.",
-          "url": "https://www.mapillary.com/app/?pKey=924122210018205",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Photo-3.jpg, 2026-03-03, looking 116°. Right of centre, the gap between the white and yellow buildings opens onto the tram street without a marked crossing or visible priority sign. Overhead wires run along the street.",
-          "url": "https://www.mapillary.com/app/?pKey=824929473945129",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Photo-4.jpg, 2026-03-03, looking 288°. From the lower left into the centre, the ESE approach has continuous rails and cobbles, without a marked crossing, stop line or traffic lights at the junction.",
-          "url": "https://www.mapillary.com/app/?pKey=930685726095751",
-          "credit": "RicardaH on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Aerial.png, north up, 44 m across. The central junction has a through street running WNW–ESE and a paved opening towards the SSW. No zebra stripes are discernible.",
-          "credit": "Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de"
-        }
-      ],
+      "evidence": "Photo-1.jpg, 2026-03-03, looking 122°. Centre and right show the tram rails, the yellow building and the junction without visible traffic controls. Beyond the entrance, the ESE arm has continuous unmarked cobbles. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2229933714199834 Photo-2.jpg, 2026-03-03, looking 286°. Left of centre, the paved opening between the yellow building and the white building with a round window has no visible crossing markings, stop sign, give-way sign or signal. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=924122210018205 Photo-3.jpg, 2026-03-03, looking 116°. Right of centre, the gap between the white and yellow buildings opens onto the tram street without a marked crossing or visible priority sign. Overhead wires run along the street. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=824929473945129 Photo-4.jpg, 2026-03-03, looking 288°. From the lower left into the centre, the ESE approach has continuous rails and cobbles, without a marked crossing, stop line or traffic lights at the junction. (RicardaH on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=930685726095751 Aerial.png, north up, 44 m across. The central junction has a through street running WNW–ESE and a paved opening towards the SSW. No zebra stripes are discernible. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Supplied Mapillary photographs by RicardaH (CC BY-SA 4.0), LGL-BW orthophoto (Datenlizenz Deutschland – Namensnennung 2.0) and facts.json. OpenStreetMap identifiers and mapped tags © OpenStreetMap contributors, ODbL 1.0.",
       "licence": "CC0 1.0",
@@ -4119,6 +3554,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Checked on the photographs of both directions: no signals, signs or zebra crossings"
           }
@@ -4143,7 +3579,7 @@
         }
       },
       "why": "OpenStreetMap node 31594333 lies 5.8 m west and 4.2 m north of the junction, along the WNW arm. It records an unmarked railway crossing with a lowered kerb. Photo-3.jpg, lower centre, shows a pedestrian crossing the rails near the drainage channel's end. A crossing over the full way is plausible.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Supplied facts.json and photos 1 and 3 by RicardaH on Mapillary, CC BY-SA 4.0. OpenStreetMap identifiers and mapped tags © OpenStreetMap contributors, ODbL 1.0.",
       "licence": "CC0 1.0",
@@ -4161,12 +3597,72 @@
             "why": "Neither the photographs nor the mapped crossing tags support markings, barriers or lights."
           }
         ],
-        "state": "proposed",
+        "state": "replaced",
         "log": [
           {
             "state": "proposed",
             "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
             "date": "2027-01-01"
+          },
+          {
+            "state": "replaced",
+            "by": "Cheng, the owner of the project",
+            "reviewer": "person",
+            "date": "2027-01-02",
+            "why": "The tram crossing is a guess, and is left out."
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [7.8522, 47.9937],
+          [7.8548, 47.9937],
+          [7.8548, 47.9951],
+          [7.8522, 47.9951]
+        ],
+        "only": {
+          "groundM2": [30, 300]
+        }
+      },
+      "edit": {
+        "set": {
+          "roofShapes": {
+            "gabled": 0.714286,
+            "hipped": 0.095238,
+            "flat": 0.190476
+          }
+        }
+      },
+      "why": "The roofs as counted before, without their colours. On houses kept out of the learning those colours were further from the photos than the region’s.",
+      "evidence": "The 20 cm orthophoto shows paired roof slopes along the streets, hipped ends at several corners and flat roofs among courtyard buildings. Of 42 readable eligible roofs, 34 were pitched and 8 flat. The supplied credit gives 2027, without a separate flight date. (Digital orthophoto of Baden-Württemberg, 20 cm: LGL-BW (2027) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de) https://www.lgl-bw.de/",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
+      "source": "LGL-BW digital orthophoto of Baden-Württemberg, 20 cm, credited 2027. Building outlines and mapped roof fields from the supplied all.json were used to identify eligible buildings.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "altstadt-roofs-regional-colours",
+        "basedOn": "altstadt-roofs",
+        "rejected": [
+          {
+            "tried": "The roof colours learnt in altstadt-roofs",
+            "why": "Further from the photos than the region’s, on houses kept out of the learning."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0)",
+            "date": "2027-01-02"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
+            "date": "2027-01-02",
+            "why": "The shapes and the pitch are as they were accepted before; the owner decided on the colours."
           }
         ]
       }

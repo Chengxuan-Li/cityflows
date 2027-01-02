@@ -1,5 +1,5 @@
 {
-  "format": "earth-place-draft-2",
+  "format": "earth-place-3",
   "name": "Ithaca, East Hill: East State Street",
   "area": [
     [-76.4922, 42.4383],
@@ -60,13 +60,7 @@
         }
       },
       "why": "Of 40 buildings at 30–300 m² without a mapped shape, 18 look gabled, 11 hipped, 1 flat and 10 unclear. Of 29 pitched roofs, 18 look grey, 7 tan or brown, 3 red and 1 white.",
-      "evidence": [
-        {
-          "what": "Latest north-up orthoimagery of East State Street, East Hill, Ithaca. Ridges, sloping end planes and roof surfaces distinguish 30 of 40 ordinary roofs. Colours were grouped from visible roof planes, avoiding deep blue shadows. The acquisition date was not supplied.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "Latest north-up orthoimagery of East State Street, East Hill, Ithaca. Ridges, sloping end planes and roof surfaces distinguish 30 of 40 ordinary roofs. Colours were grouped from visible roof planes, avoiding deep blue shadows. The acquisition date was not supplied. (New York State orthoimagery, latest, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "New York State orthoimagery, latest, NYS ITS Geospatial Services, compared with the supplied building outlines and mapped roof attributes.",
       "licence": "CC0 1.0",
@@ -106,12 +100,14 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Shapes and colours compared with the enlarged aerial image, roof by roof"
           },
           {
             "state": "replaced",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Replaced by east-state-roofs-learnt"
           }
@@ -171,29 +167,7 @@
         }
       },
       "why": "11 measured roof rises give a median outline pitch of 33.8°. The 13 photographed houses have 9 gables and 4 hips. Keep the wider aerial counts and colours, adding a 34° pitch.",
-      "evidence": [
-        {
-          "what": "Street photographs documented in the observers' notes. Seen gables are 32, 35, 36, 38, 41, 45, 47, 48 and 50. Seen hips are 33, 39, 42 and 44. The main roof of 39 is hipped despite its conspicuous front gable.",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Measured rise in metres and calculated pitch in degrees, using the full outline perpendicular to the recorded ridge. 32 5/42.2°, 35 2.5/22.0°, 36 4/37.0°, 38 4/36.8°, 39 3.5/39.9°, 41 3/24.2°, 42 2.5/26.4°, 45 3/27.9°, 47 4/42.2°, 48 4/33.8°, 50 3/32.5°. Guessed rises on 33 and 44 are excluded.",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "The observed coverings are grey on 32, 33, 35, 36, 38, 41, 42, 44, 45 and 47, grey-brown on 39 and red on 48. The pale roof on 35 and red roof on 48 correspond to aerial numbers 24 and 9. The precise colour on 50 was guessed.",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "East State north-up orthoimagery, acquisition date unspecified. The accepted east-state-roofs count identifies 18 gabled, 11 hipped and 1 flat among 40 eligible roofs, with 10 unclear. Its 29 pitched coverings give 18 greys, 7 tan or brown, 3 red and 1 white. Map 31 is the sole likely flat. These counts and grouped colours are carried forward unchanged.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
-        },
-        {
-          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 32 = east-state-32, 33 = east-state-33, 35 = east-state-35, 36 = east-state-36, 38 = east-state-38, 39 = east-state-39, 41 = east-state-41, 42 = east-state-42, 44 = east-state-44, 45 = east-state-45, 47 = east-state-47, 48 = east-state-48, 50 = east-state-50.",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        }
-      ],
+      "evidence": "Street photographs documented in the observers' notes. Seen gables are 32, 35, 36, 38, 41, 45, 47, 48 and 50. Seen hips are 33, 39, 42 and 44. The main roof of 39 is hipped despite its conspicuous front gable. (quickness805 on Mapillary, CC BY-SA 4.0) Measured rise in metres and calculated pitch in degrees, using the full outline perpendicular to the recorded ridge. 32 5/42.2°, 35 2.5/22.0°, 36 4/37.0°, 38 4/36.8°, 39 3.5/39.9°, 41 3/24.2°, 42 2.5/26.4°, 45 3/27.9°, 47 4/42.2°, 48 4/33.8°, 50 3/32.5°. Guessed rises on 33 and 44 are excluded. (quickness805 on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0) The observed coverings are grey on 32, 33, 35, 36, 38, 41, 42, 44, 45 and 47, grey-brown on 39 and red on 48. The pale roof on 35 and red roof on 48 correspond to aerial numbers 24 and 9. The precise colour on 50 was guessed. (quickness805 on Mapillary, CC BY-SA 4.0) East State north-up orthoimagery, acquisition date unspecified. The accepted east-state-roofs count identifies 18 gabled, 11 hipped and 1 flat among 40 eligible roofs, with 10 unclear. Its 29 pitched coverings give 18 greys, 7 tan or brown, 3 red and 1 white. Map 31 is the sole likely flat. These counts and grouped colours are carried forward unchanged. (New York State orthoimagery, latest, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 32 = east-state-32, 33 = east-state-33, 35 = east-state-35, 36 = east-state-36, 38 = east-state-38, 39 = east-state-39, 41 = east-state-41, 42 = east-state-42, 44 = east-state-44, 45 = east-state-45, 47 = east-state-47, 48 = east-state-48, 50 = east-state-50. (quickness805 on Mapillary, CC BY-SA 4.0)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Street photograph observations, Overture outlines and the accepted east-state-roofs interpretation of New York State orthoimagery.",
       "licence": "CC0 1.0",
@@ -219,7 +193,7 @@
             "why": "Only map 31 is convincingly flat in the original sample. The larger buildings include very different flat and compound roofs."
           }
         ],
-        "state": "accepted",
+        "state": "replaced",
         "log": [
           {
             "state": "proposed",
@@ -229,8 +203,16 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
+          },
+          {
+            "state": "replaced",
+            "by": "Cheng, the owner of the project",
+            "reviewer": "person",
+            "date": "2027-01-02",
+            "why": "The learnt roof colours go back to the region’s."
           }
         ]
       }
@@ -290,25 +272,7 @@
         }
       },
       "why": "Of 13 street houses, 11 show siding or shingles and 2 brick. Three have contrasting storeys. Count both finishes and group the daylight colours into eight shades.",
-      "evidence": [
-        {
-          "what": "Street photographs recorded by the observers. Brown or dark grey-brown occurs on 32 upstairs, 39 upstairs, 41 throughout and 42 upstairs. Pale butter or off-white occurs downstairs on 32 and 39. Tan or cream occurs on 35 and downstairs on 42. Warm grey occurs on 33.",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The daylight siding colours are muted blue-green on 38 and forest green on 47, navy on 36 and medium blue on 50, light blue on 44. Deep red brick occurs on 45 and reddish-brown brick on 48. Each complete house receives two units, each contrasting storey one. Trim, foundations, porches and shaded patches are excluded.",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "East State aerial, date unspecified. The photographed street houses correspond to map numbers 2, 5, 9, 12, 13, 15, 17, 21, 24, 26, 33, 35 and 38. Comparable unphotographed houses inside the corridor are map numbers 7, 10, 14, 16, 27, 34, 36 and 37. The aerial establishes location and scale.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
-        },
-        {
-          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 32 = east-state-32, 33 = east-state-33, 35 = east-state-35, 36 = east-state-36, 38 = east-state-38, 39 = east-state-39, 41 = east-state-41, 42 = east-state-42, 44 = east-state-44, 45 = east-state-45, 47 = east-state-47, 48 = east-state-48, 50 = east-state-50.",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        }
-      ],
+      "evidence": "Street photographs recorded by the observers. Brown or dark grey-brown occurs on 32 upstairs, 39 upstairs, 41 throughout and 42 upstairs. Pale butter or off-white occurs downstairs on 32 and 39. Tan or cream occurs on 35 and downstairs on 42. Warm grey occurs on 33. (quickness805 on Mapillary, CC BY-SA 4.0) The daylight siding colours are muted blue-green on 38 and forest green on 47, navy on 36 and medium blue on 50, light blue on 44. Deep red brick occurs on 45 and reddish-brown brick on 48. Each complete house receives two units, each contrasting storey one. Trim, foundations, porches and shaded patches are excluded. (quickness805 on Mapillary, CC BY-SA 4.0) East State aerial, date unspecified. The photographed street houses correspond to map numbers 2, 5, 9, 12, 13, 15, 17, 21, 24, 26, 33, 35 and 38. Comparable unphotographed houses inside the corridor are map numbers 7, 10, 14, 16, 27, 34, 36 and 37. The aerial establishes location and scale. (New York State orthoimagery, latest, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 32 = east-state-32, 33 = east-state-33, 35 = east-state-35, 36 = east-state-36, 38 = east-state-38, 39 = east-state-39, 41 = east-state-41, 42 = east-state-42, 44 = east-state-44, 45 = east-state-45, 47 = east-state-47, 48 = east-state-48, 50 = east-state-50. (quickness805 on Mapillary, CC BY-SA 4.0)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Daylight wall finishes described in the street photograph observations, located with New York State orthoimagery and Overture outlines.",
       "licence": "CC0 1.0",
@@ -340,6 +304,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Values recomputed from the named buildings; held-out houses looked at with it"
           }
@@ -377,28 +342,7 @@
         }
       },
       "why": "The pale house between the darker tall house and the low bungalow has two full window rows and a prominent inhabited-looking attic gable facing the street. Scaling the three views to the 11.5 m frontage gives a ridge height of about 11.5 m.",
-      "evidence": [
-        {
-          "what": "11 April 2024, photo 3. Nearly frontal view of the pale house, its raised entrance, two full storeys, three upper windows, attic glazing and steep front gable. The porch provides the frontage scale.",
-          "url": "https://www.mapillary.com/app/?pKey=1393019581577771",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024, photo 2. The same pale house stands immediately left of the low bungalow. The upper facade shows horizontal siding, white trim, the attic window group and dark roof slopes.",
-          "url": "https://www.mapillary.com/app/?pKey=758351789394466",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024, photo 1. Oblique view of the tall house left of the bungalow shows the returning porch, the recessed upper wall, intersecting roof slopes and additional side gable. These provide a check on the frontal height measurement.",
-          "url": "https://www.mapillary.com/app/?pKey=1485204805750285",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery, acquisition date unspecified. The marked middle footprint is deeper than wide, with a complex pitched roof and a separate smaller roof immediately west, consistent with the street photographs.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "11 April 2024, photo 3. Nearly frontal view of the pale house, its raised entrance, two full storeys, three upper windows, attic glazing and steep front gable. The porch provides the frontage scale. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1393019581577771 11 April 2024, photo 2. The same pale house stands immediately left of the low bungalow. The upper facade shows horizontal siding, white trim, the attic window group and dark roof slopes. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=758351789394466 11 April 2024, photo 1. Oblique view of the tall house left of the bungalow shows the returning porch, the recessed upper wall, intersecting roof slopes and additional side gable. These provide a check on the frontal height measurement. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1485204805750285 Latest New York State orthoimagery, acquisition date unspecified. The marked middle footprint is deeper than wide, with a complex pitched roof and a separate smaller roof immediately west, consistent with the street photographs. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1, 2 and 3 by quickness805, 2024-04-11, and New York State orthoimagery, latest, NYS ITS Geospatial Services",
       "licence": "CC0 1.0",
@@ -442,6 +386,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -472,7 +417,7 @@
         }
       },
       "why": "The narrow horizontal siding resembles painted wood clapboards. The dark, finely textured pitched roofing resembles asphalt shingles. Neither material can be identified conclusively at the available resolution.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1, 2 and 3 by quickness805, 2024-04-11, and New York State orthoimagery, latest, NYS ITS Geospatial Services",
       "licence": "CC0 1.0",
@@ -504,6 +449,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -541,28 +487,7 @@
         }
       },
       "why": "The house has two full rows of individual windows and a tall attic beneath a street-facing gable. Scaling the front elevation against its 11 m mapped width gives a 12.5 m ridge and 5 m roof rise. Brown covers the upper storey and gable, the largest continuous field of paint.",
-      "evidence": [
-        {
-          "what": "11 April 2024, photo-1. The brown and yellow house stands immediately east of the grey house with the white porch. The oblique view shows the projecting bay, painted siding, recessed wing, steep gable and chimney.",
-          "url": "https://www.mapillary.com/app/?pKey=421751633780522",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024, photo-2. The unobstructed front gable shows the arched attic window, three individual windows immediately below it, brown upper siding, cream trim and yellow lower siding. The driveway runs along the east side.",
-          "url": "https://www.mapillary.com/app/?pKey=25370608605888215",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024, photo-3. Nearly square-on view of the north elevation. Approximately 420 pixels across the 11 m frontage, 480 pixels from grade to ridge and 198 pixels from the gable eaves to its peak. Two full storeys and one attic are visible.",
-          "url": "https://www.mapillary.com/app/?pKey=972323250571384",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery, acquisition date unspecified. The marked house has a grey multi-plane roof, a main ridge running back from the street, a driveway immediately east and a neighbouring house close on the west.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "New York State orthoimagery, NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "11 April 2024, photo-1. The brown and yellow house stands immediately east of the grey house with the white porch. The oblique view shows the projecting bay, painted siding, recessed wing, steep gable and chimney. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=421751633780522 11 April 2024, photo-2. The unobstructed front gable shows the arched attic window, three individual windows immediately below it, brown upper siding, cream trim and yellow lower siding. The driveway runs along the east side. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=25370608605888215 11 April 2024, photo-3. Nearly square-on view of the north elevation. Approximately 420 pixels across the 11 m frontage, 480 pixels from grade to ridge and 198 pixels from the gable eaves to its peak. Two full storeys and one attic are visible. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=972323250571384 Latest New York State orthoimagery, acquisition date unspecified. The marked house has a grey multi-plane roof, a main ridge running back from the street, a driveway immediately east and a neighbouring house close on the west. (New York State orthoimagery, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, quickness805; New York State orthoimagery, latest, aerial.png and aerial-marked.png, NYS ITS Geospatial Services; mapped frontage from facts.json.",
       "licence": "CC0 1.0",
@@ -606,6 +531,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -636,7 +562,7 @@
         }
       },
       "why": "The narrow overlapping siding courses, painted window surrounds and decorative gable woodwork suggest painted wood cladding. The grey, matte pitched roof is consistent with asphalt shingles. Neither material can be conclusively identified at this resolution.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, quickness805; New York State orthoimagery, latest, aerial.png and aerial-marked.png, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -668,6 +594,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -701,28 +628,7 @@
         }
       },
       "why": "All three street views show a detached house with two full storeys, grey horizontal siding and individual sash windows. The aerial shows a grey roof with hips running inward from the corners.",
-      "evidence": [
-        {
-          "what": "11 April 2024, photo 1. Two storeys, grey horizontal siding, projecting cream window bays and bracketed eaves, with clear separation from the neighbouring buildings.",
-          "url": "https://www.mapillary.com/app/?pKey=902956688244407",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024, photo 2. Nearly frontal view showing three pairs of upper windows, a central raised entrance, a porch and a small attic opening beneath the curved cornice.",
-          "url": "https://www.mapillary.com/app/?pKey=3100492916747401",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024, photo 3. The opposite oblique view confirms two residential window rows, the projecting bays, deep eaves and the driveway beside the steep-gabled neighbour.",
-          "url": "https://www.mapillary.com/app/?pKey=941374201115720",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest NYS orthoimagery, acquisition date unspecified. The nearly square grey roof has diagonal hips at its corners and a darker central crown. Its width and relationship to the street and neighbouring roofs match the marked outline.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "11 April 2024, photo 1. Two storeys, grey horizontal siding, projecting cream window bays and bracketed eaves, with clear separation from the neighbouring buildings. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=902956688244407 11 April 2024, photo 2. Nearly frontal view showing three pairs of upper windows, a central raised entrance, a porch and a small attic opening beneath the curved cornice. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=3100492916747401 11 April 2024, photo 3. The opposite oblique view confirms two residential window rows, the projecting bays, deep eaves and the driveway beside the steep-gabled neighbour. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=941374201115720 Latest NYS orthoimagery, acquisition date unspecified. The nearly square grey roof has diagonal hips at its corners and a darker central crown. Its width and relationship to the street and neighbouring roofs match the marked outline. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, quickness805; New York State orthoimagery, latest, aerial.png and aerial-marked.png, NYS ITS Geospatial Services",
       "licence": "CC0 1.0",
@@ -766,6 +672,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -799,7 +706,7 @@
         }
       },
       "why": "Scaling the street views against the 15.4 m roof frontage gives about 9.5 m to the eaves. A shallow hip rising another 2 m fits the aerial crown and concealed roofline. Painted wood siding and grey asphalt shingles are plausible coverings.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, quickness805; New York State orthoimagery, latest, aerial.png and aerial-marked.png, NYS ITS Geospatial Services",
       "licence": "CC0 1.0",
@@ -839,6 +746,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -877,28 +785,7 @@
         }
       },
       "why": "The stepped house has two full storeys of grey roughcast stucco beneath a broad, nearly level cornice. Scaling the photographs against the approximately 14.1 m frontage gives about 9 m overall. The aerial shows a grey covering without a clear ridge.",
-      "evidence": [
-        {
-          "what": "11 April 2024. The closer daylight view shows the granular grey wall finish, cream surrounds, two window rows, recessed porch and broad horizontal cornice.",
-          "url": "https://www.mapillary.com/app/?pKey=956503359512992",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024. Nearly frontal view of the entire house, showing both entrances, the three single upper windows and the paired windows on the projecting western section. The full frontage provides a height cross-check.",
-          "url": "https://www.mapillary.com/app/?pKey=1816334422166028",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024. The oblique view shows the stepped upper wall, deep eaves and full foundation width. Approximately 890 pixels across the base and 480 pixels from grade to the projecting roof edge, before perspective correction.",
-          "url": "https://www.mapillary.com/app/?pKey=8342364009112077",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest supplied New York State orthoimagery, capture date unspecified. The western half extends north towards the street. The grey roof follows the stepped outline and has no clearly resolved ridge or contrasting pitched faces.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "11 April 2024. The closer daylight view shows the granular grey wall finish, cream surrounds, two window rows, recessed porch and broad horizontal cornice. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=956503359512992 11 April 2024. Nearly frontal view of the entire house, showing both entrances, the three single upper windows and the paired windows on the projecting western section. The full frontage provides a height cross-check. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1816334422166028 11 April 2024. The oblique view shows the stepped upper wall, deep eaves and full foundation width. Approximately 890 pixels across the base and 480 pixels from grade to the projecting roof edge, before perspective correction. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=8342364009112077 Latest supplied New York State orthoimagery, capture date unspecified. The western half extends north towards the street. The grey roof follows the stepped outline and has no clearly resolved ridge or contrasting pitched faces. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, quickness805. NYS ITS Geospatial Services latest orthoimagery, aerial.png and aerial-marked.png. Building dimensions from facts.json.",
       "licence": "CC0 1.0",
@@ -938,6 +825,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -969,7 +857,7 @@
         }
       },
       "why": "A grey sheet or built-up roofing surface is plausible on this nearly flat roof. Tar paper is the closest available material, although the aerial cannot establish its composition.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, quickness805. NYS ITS Geospatial Services latest orthoimagery, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -997,6 +885,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1042,28 +931,7 @@
         }
       },
       "why": "Three street views show a two-storey tan clapboard house with a street-facing gable. Scaling the elevation against the 8.4 m front gives an 11 m ridge and 2.5 m roof rise. The aerial confirms the long ridge and light roof.",
-      "evidence": [
-        {
-          "what": "11 April 2024, nearly straight-on north elevation. Two storeys, horizontal tan siding, three upper windows, round attic opening and projecting gable. The wall width provides the scale for the height measurements.",
-          "url": "https://www.mapillary.com/app/?pKey=7948887558454588",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024, oblique view showing the depth of the house, front-facing gable, projecting side section and continuous ornamental porch.",
-          "url": "https://www.mapillary.com/app/?pKey=1119906785797368",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024, closer front view confirming the three-bay residential facade, pale tan clapboards, two full window rows and gable proportions.",
-          "url": "https://www.mapillary.com/app/?pKey=415517388003281",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery supplied with the outline. The light grey roof runs along the long north-south axis of the footprint, with lateral projections near the middle.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services, New York State orthoimagery"
-        }
-      ],
+      "evidence": "11 April 2024, nearly straight-on north elevation. Two storeys, horizontal tan siding, three upper windows, round attic opening and projecting gable. The wall width provides the scale for the height measurements. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=7948887558454588 11 April 2024, oblique view showing the depth of the house, front-facing gable, projecting side section and continuous ornamental porch. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1119906785797368 11 April 2024, closer front view confirming the three-bay residential facade, pale tan clapboards, two full window rows and gable proportions. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=415517388003281 Latest New York State orthoimagery supplied with the outline. The light grey roof runs along the long north-south axis of the footprint, with lateral projections near the middle. (NYS ITS Geospatial Services, New York State orthoimagery) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, quickness805, CC BY-SA 4.0. New York State orthoimagery, aerial.png and aerial-marked.png, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -1099,6 +967,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1136,7 +1005,7 @@
         }
       },
       "why": "The pale, reflective main roof in the aerial and the visible standing seams on the porch roof suggest a metal covering on the main roof as well.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, quickness805, CC BY-SA 4.0. New York State orthoimagery, aerial.png and aerial-marked.png, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -1164,6 +1033,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1205,28 +1075,7 @@
         }
       },
       "why": "The photographs show two full storeys of dark blue siding beneath a steep grey gable with attic windows. Scaling the front against its mapped 7.5 m width gives about 12 m to the ridge, including 4 m of roof. The aerial confirms the main ridge runs along the building.",
-      "evidence": [
-        {
-          "what": "2024-04-11, near-frontal view. Two full rows of residential windows, dark blue horizontal siding, white trim and paired attic windows. The 7.5 m front provides the scale for the ridge and eaves measurements.",
-          "url": "https://www.mapillary.com/app/?pKey=1101207217820545",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11, oblique view from the northeast. The long grey roof slope, front gable, wider rear section and horizontal siding are visible. The recessed porch and individual windows support the house classification.",
-          "url": "https://www.mapillary.com/app/?pKey=1377823556269271",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11, intermediate view. Confirms the steep gable, two storeys below the eaves, small paired attic windows, blue siding and transverse rear roof. Provides a second check on the height proportions.",
-          "url": "https://www.mapillary.com/app/?pKey=1143480663512180",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery, north up. The narrow northern projection and wider southern section match the photographed house. The principal ridge runs approximately north–south with a cross roof toward the rear.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services, New York State orthoimagery"
-        }
-      ],
+      "evidence": "2024-04-11, near-frontal view. Two full rows of residential windows, dark blue horizontal siding, white trim and paired attic windows. The 7.5 m front provides the scale for the ridge and eaves measurements. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1101207217820545 2024-04-11, oblique view from the northeast. The long grey roof slope, front gable, wider rear section and horizontal siding are visible. The recessed porch and individual windows support the house classification. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1377823556269271 2024-04-11, intermediate view. Confirms the steep gable, two storeys below the eaves, small paired attic windows, blue siding and transverse rear roof. Provides a second check on the height proportions. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1143480663512180 Latest New York State orthoimagery, north up. The narrow northern projection and wider southern section match the photographed house. The principal ridge runs approximately north–south with a cross roof toward the rear. (NYS ITS Geospatial Services, New York State orthoimagery) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, and New York State orthoimagery, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -1266,6 +1115,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1300,7 +1150,7 @@
         }
       },
       "why": "Wood is the closest available representation of the narrow overlapping siding. The small, regular grey shingle courses visible on the rear roof suggest asphalt. The photographs cannot establish the composition of either covering.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, and New York State orthoimagery, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -1332,6 +1182,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1370,28 +1221,7 @@
         }
       },
       "why": "The photographs show a two-storey stucco house with a windowed attic and a steep street-facing gable. Scaling photo-3 against the 7.1 m frontage gives an 11 m ridge and 3.5 m roof rise. The aerial confirms the brown roof and lengthwise ridge.",
-      "evidence": [
-        {
-          "what": "2024-04-11. The oblique street view shows rough grey-brown stucco, dark framing, two stacked window bays, a raised entrance and paired attic windows beneath a deep gable.",
-          "url": "https://www.mapillary.com/app/?pKey=1134745100878193",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11. The closer view confirms the two full floors, projecting three-sided bay, small entrance gable and separate main roof above the attic windows.",
-          "url": "https://www.mapillary.com/app/?pKey=1129058848333216",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11. Nearly frontal view used for measurement. Approximately 435 pixels across the 7.1 m wall, 680 pixels from ground to ridge and 220 pixels of roof rise. The paired upper windows are within the gable.",
-          "url": "https://www.mapillary.com/app/?pKey=739227818404524",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest supplied New York State orthoimagery, acquisition date unspecified. The marked rectangle covers a brown pitched roof with a central ridge parallel to the 8.8 m sides and perpendicular to the street.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "2024-04-11. The oblique street view shows rough grey-brown stucco, dark framing, two stacked window bays, a raised entrance and paired attic windows beneath a deep gable. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1134745100878193 2024-04-11. The closer view confirms the two full floors, projecting three-sided bay, small entrance gable and separate main roof above the attic windows. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1129058848333216 2024-04-11. Nearly frontal view used for measurement. Approximately 435 pixels across the 7.1 m wall, 680 pixels from ground to ridge and 220 pixels of roof rise. The paired upper windows are within the gable. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=739227818404524 Latest supplied New York State orthoimagery, acquisition date unspecified. The marked rectangle covers a brown pitched roof with a central ridge parallel to the 8.8 m sides and perpendicular to the street. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, and New York State orthoimagery, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -1431,6 +1261,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1460,7 +1291,7 @@
         }
       },
       "why": "The mottled brown roof surface and thin roof edges are consistent with asphalt shingles. The street views conceal most of the covering and the aerial cannot resolve individual shingles.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, and New York State orthoimagery, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -1488,6 +1319,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1525,28 +1357,7 @@
         }
       },
       "why": "The north frontage shows a two-storey green house with individual sash windows and a windowed attic. Scaling the facade against its 10.6 m width gives a ridge about 10.5 m above grade. A ridge perpendicular to the frontage preserves the prominent street-facing gable.",
-      "evidence": [
-        {
-          "what": "2024-04-11. Nearly frontal view showing green horizontal siding, pale trim, two tall upper windows, three attic windows and the dark shingled roof extending left of the front gable.",
-          "url": "https://www.mapillary.com/app/?pKey=729211219424733",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11. The central entrance, porch steps, ground line, upper windows, eaves and ridge are visible together. The 10.6 m frontage provides the scale for both measured heights.",
-          "url": "https://www.mapillary.com/app/?pKey=797146475660807",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11. Oblique view confirms the full-width porch, recessed left section, two storeys below the eaves and large projecting front gable with a single attic window group.",
-          "url": "https://www.mapillary.com/app/?pKey=949649803355467",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery. The marked rectangular footprint has its longer side facing the street to the north, immediately east of the lighter brown roof. Tree cover obscures much of the target roof.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "2024-04-11. Nearly frontal view showing green horizontal siding, pale trim, two tall upper windows, three attic windows and the dark shingled roof extending left of the front gable. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=729211219424733 2024-04-11. The central entrance, porch steps, ground line, upper windows, eaves and ridge are visible together. The 10.6 m frontage provides the scale for both measured heights. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=797146475660807 2024-04-11. Oblique view confirms the full-width porch, recessed left section, two storeys below the eaves and large projecting front gable with a single attic window group. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=949649803355467 Latest New York State orthoimagery. The marked rectangular footprint has its longer side facing the street to the north, immediately east of the lighter brown roof. Tree cover obscures much of the target roof. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by quickness805, 2024-04-11, CC BY-SA 4.0; New York State orthoimagery, aerial.png and aerial-marked.png, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -1582,6 +1393,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1612,7 +1424,7 @@
         }
       },
       "why": "The narrow painted lap siding resembles wood clapboards, and the closely spaced, granular-looking grey shingle courses resemble asphalt shingles. The photographs do not resolve either material conclusively.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by quickness805, 2024-04-11, CC BY-SA 4.0; New York State orthoimagery, aerial.png and aerial-marked.png, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -1640,6 +1452,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1677,28 +1490,7 @@
         }
       },
       "why": "Two full floors of individual sash windows stand below a windowed attic. The 11.5 m frontage gives about 9.5 m to the peak, including 3.5 m of roof. The main roof has hips at both ends. The brown upper siding and gable supply the single wall colour.",
-      "evidence": [
-        {
-          "what": "11 April 2024. Nearly frontal view of the two siding colours, two full storeys, attic windows and roof peak. The front wall provides the scale for measuring height.",
-          "url": "https://www.mapillary.com/app/?pKey=805804494935417",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024. Unobstructed frontage showing the three ground-floor windows, stepped entrance, three upper windows and paired attic windows. Sloping roof surfaces extend beyond both sides of the gable.",
-          "url": "https://www.mapillary.com/app/?pKey=983270406548961",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024. Oblique view showing the west end of the hipped main roof behind the projecting front gable, the horizontal siding and the courses of grey-brown roof covering.",
-          "url": "https://www.mapillary.com/app/?pKey=1094580871830991",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery. The broad roof within the marked outline has diagonal hips and a short ridge approximately parallel to the street. The neighbouring building to the east and trees to the west match the street views.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "11 April 2024. Nearly frontal view of the two siding colours, two full storeys, attic windows and roof peak. The front wall provides the scale for measuring height. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=805804494935417 11 April 2024. Unobstructed frontage showing the three ground-floor windows, stepped entrance, three upper windows and paired attic windows. Sloping roof surfaces extend beyond both sides of the gable. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=983270406548961 11 April 2024. Oblique view showing the west end of the hipped main roof behind the projecting front gable, the horizontal siding and the courses of grey-brown roof covering. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1094580871830991 Latest New York State orthoimagery. The broad roof within the marked outline has diagonal hips and a short ridge approximately parallel to the street. The neighbouring building to the east and trees to the west match the street views. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 805804494935417, 983270406548961 and 1094580871830991, 2024-04-11, and New York State orthoimagery, latest, NYS ITS Geospatial Services",
       "licence": "CC0 1.0",
@@ -1738,6 +1530,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1768,7 +1561,7 @@
         }
       },
       "why": "The narrow horizontal siding courses resemble painted wooden clapboards. The dark roof has small, evenly spaced overlapping courses consistent with asphalt shingles. The photographs do not resolve either material conclusively.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 805804494935417, 983270406548961 and 1094580871830991, 2024-04-11, and New York State orthoimagery, latest, NYS ITS Geospatial Services",
       "licence": "CC0 1.0",
@@ -1796,6 +1589,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1832,28 +1626,7 @@
         }
       },
       "why": "All three street views show a detached bungalow with one full storey and a windowed attic under a broad hipped roof. Scaling the entrance and roof against the 11.1 m frontage gives approximately 3.5 m to the eaves and 6 m to the ridge.",
-      "evidence": [
-        {
-          "what": "11 April 2024, photo 1. A narrow strip of warm grey-beige wall is visible beside the recessed entrance and above the hedge beneath the main eaves. The steps, three-window dormer and dark hipped roof provide the frontage and height measurements.",
-          "url": "https://www.mapillary.com/app/?pKey=750515243654706",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024, photo 2. The exposed wall between the central windows and the blue-green glazed section appears warm grey-beige in shade. The oblique view also shows the roof sloping towards the right corner, shingle courses and tall brick chimney.",
-          "url": "https://www.mapillary.com/app/?pKey=954592095909043",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024, photo 3. The narrow wall areas beneath the eaves on either side of the central windows show the same muted grey-beige finish, distinct from the blue-green trim. This view confirms one full storey, a central attic dormer and the position between the white porch house and dark gabled neighbour.",
-          "url": "https://www.mapillary.com/app/?pKey=1140262933770147",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery supplied with the outline. The compact roof with several sloping planes occupies the marked footprint immediately south of the street, between the two neighbouring roofs.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services, New York State orthoimagery"
-        }
-      ],
+      "evidence": "11 April 2024, photo 1. A narrow strip of warm grey-beige wall is visible beside the recessed entrance and above the hedge beneath the main eaves. The steps, three-window dormer and dark hipped roof provide the frontage and height measurements. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=750515243654706 11 April 2024, photo 2. The exposed wall between the central windows and the blue-green glazed section appears warm grey-beige in shade. The oblique view also shows the roof sloping towards the right corner, shingle courses and tall brick chimney. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=954592095909043 11 April 2024, photo 3. The narrow wall areas beneath the eaves on either side of the central windows show the same muted grey-beige finish, distinct from the blue-green trim. This view confirms one full storey, a central attic dormer and the position between the white porch house and dark gabled neighbour. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1140262933770147 Latest New York State orthoimagery supplied with the outline. The compact roof with several sloping planes occupies the marked footprint immediately south of the street, between the two neighbouring roofs. (NYS ITS Geospatial Services, New York State orthoimagery) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1, 2 and 3 by quickness805, 2024-04-11, and New York State orthoimagery, latest, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -1894,6 +1667,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1925,7 +1699,7 @@
         }
       },
       "why": "The exposed pale wall patches appear fairly continuous, suggesting a stucco finish. The closely spaced dark roof courses resemble asphalt shingles. The aerial roof planes suggest a short ridge running approximately front to back along the longer dimension.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1, 2 and 3 by quickness805, 2024-04-11, and New York State orthoimagery, latest, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -1958,6 +1732,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -1996,28 +1771,7 @@
         }
       },
       "why": "The detached house has two full floors of dark wood shingles and a windowed attic. The prominent gable faces the northeast street, putting its ridge across the longer footprint axis. Scaling the facade against its mapped 13 m width gives approximately 9.5 m overall with a 3 m roof.",
-      "evidence": [
-        {
-          "what": "11 April 2024. Close view of the dark shingle siding, cream trim, front gable, attic windows, intersecting dark roof slopes, projecting bay and external staircase.",
-          "url": "https://www.mapillary.com/app/?pKey=429567616320592",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024. The full frontage shows two storeys below the attic, three separate lower windows, a recessed entrance and covered porch. The neighbouring house has a contrasting pale lower storey.",
-          "url": "https://www.mapillary.com/app/?pKey=1396386830879156",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024. Nearly frontal view gives about 420 pixels across the 13 m frontage, 313 pixels from ground to peak and 94 pixels from the main eaves to the peak. The paired attic windows sit inside the gable.",
-          "url": "https://www.mapillary.com/app/?pKey=2179576035717367",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery. The nearly square building faces the road to the northeast. Several intersecting roof planes are visible within the outline, with separate neighbouring roofs on either side.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "11 April 2024. Close view of the dark shingle siding, cream trim, front gable, attic windows, intersecting dark roof slopes, projecting bay and external staircase. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=429567616320592 11 April 2024. The full frontage shows two storeys below the attic, three separate lower windows, a recessed entrance and covered porch. The neighbouring house has a contrasting pale lower storey. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1396386830879156 11 April 2024. Nearly frontal view gives about 420 pixels across the 13 m frontage, 313 pixels from ground to peak and 94 pixels from the main eaves to the peak. The paired attic windows sit inside the gable. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2179576035717367 Latest New York State orthoimagery. The nearly square building faces the road to the northeast. Several intersecting roof planes are visible within the outline, with separate neighbouring roofs on either side. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 429567616320592, 1396386830879156 and 2179576035717367 by quickness805, 2024-04-11, CC BY-SA 4.0. New York State orthoimagery, latest, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -2057,6 +1811,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2086,7 +1841,7 @@
         }
       },
       "why": "The dark, closely spaced, slightly mottled courses on the pitched roof look most like asphalt shingles. The photos lack enough detail to identify the covering conclusively.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 429567616320592, 1396386830879156 and 2179576035717367 by quickness805, 2024-04-11, CC BY-SA 4.0. New York State orthoimagery, latest, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -2114,6 +1869,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2150,28 +1906,7 @@
         }
       },
       "why": "The 10 m street front has two full storeys, cream lower siding and a dark grey hipped roof. Scaling the facade against its mapped width gives about 6.5 m to the eaves and 9 m to the crest. The aerial supports a lengthwise ridge.",
-      "evidence": [
-        {
-          "what": "2024-04-11. The central house has two contrasting storeys, horizontal cream siding, individual sash windows and a grey roof sloping down to the front and both sides. The wall spans approximately 340 pixels against 220 pixels to the eaves.",
-          "url": "https://www.mapillary.com/app/?pKey=790984726424192",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11. The nearly frontal view confirms the two storeys, paired entrance, projecting eaves and short crest above the front hip. The driveway separates it from the more elaborate house on the right.",
-          "url": "https://www.mapillary.com/app/?pKey=25614649148149367",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11. The facade spans approximately 470 pixels, with about 320 pixels from grade to eaves and 62 pixels of roof visible above them. The recessed crest makes the apparent roof rise smaller than its actual rise.",
-          "url": "https://www.mapillary.com/app/?pKey=1161168171560124",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery, acquisition date unspecified. The marked 10 by 15.1 m rectangle has its short side toward the street and a dark roof with slopes meeting along the longer axis.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "2024-04-11. The central house has two contrasting storeys, horizontal cream siding, individual sash windows and a grey roof sloping down to the front and both sides. The wall spans approximately 340 pixels against 220 pixels to the eaves. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=790984726424192 2024-04-11. The nearly frontal view confirms the two storeys, paired entrance, projecting eaves and short crest above the front hip. The driveway separates it from the more elaborate house on the right. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=25614649148149367 2024-04-11. The facade spans approximately 470 pixels, with about 320 pixels from grade to eaves and 62 pixels of roof visible above them. The recessed crest makes the apparent roof rise smaller than its actual rise. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1161168171560124 Latest New York State orthoimagery, acquisition date unspecified. The marked 10 by 15.1 m rectangle has its short side toward the street and a dark roof with slopes meeting along the longer axis. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, and New York State orthoimagery, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2215,6 +1950,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "One colour only: the cream of the lower storey; the upper one is dark brown"
           }
@@ -2245,7 +1981,7 @@
         }
       },
       "why": "The narrow overlapping siding courses and painted surrounds suggest wood cladding. The roof's fine, evenly distributed grey shingle texture suggests asphalt. Neither material can be identified conclusively at this resolution.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, and New York State orthoimagery, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2277,6 +2013,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2314,28 +2051,7 @@
         }
       },
       "why": "The street views show a two-storey tan house with individual sash windows and a windowed front gable. The 8.7 m frontage gives a photographic height of about 10 m including 2.5 m of roof. A lengthwise ridge preserves the street-facing gable.",
-      "evidence": [
-        {
-          "what": "11 April 2024. Tan horizontal siding, dark trim, grey roof covering and offset front gable, immediately left of the dark-sided hipped-roof house.",
-          "url": "https://www.mapillary.com/app/?pKey=1607981599987899",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024. Nearly frontal view showing both storeys, attic opening and full porch width. Approximately 490 px of frontage, 480 px from grade to peak and 125 px from eaves to peak.",
-          "url": "https://www.mapillary.com/app/?pKey=1802257546915448",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "11 April 2024. The front gable rises above the left bay, with a sloping roof over the right bay. Separate upper windows, porch, entrance steps and grade are visible.",
-          "url": "https://www.mapillary.com/app/?pKey=1557363621513011",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery. The narrow street end faces northeast, with the longer roof extending southwest. Intersecting roof planes and open ground on the southeast side help identify the house.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "11 April 2024. Tan horizontal siding, dark trim, grey roof covering and offset front gable, immediately left of the dark-sided hipped-roof house. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1607981599987899 11 April 2024. Nearly frontal view showing both storeys, attic opening and full porch width. Approximately 490 px of frontage, 480 px from grade to peak and 125 px from eaves to peak. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1802257546915448 11 April 2024. The front gable rises above the left bay, with a sloping roof over the right bay. Separate upper windows, porch, entrance steps and grade are visible. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1557363621513011 Latest New York State orthoimagery. The narrow street end faces northeast, with the longer roof extending southwest. Intersecting roof planes and open ground on the southeast side help identify the house. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, quickness805, CC BY-SA 4.0. New York State orthoimagery, latest, NYS ITS Geospatial Services, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2379,6 +2095,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2409,7 +2126,7 @@
         }
       },
       "why": "The narrow overlapping siding courses look like painted wood clapboards. The dark, finely coursed roof covering looks like asphalt shingles. The photographs do not resolve either material conclusively.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-11, quickness805, CC BY-SA 4.0. New York State orthoimagery, latest, NYS ITS Geospatial Services, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2441,6 +2158,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2475,28 +2193,7 @@
         }
       },
       "why": "All three street views show the same two-storey blue clapboard house with individual sash windows and a continuous bracketed cornice. The aerial shows a nearly square grey roof with diagonal hips.",
-      "evidence": [
-        {
-          "what": "10 April 2024, south front. Two storeys, light blue horizontal siding, white shutters, bracketed eaves and a raised residential porch.",
-          "url": "https://www.mapillary.com/app/?pKey=1130245234885223",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "10 April 2024, nearly straight-on view. Four upstairs windows, two downstairs window groups and a right-hand entrance aligned with the walk. The side street is on the right.",
-          "url": "https://www.mapillary.com/app/?pKey=1390814514910643",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "10 April 2024, oblique view from the southwest. The projecting cornice continues around the corner, with no front gable or visible steep roof above it.",
-          "url": "https://www.mapillary.com/app/?pKey=3758627924370638",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest state orthoimagery, capture date unspecified. Nearly square blue-grey roof with diagonal changes of slope, a walk to the southeast part of the front and streets to the south and east.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services, New York State orthoimagery"
-        }
-      ],
+      "evidence": "10 April 2024, south front. Two storeys, light blue horizontal siding, white shutters, bracketed eaves and a raised residential porch. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1130245234885223 10 April 2024, nearly straight-on view. Four upstairs windows, two downstairs window groups and a right-hand entrance aligned with the walk. The side street is on the right. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1390814514910643 10 April 2024, oblique view from the southwest. The projecting cornice continues around the corner, with no front gable or visible steep roof above it. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=3758627924370638 Latest state orthoimagery, capture date unspecified. Nearly square blue-grey roof with diagonal changes of slope, a walk to the southeast part of the front and streets to the south and east. (NYS ITS Geospatial Services, New York State orthoimagery) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by quickness805, 2024-04-10, CC BY-SA 4.0; New York State orthoimagery, latest, NYS ITS Geospatial Services, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2536,6 +2233,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2567,7 +2265,7 @@
         }
       },
       "why": "Scaling the grade-to-cornice height against the 12.3 m frontage gives about 9.5 m. A shallow hip rising about 1.5 m would remain hidden behind the eaves from these viewpoints. The uniform dark grey covering is consistent with asphalt shingles.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg by quickness805, 2024-04-10, CC BY-SA 4.0; New York State orthoimagery, latest, NYS ITS Geospatial Services, aerial.png and aerial-marked.png; mapped frontage in facts.json.",
       "licence": "CC0 1.0",
@@ -2603,6 +2301,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2646,28 +2345,7 @@
         }
       },
       "why": "Two full rows of individual sash windows and a raised domestic entrance sit beneath a street-facing attic gable. Scaling the front cornice against the 9.3 m frontage gives about 8.5 m to the eaves and the gable adds about 3 m.",
-      "evidence": [
-        {
-          "what": "10 April 2024. The complete front gable shows its peak, paired attic windows and dark roof slopes. The red brick facade has two full storeys above a stone base. The gable rise is about 36% of the wall height.",
-          "url": "https://www.mapillary.com/app/?pKey=423589646944397",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "10 April 2024. Near-frontal view shows the three-sided brick bay, separate sash windows, pale arched heads and raised double entrance. The approximately 415-pixel frontage and 380-pixel wall height provide the scale.",
-          "url": "https://www.mapillary.com/app/?pKey=2650546918457636",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "10 April 2024. The oblique view confirms the driveway west of the tree-screened brick house, its front steps and the blue-sided neighbour to the east.",
-          "url": "https://www.mapillary.com/app/?pKey=1027205038918093",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest supplied New York State orthoimagery, capture date unspecified. The long north-south footprint has a westward projection, a driveway to the west and a front walk towards the east side of the south facade. The roof has several intersecting planes.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services, New York State orthoimagery"
-        }
-      ],
+      "evidence": "10 April 2024. The complete front gable shows its peak, paired attic windows and dark roof slopes. The red brick facade has two full storeys above a stone base. The gable rise is about 36% of the wall height. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=423589646944397 10 April 2024. Near-frontal view shows the three-sided brick bay, separate sash windows, pale arched heads and raised double entrance. The approximately 415-pixel frontage and 380-pixel wall height provide the scale. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=2650546918457636 10 April 2024. The oblique view confirms the driveway west of the tree-screened brick house, its front steps and the blue-sided neighbour to the east. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1027205038918093 Latest supplied New York State orthoimagery, capture date unspecified. The long north-south footprint has a westward projection, a driveway to the west and a front walk towards the east side of the south facade. The roof has several intersecting planes. (NYS ITS Geospatial Services, New York State orthoimagery) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-10, quickness805. NYS ITS Geospatial Services latest orthoimagery, aerial.png and aerial-marked.png. Frontage from facts.json.",
       "licence": "CC0 1.0",
@@ -2703,6 +2381,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2736,7 +2415,7 @@
         }
       },
       "why": "The dark, finely textured roof covering appears consistent with asphalt shingles. The available views do not resolve individual shingles clearly enough to identify the covering with certainty.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-10, quickness805. NYS ITS Geospatial Services latest orthoimagery, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2764,6 +2443,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2806,28 +2486,7 @@
         }
       },
       "why": "The pale yellow clapboard house has two tall window rows beneath a windowed south gable. Scaling the facade against its mapped 10.1 m width gives approximately 10 m to the eaves and another 3.5 m to the ridge.",
-      "evidence": [
-        {
-          "what": "10 April 2024. The southeast view shows the yellow horizontal siding, two full storeys, attic windows, gable slopes, dark grey roof and recessed east wing. The visible slopes allow the ridge height to be reconstructed.",
-          "url": "https://www.mapillary.com/app/?pKey=3290089031300101",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "10 April 2024. Nearly straight-on view of the south front shows the three-bay arrangement, paired upper windows, raised entrance and tall ground-floor windows. The facade width and wall height are approximately equal.",
-          "url": "https://www.mapillary.com/app/?pKey=1502634273654507",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "10 April 2024. Southwest view confirms the horizontal clapboard finish, individual sash windows, light trim, projecting eaves and the separate red-brick house to the east.",
-          "url": "https://www.mapillary.com/app/?pKey=1570832507096018",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest supplied New York State orthoimagery, acquisition date unspecified. The long north-south footprint, front roof ridge, eastward projection and path from the south agree with the photographed house.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services, New York State orthoimagery"
-        }
-      ],
+      "evidence": "10 April 2024. The southeast view shows the yellow horizontal siding, two full storeys, attic windows, gable slopes, dark grey roof and recessed east wing. The visible slopes allow the ridge height to be reconstructed. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=3290089031300101 10 April 2024. Nearly straight-on view of the south front shows the three-bay arrangement, paired upper windows, raised entrance and tall ground-floor windows. The facade width and wall height are approximately equal. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1502634273654507 10 April 2024. Southwest view confirms the horizontal clapboard finish, individual sash windows, light trim, projecting eaves and the separate red-brick house to the east. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1570832507096018 Latest supplied New York State orthoimagery, acquisition date unspecified. The long north-south footprint, front roof ridge, eastward projection and path from the south agree with the photographed house. (NYS ITS Geospatial Services, New York State orthoimagery) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-10, by quickness805. NYS ITS Geospatial Services latest orthoimagery, aerial.png and aerial-marked.png. Facade dimensions from facts.json.",
       "licence": "CC0 1.0",
@@ -2867,6 +2526,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2900,7 +2560,7 @@
         }
       },
       "why": "The exposed east roof has a fine, mottled dark grey surface consistent with asphalt shingles. The photographs lack enough detail to identify the covering conclusively.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-10, by quickness805. NYS ITS Geospatial Services latest orthoimagery, aerial.png and aerial-marked.png.",
       "licence": "CC0 1.0",
@@ -2928,6 +2588,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -2965,28 +2626,7 @@
         }
       },
       "why": "The photographs show two full storeys of green clapboards beneath a steep street-facing gable. Scaling the facade and its roof slopes against the 8.4 m south wall gives about 11.5 m overall. The aerial confirms the lengthwise ridge and grey covering.",
-      "evidence": [
-        {
-          "what": "2024-04-10. Green horizontal siding, cream window surrounds, stone basement, three upper windows and the sloping right edge of the front gable.",
-          "url": "https://www.mapillary.com/app/?pKey=1180295536647653",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-10. Two residential window rows, a lower entrance wing to the west, steep gable edges and a separate covered stair to the east.",
-          "url": "https://www.mapillary.com/app/?pKey=1829977214142858",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-10. Nearly frontal view allows measurement of the main wall width, grade-to-eaves height and both roof slopes. The diagonal walk leads to the red entrance door.",
-          "url": "https://www.mapillary.com/app/?pKey=424862893462711",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery. Long north-south roof ridge with grey slopes, lower west projection, diagonal front walk, east driveway and red-roofed western neighbour. Acquisition date unspecified.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "2024-04-10. Green horizontal siding, cream window surrounds, stone basement, three upper windows and the sloping right edge of the front gable. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1180295536647653 2024-04-10. Two residential window rows, a lower entrance wing to the west, steep gable edges and a separate covered stair to the east. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1829977214142858 2024-04-10. Nearly frontal view allows measurement of the main wall width, grade-to-eaves height and both roof slopes. The diagonal walk leads to the red entrance door. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=424862893462711 Latest New York State orthoimagery. Long north-south roof ridge with grey slopes, lower west projection, diagonal front walk, east driveway and red-roofed western neighbour. Acquisition date unspecified. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1180295536647653, 1829977214142858 and 424862893462711, 2024-04-10, and New York State orthoimagery, latest, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -3030,6 +2670,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -3060,7 +2701,7 @@
         }
       },
       "why": "The muted grey, finely textured roof is consistent with asphalt shingles. The steep gable has enough height for one attic level and a partial opening is visible at the top of photo 1.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1180295536647653, 1829977214142858 and 424862893462711, 2024-04-10, and New York State orthoimagery, latest, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -3092,6 +2733,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -3128,28 +2770,7 @@
         }
       },
       "why": "Two rows of residential windows occupy a continuous red-brown brick wall beneath a south-facing gable. The aerial confirms a red roof with its ridge along the longer axis. The photographed gable rises about 200 px over a 620 px span, giving 4 m at the aerial roof width.",
-      "evidence": [
-        {
-          "what": "Photo 1, 2024-04-10. Brickwork, pale window lintels, two storeys, projecting gable and covered west porch. The roof silhouette provides the rise-to-span measurement.",
-          "url": "https://www.mapillary.com/app/?pKey=7426241544130394",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Photo 2, 2024-04-10. Both outer upper windows, separate lower windows, exposed foundation and the narrow gap to the neighbouring house on the east.",
-          "url": "https://www.mapillary.com/app/?pKey=450252630720628",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Photo 3, 2024-04-10. The changed viewpoint reveals the four lower window positions, dark gable facing the street, brick wall and open ground beside the west porch.",
-          "url": "https://www.mapillary.com/app/?pKey=948068493485311",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "New York State orthoimagery, latest mosaic, acquisition date unspecified. Two reddish roof planes meet along a north–south ridge. The roof spans about 232 pixels of the 900-pixel, 48 m image. The adjoining buildings and open west side agree with the street views.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "Photo 1, 2024-04-10. Brickwork, pale window lintels, two storeys, projecting gable and covered west porch. The roof silhouette provides the rise-to-span measurement. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=7426241544130394 Photo 2, 2024-04-10. Both outer upper windows, separate lower windows, exposed foundation and the narrow gap to the neighbouring house on the east. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=450252630720628 Photo 3, 2024-04-10. The changed viewpoint reveals the four lower window positions, dark gable facing the street, brick wall and open ground beside the west porch. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=948068493485311 New York State orthoimagery, latest mosaic, acquisition date unspecified. Two reddish roof planes meet along a north–south ridge. The roof spans about 232 pixels of the 900-pixel, 48 m image. The adjoining buildings and open west side agree with the street views. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1–3 (7426241544130394, 450252630720628, 948068493485311), 2024-04-10, and New York State orthoimagery, latest, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -3189,6 +2810,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -3216,7 +2838,7 @@
         }
       },
       "why": "The porch foundation suggests a ground-to-ridge distance of about 540 px in photo 1. Scaling against the approximately 620 px roof span and 12.4 m aerial width gives 10.8 m, rounded to 11 m. The retaining wall hides the precise ground line.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photos 1–3 (7426241544130394, 450252630720628, 948068493485311), 2024-04-10, and New York State orthoimagery, latest, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -3248,6 +2870,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -3284,28 +2907,7 @@
         }
       },
       "why": "All three views show a two-storey rust-red house with individual sash windows. Scaling the south elevation against its 14.6 m frontage gives roughly 7 m to the eaves and 9 m to the ridge. The aerial shows the main ridge following the long axis.",
-      "evidence": [
-        {
-          "what": "10 April 2024. Two storeys of reddish horizontal siding, cream trim, a columned porch at the west end and a central gable with two window bays.",
-          "url": "https://www.mapillary.com/app/?pKey=3562830157362478",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "10 April 2024. Southwest view shows the porch wrapping around the corner, the projecting gable, dark roof covering and the separate neighbouring house to the east.",
-          "url": "https://www.mapillary.com/app/?pKey=769597898238756",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "10 April 2024. Near-frontal view shows both window rows, the east entrance and the full frontage. The roughly 585-pixel frontage provides the scale for the 335-pixel ground-to-ridge height and 75-pixel roof rise, allowing for perspective.",
-          "url": "https://www.mapillary.com/app/?pKey=771053174981339",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery, acquisition date unspecified. The elongated roof runs approximately east-west with an intersecting roof toward the street. The west porch and east entrance path correspond to the street views.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "10 April 2024. Two storeys of reddish horizontal siding, cream trim, a columned porch at the west end and a central gable with two window bays. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=3562830157362478 10 April 2024. Southwest view shows the porch wrapping around the corner, the projecting gable, dark roof covering and the separate neighbouring house to the east. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=769597898238756 10 April 2024. Near-frontal view shows both window rows, the east entrance and the full frontage. The roughly 585-pixel frontage provides the scale for the 335-pixel ground-to-ridge height and 75-pixel roof rise, allowing for perspective. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=771053174981339 Latest New York State orthoimagery, acquisition date unspecified. The elongated roof runs approximately east-west with an intersecting roof toward the street. The west porch and east entrance path correspond to the street views. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-10, quickness805. New York State orthoimagery, aerial.png and aerial-marked.png, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -3341,6 +2943,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -3371,7 +2974,7 @@
         }
       },
       "why": "The narrow overlapping painted siding and traditional corner boards suggest wood clapboards. The dark, slightly mottled pitched roof looks consistent with asphalt shingles. Neither material can be confirmed at this resolution.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photo-1.jpg, photo-2.jpg and photo-3.jpg, 2024-04-10, quickness805. New York State orthoimagery, aerial.png and aerial-marked.png, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -3403,6 +3006,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -3443,28 +3047,7 @@
         }
       },
       "why": "Three window rows below the eaves, blue wood shingles and a residential entrance identify a tall house. Scaling the three views against the 6.2 m west wall section gives about 9.5 m to the eaves and 12.5 m to the south gable peak.",
-      "evidence": [
-        {
-          "what": "Street view of 2024-04-10 from the southwest. The south gable, shingled walls, exposed foundation, upper corner porch and projecting three-storey bay are visible.",
-          "url": "https://www.mapillary.com/app/?pKey=420939653864010",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Street view of 2024-04-10. Three stacked sash windows on the bay, a third-storey window above the porch level and the entrance provide reference points for measuring the wall height.",
-          "url": "https://www.mapillary.com/app/?pKey=812438814124605",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Street view of 2024-04-10 looking more directly at the long west wall. The step in the frontage, entrance, porch corner and upper eaves establish the scale against the mapped wall.",
-          "url": "https://www.mapillary.com/app/?pKey=1929470177504389",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Latest New York State orthoimagery, acquisition date unspecified. The elongated north–south roof, irregular west side and position between the two streets agree with the photographed house.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "Street view of 2024-04-10 from the southwest. The south gable, shingled walls, exposed foundation, upper corner porch and projecting three-storey bay are visible. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=420939653864010 Street view of 2024-04-10. Three stacked sash windows on the bay, a third-storey window above the porch level and the entrance provide reference points for measuring the wall height. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=812438814124605 Street view of 2024-04-10 looking more directly at the long west wall. The step in the frontage, entrance, porch corner and upper eaves establish the scale against the mapped wall. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1929470177504389 Latest New York State orthoimagery, acquisition date unspecified. The elongated north–south roof, irregular west side and position between the two streets agree with the photographed house. (NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs 420939653864010, 812438814124605 and 1929470177504389, 2024-04-10, and New York State orthoimagery, latest, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -3504,6 +3087,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -3538,7 +3122,7 @@
         }
       },
       "why": "The bay cap has a mottled grey, apparently shingled surface. A medium charcoal asphalt covering is a plausible approximation for the whole roof, whose main slopes are largely hidden from the street.",
-      "evidence": "estimate",
+      "confidence": "An estimate: no photo or map shows it directly.",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Mapillary photographs 420939653864010, 812438814124605 and 1929470177504389, 2024-04-10, and New York State orthoimagery, latest, NYS ITS Geospatial Services.",
       "licence": "CC0 1.0",
@@ -3566,6 +3150,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Storeys, roof and colours compared with the photographs named and the aerial image, and looked at as drawn"
           }
@@ -3603,28 +3188,7 @@
         }
       },
       "why": "The photographs show a two-storey Italianate house with a five-opening arched veranda, pierced railings, shuttered upper bays and a round gable window. The aerial shows intersecting roofs over the side projections. These features distinguish the house at street and city scale.",
-      "evidence": [
-        {
-          "what": "2024-04-11. The nearly frontal view shows the three upper bays, reddish shutters, central window hood, circular attic window, pale siding, raised porch, left entrance and two lower windows.",
-          "url": "https://www.mapillary.com/app/?pKey=7948887558454588",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11. The oblique view shows the depth of the veranda, its return along the side, the projecting main eaves, the side roof and the curved brackets between slender posts.",
-          "url": "https://www.mapillary.com/app/?pKey=1119906785797368",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11. The closer front view shows five veranda openings, the entrance gap in the railing, transom, decorative circular brackets, pierced balustrade and standing seams on the porch roof.",
-          "url": "https://www.mapillary.com/app/?pKey=415517388003281",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Supplied aerial.png and aerial-marked.png, undated. The light roof has a long central ridge and transverse slopes over the projecting sides of the mapped footprint. The marked image identifies the building.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "2024-04-11. The nearly frontal view shows the three upper bays, reddish shutters, central window hood, circular attic window, pale siding, raised porch, left entrance and two lower windows. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=7948887558454588 2024-04-11. The oblique view shows the depth of the veranda, its return along the side, the projecting main eaves, the side roof and the curved brackets between slender posts. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1119906785797368 2024-04-11. The closer front view shows five veranda openings, the entrance gap in the railing, transom, decorative circular brackets, pierced balustrade and standing seams on the porch roof. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=415517388003281 Supplied aerial.png and aerial-marked.png, undated. The light roof has a long central ridge and transverse slopes over the projecting sides of the mapped footprint. The marked image identifies the building. (New York State orthoimagery, latest, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original geometry estimated from the three credited Mapillary photographs, supplied aerial views, OpenStreetMap outline through Overture Maps and supplied building values. No photographic textures.",
       "licence": "CC0 1.0",
@@ -3653,6 +3217,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Model built from the parts given, compared with the photograph: veranda, shutters, gable and bays are right; back and sides are inferred"
           }
@@ -3684,28 +3249,7 @@
         }
       },
       "why": "The photographs show two stepped rooflines, an open corner porch and a long canopy over grouped transomed windows that a single generated building volume cannot represent.",
-      "evidence": [
-        {
-          "what": "2024-04-11. Close oblique view showing the coarse grey stucco, cream surrounds, recessed porch entrance, square pier, projecting sill aprons, canopy brackets and upper return window.",
-          "url": "https://www.mapillary.com/app/?pKey=956503359512992",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11. Nearly frontal view showing the complete frontage, three single upper windows and a pair, two double lower bays and a triple bay, the separate door and the unequal roof heights.",
-          "url": "https://www.mapillary.com/app/?pKey=1816334422166028",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11. Oblique view showing the depth of the open porch, the projecting right wing, the continuous canopy and the broad horizontal eaves of both sections.",
-          "url": "https://www.mapillary.com/app/?pKey=8342364009112077",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Supplied aerial and marked aerial show a stepped street-facing footprint and a predominantly grey roof surface without a distinct ridge. The imagery date was not supplied.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "2024-04-11. Close oblique view showing the coarse grey stucco, cream surrounds, recessed porch entrance, square pier, projecting sill aprons, canopy brackets and upper return window. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=956503359512992 2024-04-11. Nearly frontal view showing the complete frontage, three single upper windows and a pair, two double lower bays and a triple bay, the separate door and the unequal roof heights. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1816334422166028 2024-04-11. Oblique view showing the depth of the open porch, the projecting right wing, the continuous canopy and the broad horizontal eaves of both sections. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=8342364009112077 Supplied aerial and marked aerial show a stepped street-facing footprint and a predominantly grey roof surface without a distinct ridge. The imagery date was not supplied. (New York State orthoimagery, latest, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Original geometry and daylight colour estimates from the supplied Mapillary views, aerial imagery, metric outline and building values. The footprint is from OpenStreetMap through Overture Maps.",
       "licence": "CC0 1.0",
@@ -3734,6 +3278,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Model built from the parts given, compared with the photograph: both heights, canopy and windows are right; back and sides are inferred"
           }
@@ -3767,33 +3312,7 @@
         }
       },
       "why": "Overhead traffic lights control the junction. White ladder crossings span Stewart Avenue and the western arm of East State Street. The eastern arm has a stop line only. The signals and both marked crossings agree with the mapped junction and nearby crossing nodes.",
-      "evidence": [
-        {
-          "what": "photo-1.jpg, 2024-04-11, looking 77°. Green traffic lights above the road, a ladder crossing across the western arm in the foreground and another across Stewart Avenue on the left. The eastern arm curves away to the right without a marked crossing.",
-          "url": "https://www.mapillary.com/app/?pKey=1331174798274412",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "photo-2.jpg, 2024-04-10, looking 284°. Green signals overhead. The eastern approach has a single white stop line from the yellow painted median to the right curb. No pedestrian stripes span this arm. The Stewart Avenue crossing is on the right and the western crossing is beyond the junction.",
-          "url": "https://www.mapillary.com/app/?pKey=800274955319724",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "photo-3.jpg, 2024-04-11, looking 316°. Signal heads hang from the mast above the junction. Separate ladder crossings are visible across East State Street on the left and across the mouth of Stewart Avenue on the right, partly behind the blue sedan.",
-          "url": "https://www.mapillary.com/app/?pKey=403690549213277",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "photo-4.jpg, 2024-04-10, looking 100°. Green signals above East State Street. The western crossing spans the road in the lower centre. The Stewart Avenue crossing runs across the side street on the left. No corresponding stripes appear on the eastern arm beyond them.",
-          "url": "https://www.mapillary.com/app/?pKey=414355234669896",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "aerial.png, north up, 44 m across, capture date unspecified. Stewart Avenue leaves north from the top of the junction. East State Street extends west and bends east-southeast. This layout identifies the three arms in the street photographs.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
-        }
-      ],
+      "evidence": "photo-1.jpg, 2024-04-11, looking 77°. Green traffic lights above the road, a ladder crossing across the western arm in the foreground and another across Stewart Avenue on the left. The eastern arm curves away to the right without a marked crossing. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1331174798274412 photo-2.jpg, 2024-04-10, looking 284°. Green signals overhead. The eastern approach has a single white stop line from the yellow painted median to the right curb. No pedestrian stripes span this arm. The Stewart Avenue crossing is on the right and the western crossing is beyond the junction. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=800274955319724 photo-3.jpg, 2024-04-11, looking 316°. Signal heads hang from the mast above the junction. Separate ladder crossings are visible across East State Street on the left and across the mouth of Stewart Avenue on the right, partly behind the blue sedan. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=403690549213277 photo-4.jpg, 2024-04-10, looking 100°. Green signals above East State Street. The western crossing spans the road in the lower centre. The Stewart Avenue crossing runs across the side street on the left. No corresponding stripes appear on the eastern arm beyond them. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=414355234669896 aerial.png, north up, 44 m across, capture date unspecified. Stewart Avenue leaves north from the top of the junction. East State Street extends west and bends east-southeast. This layout identifies the three arms in the street photographs. (New York State orthoimagery, latest, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Supplied Mapillary photographs by quickness805 (CC BY-SA 4.0), New York State orthoimagery from NYS ITS Geospatial Services and facts.json. Junction and way IDs, coordinates and mapped tags from OpenStreetMap contributors, ODbL 1.0.",
       "licence": "CC0 1.0",
@@ -3829,6 +3348,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Signals and both crossings seen in the photographs; no crossing on the eastern arm"
           }
@@ -3859,48 +3379,7 @@
         }
       },
       "why": "The mapped minor stops lie on both Quarry approaches. The street views agree with East State having priority and show marked crossings over both Quarry mouths and one across East State at the shared node.",
-      "evidence": [
-        {
-          "what": "2024-04-10, photo-1.jpg, looking southeast. The lower left shows the North Quarry ladder. Across the centre, a full-width East State ladder has pedestrian warning signs at both ends. No signal heads or stop signs face this approach.",
-          "url": "https://www.mapillary.com/app/?pKey=1181806706315621",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-10, photo-2.jpg, looking northwest. The East State ladder crosses the centre, with a pedestrian warning sign on the right. The North Quarry ladder is on the right and the South Quarry markings enter from the lower left. No traffic signals are visible.",
-          "url": "https://www.mapillary.com/app/?pKey=1157397025266930",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-11, photo-3.jpg, looking northwest. White ladder markings span South Quarry on the left and North Quarry on the right. The crossing across East State is visible behind the approaching dark car.",
-          "url": "https://www.mapillary.com/app/?pKey=967561078324385",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "2024-04-10, photo-4.jpg, left of centre beside the tree and utility pole. The back of an octagonal sign is consistent with the mapped North Quarry stop. The double yellow lines and bicycle marking lead toward the pedestrian crossing on East State.",
-          "url": "https://www.mapillary.com/app/?pKey=7839535482796182",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The supplied map places a minor stop 13.9 m south of the junction on South Quarry, immediately behind the mapped crossing 12.4 m south.",
-          "url": "https://www.openstreetmap.org/node/7581411584",
-          "credit": "OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "The supplied map places a minor stop 17.2 m north of the junction on North Quarry, behind the mapped crossing 10.5 m north.",
-          "url": "https://www.openstreetmap.org/node/9114701271",
-          "credit": "OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "The junction node records a marked ladder crossing without an island. The photos agree. The mapped footway passes through this node on bearings of 43° and 222°.",
-          "url": "https://www.openstreetmap.org/node/213435693",
-          "credit": "OpenStreetMap contributors, ODbL 1.0"
-        },
-        {
-          "what": "Aerial.png, north up, 44 m across. East State runs northwest to southeast. Faint transverse white markings near the centre agree with the single crossing seen from both directions. The image is too blurred to identify sign faces.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "New York State orthoimagery, NYS ITS Geospatial Services, latest imagery supplied"
-        }
-      ],
+      "evidence": "2024-04-10, photo-1.jpg, looking southeast. The lower left shows the North Quarry ladder. Across the centre, a full-width East State ladder has pedestrian warning signs at both ends. No signal heads or stop signs face this approach. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1181806706315621 2024-04-10, photo-2.jpg, looking northwest. The East State ladder crosses the centre, with a pedestrian warning sign on the right. The North Quarry ladder is on the right and the South Quarry markings enter from the lower left. No traffic signals are visible. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1157397025266930 2024-04-11, photo-3.jpg, looking northwest. White ladder markings span South Quarry on the left and North Quarry on the right. The crossing across East State is visible behind the approaching dark car. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=967561078324385 2024-04-10, photo-4.jpg, left of centre beside the tree and utility pole. The back of an octagonal sign is consistent with the mapped North Quarry stop. The double yellow lines and bicycle marking lead toward the pedestrian crossing on East State. (quickness805 on Mapillary, CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=7839535482796182 The supplied map places a minor stop 13.9 m south of the junction on South Quarry, immediately behind the mapped crossing 12.4 m south. (OpenStreetMap contributors, ODbL 1.0) https://www.openstreetmap.org/node/7581411584 The supplied map places a minor stop 17.2 m north of the junction on North Quarry, behind the mapped crossing 10.5 m north. (OpenStreetMap contributors, ODbL 1.0) https://www.openstreetmap.org/node/9114701271 The junction node records a marked ladder crossing without an island. The photos agree. The mapped footway passes through this node on bearings of 43° and 222°. (OpenStreetMap contributors, ODbL 1.0) https://www.openstreetmap.org/node/213435693 Aerial.png, north up, 44 m across. East State runs northwest to southeast. Faint transverse white markings near the centre agree with the single crossing seen from both directions. The image is too blurred to identify sign faces. (New York State orthoimagery, NYS ITS Geospatial Services, latest imagery supplied) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0)",
       "source": "Supplied Mapillary photographs by quickness805, CC BY-SA 4.0, New York State orthoimagery from NYS ITS Geospatial Services, and facts.json. OpenStreetMap identifiers, coordinates and mapped tags are from OpenStreetMap contributors under ODbL 1.0.",
       "licence": "CC0 1.0",
@@ -3945,6 +3424,7 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Crossings over both Quarry Streets seen; the stop signs are the map's, one is seen from behind"
           }
@@ -3973,25 +3453,7 @@
         }
       },
       "why": "10 East State houses with measured total heights and roof rises average 7.5 m to the eaves. The median is also 7.5 m. Nine have two full storeys.",
-      "evidence": [
-        {
-          "what": "Street photographs recorded in the observers' notes. Total height minus roof rise gives these eaves heights in metres. Building 32 12.5−5 = 7.5, 35 11−2.5 = 8.5, 36 12−4 = 8, 38 10.5−4 = 6.5, 39 9.5−3.5 = 6. Both measurements are recorded as seen for each house.",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "Further measured eaves heights in metres. Building 41 9.5−3 = 6.5, 42 9−2.5 = 6.5, 45 11.5−3 = 8.5, 47 11.5−4 = 7.5, 50 12.5−3 = 9.5. Both measurements are recorded as seen for each house. The ten eaves heights sum to 75 m.",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        },
-        {
-          "what": "The numbered East State aerial identifies the ten measured houses as map buildings 13, 24, 26, 2, 5, 33, 35, 17, 12 and 38 respectively. The street corridor excludes the unmeasured rear structures at map numbers 4, 11, 20 and 22. Acquisition date unspecified.",
-          "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
-          "credit": "New York State orthoimagery, latest, NYS ITS Geospatial Services"
-        },
-        {
-          "what": "The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 32 = east-state-32, 33 = east-state-33, 35 = east-state-35, 36 = east-state-36, 38 = east-state-38, 39 = east-state-39, 41 = east-state-41, 42 = east-state-42, 44 = east-state-44, 45 = east-state-45, 47 = east-state-47, 48 = east-state-48, 50 = east-state-50.",
-          "credit": "quickness805 on Mapillary, CC BY-SA 4.0"
-        }
-      ],
+      "evidence": "Street photographs recorded in the observers' notes. Total height minus roof rise gives these eaves heights in metres. Building 32 12.5−5 = 7.5, 35 11−2.5 = 8.5, 36 12−4 = 8, 38 10.5−4 = 6.5, 39 9.5−3.5 = 6. Both measurements are recorded as seen for each house. (quickness805 on Mapillary, CC BY-SA 4.0) Further measured eaves heights in metres. Building 41 9.5−3 = 6.5, 42 9−2.5 = 6.5, 45 11.5−3 = 8.5, 47 11.5−4 = 7.5, 50 12.5−3 = 9.5. Both measurements are recorded as seen for each house. The ten eaves heights sum to 75 m. (quickness805 on Mapillary, CC BY-SA 4.0) The numbered East State aerial identifies the ten measured houses as map buildings 13, 24, 26, 2, 5, 33, 35, 17, 12 and 38 respectively. The street corridor excludes the unmeasured rear structures at map numbers 4, 11, 20 and 22. Acquisition date unspecified. (New York State orthoimagery, latest, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 32 = east-state-32, 33 = east-state-33, 35 = east-state-35, 36 = east-state-36, 38 = east-state-38, 39 = east-state-39, 41 = east-state-41, 42 = east-state-42, 44 = east-state-44, 45 = east-state-45, 47 = east-state-47, 48 = east-state-48, 50 = east-state-50. (quickness805 on Mapillary, CC BY-SA 4.0)",
       "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
       "source": "Street photograph measurements in the building observations, checked against Overture building outlines and New York State orthoimagery. Eaves heights calculated by subtracting observed roof rises from observed total heights.",
       "licence": "CC0 1.0",
@@ -4031,8 +3493,63 @@
           {
             "state": "accepted",
             "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
             "date": "2027-01-01",
             "why": "Heights to the eaves recomputed from the named houses, each total less its roof. An earlier 11 m was to the ridge and was withdrawn before publication"
+          }
+        ]
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [-76.4922, 42.4383],
+          [-76.4882, 42.4383],
+          [-76.4882, 42.43995],
+          [-76.4922, 42.43995]
+        ],
+        "only": {
+          "groundM2": [30, 300]
+        }
+      },
+      "edit": {
+        "set": {
+          "roofShapes": {
+            "gabled": 18,
+            "hipped": 11,
+            "flat": 1
+          },
+          "roofPitchDeg": 34
+        }
+      },
+      "why": "The roofs as counted before, without their colours. On houses kept out of the learning those colours were further from the photos than the region’s.",
+      "evidence": "Street photographs documented in the observers' notes. Seen gables are 32, 35, 36, 38, 41, 45, 47, 48 and 50. Seen hips are 33, 39, 42 and 44. The main roof of 39 is hipped despite its conspicuous front gable. (quickness805 on Mapillary, CC BY-SA 4.0) Measured rise in metres and calculated pitch in degrees, using the full outline perpendicular to the recorded ridge. 32 5/42.2°, 35 2.5/22.0°, 36 4/37.0°, 38 4/36.8°, 39 3.5/39.9°, 41 3/24.2°, 42 2.5/26.4°, 45 3/27.9°, 47 4/42.2°, 48 4/33.8°, 50 3/32.5°. Guessed rises on 33 and 44 are excluded. (quickness805 on Mapillary, CC BY-SA 4.0; building outlines: OpenStreetMap contributors, ODbL 1.0) The observed coverings are grey on 32, 33, 35, 36, 38, 41, 42, 44, 45 and 47, grey-brown on 39 and red on 48. The pale roof on 35 and red roof on 48 correspond to aerial numbers 24 and 9. The precise colour on 50 was guessed. (quickness805 on Mapillary, CC BY-SA 4.0) East State north-up orthoimagery, acquisition date unspecified. The accepted east-state-roofs count identifies 18 gabled, 11 hipped and 1 flat among 40 eligible roofs, with 10 unclear. Its 29 pitched coverings give 18 greys, 7 tan or brown, 3 red and 1 white. Map 31 is the sole likely flat. These counts and grouped colours are carried forward unchanged. (New York State orthoimagery, latest, NYS ITS Geospatial Services) https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer The single buildings it was learnt from, by the number used here and the entries that hold their photographs: 32 = east-state-32, 33 = east-state-33, 35 = east-state-35, 36 = east-state-36, 38 = east-state-38, 39 = east-state-39, 41 = east-state-41, 42 = east-state-42, 44 = east-state-44, 45 = east-state-45, 47 = east-state-47, 48 = east-state-48, 50 = east-state-50. (quickness805 on Mapillary, CC BY-SA 4.0)",
+      "author": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
+      "source": "Street photograph observations, Overture outlines and the accepted east-state-roofs interpretation of New York State orthoimagery.",
+      "licence": "CC0 1.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "east-state-roofs-learnt-regional-colours",
+        "basedOn": "east-state-roofs-learnt",
+        "rejected": [
+          {
+            "tried": "The roof colours learnt in east-state-roofs-learnt",
+            "why": "Further from the photos than the region’s, on houses kept out of the learning."
+          }
+        ],
+        "state": "accepted",
+        "log": [
+          {
+            "state": "proposed",
+            "by": "gpt-6.3-astra (Codex CLI 0.171.0), learning run",
+            "date": "2027-01-02"
+          },
+          {
+            "state": "accepted",
+            "by": "claude-opus-5-6 (Claude Code)",
+            "reviewer": "AI",
+            "date": "2027-01-02",
+            "why": "The shapes and the pitch are as they were accepted before; the owner decided on the colours."
           }
         ]
       }
