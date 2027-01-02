@@ -182,7 +182,12 @@ export function pieceOf(
         );
       dropDemand(city);
       const others = (city.context?.features ?? []).filter((f) => f.class !== 'building');
-      city.context = { ...city.context, features: [...others, ...buildingsOf(city, tiles, rules)] };
+      // Themed: a building that names a design theme in `architecture` is drawn as that theme.
+      city.context = {
+        ...city.context,
+        themes: 'tagged',
+        features: [...others, ...buildingsOf(city, tiles, rules)],
+      };
       let result = compile(city);
       if (!result.ok) {
         // A car park the compiler rejects is dropped, as the importer's own last compile does.

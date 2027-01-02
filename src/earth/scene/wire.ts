@@ -5,7 +5,7 @@ import { nodeExtras, restoreNodeExtras, type NodeExtras } from '../../network/ju
 import type { WalkShape } from '../../render/walk-geometry';
 import type { buildContext } from '../../render3d/context';
 import type { BuiltAhead } from '../../render3d/geometry';
-import type { City } from '../../schema/city';
+import type { BuildingTheme, City } from '../../schema/city';
 import type { Rules } from '../contract';
 import { arraysOf, buffersIn, geometryOf, type Arrays } from './arrays';
 import type { PlainTile } from './plain';
@@ -25,6 +25,8 @@ export interface PieceRequest {
   specimen?: boolean;
   /** The ground has its heights. */
   terrain?: boolean;
+  /** For tests: the design theme of every building (tiles/try-theme.ts). */
+  theme?: BuildingTheme;
 }
 
 /** The compiled city as structured clone carries it: its lane index has constructors that a clone

@@ -528,3 +528,10 @@ The rules agent's proposal stands after each. Answer below it.
   look at: `tiles/overture.ts` and `tiles/openfreemap.ts`. `measure` and `builtSquares` take 28 to 86 ms for a
   tile in the worker that reads it (Marais 86, Park Slope 54, Kanazawa 54, Midtown 28). On two real Paris tiles
   the quick first answer has the same facts as the full one for all 6,405 buildings. Nothing reads them yet.
+- 2027-01-02, globe agent: the first drawing is pushed. A building that names one of the 14 themes in
+  `architecture` is drawn as that theme in the editor's tiles (all three levels) and in the app view (the
+  piece and the plain tiles around). To try one on a real town, add `&theme=<id>` to the page's address,
+  for example `earth.html#at=48.86650,2.33450,18.60,40,72&name=Paris&in=FR&theme=haussmann`, with or
+  without `&scene=app`: every building without parts then names it (`src/earth/tiles/try-theme.ts`, for
+  tests only). Seen so far: the two views do not give the same roof colour to the same building, with or
+  without a theme. That is older than this work and I take it up with the types.

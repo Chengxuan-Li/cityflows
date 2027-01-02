@@ -10,6 +10,7 @@ import type { Map as GlMap } from 'maplibre-gl';
 import { tileKey, type Rules, type TileId } from '../contract';
 import type { SharedLight, View } from '../page/address';
 import { useVisual } from '../../ui/lighting-store';
+import type { BuildingTheme } from '../../schema/city';
 import { distanceTo, tilesInView } from '../page/footprint';
 import { isNear, NEAR_ZOOM } from '../page/handover';
 import { fetchFarLand } from '../tiles/remote';
@@ -70,6 +71,8 @@ interface Parts extends Omit<BarParts, 'at'> {
   look: Omit<SceneLimits, 'fine' | 'visual'>;
   /** The ground has its heights. */
   terrain?: boolean;
+  /** For tests: the design theme of every building (tiles/try-theme.ts). */
+  theme?: BuildingTheme;
   /** What the address says of the light. */
   light?: SharedLight;
   /** Told as `light` changes. */
@@ -308,7 +311,9 @@ export function openAppView(parts: Parts) {
       import('./outskirts'),
     ]);
     if (over) return;
-    outskirts = new Outskirts(Math.max(1, Math.min(4, spare)), parts.room, !!parts.terrain);
+    outskirts = new Outskirts(
+      ...([Math.max(1, Math.min(4, spare)), parts.room, !!parts.terrain, parts.theme] as const),
+    );
     outskirts.onChange = () => {
       settle();
       // The next frame has the new tile come.
@@ -444,6 +449,7 @@ export function openAppView(parts: Parts) {
           ...(wanted && { rules: wanted }),
           ...(place && { place }),
           ...(parts.terrain && { terrain: true }),
+          ...(parts.theme && { theme: parts.theme }),
         };
         const piece = await tried(() => pieceOf(request), current);
         await faded;

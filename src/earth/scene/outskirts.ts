@@ -1,6 +1,7 @@
 /** The tiles of the plain town (plain.ts): asked of a few workers, the most wanted first, and kept for
  * the scenes that draw them (around.ts). */
 import type { VisualSettings } from '../../render/lighting';
+import type { BuildingTheme } from '../../schema/city';
 import { tileKey, type Rules, type TileId } from '../contract';
 import { treesKey } from './light';
 import type { PlainTile } from './plain';
@@ -56,6 +57,8 @@ export class Outskirts {
     private readonly room: () => number,
     /** The ground has its heights. */
     private readonly terrain = false,
+    /** For tests: the design theme of every building (tiles/try-theme.ts). */
+    private readonly theme?: BuildingTheme,
   ) {
     // Their script is loaded with the page, not once the first tile is wanted.
     for (let i = 0; i < workers; i++) this.start((this.pool[i] = {}));
@@ -178,6 +181,7 @@ export class Outskirts {
         ...(place && { place }),
         ...(look && { look }),
         ...(this.terrain && { terrain: true }),
+        ...(this.theme && { theme: this.theme }),
       };
       free.worker!.postMessage(request);
     }

@@ -222,7 +222,8 @@ export function plainTile(
     undefined,
     false,
     region,
-    false,
+    // Themed, as the piece is (piece.ts).
+    true,
     false,
     lookOf(rules),
   );

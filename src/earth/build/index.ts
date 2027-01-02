@@ -68,7 +68,8 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   const sun = tile.frame.lat < 0 ? -1 : 1;
   const context = buildContext(
     [...land, ...buildings],
-    ...([undefined, false, undefined, undefined, false, region, false, false] as const),
+    // Themed: a building that names a design theme in `architecture` is drawn as that theme.
+    ...([undefined, false, undefined, undefined, false, region, true, false] as const),
     lookOf(rules),
   );
   /** By the generator's own seed, the building pieces that are drawn otherwise. */

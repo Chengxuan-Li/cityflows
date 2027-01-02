@@ -1,6 +1,7 @@
 import { MeshLambertMaterial, type Material, type MeshLambertMaterialParameters } from 'three';
 import { windowLitGlsl } from '../../render/lighting';
 import { head, looks } from '../../render3d/style-looks';
+import { themeTexture } from '../../render3d/themes';
 import { facadeAttributes, gridAttributes, type AttributeSizes } from './writer';
 
 // How the page draws the meshes of a built tile, by their `material`. `facades` are the walls and
@@ -57,15 +58,18 @@ flat varying vec2 vStyle;
 varying vec3 vWindowInfo, vPlace, vFacing;
 `;
 
+let themeTable: ReturnType<typeof themeTexture> | undefined;
+
 function facades() {
   const material = new MeshLambertMaterial({ vertexColors: true });
   material.onBeforeCompile = (shader) => {
-    // The style's uniforms that its building code reads: by day, in its own colours, no themes.
+    // The style's uniforms that its building code reads: by day, in its own colours, and the table
+    // of the design themes (src/render3d/themes), one for all tiles.
     Object.assign(shader.uniforms, {
       styleNight: { value: 0 },
       styleBuildingSat: { value: 1 },
       styleBuildingHue: { value: 0 },
-      styleThemes: { value: null },
+      styleThemes: { value: (themeTable ??= themeTexture()) },
     });
     shader.vertexShader =
       declared(facadeAttributes) +

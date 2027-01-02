@@ -58,9 +58,11 @@ const GLASS = 7;
 
 /** Whether the shader makes a home's walls all of glass. `bare`: a wall without windows. */
 export function isGlass(shade: number, code: number, bare = false) {
-  const { material, mappedFinish, apartment, bigBox } = styleBits;
+  const { material, mappedFinish, apartment, bigBox, themed } = styleBits;
   const styled = Math.floor(code / material) % 8;
   if (styled === GLASS) return true;
+  // A themed wall is its theme's: the bits of a new block and a retail box hold the theme's row there.
+  if (has(code, themed)) return false;
   const own = styled && [mappedFinish, apartment, bigBox].some((bit) => has(code, bit));
   return !own && !bare && shade >= GLASS_FROM;
 }

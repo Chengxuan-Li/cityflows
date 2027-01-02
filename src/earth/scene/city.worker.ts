@@ -4,6 +4,7 @@ import { rippleBytes } from '../../render3d/water-ripples';
 import { rulesFor } from '../rules/regional';
 import type { ImportResult } from '../../importers/types';
 import { createTiles } from '../tiles';
+import { withTheme } from '../tiles/try-theme';
 import { Elevation } from '../tiles/elevation';
 import { readTown } from './land';
 import { meshesOf } from './meshes';
@@ -27,7 +28,7 @@ const elevation = new Elevation();
 /** The last piece's streets, imported: the next one is mostly the same under other rules. */
 let last: { of: string; imports: Map<string, ImportResult> } | undefined;
 
-async function build({ id, lon, lat, sideM, rules: given, place, terrain }: PieceRequest) {
+async function build({ id, lon, lat, sideM, rules: given, place, terrain, theme }: PieceRequest) {
   const ms: Record<string, number> = {};
   let at = performance.now();
   const lap = (step: string) => {
@@ -46,7 +47,7 @@ async function build({ id, lon, lat, sideM, rules: given, place, terrain }: Piec
     timed('read streets', readFacts(box, terrain ? WATER_OVER : 0)),
     timed(
       'read buildings',
-      Promise.all(tilesOn(box).map(({ x, y }) => tiles.fetchTile(TILE_Z, x, y))),
+      Promise.all(tilesOn(box).map(({ x, y }) => withTheme(tiles.fetchTile, theme)(TILE_Z, x, y))),
     ),
     terrain ? timed('read heights', readTown(elevation, box)) : undefined,
   ]);
