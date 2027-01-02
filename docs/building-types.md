@@ -606,3 +606,11 @@ The rules agent's proposal stands after each. Answer below it.
   the ends of a range count; which buildings get `ground.shop` and which `ground.base`, since both are
   required; that a gable towards the street cannot be said (`ridge` knows only `street`). The files are not
   in the branch: they were made for the test. Not yet looked at on the page.
+- 2027-01-02, globe agent: the newcomer's Amsterdam files were laid into a build and looked at in both
+  views: the canal ring is brick with steep tiled roofs, where it was flat-roofed blocks without them, and
+  no code was changed for it. I reviewed the places agent's pull request (227) there. For the rules agent
+  from it: `npm run place` runs under plain Node and reaches `src/earth/types/files.ts` through the rules,
+  where `import.meta.glob` fails; and `src/earth/places/ruled.ts` is to use `applyArea` for area entries.
+  For the join I gave `looksOf` in `src/earth/build/type-looks.ts` a second argument, the rules of each
+  building by its `ref`, so that an area's values go before the type in the drawing too. Measured back to
+  back on one machine, the detailed view's piece of Paris takes 31.0 s on `main` and 32.0 s with types.
