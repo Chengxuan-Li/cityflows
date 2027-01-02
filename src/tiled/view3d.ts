@@ -1634,6 +1634,31 @@ export function createView3d(
       classes,
     };
   }
+  /** TASK-744, the owner's rule: the clouds load after the geometry. Checked every 250 ms, as the
+   * cold-load probe does: once the first buildings draw and the view's own tiles are all shown with
+   * its packs open, on two checks running, the clouds may load (clouds.ts `allow`); 20 s after the
+   * first buildings in any case, for a camera that keeps moving. */
+  let cloudsAllowed = false,
+    cloudCheckMs = 0,
+    viewDoneChecks = 0,
+    firstBuildingsMs: number | null = null;
+  function cloudsAfterGeometry() {
+    if (cloudsAllowed) return;
+    const now = performance.now();
+    if (now - cloudCheckMs < 250) return;
+    cloudCheckMs = now;
+    const buildings =
+      shown.size > 0 ||
+      [...inScene.values()].some((t) => t.far && !t.layer && t.meshes[0]?.visible);
+    if (!buildings) return;
+    firstBuildingsMs ??= now;
+    const view = viewState();
+    viewDoneChecks = view.pending === 0 && view.packs === 0 ? viewDoneChecks + 1 : 0;
+    if (viewDoneChecks >= 2 || now - firstBuildingsMs > 20_000) {
+      cloudsAllowed = true;
+      look.clouds.allow();
+    }
+  }
   /** Whether a tile of the view is not yet shown. */
   function waits(key: string) {
     if (loader.failed(key)) return false;
@@ -2629,6 +2654,7 @@ export function createView3d(
       camera.far = Math.max(20_000, distance * 10);
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld();
+      cloudsAfterGeometry();
       look.frame(camera, controls.target, distance);
       const lit = look.light;
       for (const w of windowLights) {

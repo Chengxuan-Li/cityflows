@@ -62,9 +62,11 @@ export interface CieSky {
 /** Type 12, the CIE standard clear sky with low luminance turbidity. */
 export const clearSky: CieSky = { a: -1, b: -0.32, c: 10, d: -3, e: 0.45 };
 
-/** A cloud layer (TASK-511): its genus fixes the base and the thickness (weather.ts). */
+/** A cloud layer (TASK-511): its genus fixes the base and the thickness (weather.ts). Cumulus,
+ * stratocumulus and nimbostratus are low clouds; altocumulus is a middle cloud, cirrus a high one
+ * (WMO International Cloud Atlas). */
 export interface CloudLayer {
-  genus: 'cumulus' | 'stratocumulus' | 'nimbostratus';
+  genus: 'cumulus' | 'stratocumulus' | 'nimbostratus' | 'altocumulus' | 'cirrus';
   /** The share of the sky covered, oktas / 8. */
   cover: number;
   /** Above the ground, m. */
@@ -85,7 +87,10 @@ export interface Weather {
   /** The clearness index kt, the global horizontal irradiance over the extraterrestrial: it sets
    * the light's direct share (Erbs et al. 1982) and its level. */
   clearness: number;
+  /** The low layer: the one rain or snow falls from and plumes rise to. */
   clouds: CloudLayer | null;
+  /** The middle and high layers above it, lowest first. */
+  aloft: CloudLayer[];
   precipitation: 'rain' | 'snow' | null;
   /** Wind at roof height, m/s, and the direction it blows from, degrees clockwise from north. */
   windMs: number;
@@ -105,6 +110,7 @@ export const fairWeather: Weather = {
   blue: 1,
   clearness: 0.75,
   clouds: null,
+  aloft: [],
   precipitation: null,
   windMs: 3,
   windFromDeg: 250,

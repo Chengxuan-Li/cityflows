@@ -12,6 +12,13 @@ height can be lower than camera (fixed, realistic height). when camera goes into
 the layer stays at its genus's height from every camera, is seen from above over the city, and clears round a camera
 inside it.
 
+Round 4 (below, "Layers aloft and their motion"), branch `claude/cloud-layers`: several layers at once, at their
+genera's heights, each moving in its own wind, with cells that grow and decay. Round 5 ("A field that does not repeat,
+and towers"), after the owner's "fix the regularly repetitive patterns of the cloud layer and add height (tallness of
+the top to the bottom of the bottom cloud layer) … use noise based generation … match the volumetric variety of the
+ref pic" (a flight over a field of cumulus under a shelf of cloud): procedural placement and growth, and cumulus that
+range from humilis to congestus.
+
 Most of it is in `src/render3d/clouds.ts`. `scene.ts` passes the renderer to `Clouds.update`, the style's sky to
 `Clouds.setStyle` and the clouds' opacity to the style pass, marches the clouds inside the timed draw, and stops the
 rain above its cloud (`fallsAt`, `weather.ts`); `style-pass.ts` exposes its sky colors (`skyColors`, which replaces
@@ -223,6 +230,160 @@ layer does not take that millisecond: the benchmark timed the variant without it
 - **One clear less.** The march cleared its target, and the renderer cleared it again in the render (three.js clears
   when `autoClear` is on); it now clears once.
 
+## Layers aloft and their motion (round 4)
+
+**Layers.** `Weather.clouds` stays the low layer (the one rain falls from, plumes rise to and the haze's cover
+reads); `Weather.aloft` adds the middle and high layers above it, lowest first (`cloudLayers` lists both). Each genus
+lies in its étage of the WMO International Cloud Atlas (low below 2 km, middle 2 to 7 km, high 5 to 13 km, under a
+mid-latitude tropopause near 11 km):
+
+| Preset | Low | Aloft |
+| --- | --- | --- |
+| Partly cloudy | cumulus 1,000 to 3,500 m (round 5), 3.5 oktas | altocumulus 5,000 to 5,300 m, 2 oktas; cirrus 8,500 to 9,700 m, 2 oktas |
+| Overcast | stratocumulus 700 to 1,500 m (round 5) | altocumulus 3,200 to 3,700 m, 5 oktas (seen from above the deck) |
+| Rain | nimbostratus 600 to 2,600 m | the front's cirrostratus 7,000 to 8,500 m, 7 oktas |
+| Snow | nimbostratus 500 to 2,000 m | cirrostratus 6,500 to 7,700 m, 6 oktas (winter's lower tropopause) |
+
+Clear and fog have none. The scene's light, the haze's cover, the plumes' lid and the rain's top read the low layer
+as before.
+
+**One march, every layer.** The march loops over up to three slabs in the order the ray meets them (a ray up: lowest
+first; down: highest first; the ones on the camera's other side it misses), with one transmittance through all of
+them, so a cumulus hides the altocumulus behind it. Each layer has its own steps (48 for cumulus and decks, 24 for
+altocumulus, 12 for cirrus), clearing round the camera and far limit; a high layer reaches twelve times its top
+(some 115 km for cirrus), so it comes within about 4 degrees of the horizon instead of stopping at 30 km. The
+composite takes the depth of the nearest slab the ray enters; the style pass, the lowest base and highest top.
+
+- Altocumulus: the cumulus's heaped shape at a grain of 0.3 (the shape's and the billows' tiles 960 m and 540 m),
+  over a 9 km coverage field, so the field makes patches and the noise breaks them into cloudlets 60 to 250 m
+  across. Far along the layer its steps grow longer than the cloudlets: the shape noise is read as coarse as half a
+  step there, so it blurs instead of banding. With a 2.4 km field the patches repeated as a visible lattice.
+- Cirrus: optically thin ice (extinction 0.0015 per m, an optical depth of about 1 through the layer), filaments of
+  noise stretched some ten times along the wind's heading aloft, from two readings whose tiles across the wind
+  (2.3 km and 830 m) do not divide (one 750 m tile made a regular comb). No march toward the sun: the sun's light
+  scattered once with an ice crystal's forward lobe (g = 0.8), and the sky's from all round.
+- Each layer reads the noise turned by its own angle and from its own place along the third axis, so the layers'
+  tiles do not line up and they are not copies of one another.
+- Mip levels: the coverage field is read at the level of the pixel's footprint (it was always level 0, which
+  aliased into streaks at a fine tile).
+
+**Shade from above.** At each sample the sun's light is taken through every layer above: its coverage where the
+sun's ray crosses its middle, through its depth at a third of its extinction, as the march toward the sun does
+within a layer. An altocumulus patch darkens the stratocumulus deck below it; the cirrus shield greys the low layer a
+little.
+
+**City glow.** The model city's light on the bases at night falls off with the square of a layer's height over the
+low layer's.
+
+**Motion** (`windAt`, `layerDrift`, `coverageZ`; driven by the simulation's clock, as before):
+
+- Wind with height: from the roof wind (taken at 10 m), by the power law with Hellmann's exponent 1/7 to 1 km (about
+  1.9 times the surface wind), veering 25 degrees clockwise across that boundary layer (the Ekman turn of the
+  northern hemisphere), then 3 m/s more per km (the mid-latitudes' thermal wind). Partly cloudy's breeze of 5 m/s
+  carries the cumulus at about 9.6 m/s, the altocumulus at 18 and the cirrus at 34, each toward its own heading, so
+  the layers slide past one another. Each layer drifts with the wind at its middle.
+- Growth and decay: each coverage field moves through the noise's third axis by a quarter of the tile (the coarsest
+  octave's cell) a lifetime: cumulus 20 minutes, altocumulus 30, decks and cirrus an hour (fair-weather cumulus live
+  some 10 to 30 minutes). Cells swell (a deeper field makes a taller dome), then shrink and vanish where they stand,
+  while new ones form. The threshold for a layer's oktas is now the quantile over the whole volume, so the cover
+  holds over time: over the field's life it is the layer's oktas; at any moment within an okta and a half, as the
+  cells come and go. The fields are tileable along that axis, so a layer's growth repeats after four lifetimes (its
+  drift does not).
+- Updraft: the shape noise rises through a heaped cloud at 1.5 m/s in cumulus (0.3 m/s in altocumulus and decks), the
+  billows twice as fast, so the turrets boil and the edges churn.
+
+At ×1 the clouds drift visibly and change shape over a few minutes; at the fast speeds a cumulus field renews within
+seconds.
+
+**Cost.** GPU ms a frame by the view's timer (`data-gpu-time`, 200 frames after 1.5 s of continuous drawing), Lübeck,
+canvas 1920 x 1150, main (48d2a1d7) and this branch alternating, three runs each, means. `bench/model-city-fx.ts`
+failed its own check (one render per captured frame: 145 of 240) on both builds alike on this machine, so the timer
+was read directly. The GPU was shared with other work: the model city's frames varied by 2 to 5 ms between runs of
+the same variant and are not reported, nor the first framing (no timed frames with the clouds off).
+
+| View (zoom, pitch) | Standard partly cloudy: clouds on − off | Standard rain, clouds on |
+| --- | --- | --- |
+| Street (2.5, 10) | +0.05 → +0.28 | 0.58 → 0.87 |
+| Between the cumulus and the altocumulus, 2.3 km up (0.14, 12) | +0.53 → +0.83 | 1.49 → 2.01 |
+| 26 km up (0.035, 50) | +0.59 → +1.08 | 0.94 → 1.54 |
+
+The layers aloft cost some 0.3 to 0.5 ms more than the single layer did: the march goes through two more slabs
+(altocumulus 24 steps, cirrus 12) and every sample below an upper layer reads its coverage for the shade. The spread
+between runs of one variant was about ±0.3 ms, so these are rough.
+
+**Checks** (`clouds.test.ts`): each preset's layers lie in their étages, lowest first, without overlap, below 11 km;
+the wind is the roof's at 10 m, about twice it at 1 km and veered 25 degrees, rising steadily above; the layers'
+drifts grow with height toward the veered heading; every layer's cover holds within an okta and a half over four
+lifetimes; the field a minute later is nearly the same (correlation above 0.9) and a lifetime later unrelated (below
+0.3), and two layers' fields are unrelated. Pictures (local, not committed): Lübeck in Standard and the model city,
+partly cloudy, overcast and rain, from the street, 1.1 km, 2.3 km (between the cumulus and the altocumulus), 6.9 km
+and 26 km up, and the same street view at 07:00, 07:02:33 and 07:05:04.
+
+## A field that does not repeat, and towers (round 5)
+
+**What repeated.** Every layer's placement came from one 64³ texture read over a tile (12 km for cumulus, 9 km for
+altocumulus), and its growth from moving through the texture's third axis, which wraps: from above, or looking along a
+layer, the same clouds came back at the tile's spacing, and a layer's life repeated after four lifetimes.
+
+**A weather map from procedural noise** (`cloud-field.ts`). Gradient noise whose lattice gradients come from a hash of
+the lattice point (pcg3d, Jarzynski and Olano 2020), so it has no period: octaves 2.03 times finer each (not 2, so no
+two octaves' lattices line up), over the plane and time together (a finer octave also changes faster, as small
+features come and go faster), on a plane warped by a broader noise, so cells take irregular, merging forms. Evaluating
+it at every sample of the march would cost tens of noise lookups a sample, so a pass makes it into a 512² half-float
+map round the camera whenever the time changes or the camera moves 20 m: a texel per point of the plane mapped onto a
+disc, d / (|d| + 20 km), 78 m a texel near the camera, 160 m at 20 km, 630 m at 60 km, as a pixel's footprint grows.
+Its channels: each layer's coverage, in that layer's own drifted frame, and the low layer's tallness. The same field is
+written in TypeScript for the thresholds (the (1 − cover) quantile of its values over a wide stretch of plane and
+time) and the tests. The layers have their own seeds; at most three layers now (the map's fourth channel is the
+tallness).
+
+The 3D texture stays for the shape and the billows, but the shape is read twice, the second reading turned 34 degrees
+and 1.41 times finer, so its tiles never line up; within a cloud the noise no longer shows a period.
+
+**Height.** The cumulus layer runs from its base at the lifting condensation level, 1,000 m, to 3,500 m, and each
+column rises through a share of it set by the tallness field: a fifth (450 m, humilis) for the lower 45% of its values,
+the whole layer (congestus some 2.5 km deep) at its 97% quantile, by the 1.5th power between, so most clouds stay low
+and few tower (`clouds.test.ts`: 45% or more under 700 m, 5 to 20% over 1.5 km). The tallness field's cells are 4 to 8
+km, wider than a cloud: a stretch of sky shares its height (a field of humilis here, a cluster of congestus there) and
+a tower's top is level. With cells the size of a cloud (2 km, a first try) each top followed the field like a hill and
+the towers came out as cones. Within a column the density's allowance holds through its lower two thirds and rounds
+off over the top third (1 − y³ of the column's height y), so a tower has steep sides and a rounded head for the noise
+to break into turrets; the column falls only near the cell's edge. Stratocumulus is 800 m deep (700 to 1,500 m) and a
+deck's top rises with the tallness by up to a quarter of its depth, so its turrets vary. The altocumulus moved above
+the tallest cumulus, to 5,000 m.
+
+**Volumetric variety** (the reference: a field of cumulus at many heights under a shelf, lit tops, dark flanks and
+crevices). A finer billow (Worley cells of 40 to 170 m) joins the coarse one within 2 to 3 km, the cauliflower within
+the cauliflower; the sun's light in a cumulus takes a fourth sample, 800 m along the sun, so a tower shades the cloud
+beside and below it; the sky's light under a column falls with the column above (a tower's base is dark, a humilis's
+bright). Rays through the deep layer take at least 32 steps through it (16 before), and where a step is long the
+density rises from the surface more softly and the shape noise is read as coarse as a third of the step: a first try
+cut the towers' sides into terraces, seen from above.
+
+**Cost.** GPU ms a frame by the view's timer, Lübeck, Standard, partly cloudy at 13:00 on 20 June, canvas 1920 x 1150,
+round 4 (5d5b944f) and this round alternating, three runs each, means; the street view, timed first after the page
+loaded, gave meaningless numbers on both and is left out:
+
+| View (zoom, pitch) | Round 4: clouds on − off | Round 5: clouds on − off |
+| --- | --- | --- |
+| Among the cumulus, some 3 km up (0.07, 10) | +0.18 | +0.32 |
+| 6.9 km up (0.06, 25) | +0.18 | +0.38 |
+| 26 km up (0.035, 50) | +0.26 | +0.47 |
+
+About 0.15 to 0.2 ms more: the weather map's pass (512² texels, a few hundred thousand noise lookups) and the march's
+second shape reading, fourth light sample and longer path through the deeper layer.
+
+**Checks** (`clouds.test.ts`): every layer covers its oktas within an okta and a half at any moment and within a
+quarter over four lifetimes; no shift of the field up to 300 cells (780 km for cumulus) correlates with it above 0.6 (a
+tiled field comes back whole at its tile); a minute later the field is nearly the same (above 0.9) and a lifetime later
+unrelated (below 0.3), and two layers' fields are unrelated; the tallness spreads the tops as above, and toward a cell's
+edge a column falls to nothing. Pictures (local): partly cloudy from the street, 1.1, 3, 6.9 and 26 km up and straight
+down, at 13:00 and 20:15 in June; overcast and rain from above the deck; the model city.
+
+**Limits.** From the street the towers' heads show only near the top of the view (the pitch stops at 10 degrees). The
+cumulus seen from close inside the clearing round the camera are soft. A congestus is 2.5 km deep at most: no
+cumulonimbus, no anvils.
+
 ## Checks
 
 - `npm run check` (types, lint, format, 2,989 unit tests, build) passes, after round 2 as after round 1. `src/render3d/clouds.test.ts` (new): both
@@ -267,3 +428,11 @@ rain layers, Standard and the model city, Lübeck and Munich, the diorama, and 8
 - The billows fade out beyond 5 to 9 km and the far clouds take larger steps: near the horizon they are smoother
   and their edges a little dithered.
 - The march runs whenever the view draws with the layer shown; the rain's continuous redraw keeps it running.
+- Seen from the street, the cirrus are faint: the pitch stops at 10 degrees, and they show only near the top of the
+  view, through the haze.
+- From high above, the cirrus are faint against the clouds below them, as thin ice is.
+- The shade from above samples each upper layer once, at its middle, without its lumps: an upper layer's shadow on a
+  lower one is soft.
+- Layers are flat slabs on a flat earth; a layer's far limit, not the earth's curve, ends it near the horizon.
+- Something between two layers, seen through a gap in the nearer one (an aircraft above the cumulus), is drawn
+  behind the farther layer's cloud: the composite takes the depth of the nearest slab, not the cloud's.

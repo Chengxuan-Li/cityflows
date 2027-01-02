@@ -82,3 +82,48 @@ Decisions taken alone (owner away, the standing plan's rule: the safer, reversib
   150 m of its target (80 as before from 600 m out, eased between; `polarLimit` in view3d.ts), so
   a street view sees about 20 degrees above the horizon. The orbit stays round a target on the
   ground, so it cannot look straight up.
+
+## The city's cloud layers in the tiled view (TASK-744, 2027-01-01)
+
+The city's clouds gained layers aloft, winds by height, cells that grow and decay, a procedural
+field that does not repeat, and cumulus that tower (docs/findings/2026-12-10-clouds, rounds 4
+and 5). The tiled view takes them as follows.
+
+- D15. **The field stays baked, four fields in its four channels** (2048², half float, RGBA, about
+  43 MB with its mips; 11 MB before). The city's new field is procedural and has no period, so it
+  cannot fill a repeating texture, and its weather map round the camera (512², 78 m to 630 m a
+  texel out to 60 km) is too coarse for the tiled view's reach (200 km, three times the subject's
+  distance). The tiled field already does not repeat within that reach (D2), so it is kept, and
+  each channel is an independent field with its own seeds (channel 0 is D2's).
+- D16. **Cells grow and decay** by mixing the four fields with weights that turn over the genus's
+  lifetime (render3d `genera`): two pairs, each turned through its plane, the second 1.37 times as
+  fast, so the mix never comes back, at unit length, so its spread and the layer's thresholds hold
+  (the thresholds are quantiles over eight moments; every layer covers its oktas within half an
+  okta at any moment). A minute later the field is nearly the same; a lifetime later unrelated.
+  The envelope turns through channels 0 and 1 three times slower; the tallness, through 2 and 3.
+- D17. **Layers aloft**: the weather's `aloft` (altocumulus, cirrus), each reading the field turned
+  by its own angle and at its genus's cells, drifting with the city's `layerDrift` (the wind at its
+  middle, stronger and veered with height; the low layer too, instead of twice the surface wind),
+  marched after the low layer or before it as the ray meets them, each shading those below from
+  the sun (the city's `shadeAbove`) and taking its own veil. Their march is the city's: altocumulus
+  heaped at a grain of 0.3 (its body, billows and three light samples), cirrus its filaments
+  (`cloudFibresGlsl`, exported from render3d/clouds.ts for this). None over the clear day's
+  cumulus or the fog's deck. The opacity over a weather switch (TASK-581) now multiplies the whole
+  march, the deck's crests included.
+- D18. **Towers**: the low layer's tallness is read from the envelope's texel (cells 6 to 16 km,
+  along the wind, so towers gather in its streets), over the city's quantiles (45% stay humilis,
+  the 97% quantile reaches the top, to the 1.5th power). A cumulus column fills the share of the
+  layer a humilis reaches (700 m, D11's layer) at the least tallness and the whole layer at the
+  most, its top rising to the field's depth with steep sides and a narrowing head; the clear day's
+  400 m layer has no towers and looks as before. The updraft lifts the shape noise (1.5 m/s in
+  cumulus), a fourth light sample (800 m) lets a tower shade its neighbours, and the sky's light
+  under a tall column is dimmer, so its base is dark. A deck's top rises with the tallness (the
+  city's `deckTop`). A tower's shadow reaches on from its foot's (a second reading of the field
+  where the sun's ray crosses its middle).
+- D19. Not done: the shadows, the rain and snow and the puddles' mirror read the low layer only
+  (the layers aloft cast no shadow on the ground: the weather's light already counts them); the
+  composite colours every layer alike (in an overcast the altocumulus takes the deck's blue-grey).
+  A camera inside the low layer (now 1 to 3.5 km on a partly cloudy day) sees the far horizon
+  through it in long far steps, as before: a band of broken streaks near the horizon, over more
+  of the view than with the 700 m layer; reading the cover as coarse as a third of a far step did
+  not remove it.
