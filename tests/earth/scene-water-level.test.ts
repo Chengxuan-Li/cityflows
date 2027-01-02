@@ -11,7 +11,7 @@ import {
   type RawFeature,
   type Unit,
 } from '../../src/earth/scene/streets/facts';
-import { levelIn, watersOf } from '../../src/earth/scene/water-level';
+import { isShoreFact, levelIn, watersOf } from '../../src/earth/scene/water-level';
 import type { OsmData } from '../../src/importers/osm/parse';
 
 const { tile } = specimenHouses();
@@ -93,6 +93,38 @@ describe('the level of the water', () => {
       expect(here!.level(x, y)).toBe(there!.level(x, y));
       expect(here!.ground(x, y)).toBe(there!.ground(x, y));
     }
+  });
+
+  it('has a mole with an even top, which the heights have only here and there', () => {
+    // From the north bank to the river's middle, two cells wide.
+    const [west, east] = [left + 2000, left + 2026];
+    const rings: Unit[][] = [
+      [
+        [west, middle - HALF],
+        [east, middle - HALF],
+        [east, middle],
+        [west, middle],
+        [west, middle - HALF],
+      ],
+    ];
+    const mole = {
+      ...{ type: 3, geometry: rings },
+      props: { source_tags: JSON.stringify({ man_made: 'breakwater' }) },
+    } as unknown as RawFeature;
+    expect(isShoreFact(mole)).toBe(true);
+    const sunk = (x: number, y: number) =>
+      x > west && x < east && Math.sin(y / 15) > 0.3 ? valley(x, y) + 3 : valley(x, y);
+    const tops = (beside: RawFeature[]) => {
+      const { ground, level, bed } = watersOf(river('river'), boxOf(tile.x), sunk, beside)!;
+      return Array.from({ length: 12 }, (_, i) => {
+        const y = middle - 130 + 10 * i;
+        expect(bed(west + 13, y)).toBe(ground(west + 13, y));
+        return ground(west + 13, y) - level(west + 13, y)!;
+      });
+    };
+    const even = tops([mole]);
+    expect(Math.min(...even)).toBeGreaterThan(1.5);
+    expect(Math.max(...even) - Math.min(...even)).toBeLessThan(0.6);
   });
 
   it('crosses over as a grid in metres', () => {

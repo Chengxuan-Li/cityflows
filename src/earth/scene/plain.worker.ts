@@ -73,7 +73,7 @@ async function build({ tile, version, rules, place, look, fine, terrain }: Plain
   const features = read.country ? read : { ...read, ...regionOf(place) };
   const { lon, lat } = features.frame;
   const metres = (EARTH_M / WORLD) * Math.cos((lat * Math.PI) / 180);
-  const waters = heights && watersOf(facts.water, box, heights);
+  const waters = heights && watersOf(facts.water, box, heights, facts.shores);
   const middle: Unit = [(x + 0.5) * EXTENT, (y + 0.5) * EXTENT];
   const made = plainTile(
     features,

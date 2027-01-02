@@ -33,8 +33,20 @@ const QUAY = 3;
 const ACROSS = 24;
 /** And what rises from the bank for less than twice so many cells does not: a bridge goes on over it. */
 const STUB = 3;
+/** A mole's top is as high as its highest place within so many cells along it, and eased in so many passes:
+ * the elevation sees a thing of one or two cells' width only here and there, so what it has lower is water
+ * in part. */
+const MOLE_SPAN = 60;
+const MOLE_PASSES = 50;
+/** And no lower over the water than this, metres: about the least that keeps the waves off. */
+const MOLE_M = 1.5;
 /** What lies further from a box than this does not count for it, units: read so far round it. */
-export const WATER_OVER = (2 * (SPAN + 2 * LONG_SPAN + STUB) + PASSES + AROUND + ACROSS + 8) * CELL;
+export const WATER_OVER =
+  CELL *
+  Math.max(
+    2 * (SPAN + 2 * LONG_SPAN + STUB) + PASSES + AROUND + ACROSS + 8,
+    2 * MOLE_SPAN + MOLE_PASSES + 2,
+  );
 
 /** The water's surface lies so far under what the elevation has, metres, where it is wider than two cells
  * and where it is not: the elevation does not see a brook, nor the low water of a canal. */
@@ -74,6 +86,15 @@ export function levelIn({ originM, cellM, cols, rows, heights }: WaterGrid) {
   };
 }
 
+const tagsOf = (feature: RawFeature) =>
+  recordOf<Record<string, string>>(feature.props.source_tags) ?? {};
+/** The walls and heaps of stone that are built out into the water. Piers and pontoons are not: they stand
+ * and swim on it (render3d/water.ts). */
+const MOLES = new Set(['breakwater', 'groyne', 'mole']);
+/** Whether a feature of the base's land or infrastructure says what a shore is. */
+export const isShoreFact = (feature: RawFeature) =>
+  feature.type !== 1 && MOLES.has(tagsOf(feature).man_made ?? '');
+
 const LINES = new Set(['river', 'stream', 'canal']);
 const RUNNING = new Set(['river', 'stream']);
 /** What the importer draws as water (importers/osm/context.ts): areas, and the lines of waterways, those
@@ -82,7 +103,7 @@ function waterOf(facts: readonly RawFeature[]) {
   const none = () => ({ areas: [] as Unit[][][], lines: [] as Unit[][] });
   const all = { level: none(), running: none() };
   for (const { type, props, geometry } of facts) {
-    const tags = recordOf<Record<string, string>>(props.source_tags) ?? {};
+    const tags = tagsOf({ props } as RawFeature);
     const { areas, lines } = all[RUNNING.has(String(props.subtype)) ? 'running' : 'level'];
     if (type === 3) {
       if (
@@ -112,11 +133,12 @@ export interface Waters {
 }
 
 /** `facts`: the base's water for `WATER_OVER` round the box, as the heights must be. Undefined where there
- * is none. */
+ * is none. `beside`: what the base has on its shores (`isShoreFact`), as far. */
 export function watersOf(
   facts: readonly RawFeature[],
   box: Box,
   raw: HeightAt,
+  beside: readonly RawFeature[] = [],
 ): Waters | undefined {
   // Whole pairs of cells.
   const [col0, row0] = [box.minX, box.minY].map(
@@ -201,7 +223,7 @@ export function watersOf(
     ...{ cellM: CELL, cols, rows, heights },
   });
   // What the elevation has one and two cells from the water is the bank; nearer it is half water.
-  const beside = new Uint8Array(off.length);
+  const near = new Uint8Array(off.length);
   /** The bank's cells, and by row, in order. */
   const list: number[] = [];
   const banks: number[][] = Array.from({ length: rows }, () => []);
@@ -210,15 +232,66 @@ export function watersOf(
     if (n !== 1 && n !== 2) return;
     const [c, r] = [i % cols, Math.floor(i / cols)];
     if (!c || !r || c === cols - 1 || r === rows - 1) return;
-    beside[i] = 1;
+    near[i] = 1;
     list.push(i);
     banks[r]!.push(c);
     bank[i] = Math.max(rawAt(i), heights[i]! + BANK_M);
   });
   bank = spread(
-    spread(bank, list, beside, cols, STUB, low),
-    ...([list, beside, cols, STUB, high] as const),
+    spread(bank, list, near, cols, STUB, low),
+    ...([list, near, cols, STUB, high] as const),
   );
+  const moles = molesOf(beside);
+  for (const [i, top] of moles) {
+    bank[i] = top;
+    if (!near[i]) banks[Math.floor(i / cols)]!.push(i % cols);
+  }
+  /** The cells of the moles with the height of their tops: even along them, and where they leave the land
+   * eased to its height. */
+  function molesOf(facts: readonly RawFeature[]) {
+    const marked = new Uint8Array(off.length);
+    for (const feature of facts) {
+      if (!MOLES.has(tagsOf(feature).man_made ?? '')) continue;
+      if (feature.type === 3)
+        for (const rings of polygonsOf(feature.geometry))
+          fill(marked, cols, rows, rings, col0, row0);
+      // A cell may lie outside of a narrow one, whose outline is on it all the same.
+      for (const line of feature.geometry) trace(marked, cols, rows, line, col0, row0);
+    }
+    const own: number[] = [];
+    marked.forEach((on, i) => {
+      const [c, r] = [i % cols, Math.floor(i / cols)];
+      if (on && c && r && c < cols - 1 && r < rows - 1) own.push(i);
+      else marked[i] = 0;
+    });
+    const tops = new Float32Array(off.length);
+    for (const i of own) tops[i] = rawAt(i);
+    let now = spread(
+      spread(tops, own, marked, cols, MOLE_SPAN, high),
+      ...([own, marked, cols, MOLE_SPAN, low] as const),
+    );
+    const least = (i: number) => (off[i]! <= AROUND ? heights[i]! + MOLE_M : -Infinity);
+    for (const i of own) now[i] = Math.max(now[i]!, least(i));
+    // The land it leaves from holds it.
+    for (const i of own)
+      for (const d of around)
+        if (!marked[i + d] && !wet[i + d]) now[i + d] = Math.max(rawAt(i + d), least(i));
+    let next = now.slice();
+    for (let n = 0; n < MOLE_PASSES; n++) {
+      for (const i of own) {
+        let sum = now[i]!,
+          count = 1;
+        for (const d of around)
+          if (marked[i + d] || !wet[i + d]) {
+            sum += now[i + d]!;
+            count++;
+          }
+        next[i] = sum / count;
+      }
+      [now, next] = [next, now];
+    }
+    return new Map(own.map((i) => [i, now[i]!]));
+  }
   const cellOf = (x: number, y: number) => {
     const col = Math.floor(x / CELL) - col0,
       row = Math.floor(y / CELL) - row0;
@@ -226,7 +299,30 @@ export function watersOf(
     return { col, row, from };
   };
   const leastAt = (x: number, y: number) => (level(x, y) ?? -Infinity) + BANK_M;
+  /** The top of a mole at a place on it or next to it, and how much it counts there. */
+  const moleAt = (x: number, y: number, col: number, row: number) => {
+    let weight = 0,
+      sum = 0,
+      least = Infinity;
+    for (let r = row - 1; r <= row + 1; r++)
+      for (let c = col - 1; c <= col + 1; c++) {
+        const top = c < 0 || c >= cols ? undefined : moles.get(r * cols + c);
+        if (top === undefined) continue;
+        const d2 = (x / CELL - col0 - c - 0.5) ** 2 + (y / CELL - row0 - r - 0.5) ** 2;
+        const w = 1 / (d2 + 0.1) ** 2;
+        sum += w * top;
+        weight += w;
+        least = Math.min(least, d2);
+      }
+    return weight && { top: sum / weight, share: Math.min(1, Math.max(0, 1.7 - Math.sqrt(least))) };
+  };
   const ground: HeightAt = (x, y) => {
+    const { col, row } = cellOf(x, y);
+    const mole = moles.size && moleAt(x, y, col, row);
+    if (!mole) return landAt(x, y);
+    return mole.share === 1 ? mole.top : landAt(x, y) * (1 - mole.share) + mole.top * mole.share;
+  };
+  const landAt: HeightAt = (x, y) => {
     const { col, row, from } = cellOf(x, y);
     if (from > AROUND) return raw(x, y);
     const least = leastAt(x, y);
@@ -247,6 +343,7 @@ export function watersOf(
   };
   /** The cells of the water that have no shore within `QUAY`. */
   const far = spread(open.map(Number), cells, wet, cols, QUAY - 1, low);
+  for (const i of moles.keys()) for (const d of [0, ...around]) far[i + d] = 0;
   const bed: HeightAt = (x, y) => {
     const { col, row } = cellOf(x, y);
     const i = row * cols + col;

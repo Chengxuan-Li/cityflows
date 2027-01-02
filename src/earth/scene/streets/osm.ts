@@ -34,6 +34,8 @@ export interface Facts {
   landUse: RawFeature[];
   water: RawFeature[];
   infrastructure: RawFeature[];
+  /** What of them says how the shores are, as far round as the water (water-level.ts). */
+  shores?: RawFeature[];
 }
 
 /** A whole number from a string, the same in every session, above every OSM id: the published hash
