@@ -18,7 +18,7 @@ import { landCoverOf } from '../../render/land-cover';
 import { placeTrees, plantAt, type Tree } from '../../render/vegetation';
 import { createRandom } from '../../geo/random';
 import { treeContext } from '../../render/street';
-import { mapPalettes } from '../../render/style';
+import { mapPalettes, overWater } from '../../render/style';
 import { lookOf } from '../../render3d/building-look';
 import { builtDensity } from '../../render3d/built-density';
 import { buildContext, type SourceRange } from '../../render3d/context';
@@ -48,7 +48,7 @@ import { arraysOf, buffersIn, packed, type Arrays } from './arrays';
 import { deckMesh, decksOf, type DeckMesh, type Way } from './decks';
 import { bareGround, laid, sloped } from './laid';
 import { rangeOf, type Grid } from './land';
-import { grovesOf, junctionsOf, nowhere } from './planting';
+import { grovesOf, junctionsOf, nowhere, openIn } from './planting';
 import {
   joinedArrays,
   middlesOf,
@@ -251,7 +251,15 @@ export function plainTile(
     const kind = (tag.highway ?? '').replace(/_link$/, '');
     const wide = streets[kind] ? widthOf(tag, kind) : (paths[kind] ?? (rail ? TRACK_M : 0));
     if (!wide || tag.tunnel === 'yes' || tag.indoor === 'yes' || tag.area === 'yes') return [];
-    return [{ nodes, bridge, line, kind, wide, pavement: streets[kind]?.[1], rail }];
+    const pavement = streets[kind]?.[1];
+    return [
+      {
+        ...{ nodes, bridge, line, kind, wide, pavement, rail },
+        layer: Number(tag.layer) || 1,
+        ...((pavement !== undefined || rail) && { halfM: wide / 2 + (pavement ?? 0) }),
+        track: rail,
+      },
+    ];
   });
   const decks = shore
     ? decksOf(
@@ -308,14 +316,18 @@ export function plainTile(
   const density = builtDensity(buildings, 8);
   const { width = 0, height = 0, data } = density?.texture.image ?? {};
   const clear = clearOf(obstacles, half);
-  const stand = [...trees, ...woodTrees(woods, tile.tile)].filter(({ pos, crownM }) =>
-    clear(pos, crownM / 4),
-  );
+  const open = openIn(features);
+  const free = (p: Vec2, radius: number) => clear(p, radius) && open(p, radius);
+  const stand = [
+    ...trees.filter(({ pos, crownM }) => clear(pos, crownM / 4)),
+    // A wood goes on over its ponds on the map; its trees do not.
+    ...woodTrees(woods, tile.tile).filter(({ pos, crownM }) => free(pos, crownM / 4)),
+  ];
   const junctions = junctionsOf(osm.way, positions, ({ tag }) => {
     const kind = (tag.highway ?? '').replace(/_link$/, '');
     return !!streets[kind] && kind !== 'service';
   });
-  const groves = grovesOf(features, { geo, half }, { clear, junctions }, density?.at, stand);
+  const groves = grovesOf(features, { geo, half }, { clear: free, junctions }, density?.at, stand);
   const ground = packed(arraysOf(context.ground));
   const raised = terrain && {
     ...{ grid, sideM },
@@ -360,7 +372,7 @@ export function plainTile(
         (p, radius) => inside(p) && clear(p, radius),
         () => 0,
         features.flatMap((f) =>
-          f.kind === 'area' && (f.class === 'water' || f.sub === 'pier')
+          f.kind === 'area' && (f.class === 'water' || overWater(f))
             ? [{ class: f.class, ...(f.sub && { sub: f.sub }), rings: f.rings }]
             : [],
         ),

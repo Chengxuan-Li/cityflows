@@ -287,4 +287,8 @@ export type CityGeometry = {
   groundMeets?: { min: Vec2; max: Vec2 };
   /** On terrain, the level of the water (terrain.ts `waterAt`, src/earth); no project has it. */
   waterAt?: (x: number, y: number) => number | undefined;
+  /** On terrain, a footbridge keeps to the road bridges of its own layer, not to one that lies under it,
+   * and a track's bridge spans from abutment to abutment as a road's does (heights.ts). src/earth asks for
+   * it, whose ground under a bridge is the water's or the gorge's; no project has it. */
+  spansByLayer?: boolean;
 };

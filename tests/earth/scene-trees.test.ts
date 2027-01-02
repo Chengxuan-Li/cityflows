@@ -3,7 +3,7 @@ import { Group, InstancedMesh, Matrix4, Vector3 } from 'three';
 import { createGeoReference, localToLonLat, lonLatToLocal } from '../../src/geo/projection';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { OsmData } from '../../src/importers/osm/parse';
-import { grovesOf, junctionsOf, plantFrame } from '../../src/earth/scene/planting';
+import { grovesOf, junctionsOf, openIn, plantFrame } from '../../src/earth/scene/planting';
 import { grovesIn } from '../../src/render3d/groves';
 import { finish } from '../../src/render3d/steps';
 import type { ContextFeature } from '../../src/schema/city';
@@ -147,6 +147,17 @@ describe('the groves of the plain town', () => {
       expect(Math.hypot(pos.x, pos.y)).toBeGreaterThanOrEqual(15);
       expect(Math.max(Math.abs(pos.x), Math.abs(pos.y))).toBeLessThanOrEqual(150);
     }
+  });
+
+  it('are not in the water that lies in a wood', () => {
+    const pond = ring.map(({ x, y }) => ({ x: x / 4, y: y / 4 }));
+    const open = openIn([
+      { kind: 'area', class: 'green', sub: 'wood', rings: [ring] },
+      { kind: 'area', class: 'water', sub: 'pond', rings: [pond] },
+    ] as ContextFeature[]);
+    expect(open({ x: 0, y: 0 }, 1)).toBe(false);
+    expect(open({ x: 49, y: 0 }, 1)).toBe(false);
+    expect(open({ x: 55, y: 0 }, 1)).toBe(true);
   });
 
   it('take a street that only goes on for no junction', () => {

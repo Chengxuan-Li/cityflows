@@ -118,8 +118,9 @@ export interface WaterPlantSpots {
 /** Where the water plants stand within `radiusM` of `focus`: a walk along every bank, a step a
  * metre and a bit. `clear(p, r)` says where a willow's trunk may stand on land; `groundAt(x, y)` the
  * ground's height; `mapped` the map's water areas, which say what kind of water each body is
- * (`waterKind`), and its piers; `built(x, y)` the share built up round a point (no reeds or willows
- * on a city quay). Reeds grow only off a soft bank, where the ground inland is open. */
+ * (`waterKind`), its piers, and the beaches where nothing grows (src/earth); `built(x, y)` the share
+ * built up round a point (no reeds or willows on a city quay). Reeds grow only off a soft bank, where
+ * the ground inland is open. */
 export const waterPlantSpots = (...args: Parameters<typeof waterPlantParts>) =>
   finish(waterPlantParts(...args));
 
@@ -137,6 +138,10 @@ export function* waterPlantParts(
   const willowCells = new Set<string>();
   const decks = mapped.filter((f) => f.sub === 'pier' && f.rings[0]?.length);
   const onDeck = (p: Vec2) => decks.some((f) => inside(f.rings[0]!)(p));
+  const beaches = mapped.filter(
+    (f) => f.class === 'landuse' && f.sub !== 'pier' && f.rings[0]?.length,
+  );
+  const onBeach = (p: Vec2) => beaches.some((f) => inside(f.rings[0]!)(p));
   const step = 1.3;
   for (const level of levels) {
     if (
@@ -185,7 +190,10 @@ export function* waterPlantParts(
           // Only off a soft bank: open ground a metre and a half inland, not a quay's walk or a
           // street, and not in town; and not under a pier.
           const soft =
-            clear(at(-1.5, 0), 0.4) && (built?.(x0, y0) ?? 0) < 0.3 && !onDeck(at(0.5, 0));
+            clear(at(-1.5, 0), 0.4) &&
+            (built?.(x0, y0) ?? 0) < 0.3 &&
+            !onDeck(at(0.5, 0)) &&
+            !onBeach(at(-1.5, 0));
           if (reedWater && soft && reedy > 0.36) {
             // A stand: one to three clumps a step, more where the noise is high, in a band from
             // half a metre inland to a metre and a half out.
@@ -245,7 +253,7 @@ export function* waterPlantParts(
             const cell = `${Math.floor(p.x / 8)},${Math.floor(p.y / 8)}`;
             if (willowCells.has(cell)) continue;
             if ((built?.(p.x, p.y) ?? 0) > 0.3) continue;
-            if (levels.some((l) => inWater(l, p)) || !clear(p, 1.2)) continue;
+            if (levels.some((l) => inWater(l, p)) || !clear(p, 1.2) || onBeach(p)) continue;
             for (let dx = -1; dx <= 1; dx++)
               for (let dy = -1; dy <= 1; dy++)
                 willowCells.add(`${Math.floor(p.x / 8) + dx},${Math.floor(p.y / 8) + dy}`);

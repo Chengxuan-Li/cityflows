@@ -26,6 +26,7 @@ import type { CompiledCity, CRoad } from '../network';
 import { railHeightAt, railHeights, type RailGraph, type RailHeights } from '../network/rail';
 import { cityGrades } from '../render/grades';
 import { bedWidthM, railGeometryParts, type RailShape } from '../render/rail-geometry';
+import { trackDeckM } from '../render/deck-sizes';
 import { walkGeometry } from '../render/walk-geometry';
 import type { CityGeometry, Pick } from '../render/types';
 import { style, waterwayWidthM } from '../render/style';
@@ -88,7 +89,7 @@ const mottle = (x: number, y: number) => latticeUnit(x, y, 1) * 2 - 1;
  * `parapetM` above ground. */
 const structure = {
   tubeM: 1,
-  deckM: 1,
+  deckM: trackDeckM,
   deckDepthM: 1,
   parapetM: 0.9,
   /** TASK-260: gaps up to twice this between the decks or embankments of neighbouring tracks close. */
@@ -132,7 +133,7 @@ const trackAt = (track: Track, p: Vec2) => {
   return find(p).along;
 };
 
-/** The rail top above the terrain at `p` on `track`, in the 3D frame. */
+/** The rail top above the terrain at `p` on `track`, or above the line its bridge spans, in the 3D frame. */
 export function railElevation(
   heights: ReturnType<typeof cityHeights>,
   rail: RailHeights,
@@ -140,7 +141,7 @@ export function railElevation(
   s: number,
   p: Vec2,
 ) {
-  return heights.terrain.groundAt(p.x, p.y) + railHeightAt(rail, track, s);
+  return heights.railGroundAt(p, track.idx) + railHeightAt(rail, track, s);
 }
 
 /** Vertex-colour triangles with face normals, for the structures' meshes. */
@@ -851,6 +852,7 @@ export function railPassages(
     ring: Vec2[];
     height: (p: Vec2) => number;
     road?: CRoad;
+    walk?: boolean;
     inside?: (p: Vec2) => boolean;
     clip?: ReturnType<typeof preparePassage>;
   }[] = [];
@@ -891,6 +893,7 @@ export function railPassages(
         clearance: 2.5,
         ring,
         height,
+        walk: true,
       });
   }
   const index = new Flatbush(Math.max(1, surfaces.length));
@@ -949,13 +952,25 @@ export function railPassages(
     });
   };
   const atPavement = (t: Track, p: Vec2, h: number) => {
-    const z = heights.terrain.groundAt(p.x, p.y) + h;
+    const z = heights.railGroundAt(p, t.idx) + h;
     return index.search(p.x, p.y, p.x, p.y).some((i) => {
       const s = surfaces[i];
       return !!s && s.layer === t.layer && contains(s, p) && Math.abs(s.height(p) - z) < 0.2;
     });
   };
-  return { sharedRoadDeck, candidates, overlaps, atPavement };
+  /** Whether a walk lies on the deck at `p`, height `z`, or just beside its edge there. */
+  const walkOn = (p: Vec2, z: number) =>
+    index.search(p.x - 0.3, p.y - 0.3, p.x + 0.3, p.y + 0.3).some((i) => {
+      const s = surfaces[i];
+      if (!s?.walk || s.layer < 1 || Math.abs(s.height(p) - z) > 0.5) return false;
+      return [0, 1, 2, 3].some((k) =>
+        contains(s, {
+          x: p.x + 0.3 * Math.cos((k * Math.PI) / 2),
+          y: p.y + 0.3 * Math.sin((k * Math.PI) / 2),
+        }),
+      );
+    });
+  return { sharedRoadDeck, candidates, overlaps, atPavement, walkOn };
 }
 
 function* clearanceFloors(
@@ -966,7 +981,7 @@ function* clearanceFloors(
   raised: Sample[],
 ) {
   const field = heightField(rail, [...deck.bridges, ...raised]);
-  const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
+  const ground = (p: Vec2) => heights.deckGroundAt(p);
   const floors: RailClearanceFloor[] = [];
   const known = new Map<Vec2, number>();
   for (const [i, triangle] of deck.triangles.entries()) {
@@ -988,6 +1003,10 @@ function* clearanceFloors(
         points.map((p) => surface.height(p) + surface.clearance + structure.deckDepthM + 0.03),
       ),
     );
+    // A bridge over a deep valley comes down to the ground at its ends. Where it cannot rise so high from
+    // there, the pavement lies beside the abutment, not under the deck.
+    if (required - ground(middle) - field(middle) > heights.trackRiseAt(middle, track.idx))
+      continue;
     for (const p of triangle) {
       const height = required - ground(p);
       let base = known.get(p);
@@ -1284,7 +1303,7 @@ function* buildStructures(
   const deckMemo = new Map<Vec2, number>();
   const deckTop = (p: Vec2) => {
     let z = deckMemo.get(p);
-    if (z === undefined) deckMemo.set(p, (z = ground(p) + deckField(p)));
+    if (z === undefined) deckMemo.set(p, (z = heights.deckGroundAt(p) + deckField(p)));
     return z;
   };
   const onDeck = alongRings(decks.rings),
@@ -1313,7 +1332,11 @@ function* buildStructures(
       const za = deckTop(a),
         zb = deckTop(b);
       solid.wall(a, b, za - structure.deckDepthM, za, zb - structure.deckDepthM, zb, concrete);
-      if (!isAcross(a, b, decks)) {
+      // A walk on the deck has its own railing at the deck's edge.
+      const walked =
+        heights.trackDeckAt &&
+        passages?.walkOn({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, (za + zb) / 2);
+      if (!isAcross(a, b, decks) && !walked) {
         solid.wall(a, b, za, za + structure.parapetM, zb, zb + structure.parapetM, concrete);
         parapets++;
       }
@@ -1321,7 +1344,11 @@ function* buildStructures(
   for (const t of graph.tracks.filter((t) => rail.grades[t.idx] === 'bridge'))
     for (let s = structure.pierSpacingM / 2; s < t.lengthM; s += structure.pierSpacingM) {
       const p = pointAtDistance(t.line, t.cumulative, s),
-        h = railHeightAt(rail, t, s) - structure.deckDepthM;
+        h =
+          heights.railGroundAt(p, t.idx) -
+          ground(p) +
+          railHeightAt(rail, t, s) -
+          structure.deckDepthM;
       const heading = headingAtDistance(t.line, t.cumulative, s);
       const u = { x: Math.cos(heading), y: Math.sin(heading) },
         half = structure.pierM / 2;
@@ -1508,7 +1535,11 @@ export function* railParts(
   // TASK-509: on terrain, cuttings the terrain model already holds are not cut again.
   const base =
     city.rail &&
-    fitCuttingsToTerrain(city.rail, railHeights(city, roadGrades, nodeGrades), heights.terrain);
+    fitCuttingsToTerrain(
+      city.rail,
+      heights.overSpans(railHeights(city, roadGrades, nodeGrades)),
+      heights.terrain,
+    );
   yield;
   let rail = base;
   const bridge = rail && (yield* bridgeDeck(city.rail!, rail));
@@ -1522,7 +1553,11 @@ export function* railParts(
   if (rail && bridge && passages) {
     const sharedRoadDecks = new Set(
       city
-        .rail!.tracks.filter((t) => rail!.grades[t.idx] === 'bridge' && passages.sharedRoadDeck(t))
+        .rail!.tracks.filter(
+          (t) =>
+            heights.tracksOnRoads?.has(t.idx) ||
+            (rail!.grades[t.idx] === 'bridge' && passages.sharedRoadDeck(t)),
+        )
         .map((t) => t.idx),
     );
     rail = raiseRailProfiles(

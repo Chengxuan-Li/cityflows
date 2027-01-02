@@ -56,7 +56,7 @@ async function build({ id, lon, lat, sideM, rules: given, place, terrain }: Piec
   const rules = given ?? rulesFor(where?.country, where?.subdivision, place?.region, { lon, lat });
   const streets = osmOf(facts, box, mPerUnit);
   lap('streets');
-  const waters = heights && watersOf(facts.water, box, heights);
+  const waters = heights && watersOf(facts.water, box, heights, facts.shores);
   if (waters) lap('water level');
   const country = where?.country;
   const of = JSON.stringify([lon, lat, sideM, country]);

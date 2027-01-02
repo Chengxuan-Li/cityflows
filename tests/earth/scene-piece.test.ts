@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { OsmData } from '../../src/importers/osm/parse';
-import { clearOfEdge, groundOf, NoStreets, pieceOf } from '../../src/earth/scene/piece';
+import {
+  clearOfEdge,
+  groundOf,
+  NoStreets,
+  onTheGround,
+  pieceOf,
+} from '../../src/earth/scene/piece';
 import { rulesFor } from '../../src/earth/rules/regional';
 import {
   tilesOn,
@@ -171,5 +177,26 @@ describe('a piece of ground as a city', () => {
     for (const lon of [179.999, -179.999])
       for (const { x } of tilesOn(groundOf({ lon, lat: -16.8 }).box))
         expect(x >= 0 && x < 2 ** 14).toBe(true);
+  });
+});
+
+describe('a street with the level of the bridge it leads to', () => {
+  const layers = (...tags: Record<string, string>[]) => {
+    const way = tags.map((tag, i) => ({ id: i, nd: [i, i + 1], tag }));
+    return onTheGround({ node: [], way, relation: [] }).way.map(({ tag }) => tag.layer);
+  };
+  const ground = { highway: 'residential' };
+  const raised = { highway: 'residential', layer: '2' };
+  const bridge = { ...raised, bridge: 'yes' };
+  it('is on the ground where a street on the ground meets it, and the bridge is not', () => {
+    expect(layers(ground, raised, raised, bridge)).toEqual([undefined, undefined, undefined, '2']);
+    expect(layers(ground, { railway: 'tram', layer: '1' })).toEqual([undefined, undefined]);
+  });
+  it('keeps its level between two bridges, and a railway and stairs keep theirs', () => {
+    expect(layers(ground, bridge, raised, bridge, ground)).toEqual([
+      ...[undefined, '2', '2', '2', undefined],
+    ]);
+    expect(layers(ground, { railway: 'rail', layer: '1' })[1]).toBe('1');
+    expect(layers(ground, { highway: 'steps', layer: '1' })[1]).toBe('1');
   });
 });

@@ -11,7 +11,7 @@ import {
   type RawFeature,
   type Unit,
 } from '../../src/earth/scene/streets/facts';
-import { levelIn, watersOf } from '../../src/earth/scene/water-level';
+import { isShoreFact, levelIn, watersOf } from '../../src/earth/scene/water-level';
 import type { OsmData } from '../../src/importers/osm/parse';
 
 const { tile } = specimenHouses();
@@ -93,6 +93,111 @@ describe('the level of the water', () => {
       expect(here!.level(x, y)).toBe(there!.level(x, y));
       expect(here!.ground(x, y)).toBe(there!.ground(x, y));
     }
+  });
+
+  it('has a mole with an even top, which the heights have only here and there', () => {
+    // From the north bank to the river's middle, two cells wide.
+    const [west, east] = [left + 2000, left + 2026];
+    const rings: Unit[][] = [
+      [
+        [west, middle - HALF],
+        [east, middle - HALF],
+        [east, middle],
+        [west, middle],
+        [west, middle - HALF],
+      ],
+    ];
+    const mole = {
+      ...{ type: 3, geometry: rings },
+      props: { source_tags: JSON.stringify({ man_made: 'breakwater' }) },
+    } as unknown as RawFeature;
+    expect(isShoreFact(mole)).toBe(true);
+    const sunk = (x: number, y: number) =>
+      x > west && x < east && Math.sin(y / 15) > 0.3 ? valley(x, y) + 3 : valley(x, y);
+    const tops = (beside: RawFeature[]) => {
+      const { ground, level, bed } = watersOf(river('river'), boxOf(tile.x), sunk, beside)!;
+      return Array.from({ length: 12 }, (_, i) => {
+        const y = middle - 130 + 10 * i;
+        expect(bed(west + 13, y)).toBe(ground(west + 13, y));
+        return ground(west + 13, y) - level(west + 13, y)!;
+      });
+    };
+    const even = tops([mole]);
+    expect(Math.min(...even)).toBeGreaterThan(1.5);
+    expect(Math.max(...even) - Math.min(...even)).toBeLessThan(0.6);
+  });
+
+  /** What the map has on the north shore from one place to another, 500 units deep. */
+  const north = (from: number, to: number, tags: object) => {
+    const [x0, x1, y0, y1] = [left + from, left + to, middle - HALF - 500, middle - HALF];
+    const rings: Unit[][] = [
+      [
+        [x0, y0],
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+        [x0, y0],
+      ],
+    ];
+    const props = { source_tags: JSON.stringify(tags) };
+    return { type: 3, geometry: rings, props } as unknown as RawFeature;
+  };
+  /** Both shores lie 5 m over the water and are level. */
+  const high = (_x: number, y: number) => (Math.abs(y - middle) < HALF ? 45 : 50);
+  const shores = (...beside: RawFeature[]) =>
+    watersOf(river('river'), boxOf(tile.x), high, beside)!;
+  const edge = middle - HALF;
+
+  it('runs down into the water over a beach, and has a bank elsewhere', () => {
+    const { ground, level } = shores(north(0, 2000, { natural: 'beach' }));
+    const over = (x: number, out: number) =>
+      ground(left + x, edge - out) - level(left + x, edge - out)!;
+    // On the shore, and further and further from it.
+    const beach = [0, 15, 30, 45, 60].map((out) => over(1000, out));
+    expect(beach[0]).toBeLessThan(0.5);
+    for (let i = 1; i < beach.length; i++) {
+      expect(beach[i]).toBeGreaterThan(beach[i - 1]!);
+      expect(beach[i]! - beach[i - 1]!).toBeLessThan(2.5);
+    }
+    expect(ground(left + 1000, edge - 170)).toBe(50);
+    expect(over(3500, 0)).toBeGreaterThan(4.5);
+    // The far shore, of which the map says nothing.
+    expect(ground(left + 1000, middle + HALF + 15)).toBeCloseTo(50, 2);
+    // And from the one to the other over some 20 m, not at once: the bank is 5 m high.
+    for (let x = 1500; x < 2500; x += 20)
+      expect(Math.abs(over(x + 20, 5) - over(x, 5))).toBeLessThan(3);
+  });
+
+  it('has one beach on both sides of the edge of two tiles', () => {
+    const beside = [
+      north(EXTENT - 900, EXTENT + 40, { natural: 'beach' }),
+      north(EXTENT + 40, EXTENT + 900, { natural: 'wood' }),
+    ];
+    const steep = (x: number, y: number) => high(x, y) - (3 * (x - left)) / EXTENT;
+    const [here, there] = [tile.x, tile.x + 1].map((x) =>
+      watersOf(river('river'), boxOf(x), steep, beside)!,
+    );
+    for (let y = edge - 250; y < edge + 50; y += 7)
+      expect(here!.ground(left + EXTENT, y)).toBeCloseTo(there!.ground(left + EXTENT, y), 6);
+  });
+
+  it('keeps the bank of a beach that a wall holds, and of a high wooded shore', () => {
+    const wall = {
+      ...{ type: 2, props: { source_tags: JSON.stringify({ man_made: 'quay' }) } },
+      geometry: [
+        [
+          [left, edge],
+          [left + 2000, edge],
+        ],
+      ],
+    } as unknown as RawFeature;
+    const over = (...beside: RawFeature[]) => {
+      const { ground, level } = shores(...beside);
+      return ground(left + 1000, edge - 5) - level(left + 1000, edge - 5)!;
+    };
+    expect(over(north(0, 2000, { natural: 'beach' }), wall)).toBeGreaterThan(4);
+    expect(over(north(0, 2000, { natural: 'wood' }))).toBeGreaterThan(4);
+    expect(over(north(0, 2000, { natural: 'wetland' }))).toBeLessThan(0.7);
   });
 
   it('crosses over as a grid in metres', () => {
@@ -213,7 +318,66 @@ describe('a bridge over the water of the plain town', () => {
       [40, 14],
     ]);
   });
-  it('is the ground’s where it crosses no water', () => {
+  it('is the ground’s where it crosses no water and no valley', () => {
     expect(decksOf([way(true, 3, 4)], site, 500)).toEqual([]);
+  });
+  it('has a path beside a street on the street’s deck, and not one over it', () => {
+    const at = (node: number) => (node < 10 ? places[node] : { x: places[node - 10]!.x, y: 6 });
+    const ground = ({ x, y }: { x: number; y: number }) =>
+      site.ground({ x }) - (y && x > 0 ? 8 : 0);
+    const street = { ...way(true, 0, 3), layer: 1, halfM: 4 };
+    const heights = (layer: number) =>
+      decksOf([street, { ...way(true, 10, 13), layer }], { ...site, at, ground }, 500)[1]!.line;
+    for (const { x, h } of heights(1)) expect(h).toBeCloseTo(12 + x / 30);
+    expect(heights(2).map(({ h }) => h)).toEqual([10, 6]);
+    // The same beside a track, 4 m wide.
+    const track = { ...street, halfM: 2 };
+    const [, walk] = decksOf(
+      [track, { ...way(true, 10, 13), layer: 1 }],
+      { ...site, at, ground },
+      500,
+    );
+    for (const { x, h } of walk!.line) expect(h).toBeCloseTo(12 + x / 30);
+  });
+  it('has a track beside a street on the street’s deck, and a path under it below', () => {
+    // At 10 the street, at 20 the track beside it, at 30 one over it, at 40 the path.
+    const offs = [0, 0, 7, 1, 1];
+    const at = (node: number) => ({ x: places[node % 10]!.x, y: offs[Math.floor(node / 10)]! });
+    const ground = ({ x, y }: { x: number; y: number }) =>
+      site.ground({ x }) - (y === 7 && x > 0 ? 3 : 0);
+    const over = (first: number, layer: number, halfM?: number, track = false) => ({
+      ...{ ...way(true, first, first + 3), layer, track },
+      ...(halfM !== undefined && { halfM }),
+    });
+    const street = over(10, 2, 4);
+    const lie = (other: ReturnType<typeof over>) =>
+      decksOf([street, other], { ...site, at, ground }, 500)[1]!.line;
+    for (const layer of [1, 2])
+      for (const { x, h } of lie(over(20, layer, 2, true))) expect(h).toBeCloseTo(12 + x / 30);
+    expect(lie(over(30, 3, 2, true)).map(({ h }) => h)).toEqual([10, 14]);
+    for (const { x, h } of lie(over(40, 1))) expect(h).toBeCloseTo(12 + x / 30 - 3.3);
+  });
+  it('has a track that crosses a street on its own deck, and one beside a street of two parts on its', () => {
+    const at = (node: number) =>
+      [places[0]!, { x: 0, y: 0 }, places[3]!, { x: -60, y: 6 }, { x: 60, y: -6 }, { x: 60, y: 6 }][
+        node
+      ];
+    const ground = ({ x, y }: { x: number; y: number }) =>
+      site.ground({ x }) - (y && x > 0 ? 3 : 0);
+    const street = (...nodes: number[]) => ({ ...way(true, ...nodes), layer: 1, halfM: 4 });
+    const track = (to: number) => ({ ...way(true, 3, to), layer: 2, halfM: 2, track: true });
+    const on = (...ways: ReturnType<typeof street>[]) =>
+      decksOf(ways, { ...site, at, ground }, 500).at(-1)!.line;
+    expect(on(street(0, 2), track(4)).map(({ h }) => h)).toEqual([10, 11]);
+    for (const { x, h } of on(street(0, 1), street(1, 2), track(5)))
+      expect(h).toBeCloseTo(12 + x / 30);
+  });
+  it('goes straight over a valley without water', () => {
+    const dry = {
+      ...{ ...site, isWater: () => false },
+      ground: (p: { x: number }) => site.ground(p) - (Math.abs(p.x) < 20 ? 9 : 0),
+    };
+    const [deck] = decksOf([way(true, 0, 1, 2, 3)], dry, 500);
+    expect(deck!.line.map(({ h }) => +h.toFixed(1))).toEqual([10, 11.3, 12.7, 14]);
   });
 });

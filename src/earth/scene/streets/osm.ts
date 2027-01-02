@@ -34,6 +34,8 @@ export interface Facts {
   landUse: RawFeature[];
   water: RawFeature[];
   infrastructure: RawFeature[];
+  /** What of them says how the shores are, as far round as the water (water-level.ts). */
+  shores?: RawFeature[];
 }
 
 /** A whole number from a string, the same in every session, above every OSM id: the published hash
@@ -101,6 +103,8 @@ const railClasses: Record<string, string> = {
   funicular: 'funicular',
 };
 
+const railways = new Set(Object.values(railClasses));
+
 /** A segment's OSM tags at a place along it. `undefined`: nothing the importer draws. */
 function segmentTags(props: Props, at: number | undefined): Tags | undefined {
   const tags: Tags = {};
@@ -148,6 +152,10 @@ function segmentTags(props: Props, at: number | undefined): Tags | undefined {
   if (typeof props['@name'] === 'string') tags.name = props['@name'];
   return tags;
 }
+
+/** Whether a line is a street or a rail that the segments have. */
+const isStreet = ({ highway = '', railway = '' }: Tags) =>
+  roadClasses.has(highway.replace(/_link$/, '')) || railways.has(railway);
 
 /** Points that only mean something on the street they lie on. */
 const onStreet = (tags: Tags) =>
@@ -431,6 +439,9 @@ export function osmOf(facts: Facts, { minX, minY, maxX, maxY }: Box, mPerUnit: n
       // every coastline it is given, and these are the islets' alone, the mainland's being the ocean's
       // outline: it took the islet for the sea, or all the land round it.
       if (tags.natural === 'coastline') delete tags.natural;
+      // A reserve is a border, not what grows in it: the app takes it for a wood (render/land-cover.ts), as in
+      // a city it mostly is one, and a tidal marsh with its ponds was a forest.
+      if (tags.leisure === 'nature_reserve') delete tags.leisure;
       for (const [k, v] of Object.entries(tags)) if (typeof v !== 'string') tags[k] = String(v);
       const source = osmSource(feature.props);
       const name = `${layer}:${feature.id}`;
@@ -461,6 +472,13 @@ export function osmOf(facts: Facts, { minX, minY, maxX, maxY }: Box, mPerUnit: n
             addNode(id, p, tags);
           }
       } else if (feature.type === 2) {
+        // A bridge's or a pier's line has the tags of the street on it too, which is among the segments with
+        // its layer: here it would be a second street beside it, on the lowest layer.
+        if (isStreet(tags)) {
+          delete tags.highway;
+          delete tags.railway;
+          if (!tags.man_made && !tags.leisure && !tags.waterway) continue;
+        }
         feature.geometry.forEach((line, part) => {
           const ids = line.map((p) => place(p, name)).filter((id, i, all) => id !== all[i - 1]);
           if (ids.length < 2) return;

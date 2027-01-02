@@ -908,7 +908,11 @@ export function* waterParts(
         gradients = profile.rows.map((r) => (BANK_SHADE * r.dy) / mitre);
         ts = [...BANK_T, 1];
       } else {
-        let d = slopeM * mitre,
+        // Where the ground itself runs down to the water (src/earth) little is left for the bank to do.
+        const wideM = terrain?.waterAt
+          ? Math.min(slopeM, Math.max(0.8, 4 * (top - waterM)))
+          : slopeM;
+        let d = wideM * mitre,
           tries = 0;
         while (
           tries < 4 &&

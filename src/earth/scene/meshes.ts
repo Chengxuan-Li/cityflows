@@ -23,7 +23,7 @@ import type { BuiltPiece } from './wire';
 export const sourceOf = (city: City, rules: Rules, water?: WaterGrid): CityGeometry => ({
   ...city,
   look: lookOf(rules),
-  ...(city.terrain && { groundMeets: extentOf(city) }),
+  ...(city.terrain && { groundMeets: extentOf(city), spansByLayer: true }),
   ...(water && { waterAt: levelIn(water) }),
 });
 

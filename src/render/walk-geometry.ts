@@ -18,12 +18,14 @@ import {
   distance,
   cumulativeLengths,
   headingAtDistance,
+  nearestOnPolyline,
   pointAtDistance,
   pointInPolygon,
   segmentIntersection,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CWalkLink } from '../network';
+import { bedWidthM } from './deck-sizes';
 import { cityGrades } from './grades';
 import type { CityGeometry } from './types';
 
@@ -78,7 +80,30 @@ export function keepWalkGeometry(city: CompiledCity, shapes: WalkShape[]) {
 
 function buildWalkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape[] {
   const { roadGrades, nodeGrades } = cityGrades(city);
-  const obstacles = [
+  // On Earth a walk along a track's bridge lies beside the track's bed, not on it.
+  const beds = (source?.spansByLayer ? (city.rail?.tracks ?? []) : [])
+    .filter(
+      (t) =>
+        t.bridge && !t.covered && !(t.kind === 'tram' && (t.form ?? 'embedded') === 'embedded'),
+    )
+    .flatMap((t) =>
+      inflatePathsD([t.line], bedWidthM(t) / 2, JoinType.Round, EndType.Butt, 2, 3).map((ring) => ({
+        rings: [positive(ring)],
+        layer: t.layer,
+        building: false,
+        bed: t.line,
+      })),
+    );
+  /** Whether a link runs along a bed's track, within 15 degrees of it. */
+  const along = (link: CWalkLink, bed: Vec2[]) => {
+    const lengths = cumulativeLengths(link.line),
+      s = lengths.at(-1)! / 2;
+    const { direction } = nearestOnPolyline(bed, pointAtDistance(link.line, lengths, s));
+    const turn = headingAtDistance(link.line, lengths, s) - Math.atan2(direction.y, direction.x);
+    return Math.abs(Math.sin(turn)) < Math.sin(Math.PI / 12);
+  };
+  const obstacles: { rings: Vec2[][]; layer: number; building: boolean; bed?: Vec2[] }[] = [
+    ...beds,
     ...city.roads.map((r) => ({
       rings: [positive(r.surface)],
       layer: roadGrades[r.idx]!,
@@ -157,6 +182,7 @@ function buildWalkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape
     }
     const clips = tree.search(...box(rings.flat())).filter((i) => {
       const o = obstacles[i];
+      if (o?.bed && (sidewalk || link.road !== undefined || !along(link, o.bed))) return false;
       return o && (o.layer === link.layer || (o.building && link.layer === 0));
     });
     // The same road or building clips many links. Reuse its quantized vertices and local minima

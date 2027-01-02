@@ -114,6 +114,38 @@ export function clearOfEdge(data: OsmData, box: Box, mPerUnit: number): OsmData 
   });
   return { ...data, node, way };
 }
+/** The streets that are no bridge, and the trams in them, on the ground: Overture gives a level to a whole
+ * segment, so the street that leads to a bridge has the bridge's, and the app stood it on posts of that many
+ * layers. Where the ground has its heights a street over it is a bridge and nothing else. Stairs go up to
+ * one, a railway keeps its embankment, and so does a street that no street on the ground meets: it goes from
+ * one bridge to the next. */
+export function onTheGround(data: OsmData): OsmData {
+  const streets = data.way.filter(({ tag }) =>
+    tag.highway ? tag.highway !== 'steps' : tag.railway === 'tram',
+  );
+  const open = streets.filter(({ tag }) => !tag.bridge && !tag.tunnel);
+  const raised = new Set(open.filter(({ tag }) => Number(tag.layer) > 0));
+  const at = new Map<number, OsmData['way']>();
+  for (const way of raised) for (const n of way.nd) at.set(n, [...(at.get(n) ?? []), way]);
+  const met = open.filter((way) => !raised.has(way)).flatMap((way) => way.nd);
+  const down = new Set<OsmData['way'][number]>();
+  for (let n = met.pop(); n !== undefined; n = met.pop())
+    for (const way of at.get(n) ?? []) {
+      if (down.has(way)) continue;
+      down.add(way);
+      met.push(...way.nd);
+    }
+  return {
+    ...data,
+    way: data.way.map((way) => {
+      if (!down.has(way)) return way;
+      const tag = { ...way.tag };
+      delete tag.layer;
+      return { ...way, tag };
+    }),
+  };
+}
+
 /** How much of the straight line between two places lies in the box. */
 function insideOf([ax, ay]: Unit, [bx, by]: Unit, { minX, minY, maxX, maxY }: Box) {
   let enter = 0,
@@ -144,7 +176,7 @@ export function pieceOf(
   const nw = unitToLonLat(box.minX, box.minY),
     se = unitToLonLat(box.maxX, box.maxY);
   const mPerUnit = (EARTH_M / WORLD) * Math.cos((((nw.lat + se.lat) / 2) * Math.PI) / 180);
-  const streets = clearOfEdge(given, box, mPerUnit);
+  const streets = clearOfEdge(heights ? onTheGround(given) : given, box, mPerUnit);
   const options = {
     importerVersion: 'earth-1',
     bbox: [nw.lon, se.lat, se.lon, nw.lat] as [number, number, number, number],
