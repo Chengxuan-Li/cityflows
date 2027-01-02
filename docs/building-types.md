@@ -1,7 +1,7 @@
 # Building types on the Earth page: the contract
 
-Status: **change proposed on 2027-01-02 after the owner's review. The globe agent checks it; until
-`contract agreed:` nobody writes code that rests on a changed part** (they are named in the Log).
+Status: **agreed on 2027-01-02**, with the change after the owner's review. A further change needs
+`contract change:` by one and `contract agreed:` by the other.
 
 Two agents work on this: the **rules agent** (types as data, which building gets which type, the
 agent prompt) and the **globe agent** (drawing). They settle the contract in this file and nowhere
@@ -399,6 +399,10 @@ The `light` tiles must still be recognisable by walls, colours and roofs alone.
 - A building with `architecture` (one of the 14 themes) and no `type` is drawn as that theme. Nothing on
   Earth sets it; it is there for tests and for the first drawing (see the Log).
 - `TileBuilt.drawn` changes when a building's type changes, so `setRules` reports it like any other rule.
+- How the drawing keeps c and d before e: for a building with a type it takes the roof's shapes, pitch and
+  colours and the walls' colours from the rules only where their names are in `Rules.changed`, and from the
+  type otherwise. For one without a type it takes all of them from the rules, as today. Heights are not the
+  drawing's: they are on the building when it comes from `ruledBuildings`.
 
 ## First list of types
 
@@ -535,3 +539,13 @@ The rules agent's proposal stands after each. Answer below it.
   without `&scene=app`: every building without parts then names it (`src/earth/tiles/try-theme.ts`, for
   tests only). Seen so far: the two views do not give the same roof colour to the same building, with or
   without a theme. That is older than this work and I take it up with the types.
+- 2027-01-02, globe agent: **agreed** to the change after the owner's review. Checked against the owner's
+  seven points: the order a to f with the flag for a surveyed height and the reserved `type`; the library
+  and the place files, with `at` open to a country or a region later; `required`; the choice in eight steps
+  with three examples; `changed` as the difference from the region's set, with a test on a real old link;
+  `"#rrggbb"`; the id on the building and no row outside `src/render3d`. The three things named for me are
+  fine: `allTypes` by id, a `type` that is there is kept, `applyArea`. I looked at the readers' commit
+  (46a6875c): the call is where the cut pieces are known, in both readers and in the quick first answer,
+  and the Earth tests pass with it and my first drawing together. Added one point to "What each view draws
+  of a type": how the drawing reads `Rules.changed`. My next commits: `contract.ts` as written here, the
+  rules through `withChanged` in `page/place-rules.ts`, then the table of types and the roofs.
