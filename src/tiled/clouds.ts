@@ -1170,6 +1170,8 @@ export function createTiledClouds(
   /** TASK-581: the layers' opacity over a weather switch, and the shadows' strength at full. */
   let opacity = 1,
     shadowStrength = 0;
+  /** When the march's program was first linked, ms (null: not yet): the clouds fade in from it. */
+  let linkedMs: number | null = null;
   const sun = new Vector3(),
     sky = new Vector3();
   const clearColor = new Color();
@@ -1224,6 +1226,18 @@ export function createTiledClouds(
     const width = Math.ceil(size.x / 2),
       height = Math.ceil(size.y / 2);
     if (target.width !== width || target.height !== height) target.setSize(width, height);
+    // TASK-735's rule: the march draws once its program is linked (it starts here; the driver links
+    // it on its own threads). Drawn unlinked, its link held the main thread for 2 s under ANGLE's
+    // Direct3D 11 at the page's first frame. Until then the frame goes without clouds; they fade in
+    // over 0.8 s.
+    const previousTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    const ready = passReady(renderer, marchScene, camera, march);
+    renderer.setRenderTarget(previousTarget);
+    if (!ready) return null;
+    const now = performance.now();
+    linkedMs ??= now;
+    u.cloudOpacity!.value = opacity * smoothstep(0, 800, now - linkedMs);
     (u.cloudTarget!.value as Vector2).set(width, height);
     (u.cloudProjectionInverse!.value as Matrix4).copy(camera.projectionMatrixInverse);
     camera.updateMatrixWorld();
@@ -1385,8 +1399,6 @@ export function createTiledClouds(
       if (!on || !layers.length || !weather) return;
       if (!baked) bakeField();
       move();
-      const u = march.uniforms;
-      u.cloudOpacity!.value = opacity;
       shade.cloudShadeSun.value.w = shadowStrength * opacity;
       const y = camera.position.y;
       layers.forEach((layer, i) => {
