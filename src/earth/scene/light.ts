@@ -52,7 +52,9 @@ export function clockS(visual: VisualSettings, origin: LonLat, now = Date.now())
 }
 
 /** Whether the scene looks as the map under it does, whose blocks and ground have one light, that of a clear
- * day, the colours of the Model city, and a sky without a cloud. Only then may one be seen beside the other. */
+ * day, and the colours of the Model city. Only then may one be seen beside the other. The map's sky is without
+ * a cloud: the few of a clear day come with the scene's own sky, once the town has risen, but the many of a
+ * partly cloudy one with the town, in one picture. */
 export const likeTheMap = ({ mode, weather, clouds, style, allWhite }: VisualSettings) =>
   style === 'model' &&
   !allWhite &&

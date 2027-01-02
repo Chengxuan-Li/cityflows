@@ -186,7 +186,7 @@ import {
   type EffectsFrame,
   type Weather,
 } from './effects';
-import { cloudLayers, fallsAt, weatherLight, weatherOf } from './weather';
+import { cloudLayers, cloudyLayer, fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
@@ -1375,7 +1375,7 @@ export class Scene3D {
     this.styles.fog = {
       visibilityM: this.weather.visibilityM * settings.fogDistance,
       heightM: settings.fogHeight,
-      cover: this.weather.clouds?.cover ?? 0,
+      cover: cloudyLayer(this.weather)?.cover ?? 0,
       wet: !!this.weather.precipitation,
     };
     this.styles.setAllWhite(settings.allWhite);

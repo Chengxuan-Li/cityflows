@@ -74,7 +74,7 @@ test('V511 weather presets change the 3D view, and clear at Low stays as it was'
   await look(page);
   const seen: string[] = [];
   const expected = {
-    clear: { clouds: false, precipitation: null },
+    clear: { clouds: true, precipitation: null },
     partlyCloudy: { clouds: true, precipitation: null },
     overcast: { clouds: true, precipitation: null },
     rain: { clouds: true, precipitation: 'rain' },

@@ -31,8 +31,14 @@ export const cieSkies = {
 } as const;
 
 export const weatherOf: Record<WeatherPreset, Weather> = {
-  // 510's fair day, unchanged: the default look is 510's.
-  clear: fairWeather,
+  // 510's fair day, with a few clouds in its sky: the light, the sky and the air are 510's.
+  clear: {
+    ...fairWeather,
+    // Few (1 to 2 oktas, as aviation reports say it) cumulus humilis, the cumulus of fair weather:
+    // wider than they are tall, as the stable air of such a day stops them a few hundred metres up.
+    // Its air is drier than partly cloudy's: 10 K of dew-point spread puts the base at 1.25 km.
+    clouds: { genus: 'cumulus', cover: 2 / 8, baseM: 1_250, thicknessM: 800 },
+  },
   partlyCloudy: {
     ...fairWeather,
     sky: cieSkies[10],
@@ -118,6 +124,11 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
 /** The weather's cloud layers, lowest first: the low layer and those aloft. */
 export const cloudLayers = (weather: Weather) =>
   weather.clouds ? [weather.clouds, ...weather.aloft] : weather.aloft;
+
+/** The low layer where it makes the day a cloudy one, which greys the sky, lids the plumes and throws
+ * a city's light back at night: more than few (2 oktas). Fewer clouds are only drawn. */
+export const cloudyLayer = ({ clouds }: Weather) =>
+  clouds && clouds.cover > 2 / 8 ? clouds : null;
 
 /** The wind at `heightM` above the ground, m/s and the direction it blows from, degrees clockwise
  * from north, given the weather's wind at roof height (taken as 10 m):

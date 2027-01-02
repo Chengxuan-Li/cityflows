@@ -114,11 +114,14 @@ const variants: Record<string, Partial<VisualSettings>> = {
   standardNightChurchOff: { ...balanced, style: 'standard', ...night, churchLights: false },
   modelNightChurchOff: { ...balanced, style: 'model', ...night, churchLights: false },
   modelHighNightChurchOff: { ...high, style: 'model', ...night, churchLights: false },
-  // The cloud layer (off in every preset, a switch away), against the same weather without it.
-  standardCloudy: { ...balanced, style: 'standard', weather: 'partlyCloudy' },
+  // The cloud layer (on from Balanced), against the same weather without it; `base` and `model`
+  // have the clear day's few clouds.
+  standardNoClouds: { ...balanced, style: 'standard', clouds: false },
+  modelNoClouds: { ...balanced, style: 'model', clouds: false },
+  standardCloudy: { ...balanced, style: 'standard', weather: 'partlyCloudy', clouds: false },
   standardCloudyClouds: { ...balanced, style: 'standard', weather: 'partlyCloudy', clouds: true },
   standardRainClouds: { ...balanced, style: 'standard', weather: 'rain', clouds: true },
-  modelCloudy: { ...balanced, style: 'model', weather: 'partlyCloudy' },
+  modelCloudy: { ...balanced, style: 'model', weather: 'partlyCloudy', clouds: false },
   modelCloudyClouds: { ...balanced, style: 'model', weather: 'partlyCloudy', clouds: true },
   modelRainClouds: { ...balanced, style: 'model', weather: 'rain', clouds: true },
 };

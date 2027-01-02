@@ -194,9 +194,8 @@ export function RenderingSettings({
       2026-12-14, TASK-538). */}
       <small className="cost-hint">Costs more while moving: on from Balanced</small>
       <QualitySwitch field="clouds" label="Clouds" update={update} />
-      {/* Its cost with rain (TASK-511's README) keeps it out of every preset (owner 2026-12-11:
-      the model-city-style branch's presets win). */}
-      <small className="cost-hint">Medium: off in every preset</small>
+      {/* On from Balanced despite its cost with rain (TASK-511's README; owner 2026-12-18). */}
+      <small className="cost-hint">Medium: on from Balanced</small>
       <QualitySwitch field="precipitation" label="Rain and snow" update={update} />
       <QualitySwitch field="surfaceWeather" label="Wet and snowy surfaces" update={update} />
       <QualitySwitch field="seasonalTrees" label="Seasonal trees" update={update} />

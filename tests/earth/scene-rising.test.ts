@@ -105,10 +105,11 @@ describe('the plain town in the place of the blocks', () => {
     expect(rising.whole).toBeGreaterThan(0);
     frames(15);
     expect(rising.whole).toBe(1);
+    expect(firstVisual).toMatchObject({ weather: 'clear', clouds: true });
     expect(likeTheMap(firstVisual)).toBe(true);
     expect(likeTheMap({ ...firstVisual, mode: 'night' })).toBe(false);
     expect(likeTheMap({ ...firstVisual, weather: 'snow' })).toBe(false);
-    // The map's sky has no clouds.
+    // The map's sky has no clouds: of Clear's few it may be seen first, of more not.
     const fair = { ...firstVisual, weather: 'partlyCloudy' } as const;
     expect(likeTheMap({ ...fair, clouds: true })).toBe(false);
     expect(likeTheMap({ ...fair, clouds: false })).toBe(true);
