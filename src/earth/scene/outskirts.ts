@@ -2,6 +2,7 @@
  * the scenes that draw them (around.ts). */
 import type { VisualSettings } from '../../render/lighting';
 import { tileKey, type Rules, type TileId } from '../contract';
+import type { Place } from '../places/types';
 import { treesKey } from './light';
 import type { PlainTile } from './plain';
 import type { PlainReply, PlainRequest } from './plain.worker';
@@ -56,6 +57,8 @@ export class Outskirts {
     private readonly room: () => number,
     /** The ground has its heights. */
     private readonly terrain = false,
+    /** What is said of places with ground in a tile (../places); undefined where nothing is. */
+    private readonly placesIn: (tile: TileId) => Promise<Place[]> | undefined = () => undefined,
   ) {
     // Their script is loaded with the page, not once the first tile is wanted.
     for (let i = 0; i < workers; i++) this.start((this.pool[i] = {}));
@@ -179,7 +182,16 @@ export class Outskirts {
         ...(look && { look }),
         ...(this.terrain && { terrain: true }),
       };
-      free.worker!.postMessage(request);
+      const places = this.placesIn(tile);
+      if (!places) {
+        free.worker!.postMessage(request);
+        continue;
+      }
+      const { worker } = free;
+      void places.then((list) => {
+        if (free.worker === worker && free.busy === key)
+          worker!.postMessage({ ...request, places: list } satisfies PlainRequest);
+      });
     }
   }
 

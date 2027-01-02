@@ -5,7 +5,8 @@
 import type { TileFeatures } from '../contract';
 import { buildingsOf } from '../page/in-view';
 
-/** `packed` holds `features` and `roofShapeUnmapped`, as JSON in UTF-8. */
+/** `packed` holds `features` and `roofShapeUnmapped`, as JSON in UTF-8. What `edits` changes comes in
+ * after the reading, on the page. */
 export type PackedFeatures = TileFeatures &
   Required<Pick<TileFeatures, 'packed' | 'count' | 'buildings'>>;
 

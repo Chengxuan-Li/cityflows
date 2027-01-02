@@ -7,7 +7,6 @@ import {
 } from 'three';
 import { balconies } from '../../render3d/balconies';
 import { buildingSeed } from '../../render/lighting';
-import { lookOf } from '../../render3d/building-look';
 import {
   buildContext,
   facadeKinds,
@@ -20,7 +19,7 @@ import { rooftopProps } from '../../render3d/rooftops';
 import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import type { BuildTile, TileMesh } from '../contract';
-import { ruledBuildings } from '../rules/apply';
+import { looksOf, ruledEach } from '../places/ruled';
 import { asDrawn, finishColour, hexOf, kindOf, roofColour, shadeOf, wallColour } from './colour';
 import { trees } from './trees';
 import { drawWindows, gridOf, type Grid } from './windows';
@@ -45,12 +44,12 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   // At `light` the walls have plain windows, and the roofs nothing on them (materials.ts, windows.ts).
   const light = detail === 'light';
   // In the order of their refs, so that the order the tile came in says nothing.
-  const buildings = ruledBuildings(
+  const buildings = ruledEach(
     tile.features
       .filter(isBuilding)
       .sort((a, b) => (a.ref! < b.ref! ? -1 : a.ref! > b.ref! ? 1 : 0)),
+    tile,
     rules,
-    tile.roofShapeUnmapped,
   );
   const land = tile.features.filter((f) => f.class === 'landuse');
   const ids = buildings.map(({ ref }) => ref!);
@@ -69,7 +68,7 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
   const context = buildContext(
     [...land, ...buildings],
     ...([undefined, false, undefined, undefined, false, region, false, false] as const),
-    lookOf(rules),
+    looksOf(tile, rules),
   );
   /** By the generator's own seed, the building pieces that are drawn otherwise. */
   const others = new Map(

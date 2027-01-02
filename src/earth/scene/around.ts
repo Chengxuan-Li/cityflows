@@ -3,7 +3,7 @@
  * edge, buildings and trees one by one. */
 import {
   BufferAttribute,
-  type BufferGeometry,
+  BufferGeometry,
   CircleGeometry,
   DataTexture,
   DoubleSide,
@@ -30,6 +30,7 @@ import { looks } from '../../render3d/style-looks';
 import { lightBreeze, setWaterWind, waterMaterial, waterWindOf } from '../../render3d/water-shader';
 import { createTerrain, type Terrain } from '../../render3d/terrain';
 import { tileKey, TILE_Z } from '../contract';
+import type { ModelMark, Models } from '../places/models';
 import { geometryOf } from './arrays';
 import { groundMesh, slopesAt } from './laid';
 import type { FarLand, Grid } from './land';
@@ -76,6 +77,8 @@ interface Shown extends Standing {
   trees: Stand;
   roofs: Roofing;
   terrain?: Terrain;
+  /** The meshes of its models that are there, each with its place. */
+  models: { mark: ModelMark; meshes: Mesh[] }[];
 }
 /** The land far off as it is drawn: the corners of its mesh's index for each of its tiles. */
 interface Far {
@@ -115,7 +118,10 @@ export class Around implements Drawing {
     /** What the scene draws beside its city. */
     private readonly into: Group,
     private readonly onGrid: (grid: DataTexture, rect: [number, number, number, number]) => void,
+    /** The models of the place files, and to be told when one came. */
+    private readonly placed?: { models: Models; came(): void },
   ) {
+    into.add(this.ownModels);
     this.trees = new Trees(into);
     this.roofs = new RoofParts(into);
     const flat = (color: number, tier: number) => {
@@ -164,7 +170,7 @@ export class Around implements Drawing {
   }
 
   /** The frame the tiles are placed in, and the full piece they are cut to, where one stands. */
-  setGround(geo: GeoReference, ground?: Ground, heights?: Grid) {
+  setGround(geo: GeoReference, ground?: Ground, heights?: Grid, models: readonly ModelMark[] = []) {
     this.geo = geo;
     this.ground = ground;
     this.own = heights && createTerrain(heights);
@@ -172,8 +178,73 @@ export class Around implements Drawing {
     const under = heights ? UNDER_M : 0;
     this.cut.value.set(min.x + under, min.y + under, max.x - under, max.y - under);
     for (const shown of this.tiles.values()) this.place(shown);
+    for (const mesh of this.ownModels.children as Mesh[]) mesh.geometry.dispose();
+    this.ownModels.clear();
+    for (const mark of models) this.ownModels.add(...this.meshesOf(mark));
+    this.layerModels();
     if (this.far) this.lay(this.far.mesh, this.far.land.frame);
     this.paintGrid();
+  }
+
+  /** The models of the full piece, which leaves out their buildings itself. */
+  private readonly ownModels = new Group();
+  /** The materials of the models, as this scene draws with them. */
+  private readonly modelled = new Map<Material, Material>();
+  /** None for a model that is not there. */
+  private meshesOf({ model, x, y, groundM = 0, plinth }: ModelMark): Mesh[] {
+    const parts = this.placed?.models.get(model);
+    if (!parts) return [];
+    const meshes = parts.map(({ geometry, material }) => {
+      const own = this.modelled.get(material) ?? material.clone();
+      this.modelled.set(material, own);
+      const mesh = new Mesh(geometry, own);
+      mesh.position.set(x, groundM, y);
+      return mesh;
+    });
+    if (plinth) {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute('position', new BufferAttribute(plinth, 3));
+      geometry.computeVertexNormals();
+      meshes.push(new Mesh(geometry, this.plinths));
+    }
+    for (const mesh of meshes) {
+      mesh.receiveShadow = true;
+      mesh.castShadow = this.housesCast;
+      // A drawn style gives the generated buildings its own colours and windows, by attributes that a
+      // model has not: it keeps its own, as the mapped masts and towers do.
+      mesh.userData = { element: 'furniture', isBuilding: true };
+    }
+    return meshes;
+  }
+  private readonly plinths = new MeshLambertMaterial({ color: 0x8d8981, side: DoubleSide });
+  private layerModels() {
+    const visible = this.shows?.buildings ?? true;
+    this.ownModels.visible = visible;
+    for (const { mark, meshes, frame } of this.tileModels())
+      for (const mesh of meshes) mesh.visible = visible && !this.insideOf(frame)(mark.x, mark.y);
+  }
+  private *tileModels() {
+    for (const { models, frame } of this.tiles.values())
+      for (const model of models) yield { ...model, frame };
+  }
+  /** Has the models of a tile stand that are there by now; the others as they come. */
+  private model(key: string, shown: Shown) {
+    const { placed } = this;
+    for (const mark of shown.made.models ?? []) {
+      if (!placed || shown.models.some((one) => one.mark === mark)) continue;
+      const meshes = this.meshesOf(mark);
+      if (meshes.length) {
+        shown.group.add(...meshes);
+        shown.models.push({ mark, meshes });
+      } else
+        void placed.models.load(mark.model).then((parts) => {
+          if (!parts || this.tiles.get(key) !== shown) return;
+          this.model(key, shown);
+          this.place(shown);
+          this.layerModels();
+          placed.came();
+        });
+    }
   }
 
   /** The land round the town, as far as it is seen, in place of the level ground there. */
@@ -285,6 +356,9 @@ export class Around implements Drawing {
     this.trees.casting = trees;
     this.roofs.casting = this.housesCast = buildings;
     for (const shown of this.tiles.values()) shown.buildings.castShadow = buildings;
+    for (const { meshes } of this.tileModels())
+      for (const mesh of meshes) mesh.castShadow = buildings;
+    for (const mesh of this.ownModels.children) mesh.castShadow = buildings;
   }
   private housesCast = true;
   /** What the style has of the town, as the scene shows it of a full piece: roofs it guesses and what stands
@@ -318,6 +392,7 @@ export class Around implements Drawing {
     this.trees.shown = shows.layers.trees;
     this.roofs.shown = shows.buildings;
     for (const shown of this.tiles.values()) this.layer(shown);
+    this.layerModels();
   }
   private shows: Shows | undefined;
   private layer(shown: Shown) {
@@ -415,14 +490,16 @@ export class Around implements Drawing {
     if (trees.meshes.length) group.add(...trees.meshes);
     const shown: Shown = {
       ...{ made, frame, group, water: lake, walks: paths },
-      ...{ buildings: houses, walls: made.walls, trees, roofs },
+      ...{ buildings: houses, walls: made.walls, trees, roofs, models: [] },
       ...(mown && { pitches: mown }),
       ...(land && { terrain: createTerrain(land.grid) }),
     };
     this.layer(shown);
     this.tiles.set(key, shown);
     this.into.add(group);
+    this.model(key, shown);
     this.place(shown);
+    this.layerModels();
     this.clearFar();
     this.paintGrid();
   }
@@ -448,6 +525,7 @@ export class Around implements Drawing {
     this.far?.mesh.geometry.dispose();
     (this.plain.material as Material).dispose();
     for (const material of Object.values(this.materials)) material.dispose();
+    for (const material of [this.plinths, ...this.modelled.values()]) material.dispose();
     this.grid.dispose();
   }
 
@@ -481,19 +559,29 @@ export class Around implements Drawing {
     it.scale.set(k, 1, k);
   }
 
-  /** Puts a tile where it lies in the piece's frame, and leaves out what the piece has itself. */
-  private place(shown: Shown) {
-    const { frame, group, made, buildings, trees, roofs } = shown;
-    const { geo, ground } = this;
-    if (!geo) return;
+  /** Whether a place in a tile's frame is on the ground of the full piece. */
+  private insideOf(frame: Standing['frame']) {
+    const { ground } = this;
+    if (!ground || !this.geo) return () => false;
     const { at, k } = this.placeOf(frame);
-    this.lay(group, frame);
-    const inside = (x: number, y: number) => {
-      if (!ground) return false;
+    return (x: number, y: number) => {
       const [u, v] = [at.x + x * k, at.y + y * k];
       return u >= ground.min.x && u < ground.max.x && v >= ground.min.y && v < ground.max.y;
     };
-    const stands = (x: number, y: number) => !inside(x, y);
+  }
+
+  /** Puts a tile where it lies in the piece's frame, and leaves out what the piece has itself. */
+  private place(shown: Shown) {
+    const { frame, group, made, buildings, trees, roofs, models } = shown;
+    if (!this.geo) return;
+    const { at, k } = this.placeOf(frame);
+    this.lay(group, frame);
+    const inside = this.insideOf(frame);
+    // A building is known by the middle of its box, here as in `stretches`.
+    const same = (a: number, b: number) => Math.abs(a - b) < 0.01;
+    const modelled = (x: number, y: number) =>
+      models.some(({ mark }) => same(mark.x, x) && same(mark.y, y));
+    const stands = (x: number, y: number) => !inside(x, y) && !modelled(x, y);
     shown.walls = keepStretches(buildings.geometry, made.stretches, stands, made.walls);
     this.dress(shown);
     this.roofs.keep(roofs, { ...at, k }, stands);

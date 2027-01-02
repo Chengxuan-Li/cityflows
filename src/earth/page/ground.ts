@@ -141,6 +141,10 @@ export function footOfVertices(
   return out;
 }
 
+/** The same for what stands about one place. */
+export const footOfAll = ({ x, y }: { x: number; y: number }, count: number) =>
+  Int16Array.from({ length: 2 * count }, (_, i) => (i % 2 ? y : x) * FOOT_PARTS);
+
 /** Where a picture that is `sizeM` across or up to twice that lies about a place, on the map (the world 1
  * across). It grows by doubling and moves by whole points, so that the ground between them does not swim
  * as the view moves. */

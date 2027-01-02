@@ -58,6 +58,8 @@
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
+  /* A place file may say more than one thing of a value. */
+  white-space: pre-line;
 }
 .card-from:first-child {
   line-height: 20px;
@@ -108,4 +110,16 @@
     display: inline;
     margin-left: 6px;
   }
+}
+.card .card-conflict {
+  padding-left: 8px;
+  color: var(--text);
+  border-left: 3px solid var(--accent);
+}
+.card-entry {
+  padding-top: 8px;
+  border-top: 1px solid var(--edge);
+}
+.card-entry .card-who {
+  font-weight: 600;
 }

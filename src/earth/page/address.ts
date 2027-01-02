@@ -41,6 +41,8 @@ export interface Address {
   light?: SharedLight;
   /** The ground has its heights (terrain.ts): a switch while that is tried. */
   terrain?: true;
+  /** What is said of single places is drawn (../places): a switch while that is tried. */
+  places?: true;
 }
 
 /** Whether an address has that switch, also one that names no view: `#scene=app`. */
@@ -58,6 +60,10 @@ export function lightOf(hash: string): SharedLight | undefined {
 /** The same for `terrain=1`. */
 export const wantsTerrain = (hash: string) =>
   new URLSearchParams(hash.replace(/^#/, '')).get('terrain') === '1';
+
+/** The same for `places=1`. */
+export const wantsPlaces = (hash: string) =>
+  new URLSearchParams(hash.replace(/^#/, '')).get('places') === '1';
 
 export const MAX_PITCH = 82;
 export const MAX_ZOOM = 21;
@@ -95,7 +101,8 @@ export function readAddress(hash: string): Address | undefined {
 /** Degrees as the address holds them: -180 to 180, however often the map was turned round. */
 const turned = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 
-export function writeAddress({ view, place, rules, scene, light, terrain }: Address): string {
+export function writeAddress(address: Address): string {
+  const { view, place, rules, scene, light, terrain, places } = address;
   const at = [
     view.lat.toFixed(5),
     turned(view.lon).toFixed(5),
@@ -117,5 +124,6 @@ export function writeAddress({ view, place, rules, scene, light, terrain }: Addr
   add('time', light?.time);
   add('weather', light?.weather);
   add('terrain', terrain && '1');
+  add('places', places && '1');
   return text;
 }

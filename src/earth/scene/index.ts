@@ -7,7 +7,8 @@
  * piece is built in the one that is not shown. */
 import './scene.css';
 import type { Map as GlMap } from 'maplibre-gl';
-import { tileKey, type Rules, type TileId } from '../contract';
+import { frameOf, tileAt, tileKey, type Rules, type TileId } from '../contract';
+import type { PlacesOnPage } from '../places/on-page';
 import type { SharedLight, View } from '../page/address';
 import { useVisual } from '../../ui/lighting-store';
 import { distanceTo, tilesInView } from '../page/footprint';
@@ -53,6 +54,8 @@ const WARM_VIEWS: View[] = [
 const FADE_MS = 700;
 /** Other rules are drawn once they have stayed for so long: a visitor undoes several steps at a go, ms. */
 const RULES_MS = 300;
+/** A piece waits so long for the models in it; the buildings of those that come later stay as generated, ms. */
+const MODELS_MS = 5000;
 /** What a frame may spend on reading a piece from its worker, ms. */
 const READ_MS = 8;
 
@@ -76,6 +79,8 @@ interface Parts extends Omit<BarParts, 'at'> {
   onLight(): void;
   /** Where the visitor's place is, as far as the search or the address said it. */
   place(): PieceRequest['place'];
+  /** What is said of single places, where the address asks for it (../places). */
+  places?: Promise<PlacesOnPage | undefined>;
   /** The app's scene cannot be had, and is gone: the page's own drawing of the town is to stand in. */
   giveUp(): void;
   /** Told as `failing` may have changed. */
@@ -303,12 +308,16 @@ export function openAppView(parts: Parts) {
   }
 
   const scenes = (async () => {
-    const [{ TownScene }, { Outskirts }] = await Promise.all([
+    const [{ TownScene }, { Outskirts }, placed] = await Promise.all([
       import('./town-scene'),
       import('./outskirts'),
+      parts.places,
     ]);
     if (over) return;
-    outskirts = new Outskirts(Math.max(1, Math.min(4, spare)), parts.room, !!parts.terrain);
+    outskirts = new Outskirts(
+      ...([Math.max(1, Math.min(4, spare)), parts.room, !!parts.terrain] as const),
+      placed && ((tile) => placed.near({ frame: frameOf(tile) })),
+    );
     outskirts.onChange = () => {
       settle();
       // The next frame has the new tile come.
@@ -316,7 +325,11 @@ export function openAppView(parts: Parts) {
     };
     outskirts.use(rising);
     const limits = { ...parts.look, visual: look.visual, fine: parts.roomy && !weak() };
-    const scene = () => new TownScene(holder, map, viewOf, limits, rising, !!parts.terrain, giveUp);
+    const scene = () =>
+      new TownScene(
+        ...([holder, map, viewOf, limits, rising, !!parts.terrain, giveUp] as const),
+        placed?.models,
+      );
     front = scene();
     if (!weak()) back = scene();
   })();
@@ -385,6 +398,16 @@ export function openAppView(parts: Parts) {
     });
   }
 
+  /** What is said of places in a piece, with the models that are there by the time it is built. */
+  async function placedIn(at: LonLat, sideM: number) {
+    const placed = await parts.places;
+    // The piece reaches over its side: to the ends of the buildings on its edge.
+    const square = { frame: { tile: tileAt(at.lon, at.lat), ...at, sideM: 1.2 * sideM } };
+    const places = await placed?.near(square);
+    if (!places?.length) return {};
+    return { places, modelled: await placed!.modelled(square, places, MODELS_MS) };
+  }
+
   /** Nothing of the town by the view could be read. */
   const none = () => near.length > 0 && near.every((tile) => outskirts?.failed.has(tileKey(tile)));
   const afterFade = () => new Promise((resolve) => setTimeout(resolve, FADE_MS));
@@ -444,7 +467,9 @@ export function openAppView(parts: Parts) {
           ...(wanted && { rules: wanted }),
           ...(place && { place }),
           ...(parts.terrain && { terrain: true }),
+          ...(await placedIn(at, sideM)),
         };
+        if (!current()) return;
         const piece = await tried(() => pieceOf(request), current);
         await faded;
         if (!current()) return;
@@ -573,6 +598,8 @@ export function openAppView(parts: Parts) {
     },
     /** The plain town, for the hand-over of the blocks. */
     town: rising,
+    /** Places on the ground of the building at a point of the view (town-scene.ts). */
+    groundAt: (at: { x: number; y: number }) => front?.groundAt(at) ?? [],
     /** None of the town by the view stands yet, and it is on its way. */
     waiting: () => !!at && !standing && !none(),
     /** A piece is on its way or grows: frames are slow for that. */

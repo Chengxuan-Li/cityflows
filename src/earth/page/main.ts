@@ -35,6 +35,7 @@ import {
   MAX_ZOOM,
   lightOf,
   readAddress,
+  wantsPlaces,
   wantsScene,
   wantsTerrain,
   writeAddress,
@@ -129,6 +130,18 @@ const inApp = wantsScene(location.hash);
 const startLight = lightOf(location.hash);
 /** The other one: the ground has its heights, in either drawing. */
 const wantsHeights = wantsTerrain(location.hash);
+/** And the third: what is said of single places (../places) is drawn, in this page's own drawing. */
+const wantsEntries = wantsPlaces(location.hash);
+const places = wantsEntries
+  ? Promise.all([import('../places/on-page'), import('../places/files')])
+      .then(async ([{ PlacesOnPage }, { placeFiles, modelUrl }]) => {
+        const { Models } = await import('../places/models');
+        return new PlacesOnPage(placeFiles, new Models(modelUrl));
+      })
+      .catch((error: unknown) => void console.warn('places', error))
+  : undefined;
+let placesNow: Awaited<typeof places>;
+void places?.then((here) => (placesNow = here));
 /** The town in the app's scene, or this page's own. */
 const draws = new WhoDraws<AppView, { camera: Camera; soon?: Camera }>(
   inApp,
@@ -242,10 +255,12 @@ const inCountry = (features: TileFeatures): TileFeatures =>
   features.country || !place?.country
     ? features
     : { ...features, country: place.country, subdivision: place.subdivision };
+const withPlaces = (fetchIt: FetchTile): FetchTile =>
+  places ? async (...asked) => ((await places)?.on(fetchIt) ?? fetchIt)(...asked) : fetchIt;
 const withCountry =
   (fetchIt: FetchTile): FetchTile =>
   async (z, x, y, signal) => {
-    const features = await fetchIt(z, x, y, signal);
+    const features = await withPlaces(fetchIt)(z, x, y, signal);
     times.features.push({ at: performance.now(), tile: tileKey({ z, x, y }) });
     return inCountry(features);
   };
@@ -326,6 +341,7 @@ function lookFromAfar() {
 }
 /** The town under the place's own rules beside it, while the visitor compares. */
 const compare = wireCompare({
+  dressed: () => placesNow,
   map,
   town,
   panel: element('rules'),
@@ -350,8 +366,16 @@ const compare = wireCompare({
 });
 const card = wireCard({
   ...{ map, town, compare, panel: element('rules'), minZoom: MIN_ZOOM },
+  inApp(x, y) {
+    const { app } = draws;
+    if (!app || !draws.byApp || !places) return undefined;
+    return import('../places/picked').then(({ buildingAt }) =>
+      buildingAt(app.groundAt({ x, y }), withPlaces(fetchTile)),
+    );
+  },
   featureOf: ({ tile, id }) => fetchBuilding(tile, id).then(inCountry),
   told: rules.told,
+  placed: async ({ tile, id }) => (await places)?.of(tile, id),
 });
 
 /** While the page itself ends a movement: a flight that gives way to the next one, say. */
@@ -403,8 +427,12 @@ const look = () => {
 
 let again: ReturnType<typeof setTimeout> | undefined;
 stream.onChange = (change) => {
-  for (const tile of change.dropped) town.remove(tile);
-  for (const built of [...change.added, ...change.rebuilt]) town.add(built);
+  for (const tile of change.dropped)
+    if (placesNow) placesNow.remove(town, tile);
+    else town.remove(tile);
+  for (const built of [...change.added, ...change.rebuilt])
+    if (placesNow) void placesNow.add(town, built);
+    else town.add(built);
   guard.rest(performance.now());
   rules.heard(change);
   lookFromAfar();
@@ -528,6 +556,7 @@ const addressOf = (view: View, scene = draws.byApp) =>
     // The editor has one light: the address keeps the scene's for the way back.
     light: draws.app ? draws.app.light() : startLight,
     ...(wantsHeights && { terrain: true }),
+    ...(wantsEntries && { places: true }),
   });
 /** What the globe turns to the front. */
 const middleOf = ({ lon }: View) => ({ lon });
@@ -583,6 +612,7 @@ if (inApp) {
       look: { shadowPx, shadows: () => guard.load.shadows },
       terrain: wantsHeights,
       place: () => (rules.isAway(bound ?? viewOf()) ? undefined : place),
+      ...(places && { places }),
       onNews: tell,
       ...(startLight && { light: startLight }),
       onLight: keepAddress,
@@ -791,7 +821,10 @@ window.addEventListener('hashchange', () => {
   // Back or Forward over a switch: what is on screen now goes along, as with the button.
   if (other && history.state === SWITCHED) return switchView('replaceState');
   // The switches are read once, as the page opens.
-  const switched = other || wantsTerrain(location.hash) !== wantsHeights;
+  const switched =
+    other ||
+    wantsTerrain(location.hash) !== wantsHeights ||
+    wantsPlaces(location.hash) !== wantsEntries;
   const lit =
     JSON.stringify(lightOf(location.hash)) !== JSON.stringify(lightOf(addressOf(viewOf())));
   if (switched || (draws.byApp && lit)) return location.reload();
@@ -899,6 +932,7 @@ window.earth = {
   report: () => ({
     ...town.report(),
     before: compare.report(),
+    ...(placesNow && { models: placesNow.models.report() }),
     blocks: blocks.report(),
     compiledAhead: compiledAhead(),
     room,
