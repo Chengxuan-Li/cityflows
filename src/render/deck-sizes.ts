@@ -18,6 +18,9 @@ export const bedWidthM = (t: {
       ? 2.1
       : 2.7;
 
+/** A track's bridge deck reaches this far beyond its bed, metres. */
+export const trackDeckM = 1;
+
 /** A guideway deck's width when OSM maps none (the Frankfurt Airport SkyLine's, about 3.8 m). */
 export const monorailDeckM = 3.8;
 

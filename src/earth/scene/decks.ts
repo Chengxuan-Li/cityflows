@@ -9,8 +9,8 @@ export interface Way {
   nodes: readonly number[];
   bridge: boolean;
   layer?: number;
-  /** Of a street with its pavements: half its width, metres. */
-  streetM?: number;
+  /** Of a street with its pavements, or of a track: half its width, metres. */
+  halfM?: number;
 }
 /** A deck's line with its heights. */
 export interface Deck<W> {
@@ -23,8 +23,8 @@ const HIGH_M = 4;
 /** And so deep a valley under its line is crossed without water, metres, as in the full piece
  * (render3d/heights.ts `gorgeDepthM`). */
 const VALLEY_M = 2;
-/** A path's bridge no further from a street's on its layer than this is one deck with it, metres, and is
- * looked at so often. */
+/** A path's bridge no further from a street's or a track's on its layer than this is one deck with it,
+ * metres, and is looked at so often. */
 const ABREAST_M = 4;
 const ABREAST_STEP_M = 8;
 
@@ -178,37 +178,42 @@ export function decksOf<W extends Way>(
       way,
       line: keys.map((key) => ({ ...places.get(key)!, h: heights.get(key)! })),
     }));
-  const streets = decks.flatMap(({ way, line }) => {
-    if (way.streetM === undefined) return [];
+  const wide = decks.flatMap(({ way, line }) => {
+    if (way.halfM === undefined) return [];
     const along = [0];
     for (let i = 1; i < line.length; i++)
       along.push(along[i - 1]! + distance(line[i - 1]!, line[i]!));
-    return [{ layer: way.layer ?? 1, reach: way.streetM + ABREAST_M, line, along }];
+    return [{ layer: way.layer ?? 1, halfM: way.halfM, line, along }];
   });
-  return decks.map((deck) => (deck.way.streetM === undefined ? abreast(deck, streets) : deck));
+  return decks.map((deck) => (deck.way.halfM === undefined ? abreast(deck, wide) : deck));
 }
 
-/** A path's deck with the height of the street's beside it, which ends on another bank than it. */
+/** A path's deck with the height of the street's or the track's nearest to it, which ends on another bank
+ * than it. */
 function abreast<W extends Way>(
   deck: Deck<W>,
-  streets: readonly { layer: number; reach: number; line: Deck<W>['line']; along: number[] }[],
+  wide: readonly { layer: number; halfM: number; line: Deck<W>['line']; along: number[] }[],
 ): Deck<W> {
   let any = false;
   const at = (p: Deck<W>['line'][number]) => {
-    for (const { layer, reach, line, along } of streets) {
+    let h: number | undefined,
+      edge = ABREAST_M;
+    for (const { layer, halfM, line, along } of wide) {
       if (layer !== (deck.way.layer ?? 1)) continue;
       const near = nearestOnPolyline(line, p);
-      if (near.away > reach) continue;
+      if (near.away - halfM > edge) continue;
+      edge = near.away - halfM;
       const i = Math.max(
         1,
         along.findIndex((s) => s >= near.along),
       );
       const [a, b] = [line[i - 1]!, line[i]!];
       const t = (near.along - along[i - 1]!) / (along[i]! - along[i - 1]! || 1);
-      any = true;
-      return { ...p, h: a.h + (b.h - a.h) * Math.min(1, t) };
+      h = a.h + (b.h - a.h) * Math.min(1, t);
     }
-    return p;
+    if (h === undefined) return p;
+    any = true;
+    return { ...p, h };
   };
   const line = deck.line.flatMap((p, i) => {
     const q = deck.line[i + 1];

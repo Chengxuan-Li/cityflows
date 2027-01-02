@@ -1,7 +1,10 @@
+import { InstancedMesh } from 'three';
 import { expect, it } from 'vitest';
 import { buildCity } from '../fixtures/build-city';
 import { compile } from '../network';
 import type { City } from '../schema';
+import { walkGeometry } from '../render/walk-geometry';
+import { buildFootbridges } from './footbridges';
 import { cityHeights, heightAt, roadStation } from './heights';
 import { buildRail, railElevation } from './rail';
 import { walkHeight } from './walk';
@@ -86,7 +89,22 @@ function gorgeCity(depthM: number | undefined, footbridge = false, byLayer?: boo
       [0, 2],
       [100, 0],
     ]);
-    for (const l of Object.values(walk.links)) if (l.id.startsWith('wl:over')) l.layer = 2;
+    // Beside the track a footway whose west end lies down in the gorge, and a path at grade across its end.
+    way('rails', 83, [
+      [-35, 0],
+      [0, 2],
+      [60, 0],
+    ]);
+    for (const l of Object.values(walk.links)) if (/^wl:(over|rails)/.test(l.id)) l.layer = 2;
+    way('across', 60, [
+      [-96, 0],
+      [-95, 0],
+    ]);
+    walk.nodes['wn:across1']!.pos = { x: -96, y: 100 };
+    Object.assign(walk.links['wl:across1']!, {
+      layer: 0,
+      line: [walk.nodes['wn:across0']!.pos, walk.nodes['wn:across1']!.pos],
+    });
     const nodes = [-200, -100, 100, 200].map((x, i) => ({
       ...{ id: `rn:${i}`, pos: { x, y: 80 }, layer: 0, kind: 'plain' as const },
       provenance: { source: 'osm' as const },
@@ -133,7 +151,10 @@ function gorgeCity(depthM: number | undefined, footbridge = false, byLayer?: boo
     const t = net.rail!.tracks.find(({ line: [a, b] }) => a!.x <= x && x <= b!.x)!;
     return railElevation(heights, rails!, t, x - t.line[0]!.x, { x, y: 80 });
   };
-  return { deck, beside: footway(edge + 1.5), alone: footway(150), over: footway(0), track };
+  return {
+    ...{ deck, beside: footway(edge + 1.5), alone: footway(150), over: footway(0), track },
+    ...{ byTrack: footway(83), net, source, heights },
+  };
 }
 
 it('spans a road bridge over a gorge between its rims, its footway beside it at its height', () => {
@@ -182,4 +203,23 @@ it('spans a footbridge over a lower bridge and a track over the gorge where the 
   expect(Math.abs(track(-105) - line(-105))).toBeLessThan(0.5);
   // As before without: the track goes down into the gorge.
   expect(gorgeCity(20, false, false).track(0)).toBeLessThan(95);
+});
+
+it('has a walk beside a track on one deck with it where the source asks for it', () => {
+  const { byTrack, track, net, source, heights } = gorgeCity(20, false, true);
+  for (let x = -30; x <= 55; x += 5) expect(byTrack(x)).toBeCloseTo(track(x), 2);
+  // Beside the track's bed, 2.7 m wide, with no piers of its own and no railing towards the track.
+  const paving = walkGeometry(net, source).filter(({ link }) => link.id.startsWith('wl:rails'));
+  const across = paving.flatMap(({ polygons }) => polygons.flat().map(({ y }) => y));
+  expect(Math.min(...across)).toBeCloseTo(82, 2);
+  const [piers, posts] = buildFootbridges(net, source, heights)
+    .group.children.filter((o) => o instanceof InstancedMesh)
+    .map((mesh) =>
+      Array.from({ length: mesh.count }, (_, i) => mesh.instanceMatrix.array[16 * i + 14]!).filter(
+        (y) => Math.abs(y - 83) < 2,
+      ),
+    );
+  expect(piers).toEqual([]);
+  expect(posts!.length).toBeGreaterThan(0);
+  expect(Math.min(...posts!)).toBeGreaterThan(83);
 });

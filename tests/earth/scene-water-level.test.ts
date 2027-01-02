@@ -325,11 +325,19 @@ describe('a bridge over the water of the plain town', () => {
     const at = (node: number) => (node < 10 ? places[node] : { x: places[node - 10]!.x, y: 6 });
     const ground = ({ x, y }: { x: number; y: number }) =>
       site.ground({ x }) - (y && x > 0 ? 8 : 0);
-    const street = { ...way(true, 0, 3), layer: 1, streetM: 4 };
+    const street = { ...way(true, 0, 3), layer: 1, halfM: 4 };
     const heights = (layer: number) =>
       decksOf([street, { ...way(true, 10, 13), layer }], { ...site, at, ground }, 500)[1]!.line;
     for (const { x, h } of heights(1)) expect(h).toBeCloseTo(12 + x / 30);
     expect(heights(2).map(({ h }) => h)).toEqual([10, 6]);
+    // The same beside a track, 4 m wide.
+    const track = { ...street, halfM: 2 };
+    const [, walk] = decksOf(
+      [track, { ...way(true, 10, 13), layer: 1 }],
+      { ...site, at, ground },
+      500,
+    );
+    for (const { x, h } of walk!.line) expect(h).toBeCloseTo(12 + x / 30);
   });
   it('goes straight over a valley without water', () => {
     const dry = {

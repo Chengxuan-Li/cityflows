@@ -12,6 +12,7 @@ import {
 } from 'three';
 import {
   distance,
+  headingAtDistance,
   nearestOnPolyline,
   pointInPolygon,
   preparePolygon,
@@ -367,6 +368,9 @@ export function* footbridgeParts(city: CompiledCity, source: CityGeometry, heigh
   /** Whether the deck at height `z`, just outside its edge at `q`, meets something walkable or a
    * building rather than a drop. */
   const meets = (q: Vec2, z: number, self: WalkShape) => {
+    // The deck of the track it runs beside on one bridge.
+    const track = heights.trackDeckAt?.(q, 'on', self.layer);
+    if (track !== undefined && Math.abs(track - z) < 1) return true;
     for (const i of m.floorIndex.search(q.x, q.y, q.x, q.y)) {
       const floor = m.floors[i]!;
       if (floor.shape === self || !floor.inside(q)) continue;
@@ -999,6 +1003,9 @@ export function* footbridgeParts(city: CompiledCity, source: CityGeometry, heigh
       if (!floor.inside(p)) continue;
       if (floor.building) return true;
       if (floor.carriageway && floor.z(p) < deckZ - 1) return true;
+      // On Earth, where bridges lie over one another, none stands on a lower one's deck.
+      if (source.spansByLayer && floor.shape && floor.shape.layer > 0 && floor.z(p) < deckZ - 1)
+        return true;
       if (floor.shape?.link.kind === 'steps') return true;
     }
     if (m.trackIndex)
@@ -1021,7 +1028,15 @@ export function* footbridgeParts(city: CompiledCity, source: CityGeometry, heigh
     const l = shape.link;
     if (l.kind === 'steps') continue;
     const at = (s: number) => pointOn(l, s);
-    const tall = (s: number) => z(at(s)) - ground(at(s)) > 1.5;
+    // What a track's bridge carries stands on that bridge's piers.
+    const carried = (s: number) =>
+      heights.trackDeckAt?.(
+        at(s),
+        'beside',
+        l.layer,
+        headingAtDistance(l.line, l.cumulative, s),
+      ) !== undefined;
+    const tall = (s: number) => z(at(s)) - ground(at(s)) > 1.5 && !carried(s);
     const step = 0.5;
     let start: number | undefined;
     for (let s = 0; s <= l.lengthM + 1e-9; s += step) {
