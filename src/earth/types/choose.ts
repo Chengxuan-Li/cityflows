@@ -1,8 +1,6 @@
 /** Which type a building gets: the steps of "How a type is chosen", docs/building-types.md. */
 import { stream } from '../../geo/seed';
-import { outbuildings } from '../../render/building-height';
 import { buildingSeed } from '../../render/lighting';
-import { ruledKind } from '../../render3d/building-look';
 import type { BuildingFacts, Shares, TypedBuilding } from '.';
 
 export type LonLat = [lon: number, lat: number];
@@ -39,11 +37,14 @@ export interface PlaceTypes {
 /** For the choice alone: where only the height or only the floors are known, the other follows. */
 const FLOOR_M = 3.2;
 
-/** Kinds that have a type though the rules leave them to the generators. */
-const business = new Set(['commercial', 'office', 'hotel', 'retail', 'shop']);
-/** Whether a building of this kind gets a type: homes, blocks, shops and offices, and the unknown. */
-export const typedKind = (sub: string | undefined) =>
-  !outbuildings.has(sub ?? '') && (ruledKind(sub) || business.has(sub ?? ''));
+/** The kinds that get a type: homes, shops and offices, and what is mapped as a building and no more.
+ * Any other kind, such as a school or a church, looks like itself and not like its street. */
+const typed = new Set([
+  ...['yes', 'residential', 'apartments', 'dormitory', 'house', 'detached', 'terrace', 'bungalow'],
+  ...['semidetached_house', 'semi', 'dwelling_house', 'farm'],
+  ...['commercial', 'office', 'hotel', 'retail', 'shop'],
+]);
+export const typedKind = (sub = 'yes') => typed.has(sub);
 
 const isWithin = ([lon, lat]: LonLat, outline: readonly LonLat[]) => {
   let hit = false;

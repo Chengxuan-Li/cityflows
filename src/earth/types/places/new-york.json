@@ -45,6 +45,18 @@
     {
       "type": "nyc-brownstone",
       "where": {
+        "use": [
+          "house",
+          "detached",
+          "terrace",
+          "bungalow",
+          "semidetached_house",
+          "semi",
+          "dwelling_house",
+          "farm",
+          "residential",
+          "apartments"
+        ],
         "widthM": [4.5, 8.2],
         "touches": [0.35, null],
         "heightM": [10.4, 18],
@@ -55,6 +67,16 @@
     {
       "type": "nyc-tenement",
       "where": {
+        "use": [
+          "apartments",
+          "dormitory",
+          "residential",
+          "commercial",
+          "office",
+          "hotel",
+          "retail",
+          "shop"
+        ],
         "widthM": [6.5, 17],
         "touches": [0.25, null],
         "heightM": [10.5, 24],
@@ -64,16 +86,17 @@
     },
     {
       "type": "nyc-apartment-house",
-      "where": {
-        "areaM2": [280, null],
-        "heightM": [15, 60],
-        "built": [0.1, 0.52]
-      },
-      "share": 5
+      "share": 2
     },
     {
       "type": "nyc-loft",
-      "share": 4
+      "where": {
+        "inside": ["manhattan south"],
+        "areaM2": [180, null],
+        "heightM": [13, 70],
+        "built": [0.4, null]
+      },
+      "share": 3
     },
     {
       "type": "nyc-stone-tower",
@@ -124,6 +147,20 @@
     {
       "type": "nyc-outer-row-house",
       "where": {
+        "use": [
+          "house",
+          "detached",
+          "terrace",
+          "bungalow",
+          "semidetached_house",
+          "semi",
+          "dwelling_house",
+          "farm",
+          "residential",
+          "apartments",
+          "retail",
+          "shop"
+        ],
         "areaM2": [null, 350],
         "heightM": [null, 11]
       },

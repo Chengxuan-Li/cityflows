@@ -27,8 +27,8 @@
     },
     "storeyM": 3.5,
     "windows": {
-      "widthM": 1.1,
-      "bayM": 1.95,
+      "widthM": 0.95,
+      "bayM": 2.05,
       "sillM": 0.5,
       "headM": 0.5,
       "frame": {
@@ -57,8 +57,8 @@
       "gravel": 0.1
     },
     "colours": {
-      "bitumen": ["#4a4b4d", "#5b5a58", "#8d8f8e"],
-      "membrane": ["#b9bcba", "#c9cac6"]
+      "bitumen": ["#505050", "#5b5a58", "#77736c", "#82766b"],
+      "membrane": ["#aaa9a3", "#b4b3ad", "#d0cec6"]
     },
     "items": {
       "chimney": 0,

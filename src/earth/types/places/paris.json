@@ -30,6 +30,16 @@
     {
       "type": "paris-haussmann",
       "where": {
+        "use": [
+          "apartments",
+          "dormitory",
+          "residential",
+          "commercial",
+          "office",
+          "hotel",
+          "retail",
+          "shop"
+        ],
         "areaM2": [120, 2500],
         "touches": [0.15, null],
         "floors": [5, 8],
@@ -40,11 +50,21 @@
     {
       "type": "paris-faubourg",
       "where": {
+        "use": [
+          "apartments",
+          "dormitory",
+          "residential",
+          "commercial",
+          "office",
+          "hotel",
+          "retail",
+          "shop"
+        ],
         "areaM2": [50, null],
         "floors": [2, 6],
         "heightM": [6, 20]
       },
-      "share": 3
+      "share": 4
     },
     {
       "type": "paris-court",
@@ -96,7 +116,7 @@
     },
     {
       "type": "paris-infill",
-      "share": 1,
+      "share": 0.5,
       "floors": [
         [2, 1],
         [3, 1],

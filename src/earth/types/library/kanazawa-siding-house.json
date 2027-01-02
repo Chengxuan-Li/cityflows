@@ -5,6 +5,27 @@
   "source": "The theme `tokyo` and its sources (docs/tasks/TASK-574.md), with roofs for snow",
   "licence": "CC BY 4.0",
   "like": "tokyo",
+  "facade": {
+    "wall": {
+      "material": "siding",
+      "colours": ["#ddd9cf", "#e6e3da", "#acaeaa", "#c4b299", "#545657", "#897364", "#c9ccc9"]
+    },
+    "storeyM": 2.8,
+    "windows": {
+      "widthM": 1.65,
+      "bayM": 3,
+      "sillM": 0.9,
+      "headM": 0.6,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#777972"
+      },
+      "panes": [2, 1],
+      "french": null
+    },
+    "balconettes": null,
+    "balconyLines": null
+  },
   "roof": {
     "shapes": {
       "gabled": 0.45,
@@ -20,7 +41,7 @@
     },
     "colours": {
       "metal": ["#3f4347", "#55595c", "#5f5148"],
-      "tile": ["#26282c", "#2f3237", "#34373b", "#1f2124"],
+      "tile": ["#303238", "#2b2d32", "#363940", "#414449", "#55565a"],
       "slate": ["#4b4e55", "#42464d"]
     }
   },

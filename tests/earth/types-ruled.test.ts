@@ -58,6 +58,15 @@ describe('the type of a building', () => {
     expect(ruled(once).type).toBe(once.type);
     expect(ruledBuildings([paris({ ref: 'other' }), paris()], plain)[1]).toEqual(once);
   });
+  it('is for homes, shops, offices and what is not known, and for nothing else', () => {
+    for (const sub of [undefined, 'yes', 'house', 'apartments', 'retail', 'office', 'hotel'])
+      expect(ruled(paris({ sub })).type, sub).toBeDefined();
+    for (const sub of [
+      ...['religious', 'church', 'entertainment', 'education', 'school', 'civic', 'medical'],
+      ...['transportation', 'industrial', 'agricultural', 'military', 'service', 'garage', 'roof'],
+    ])
+      expect(ruled(paris({ sub })).type, sub).toBeUndefined();
+  });
   it('is none where the rules ask for none, outside the places, and for a church', () => {
     const away = { ...facts, lat: 10 };
     for (const [building, rules] of [

@@ -11,21 +11,21 @@
   "areas": {
     "teahouse quarters east": {
       "outline": [
-        [136.6655, 36.5717],
-        [136.6682, 36.5717],
-        [136.6682, 36.5733],
-        [136.6655, 36.5733]
+        [136.6659, 36.5719],
+        [136.6679, 36.5719],
+        [136.6679, 36.5729],
+        [136.6659, 36.5729]
       ],
       "source": "A rough box round Higashiyama Higashi, drawn by hand beside its car park in OpenStreetMap"
     },
     "teahouse quarters river": {
       "outline": [
-        [136.6602, 36.5708],
-        [136.6622, 36.5728],
-        [136.663, 36.5724],
-        [136.661, 36.5704]
+        [136.6642, 36.57196],
+        [136.6627, 36.573],
+        [136.66237, 36.57269],
+        [136.66387, 36.57165]
       ],
-      "source": "A rough box round Kazuemachi, drawn by hand beside its park in OpenStreetMap"
+      "source": "A strip 45 m deep along the west bank of the Asano below Asanogawa Bridge, drawn by hand from the river in OpenStreetMap"
     },
     "nagamachi": {
       "outline": [
@@ -41,25 +41,62 @@
     {
       "type": "kanazawa-chaya",
       "where": {
+        "use": [
+          "house",
+          "detached",
+          "terrace",
+          "bungalow",
+          "semidetached_house",
+          "semi",
+          "dwelling_house",
+          "farm",
+          "residential",
+          "retail",
+          "shop"
+        ],
         "inside": ["teahouse quarters east", "teahouse quarters river"],
         "floors": [null, 3],
         "areaM2": [30, 400]
       },
-      "share": 60
+      "share": 200
     },
     {
       "type": "kanazawa-samurai",
       "where": {
+        "use": [
+          "house",
+          "detached",
+          "terrace",
+          "bungalow",
+          "semidetached_house",
+          "semi",
+          "dwelling_house",
+          "farm",
+          "residential"
+        ],
         "inside": ["nagamachi"],
         "floors": [null, 2],
         "areaM2": [60, 600],
         "touches": [null, 0.35]
       },
-      "share": 25
+      "share": 50
     },
     {
       "type": "kanazawa-machiya",
       "where": {
+        "use": [
+          "house",
+          "detached",
+          "terrace",
+          "bungalow",
+          "semidetached_house",
+          "semi",
+          "dwelling_house",
+          "farm",
+          "residential",
+          "retail",
+          "shop"
+        ],
         "widthM": [3.5, 10],
         "touches": [0.1, null],
         "floors": [null, 3],
@@ -71,6 +108,17 @@
     {
       "type": "kanazawa-tiled-house",
       "where": {
+        "use": [
+          "house",
+          "detached",
+          "terrace",
+          "bungalow",
+          "semidetached_house",
+          "semi",
+          "dwelling_house",
+          "farm",
+          "residential"
+        ],
         "touches": [null, 0.35],
         "areaM2": [45, 450],
         "floors": [null, 2],
@@ -81,6 +129,17 @@
     {
       "type": "kanazawa-siding-house",
       "where": {
+        "use": [
+          "house",
+          "detached",
+          "terrace",
+          "bungalow",
+          "semidetached_house",
+          "semi",
+          "dwelling_house",
+          "farm",
+          "residential"
+        ],
         "areaM2": [null, 350],
         "floors": [null, 3],
         "heightM": [null, 12]
@@ -90,23 +149,26 @@
     {
       "type": "kanazawa-flats",
       "where": {
-        "floors": [3, null],
-        "heightM": [9, null]
+        "use": ["apartments", "dormitory", "residential"]
       },
       "required": [
         {
-          "floors": [4, null]
+          "use": ["apartments", "dormitory"]
         },
         {
-          "use": ["apartments", "residential", "dormitory"],
-          "areaM2": [200, null]
+          "floors": [4, null]
         },
         {
           "floors": [3, null],
           "areaM2": [200, null]
         }
       ],
-      "share": 4
+      "share": 4,
+      "floors": [
+        [2, 2],
+        [3, 3],
+        [4, 2]
+      ]
     },
     {
       "type": "kanazawa-shop-block",
