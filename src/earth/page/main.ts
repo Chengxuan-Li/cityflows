@@ -448,7 +448,8 @@ element('search-credits').replaceChildren(
 /** The map of a link's view is not there yet. */
 let opens = !!start;
 /** Buildings of the place are on their way and none stands yet. */
-const wait = new LongWait(tell);
+// The wait for the page itself counts: on a slow link it is most of what the visitor has waited.
+const wait = new LongWait(tell, performance.now());
 
 function tell() {
   const near = map.getZoom() >= CHOOSING_ZOOM || bound !== undefined;
@@ -474,7 +475,11 @@ function tell() {
             ? 'Some buildings could not be loaded.'
             : '';
   element('retry').hidden = !givenUp || nextMs !== undefined || waits || !!bound;
-  wait.waiting = opens || ((waits || nextMs !== undefined) && !town.report().tiles);
+  const standing = !!town.report().tiles;
+  const waiting = opens || ((waits || nextMs !== undefined) && !standing);
+  // A building that stands ends the wait at once. A pause before the first one does not (long-wait.ts).
+  if (standing && !waiting) wait.end();
+  else wait.waiting = waiting;
   element('slow').hidden = !wait.isLong;
   showSimulated(element('simulated'), bound ?? viewOf());
 }

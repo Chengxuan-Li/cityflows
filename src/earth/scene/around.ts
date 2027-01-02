@@ -21,11 +21,12 @@ import {
 } from 'three';
 import { lonLatToLocal, type GeoReference } from '../../geo/projection';
 import type { Vec2 } from '../../geo/vec2';
-import type { VisualSettings } from '../../render/lighting';
+import type { DrawnMapStyle, VisualSettings } from '../../render/lighting';
 import { mapPalettes, style } from '../../render/style';
 import { buildingMaterial, groundMaterial } from '../../render3d/context';
 import { groundTier, setGroundTier } from '../../render3d/ground-depth';
 import type { Weather } from '../../render3d/effects';
+import { looks } from '../../render3d/style-looks';
 import { lightBreeze, setWaterWind, waterMaterial, waterWindOf } from '../../render3d/water-shader';
 import { createTerrain, type Terrain } from '../../render3d/terrain';
 import { tileKey, TILE_Z } from '../contract';
@@ -66,7 +67,10 @@ interface Shown extends Standing {
   group: Group;
   water?: Mesh;
   walks: Mesh;
+  pitches?: Mesh;
   buildings: Mesh;
+  /** So many of the corners that are drawn are of what is mapped. */
+  walls: number;
   /** What the walls' windows are drawn by, while they are not shown. */
   windows?: Record<string, BufferAttribute>;
   trees: Stand;
@@ -90,7 +94,7 @@ export class Around implements Drawing {
   /** The box that is cut out, in the scene's x and z: min, max. */
   private readonly cut = { value: new Vector4() };
   private readonly materials: Record<
-    'ground' | 'water' | 'walks' | 'roads' | 'pitches',
+    'ground' | 'water' | 'deep' | 'walks' | 'roads' | 'pitches' | 'banks' | 'docks',
     Material
   > & { buildings: ReturnType<typeof buildingMaterial> };
   private readonly trees: Trees;
@@ -122,12 +126,18 @@ export class Around implements Drawing {
     const { background, walk, buildings } = mapPalettes.light;
     const walls = buildingMaterial(buildings.window);
     walls.side = DoubleSide;
-    const water = waterMaterial(mapPalettes.light.context.water);
-    water.defines = { CF_OPEN_WATER: '' };
-    setGroundTier(water, groundTier.places);
+    const water = (tier: number) => {
+      const material = waterMaterial(mapPalettes.light.context.water);
+      material.defines = { CF_OPEN_WATER: '' };
+      setGroundTier(material, tier);
+      return this.cutOut(material);
+    };
     this.materials = {
       ground: this.cutOut(groundMaterial()),
-      water: this.cutOut(water),
+      water: water(groundTier.places),
+      // On ground with heights no ground lies over it, and it is as high as the piece's, which goes on
+      // over its edge (open-water.ts) and is dark where that ends: this one is drawn before it.
+      deep: water(-1),
       walks: this.cutOut(flat(walk.sidewalk, groundTier.runway)),
       roads: this.cutOut(flat(style.asphalt, 0)),
       pitches: this.cutOut(
@@ -136,6 +146,8 @@ export class Around implements Drawing {
           ...{ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 },
         }),
       ),
+      banks: this.cutOut(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })),
+      docks: this.cutOut(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })),
       buildings: walls,
     };
     this.grid.magFilter = this.grid.minFilter = LinearFilter;
@@ -275,6 +287,30 @@ export class Around implements Drawing {
     for (const shown of this.tiles.values()) shown.buildings.castShadow = buildings;
   }
   private housesCast = true;
+  /** What the style has of the town, as the scene shows it of a full piece: roofs it guesses and what stands
+   * on them, groves, the app's own crowns, mown pitches. What one of the styles lacks is left out: while the
+   * scene still draws in the one before (`shown`), that one's are gone already, and the next one's come
+   * with it. */
+  setStyle(wanted: DrawnMapStyle, shown = wanted) {
+    const [a, b] = [wanted, shown].map(extrasOf);
+    const has = (extra: keyof Extras) => !!a?.[extra] && !!b?.[extra];
+    const guesses = has('guessedRoofs');
+    this.roofs.kind = guesses
+      ? 'guessed'
+      : has('roofs') && !a!.guessedRoofs && !b!.guessedRoofs
+        ? 'mapped'
+        : undefined;
+    this.trees.setStyle(has('groves'), has('crowns'));
+    const pitches = has('pitches');
+    if (guesses === this.style.guesses && pitches === this.style.pitches) return;
+    this.style = { guesses, pitches };
+    for (const tile of this.tiles.values()) this.dress(tile);
+  }
+  private style = { guesses: true, pitches: true };
+  private dress({ buildings, walls, pitches }: Shown) {
+    buildings.geometry.setDrawRange(0, this.style.guesses ? Infinity : walls);
+    if (pitches) pitches.visible = this.style.pitches;
+  }
   /** What the visitor wants to see, as the scene shows it of a full piece. Pavements and footways are one
    * mesh here: it goes with the last of them. */
   setLayers(shows: Shows) {
@@ -347,13 +383,18 @@ export class Around implements Drawing {
       group.add(mesh);
       return mesh;
     };
-    const { ground, water, walks, roads, pitches, buildings } = this.materials;
+    const { ground, water, deep, walks, roads, pitches, banks, docks, buildings } = this.materials;
     if (land)
       add(geometryOf(land.bare), this.plain.material as Material, 'ground', HEIGHT.plain, 2);
     add(geometryOf(made.ground), ground, 'surroundings', 0, 3);
     const lake =
       made.water.fetch.length > 0
-        ? add(waterOf(made.water, this.wind), water, 'water', HEIGHT.water)
+        ? add(
+            waterOf(made.water, this.wind),
+            land ? deep : water,
+            'water',
+            land ? -HEIGHT.water : HEIGHT.water,
+          )
         : undefined;
     const paths = add(
       land ? geometryOf(land.walks) : flatOf(made.walks),
@@ -362,7 +403,10 @@ export class Around implements Drawing {
       HEIGHT.walks,
     );
     add(land ? geometryOf(land.roads) : flatOf(made.roads), roads, 'road', HEIGHT.roads);
-    if (made.pitches) add(geometryOf(made.pitches), pitches, 'marking');
+    const mown = made.pitches && add(geometryOf(made.pitches), pitches, 'marking');
+    // As the piece's own (scene.ts): its banks take the colours of the style's ground.
+    if (made.banks) add(geometryOf(made.banks), banks, 'surroundings');
+    if (made.docks) add(geometryOf(made.docks), docks, 'deck').castShadow = true;
     const houses = add(geometryOf(made.buildings), buildings, 'building');
     houses.castShadow = this.housesCast;
     const roofs = this.roofs.stand(made.roofs, buildings);
@@ -371,7 +415,8 @@ export class Around implements Drawing {
     if (trees.meshes.length) group.add(...trees.meshes);
     const shown: Shown = {
       ...{ made, frame, group, water: lake, walks: paths },
-      ...{ buildings: houses, trees, roofs },
+      ...{ buildings: houses, walls: made.walls, trees, roofs },
+      ...(mown && { pitches: mown }),
       ...(land && { terrain: createTerrain(land.grid) }),
     };
     this.layer(shown);
@@ -437,7 +482,8 @@ export class Around implements Drawing {
   }
 
   /** Puts a tile where it lies in the piece's frame, and leaves out what the piece has itself. */
-  private place({ frame, group, made, buildings, trees, roofs }: Shown) {
+  private place(shown: Shown) {
+    const { frame, group, made, buildings, trees, roofs } = shown;
     const { geo, ground } = this;
     if (!geo) return;
     const { at, k } = this.placeOf(frame);
@@ -448,7 +494,8 @@ export class Around implements Drawing {
       return u >= ground.min.x && u < ground.max.x && v >= ground.min.y && v < ground.max.y;
     };
     const stands = (x: number, y: number) => !inside(x, y);
-    keepStretches(buildings.geometry, made.stretches, stands);
+    shown.walls = keepStretches(buildings.geometry, made.stretches, stands, made.walls);
+    this.dress(shown);
     this.roofs.keep(roofs, { ...at, k }, stands);
     this.trees.keep(trees, made.trees, { ...at, k }, stands);
   }
@@ -506,10 +553,21 @@ export class Around implements Drawing {
   }
 }
 
-/** Still water: no current. */
-function waterOf({ corners, fetch }: Standing['made']['water'], wind: typeof lightBreeze) {
+type Extras = NonNullable<(typeof looks)['model']['extras']>;
+const extrasOf = (style: DrawnMapStyle): Extras | undefined =>
+  style === 'standard' ? undefined : looks[style].extras;
+
+/** Without `flow` it is still: no current. */
+function waterOf(
+  { corners, fetch, flow, index }: Standing['made']['water'],
+  wind: typeof lightBreeze,
+) {
   const geometry = flatOf(corners);
-  geometry.setAttribute('flow', new BufferAttribute(new Int8Array(fetch.length * 4), 4));
+  if (index) geometry.setIndex(new BufferAttribute(index, 1));
+  geometry.setAttribute(
+    'flow',
+    flow ? new BufferAttribute(flow, 3) : new BufferAttribute(new Int8Array(fetch.length * 4), 4),
+  );
   geometry.setAttribute('wave', new BufferAttribute(new Float32Array(fetch.length * 2), 2));
   geometry.userData.fetch = fetch;
   setWaterWind(geometry, wind);

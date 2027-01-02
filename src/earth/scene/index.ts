@@ -395,7 +395,7 @@ export function openAppView(parts: Parts) {
     [front, back] = [back!, gone];
     // The plain town may not stand yet: the full piece is there first, with what there is round it.
     standing = true;
-    front.show();
+    front.show(false, gone);
     map.triggerRepaint();
     faded = afterFade().then(() => {
       if (over) return;

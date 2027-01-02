@@ -1,4 +1,4 @@
-import { BoxGeometry, Group, type InstancedMesh, Material, type Mesh } from 'three';
+import { BoxGeometry, Group, InstancedMesh, Material, Matrix4, type Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import { createGeoReference } from '../../src/geo/projection';
 import type { LayerVisibility } from '../../src/render/types';
@@ -10,7 +10,9 @@ import { groundOf, pieceOf } from '../../src/earth/scene/piece';
 import { plainTile } from '../../src/earth/scene/plain';
 import { Around } from '../../src/earth/scene/around';
 import { offers, useLayers, type Shows } from '../../src/earth/scene/layers';
-import { RoofParts } from '../../src/earth/scene/roof-details';
+import { keepStretches, RoofParts } from '../../src/earth/scene/roof-details';
+import type { PropKit } from '../../src/earth/scene/roofs';
+import type { DrawnMapStyle } from '../../src/render/lighting';
 import { guessedRoofs } from '../../src/render3d/guessed-roofs';
 import { roofRegion } from '../../src/render3d/roof-finish';
 import {
@@ -155,17 +157,28 @@ describe('a tile of the plain town', () => {
     const roofing = parts.stand(roofs, new Material());
     const instances = () =>
       (into.children as InstancedMesh[]).reduce((sum, { count }) => sum + count, 0);
-    const all = roofs.props
-      .flatMap(({ middles }) =>
-        Array.from({ length: middles.length / 2 }, (_, i) =>
-          Math.hypot(middles[2 * i]!, middles[2 * i + 1]!),
-        ),
-      )
-      .filter((away) => away < 800).length;
-    expect(all).toBeGreaterThan(0);
+    const all = (wanted: PropKit) =>
+      roofs.props
+        .filter(({ kit }) => kit === wanted)
+        .flatMap(({ middles }) =>
+          Array.from({ length: middles.length / 2 }, (_, i) =>
+            Math.hypot(middles[2 * i]!, middles[2 * i + 1]!),
+          ),
+        )
+        .filter((away) => away < 800).length;
+    expect(all('guessed')).toBeGreaterThan(0);
+    expect(all('mapped')).toBeGreaterThan(0);
     parts.keep(roofing, { x: 0, y: 0, k: 1 }, () => true);
     parts.focus(0, 0, 300);
-    expect(instances()).toBe(all);
+    expect(instances()).toBe(all('guessed'));
+    parts.kind = 'mapped';
+    parts.focus(0, 0, 300);
+    expect(instances()).toBe(all('mapped'));
+    parts.kind = undefined;
+    parts.focus(0, 0, 300);
+    expect(instances()).toBe(0);
+    parts.kind = 'guessed';
+    parts.focus(0, 0, 300);
     expect(roofing.blocks.some(({ mesh }) => mesh.visible)).toBe(true);
     parts.focus(5000, 0, 300);
     expect(instances()).toBe(0);
@@ -174,6 +187,75 @@ describe('a tile of the plain town', () => {
     parts.focus(0, 0, 300);
     expect(instances()).toBe(0);
     expect(roofing.blocks.some(({ mesh }) => mesh.visible)).toBe(false);
+  });
+  it('knows how many of its corners are of mapped walls, also of those that stand', () => {
+    const geometry = new BoxGeometry(1, 1, 1).toNonIndexed();
+    // Two houses' walls, then the two roofs that the app guesses for them.
+    const stretches = new Float64Array([0, 12, 1, 0, 12, 6, 2, 0, 18, 12, 1, 0, 30, 6, 2, 0]);
+    expect(keepStretches(geometry, stretches, () => true, 18)).toBe(18);
+    expect(geometry.index).toBeNull();
+    expect(keepStretches(geometry, stretches, (x) => x === 2, 18)).toBe(6);
+    expect([...geometry.index!.array]).toEqual([12, 13, 14, 15, 16, 17, 30, 31, 32, 33, 34, 35]);
+    expect(keepStretches(geometry, stretches, () => false, 18)).toBe(0);
+  });
+  it('has of a style what the piece has of it, at once and without another tile', () => {
+    const into = new Group();
+    const around = new Around(into, () => {});
+    // The made-up houses have no pitch, no grove and nothing on their mapped roofs to tell by.
+    const made = plainTile(houses, streets, rules);
+    const pitch = packed(arraysOf(new BoxGeometry(9, 1, 9)));
+    const [cone] = made.trees;
+    const grove = {
+      ...{ ...cone!, own: 1 },
+      matrices: new Float32Array(
+        [1, 2].flatMap((x) => new Matrix4().setPosition(x, 0, 0).elements),
+      ),
+      colours: new Float32Array(6).fill(0.5),
+    };
+    around.setGround(createGeoReference(SPECIMEN_AT));
+    around.add('here', {
+      made: { ...made, pitches: pitch, trees: [grove] },
+      frame: SPECIMEN_AT,
+    });
+    const meshes = () => [
+      ...into.children.flatMap(({ children }) => children as Mesh[]),
+      ...(into.children as Mesh[]),
+    ];
+    const drawn = (wanted: DrawnMapStyle, shown = wanted) => {
+      around.setStyle(wanted, shown);
+      around.focus({ x: 0, y: 0 }, 300);
+      const of = (element: string) =>
+        meshes().filter(({ userData, visible }) => userData.element === element && visible);
+      const [walls] = of('building').filter(({ geometry }) => geometry.hasAttribute('windowInfo'));
+      const trees = meshes().filter(({ name }) => name.startsWith(cone!.kit)) as InstancedMesh[];
+      return {
+        corners: Math.min(
+          walls!.geometry.getAttribute('position').count,
+          walls!.geometry.drawRange.count,
+        ),
+        pitches: of('marking').length,
+        props: (into.children as InstancedMesh[]).some(
+          ({ geometry, count }) => geometry instanceof BoxGeometry && count > 0,
+        ),
+        near: around.detailedTrees,
+        trees: trees.reduce((sum, { count, visible }) => sum + (visible ? count : 0), 0),
+      };
+    };
+    const all = made.buildings.position!.array.length / 3;
+    const plain = { corners: made.walls, pitches: 0, props: false, near: 0, trees: 1 };
+    const model = drawn('model');
+    expect(made.walls).toBeLessThan(all);
+    expect(model).toMatchObject({ corners: all, pitches: 1, props: true });
+    expect(model.near).toBe(2);
+    for (const style of ['standard', 'cartoon', 'line', 'lowpoly'] as const)
+      expect(drawn(style), style).toEqual(plain);
+    expect(drawn('diorama')).toEqual({ ...plain, props: true });
+    // While the next style is not ready, what either lacks is not drawn.
+    expect(drawn('model', 'standard')).toEqual(plain);
+    expect(drawn('standard', 'model')).toEqual(plain);
+    expect(drawn('white')).toEqual(model);
+    expect(drawn('model')).toEqual(model);
+    around.destroy();
   });
   it('leaves out what the visitor does not want to see, and has it back whole', () => {
     const into = new Group();

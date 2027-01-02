@@ -1,0 +1,384 @@
+/** How high the water lies on ground with heights, and the ground beside it. No DOM: it runs in the workers.
+ *
+ * The elevation has the water's own height where the water is wide, but also whatever stood over it: a
+ * bridge, a quay, a boat, trees. So the level at a place is found from the water round it, by a
+ * morphological opening: the lowest height within some way along the water, and the highest of those.
+ * What rises from the water for less than twice that way is gone, and a river that only falls is kept as
+ * it is. Along the water, not across the land: a canal on a dike and the ditch below it each keep their
+ * own. Where a stream begins, it comes out as low as it is that way further down, so for narrow water,
+ * which may be steep, the way is short.
+ *
+ * The plain town's tiles and the full piece are made one by one and must meet. So the cells lie at fixed
+ * places of the world, and nothing further than `WATER_OVER` from a place counts for it. */
+import type { RawFeature } from './streets/facts';
+import { EXTENT, polygonsOf, recordOf, type Box, type Unit } from './streets/facts';
+import type { HeightAt } from './land';
+
+/** A cell's side, units: 5 m in central Europe. */
+const CELL = EXTENT / 320;
+/** The way along brooks and narrow rivers, cells. */
+const SPAN = 4;
+/** And along all other water, which is not steep, pairs of cells: no more than so many metres are taken off
+ * there, as a dock may end at a lower river. */
+const LONG_SPAN = 20;
+const LONG_MOST_M = 5;
+/** Passes of smoothing along the water. */
+const PASSES = 16;
+/** So far from the water its level is still known, cells. */
+const AROUND = 6;
+/** So far out from the shore the piece's ground is still the banks', cells: further than its points lie from
+ * one to the next, so that the top of a quay does not go down to the water. */
+const QUAY = 3;
+/** The ground beside the water counts for the ground in it from so far, cells. */
+const ACROSS = 24;
+/** And what rises from the bank for less than twice so many cells does not: a bridge goes on over it. */
+const STUB = 3;
+/** What lies further from a box than this does not count for it, units: read so far round it. */
+export const WATER_OVER = (2 * (SPAN + 2 * LONG_SPAN + STUB) + PASSES + AROUND + ACROSS + 8) * CELL;
+
+/** The water's surface lies so far under what the elevation has, metres, where it is wider than two cells
+ * and where it is not: the elevation does not see a brook, nor the low water of a canal. */
+const DEPTH = { wideM: 1, narrowM: 0.5 };
+/** The ground beside the water is higher by this at least, metres. */
+const BANK_M = 0.3;
+
+/** The level of the water by place, on cells in some frame. */
+export interface WaterGrid {
+  /** The middle of the first cell, and the cells' side. */
+  originM: { x: number; y: number };
+  cellM: number;
+  cols: number;
+  rows: number;
+  /** Row by row, metres above the sea; not a number where no water is near. */
+  heights: Float32Array;
+}
+
+/** The level at a place; undefined where no water is near. */
+export function levelIn({ originM, cellM, cols, rows, heights }: WaterGrid) {
+  return (x: number, y: number): number | undefined => {
+    const [px, py] = [(x - originM.x) / cellM, (y - originM.y) / cellM];
+    const [col, row] = [Math.floor(px), Math.floor(py)];
+    const [u, v] = [px - col, py - row];
+    let sum = 0,
+      weight = 0;
+    for (let k = 0; k < 4; k++) {
+      const [c, r] = [col + (k & 1), row + (k >> 1)];
+      if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
+      const h = heights[r * cols + c]!;
+      if (h !== h) continue;
+      const w = (k & 1 ? u : 1 - u) * (k >> 1 ? v : 1 - v) + 1e-9;
+      sum += w * h;
+      weight += w;
+    }
+    return weight ? sum / weight : undefined;
+  };
+}
+
+const LINES = new Set(['river', 'stream', 'canal']);
+const RUNNING = new Set(['river', 'stream']);
+/** What the importer draws as water (importers/osm/context.ts): areas, and the lines of waterways, those
+ * that may be steep apart. */
+function waterOf(facts: readonly RawFeature[]) {
+  const none = () => ({ areas: [] as Unit[][][], lines: [] as Unit[][] });
+  const all = { level: none(), running: none() };
+  for (const { type, props, geometry } of facts) {
+    const tags = recordOf<Record<string, string>>(props.source_tags) ?? {};
+    const { areas, lines } = all[RUNNING.has(String(props.subtype)) ? 'running' : 'level'];
+    if (type === 3) {
+      if (
+        props.subtype === 'ocean' ||
+        tags.natural === 'water' ||
+        tags.waterway === 'riverbank' ||
+        ['reservoir', 'basin'].includes(tags.landuse ?? '')
+      )
+        areas.push(...polygonsOf(geometry));
+    } else if (type === 2 && LINES.has(tags.waterway ?? '') && (tags.tunnel ?? 'no') === 'no')
+      lines.push(...geometry);
+  }
+  return all;
+}
+
+/** The water round a box of units: its level, and the ground with the water's place in it. */
+export interface Waters {
+  /** The level in a frame whose zero lies at `origin` in units, of `unitM` metres each. */
+  gridIn(origin: Unit, unitM: number): WaterGrid;
+  level: (x: number, y: number) => number | undefined;
+  /** The ground without the water: in it the height of the banks goes on from one to the other, so that
+   * they are even up to the shore, and beside it no ground is lower than the water. */
+  ground: HeightAt;
+  /** The same, but far enough from the shore as low as the elevation has the water, without what rises from
+   * it: the full piece's bridges find their height over it. */
+  bed: HeightAt;
+}
+
+/** `facts`: the base's water for `WATER_OVER` round the box, as the heights must be. Undefined where there
+ * is none. */
+export function watersOf(
+  facts: readonly RawFeature[],
+  box: Box,
+  raw: HeightAt,
+): Waters | undefined {
+  // Whole pairs of cells.
+  const [col0, row0] = [box.minX, box.minY].map(
+    (at) => 2 * Math.floor((at - WATER_OVER) / CELL / 2),
+  ) as [number, number];
+  const cols = 2 * Math.ceil((box.maxX + WATER_OVER) / CELL / 2) - col0,
+    rows = 2 * Math.ceil((box.maxY + WATER_OVER) / CELL / 2) - row0;
+  const { level: flat, running } = waterOf(facts);
+  const wet = new Uint8Array(cols * rows);
+  const mark = ({ areas, lines }: typeof flat) => {
+    for (const rings of areas) fill(wet, cols, rows, rings, col0, row0);
+    for (const line of lines) trace(wet, cols, rows, line, col0, row0);
+  };
+  mark(flat);
+  const long = wet.slice();
+  mark(running);
+  // The edge is left dry: every cell of the water has eight neighbours.
+  for (let c = 0; c < cols; c++) wet[c] = wet[(rows - 1) * cols + c] = 0;
+  for (let r = 0; r < rows; r++) wet[r * cols] = wet[r * cols + cols - 1] = 0;
+  const cells: number[] = [];
+  for (let i = 0; i < wet.length; i++) if (wet[i]) cells.push(i);
+  if (!cells.length) return undefined;
+  const around = roundOf(cols);
+  const rawAt = (i: number) =>
+    raw(((i % cols) + col0 + 0.5) * CELL, (Math.floor(i / cols) + row0 + 0.5) * CELL);
+
+  const open = all(wet, cells, around);
+  const wide = spread(open.map(Number), cells, wet, cols, 2, high);
+  const depth = wide.map((w) => (w ? DEPTH.wideM : DEPTH.narrowM));
+
+  let now = new Float32Array(wet.length).fill(NaN);
+  for (const i of cells) now[i] = rawAt(i);
+  // A single cell that is too low is an error of the survey, and would spread.
+  now = spread(spread(now, cells, wet, cols, 1, high), cells, wet, cols, 1, low);
+  now = spread(spread(now, cells, wet, cols, SPAN, low), cells, wet, cols, SPAN, high);
+  lowerLong(
+    now,
+    cells.filter((i) => long[i] || wide[i]),
+    cols,
+    rows,
+  );
+  for (const i of cells) now[i]! -= depth[i]!;
+  let next = now.slice();
+  for (let n = 0; n < PASSES; n++) {
+    for (const i of cells) {
+      let sum = now[i]!,
+        count = 1;
+      for (const d of around)
+        if (wet[i + d]) {
+          sum += now[i + d]!;
+          count++;
+        }
+      next[i] = sum / count;
+    }
+    [now, next] = [next, now];
+  }
+
+  // The level goes on over the shore, and with it how far a cell lies from the water.
+  const heights = now;
+  const off = new Uint8Array(wet.length).fill(255);
+  for (const i of cells) off[i] = 0;
+  let edge = cells;
+  for (let n = 1; n <= AROUND; n++) {
+    const sums = new Map<number, [number, number]>();
+    for (const i of edge)
+      for (const d of around) {
+        const k = i + d;
+        if (k < 0 || k >= off.length || off[k]! < n) continue;
+        const sum = sums.get(k);
+        if (sum) {
+          sum[0] += heights[i]!;
+          sum[1]++;
+        } else sums.set(k, [heights[i]!, 1]);
+        off[k] = n;
+      }
+    for (const [k, [sum, count]] of sums) heights[k] = sum / count;
+    edge = [...sums.keys()];
+  }
+
+  const level = levelIn({
+    originM: { x: (col0 + 0.5) * CELL, y: (row0 + 0.5) * CELL },
+    ...{ cellM: CELL, cols, rows, heights },
+  });
+  // What the elevation has one and two cells from the water is the bank; nearer it is half water.
+  const beside = new Uint8Array(off.length);
+  /** The bank's cells, and by row, in order. */
+  const list: number[] = [];
+  const banks: number[][] = Array.from({ length: rows }, () => []);
+  let bank = new Float32Array(off.length);
+  off.forEach((n, i) => {
+    if (n !== 1 && n !== 2) return;
+    const [c, r] = [i % cols, Math.floor(i / cols)];
+    if (!c || !r || c === cols - 1 || r === rows - 1) return;
+    beside[i] = 1;
+    list.push(i);
+    banks[r]!.push(c);
+    bank[i] = Math.max(rawAt(i), heights[i]! + BANK_M);
+  });
+  bank = spread(
+    spread(bank, list, beside, cols, STUB, low),
+    ...([list, beside, cols, STUB, high] as const),
+  );
+  const cellOf = (x: number, y: number) => {
+    const col = Math.floor(x / CELL) - col0,
+      row = Math.floor(y / CELL) - row0;
+    const from = col < 0 || row < 0 || col >= cols || row >= rows ? 255 : off[row * cols + col]!;
+    return { col, row, from };
+  };
+  const leastAt = (x: number, y: number) => (level(x, y) ?? -Infinity) + BANK_M;
+  const ground: HeightAt = (x, y) => {
+    const { col, row, from } = cellOf(x, y);
+    if (from > AROUND) return raw(x, y);
+    const least = leastAt(x, y);
+    if (from > 1) return Math.max(raw(x, y), least);
+    // The nearest cells of the bank count most. Far out on the water none does.
+    let weight = 1e-5,
+      sum = weight * least;
+    for (let r = Math.max(0, row - ACROSS); r <= Math.min(rows - 1, row + ACROSS); r++)
+      for (const c of banks[r]!) {
+        const d2 = (c - col) ** 2 + (r - row) ** 2;
+        const fade = 1 - d2 / ACROSS ** 2;
+        if (fade <= 0) continue;
+        const w = (fade / (d2 + 1)) ** 2;
+        sum += w * bank[r * cols + c]!;
+        weight += w;
+      }
+    return Math.max(sum / weight, least);
+  };
+  /** The cells of the water that have no shore within `QUAY`. */
+  const far = spread(open.map(Number), cells, wet, cols, QUAY - 1, low);
+  const bed: HeightAt = (x, y) => {
+    const { col, row } = cellOf(x, y);
+    const i = row * cols + col;
+    if (!far[i]) return ground(x, y);
+    const least = leastAt(x, y);
+    return Math.min(Math.max(raw(x, y), least), least + DEPTH.wideM - BANK_M);
+  };
+  return {
+    ...{ level, ground, bed },
+    gridIn: ([ox, oy], unitM) => ({
+      originM: { x: ((col0 + 0.5) * CELL - ox) * unitM, y: ((row0 + 0.5) * CELL - oy) * unitM },
+      ...{ cellM: CELL * unitM, cols, rows, heights },
+    }),
+  };
+}
+
+const low = (a: number, b: number) => (b < a ? b : a),
+  high = (a: number, b: number) => (b > a ? b : a);
+const roundOf = (cols: number) => [-1, 1, -cols, cols, -cols - 1, -cols + 1, cols - 1, cols + 1];
+/** Whether a cell and all those round it are marked. */
+function all(marked: Uint8Array, cells: readonly number[], around: readonly number[]) {
+  const out = new Uint8Array(marked.length);
+  for (const i of cells) out[i] = around.every((d) => marked[i + d]) ? 1 : 0;
+  return out;
+}
+/** The lowest or the highest (`pick`) of the cells within so many steps along the water. */
+function spread(
+  from: ArrayLike<number>,
+  cells: readonly number[],
+  wet: Uint8Array,
+  cols: number,
+  steps: number,
+  pick: (a: number, b: number) => number,
+) {
+  let now = Float32Array.from(from);
+  let next = now.slice();
+  const around = roundOf(cols);
+  for (let n = 0; n < steps; n++) {
+    for (const i of cells) {
+      let own = now[i]!;
+      for (const d of around) if (wet[i + d]) own = pick(own, now[i + d]!);
+      next[i] = own;
+    }
+    [now, next] = [next, now];
+  }
+  return now;
+}
+
+/** The same opening once more over a longer way, in pairs of cells, for the `cells` of water that is not
+ * steep: some surveys have no heights of it, and what was made up between its banks rises and falls by
+ * metres. */
+function lowerLong(level: Float32Array, cells: readonly number[], cols: number, rows: number) {
+  const half = cols / 2;
+  const pairs = new Uint8Array(half * (rows / 2));
+  const lowest = new Float32Array(pairs.length).fill(Infinity);
+  const pairOf = (i: number) => (Math.floor(i / cols) >> 1) * half + ((i % cols) >> 1);
+  for (const i of cells) {
+    const k = pairOf(i);
+    pairs[k] = 1;
+    lowest[k] = Math.min(lowest[k]!, level[i]!);
+  }
+  // As for the cells: none at the edge.
+  const list: number[] = [];
+  pairs.forEach((marked, k) => {
+    const c = k % half,
+      r = Math.floor(k / half);
+    if (!marked) return;
+    if (c && r && c < half - 1 && r < rows / 2 - 1) list.push(k);
+    else pairs[k] = 0;
+  });
+  const opened = spread(
+    spread(lowest, list, pairs, half, LONG_SPAN, low),
+    ...([list, pairs, half, LONG_SPAN, high] as const),
+  );
+  for (const i of cells) {
+    const k = pairOf(i);
+    if (pairs[k]) level[i] = Math.min(level[i]!, Math.max(opened[k]!, level[i]! - LONG_MOST_M));
+  }
+}
+
+/** Marks the cells whose middle lies in a polygon. */
+function fill(
+  cells: Uint8Array,
+  cols: number,
+  rows: number,
+  rings: readonly Unit[][],
+  col0: number,
+  row0: number,
+) {
+  const cuts = new Map<number, number[]>();
+  for (const ring of rings)
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [ax, ay] = ring[j]!,
+        [bx, by] = ring[i]!;
+      if (ay === by) continue;
+      const from = Math.max(0, Math.ceil(Math.min(ay, by) / CELL - 0.5) - row0),
+        to = Math.min(rows, Math.ceil(Math.max(ay, by) / CELL - 0.5) - row0);
+      for (let r = from; r < to; r++) {
+        const y = (r + row0 + 0.5) * CELL;
+        const x = ax + ((y - ay) / (by - ay)) * (bx - ax);
+        const row = cuts.get(r);
+        if (row) row.push(x);
+        else cuts.set(r, [x]);
+      }
+    }
+  for (const [r, row] of cuts) {
+    row.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < row.length; i += 2) {
+      const from = Math.max(0, Math.ceil(row[i]! / CELL - 0.5) - col0),
+        to = Math.min(cols, Math.ceil(row[i + 1]! / CELL - 0.5) - col0);
+      if (to > from) cells.fill(1, r * cols + from, r * cols + to);
+    }
+  }
+}
+
+/** Marks the cells a line goes through: a stream may be narrower than one. */
+function trace(
+  cells: Uint8Array,
+  cols: number,
+  rows: number,
+  line: readonly Unit[],
+  col0: number,
+  row0: number,
+) {
+  for (let i = 1; i < line.length; i++) {
+    const [ax, ay] = line[i - 1]!,
+      [bx, by] = line[i]!;
+    const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (CELL / 2)));
+    for (let n = 0; n <= steps; n++) {
+      const c = Math.floor((ax + ((bx - ax) * n) / steps) / CELL) - col0,
+        r = Math.floor((ay + ((by - ay) * n) / steps) / CELL) - row0;
+      if (c >= 0 && r >= 0 && c < cols && r < rows) cells[r * cols + c] = 1;
+    }
+  }
+}

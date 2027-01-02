@@ -3,6 +3,7 @@
 import type { Map as GlMap } from 'maplibre-gl';
 import { createGeoReference, type GeoReference } from '../../geo/projection';
 import type { Vec2 } from '../../geo/vec2';
+import { drawnStyle, type DrawnMapStyle } from '../../render/lighting';
 import { labelLayersOf } from '../../render/labels';
 import { paintedCity } from '../../render/road-paint';
 import { mapPalettes } from '../../render/style';
@@ -137,7 +138,7 @@ export class TownScene {
   styled = () => this.scene.whenStyled();
 
   /** Readies the plain town for its first frame, off the page's thread as far as the browser can. */
-  prepare = () => this.scene.compileAhead();
+  prepare = () => this.inStyle(drawnStyle(this.lightNow()), true, () => this.scene.compileAhead());
 
   /** Builds a piece and draws it, hidden, from some views, so that its programs are there for the pieces
    * that come. */
@@ -164,10 +165,24 @@ export class TownScene {
     if (!this.geo) return;
     const { origin } = this.geo;
     const visual = this.lightNow();
-    this.scene.setVisual(visual, clockS(visual, origin), origin);
+    const style = drawnStyle(visual);
+    this.inStyle(style, style !== this.wanted, () =>
+      this.scene.setVisual(visual, clockS(visual, origin), origin),
+    );
+    this.wanted = style;
     this.around.setWeather(this.scene.weather);
     this.around.setCasters(visual.casters);
     this.scene.lightWalls(this.around.walls);
+  }
+
+  private wanted: DrawnMapStyle | undefined;
+  /** Has the plain town follow the style. `compiles`: the scene now compiles the programs of what stands
+   * round it, and so finds all that the style has, also what is drawn only once they are there. */
+  private inStyle<T>(style: DrawnMapStyle, compiles: boolean, work: () => T) {
+    if (compiles) this.around.setStyle(style);
+    const done = work();
+    this.around.setStyle(style, this.scene.style);
+    return done;
   }
 
   private light(geo: GeoReference) {
@@ -226,7 +241,7 @@ export class TownScene {
     scene.standsWithin = extentOf(city);
     scene.treePlace = treePlace(geo);
     scene.plantFrame = plantFrame(geo);
-    const source = sourceOf(city, rules);
+    const source = sourceOf(city, rules, piece.water);
     const painted = paintedCity(compiled);
     const { links } = painted.walk;
     keepWalkGeometry(
@@ -347,10 +362,11 @@ export class TownScene {
   };
 
   /** Shows it over whatever is shown, in a fade of the whole picture, or `atOnce`: then what hides the map
-   * comes in `rising`'s time. */
-  show(atOnce = false) {
+   * comes in `rising`'s time. `gone`: the scene it takes the place of. */
+  show(atOnce = false, gone?: TownScene) {
     if (this.shown || !this.geo) return;
     this.shown = true;
+    this.scene.takeSurfaces(gone?.shown ? gone.scene : undefined);
     this.canvas.style.transition = atOnce ? 'none' : '';
     this.keepClear();
     this.canvas.parentElement!.append(this.canvas);
