@@ -39,7 +39,7 @@ const FLOOR_M = 3.2;
 
 /** The kinds that get a type: homes, shops and offices, and what is mapped as a building and no more.
  * Any other kind, such as a school or a church, looks like itself and not like its street. */
-const typed = new Set([
+export const typed: ReadonlySet<string> = new Set([
   ...['yes', 'residential', 'apartments', 'dormitory', 'house', 'detached', 'terrace', 'bungalow'],
   ...['semidetached_house', 'semi', 'dwelling_house', 'farm'],
   ...['commercial', 'office', 'hotel', 'retail', 'shop'],

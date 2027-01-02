@@ -77,7 +77,27 @@
                 "description": "The kind as mapped, such as house or apartments",
                 "minItems": 1,
                 "type": "array",
-                "items": { "type": "string" }
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "residential",
+                    "apartments",
+                    "dormitory",
+                    "house",
+                    "detached",
+                    "terrace",
+                    "bungalow",
+                    "semidetached_house",
+                    "semi",
+                    "dwelling_house",
+                    "farm",
+                    "commercial",
+                    "office",
+                    "hotel",
+                    "retail",
+                    "shop"
+                  ]
+                }
               },
               "areaM2": {
                 "description": "The ground it covers, m²",
@@ -163,7 +183,27 @@
                   "description": "The kind as mapped, such as house or apartments",
                   "minItems": 1,
                   "type": "array",
-                  "items": { "type": "string" }
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "residential",
+                      "apartments",
+                      "dormitory",
+                      "house",
+                      "detached",
+                      "terrace",
+                      "bungalow",
+                      "semidetached_house",
+                      "semi",
+                      "dwelling_house",
+                      "farm",
+                      "commercial",
+                      "office",
+                      "hotel",
+                      "retail",
+                      "shop"
+                    ]
+                  }
                 },
                 "areaM2": {
                   "description": "The ground it covers, m²",
@@ -246,6 +286,7 @@
             "description": "How common, against the others; any scale"
           },
           "floors": {
+            "description": "Here in place of the floors of the type",
             "minItems": 1,
             "maxItems": 12,
             "type": "array",
@@ -263,14 +304,13 @@
               "items": false,
               "minItems": 2,
               "maxItems": 2
-            },
-            "description": "Numbers of floors over the ground, each with its share, where the map has none"
+            }
           }
         },
         "required": ["type", "share"],
         "additionalProperties": false
       },
-      "description": "Exactly one has neither where nor required: the type for all that fits no other"
+      "description": "4 to 8 entries, each with a different type. Exactly one has neither where nor required: the type for all that fits no other"
     }
   },
   "required": ["name", "at", "types"],

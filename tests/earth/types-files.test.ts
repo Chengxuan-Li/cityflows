@@ -99,6 +99,8 @@ describe('what is wrong', () => {
     );
     expect(tell([{ ...first!, where: { inside: ['atlantis'] } }, ...rest])).toMatch(/atlantis/);
     expect(tell([{ ...first!, where: { heightM: [9, 3] } }, ...rest])).toMatch(/holds nothing/);
+    // A church never gets a type, so a condition that names one is a mistake.
+    expect(tell([{ ...first!, where: { use: ['church'] } }, ...rest])).toMatch(/use/);
     expect(tell(place.types, { at: { country: 'FR' } })).toMatch(/^at/);
   });
   it('with a tall type that may stand where nothing is known is said', () => {

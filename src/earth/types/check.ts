@@ -6,7 +6,7 @@ import { buildingThemes } from '../../schema';
 import { wallMaterials, type WallMaterial } from '../../render3d/facade-style';
 import { finishNames } from '../../render3d/roof-finish';
 import { roofOrder } from '../../render3d/building-look';
-import type { PlaceType, PlaceTypes } from './choose';
+import { typed, type PlaceType, type PlaceTypes } from './choose';
 import { laidOver, type TypeFile } from './read';
 import { themes } from '../../render3d/themes';
 
@@ -78,7 +78,9 @@ function lookSchemas(whole: boolean, colour: z.ZodType) {
               frame: colour,
             },
             { arched: z.boolean() },
-          ).describe('The street storey where there is a shop'),
+          ).describe(
+            'The street storey of buildings mapped as shops or on shopping streets; give one that suits the place even where shops are rare',
+          ),
           base: object({
             kind: z
               .enum(['base', 'void', 'garage', 'lattice'])
@@ -87,7 +89,7 @@ function lookSchemas(whole: boolean, colour: z.ZodType) {
               ),
             colour,
             door: colour,
-          }).describe('The street storey where there is no shop'),
+          }).describe('The street storey of all others'),
         },
         { rusticated: z.boolean().describe('Deep horizontal joints') },
       ),
@@ -148,7 +150,9 @@ function lookSchemas(whole: boolean, colour: z.ZodType) {
     {
       ridge: z
         .literal('street')
-        .describe('In a row of houses the ridge runs along the street, whatever the longer side'),
+        .describe(
+          'In a row of houses the ridge runs along the street, whatever the longer side. Without it the ridge follows the longer side; a gable towards the street cannot be asked for',
+        ),
       pitched: weights.describe('What sloping roofs are covered with'),
       mansard: weights.describe('What mansard roofs are covered with'),
       flat: weights.describe('What flat roofs are covered with'),
@@ -171,7 +175,9 @@ const floors = z
   .array(z.tuple([z.int().min(1).max(100), share]))
   .min(1)
   .max(12)
-  .describe('Numbers of floors over the ground, each with its share, where the map has none');
+  .describe(
+    'Numbers of floors over the ground, the street storey counted, each with its share; only where the map has neither height nor floors',
+  );
 const said = {
   id: z
     .string()
@@ -235,10 +241,11 @@ export const typeSchema = z
 
 const range = z
   .tuple([z.number().nullable(), z.number().nullable()])
-  .describe('From and to, both within; null is open');
+  .describe('From and to; a value equal to either end fits; null is open');
+const kinds = [...typed].filter((kind) => kind !== 'yes') as [string, ...string[]];
 const where = z.strictObject({
   use: z
-    .array(z.string())
+    .array(z.enum(kinds))
     .min(1)
     .optional()
     .describe('The kind as mapped, such as house or apartments'),
@@ -280,12 +287,14 @@ export const placeSchema = z
             .optional()
             .describe('One of these must hold, and the map must know all it asks for'),
           share: share.gt(0),
-          floors: floors.optional(),
+          floors: floors.optional().describe('Here in place of the floors of the type'),
         }),
       )
       .min(4)
       .max(8)
-      .describe('Exactly one has neither where nor required: the type for all that fits no other'),
+      .describe(
+        '4 to 8 entries, each with a different type. Exactly one has neither where nor required: the type for all that fits no other',
+      ),
   })
   .describe(howToPlace);
 

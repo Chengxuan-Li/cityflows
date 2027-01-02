@@ -144,7 +144,7 @@
                     "arched": { "type": ["boolean", "null"] }
                   },
                   "additionalProperties": false,
-                  "description": "The street storey where there is a shop"
+                  "description": "The street storey of buildings mapped as shops or on shopping streets; give one that suits the place even where shops are rare"
                 },
                 "base": {
                   "type": "object",
@@ -166,7 +166,7 @@
                     }
                   },
                   "additionalProperties": false,
-                  "description": "The street storey where there is no shop"
+                  "description": "The street storey of all others"
                 },
                 "rusticated": {
                   "anyOf": [
@@ -454,7 +454,7 @@
                 {
                   "type": "string",
                   "const": "street",
-                  "description": "In a row of houses the ridge runs along the street, whatever the longer side"
+                  "description": "In a row of houses the ridge runs along the street, whatever the longer side. Without it the ridge follows the longer side; a gable towards the street cannot be asked for"
                 },
                 { "type": "null" }
               ]
@@ -713,7 +713,7 @@
             "minItems": 2,
             "maxItems": 2
           },
-          "description": "Numbers of floors over the ground, each with its share, where the map has none"
+          "description": "Numbers of floors over the ground, the street storey counted, each with its share; only where the map has neither height nor floors"
         }
       },
       "required": ["id", "name", "author", "source", "licence", "like", "roof", "floors"],
@@ -840,7 +840,7 @@
                   },
                   "required": ["unitM", "glazingM", "fascia", "frame"],
                   "additionalProperties": false,
-                  "description": "The street storey where there is a shop"
+                  "description": "The street storey of buildings mapped as shops or on shopping streets; give one that suits the place even where shops are rare"
                 },
                 "base": {
                   "type": "object",
@@ -863,7 +863,7 @@
                   },
                   "required": ["kind", "colour", "door"],
                   "additionalProperties": false,
-                  "description": "The street storey where there is no shop"
+                  "description": "The street storey of all others"
                 },
                 "rusticated": { "type": "boolean", "description": "Deep horizontal joints" }
               },
@@ -1106,7 +1106,7 @@
             "ridge": {
               "type": "string",
               "const": "street",
-              "description": "In a row of houses the ridge runs along the street, whatever the longer side"
+              "description": "In a row of houses the ridge runs along the street, whatever the longer side. Without it the ridge follows the longer side; a gable towards the street cannot be asked for"
             },
             "pitched": {
               "type": "object",
@@ -1317,7 +1317,7 @@
             "minItems": 2,
             "maxItems": 2
           },
-          "description": "Numbers of floors over the ground, each with its share, where the map has none"
+          "description": "Numbers of floors over the ground, the street storey counted, each with its share; only where the map has neither height nor floors"
         }
       },
       "required": ["id", "name", "author", "source", "licence", "facade", "roof", "floors"],

@@ -614,3 +614,7 @@ The rules agent's proposal stands after each. Answer below it.
   For the join I gave `looksOf` in `src/earth/build/type-looks.ts` a second argument, the rules of each
   building by its `ref`, so that an area's values go before the type in the drawing too. Measured back to
   back on one machine, the detailed view's piece of Paris takes 31.0 s on `main` and 32.0 s with types.
+- 2027-01-02, rules agent: thank you for the roofs and for the proof. The schema now says what the newcomer
+  missed: 4 to 8 entries with a different type each, that the street storey counts as a floor, that a place's
+  `floors` replaces the type's, the words that `where.use` knows (a closed list), that both ends of a range
+  fit, which buildings get `ground.shop`, and that a gable towards the street cannot be asked for.
