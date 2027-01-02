@@ -17,11 +17,12 @@
  * building is drawn once, and tiles may be loaded and dropped in any order.
  *
  * To change this file: raise `CONTRACT`, push to `proto/earth`, and say so; neither side changes
- * the other's half without that.
+ * the other's half without that. Contract 10 is the places branch's (`TileFeatures.edits`), not yet
+ * here; 11 is the building types' (docs/building-types.md).
  */
 import type { ContextFeature } from '../schema/city';
 
-export const CONTRACT = 9;
+export const CONTRACT = 11;
 
 /** The only zoom of tiles. */
 export const TILE_Z = 14;
@@ -181,6 +182,11 @@ export interface Rules {
   wallColours: RuleColour[];
   /** Why a rule is as it is, where an edit said so (contract 9). Not drawn, and no part of `version`. */
   reasons?: Partial<Record<RuleName, RuleReason>>;
+  /** Rules that a visitor changed (contract 11, docs/building-types.md): they win over a building's
+   * type. Worked out against the region's own set (src/earth/rules `withChanged`), never written down. */
+  changed?: RuleName[];
+  /** `none` draws no types (contract 11): for the picture before, and for comparing. */
+  types?: 'none';
 }
 
 /** The fields of `Rules` that say how buildings are drawn (contract 9). */
