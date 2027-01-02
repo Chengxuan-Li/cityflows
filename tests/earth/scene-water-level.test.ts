@@ -127,6 +127,66 @@ describe('the level of the water', () => {
     expect(Math.max(...even) - Math.min(...even)).toBeLessThan(0.6);
   });
 
+  /** What the map has on the north shore from one place to another, 500 units deep. */
+  const north = (from: number, to: number, tags: object) => {
+    const [x0, x1, y0, y1] = [left + from, left + to, middle - HALF - 500, middle - HALF];
+    const rings: Unit[][] = [
+      [
+        [x0, y0],
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+        [x0, y0],
+      ],
+    ];
+    const props = { source_tags: JSON.stringify(tags) };
+    return { type: 3, geometry: rings, props } as unknown as RawFeature;
+  };
+  /** Both shores lie 5 m over the water and are level. */
+  const high = (_x: number, y: number) => (Math.abs(y - middle) < HALF ? 45 : 50);
+  const shores = (...beside: RawFeature[]) =>
+    watersOf(river('river'), boxOf(tile.x), high, beside)!;
+  const edge = middle - HALF;
+
+  it('runs down into the water over a beach, and has a bank elsewhere', () => {
+    const { ground, level } = shores(north(0, 2000, { natural: 'beach' }));
+    const over = (x: number, out: number) =>
+      ground(left + x, edge - out) - level(left + x, edge - out)!;
+    // On the shore, and further and further from it.
+    const beach = [0, 15, 30, 45, 60].map((out) => over(1000, out));
+    expect(beach[0]).toBeLessThan(0.5);
+    for (let i = 1; i < beach.length; i++) {
+      expect(beach[i]).toBeGreaterThan(beach[i - 1]!);
+      expect(beach[i]! - beach[i - 1]!).toBeLessThan(2.5);
+    }
+    expect(ground(left + 1000, edge - 170)).toBe(50);
+    expect(over(3500, 0)).toBeGreaterThan(4.5);
+    // The far shore, of which the map says nothing.
+    expect(ground(left + 1000, middle + HALF + 15)).toBeCloseTo(50, 2);
+    // And from the one to the other over some 20 m, not at once: the bank is 5 m high.
+    for (let x = 1500; x < 2500; x += 20)
+      expect(Math.abs(over(x + 20, 5) - over(x, 5))).toBeLessThan(3);
+  });
+
+  it('keeps the bank of a beach that a wall holds, and of a high wooded shore', () => {
+    const wall = {
+      ...{ type: 2, props: { source_tags: JSON.stringify({ man_made: 'quay' }) } },
+      geometry: [
+        [
+          [left, edge],
+          [left + 2000, edge],
+        ],
+      ],
+    } as unknown as RawFeature;
+    const over = (...beside: RawFeature[]) => {
+      const { ground, level } = shores(...beside);
+      return ground(left + 1000, edge - 5) - level(left + 1000, edge - 5)!;
+    };
+    expect(over(north(0, 2000, { natural: 'beach' }), wall)).toBeGreaterThan(4);
+    expect(over(north(0, 2000, { natural: 'wood' }))).toBeGreaterThan(4);
+    expect(over(north(0, 2000, { natural: 'wetland' }))).toBeLessThan(0.7);
+  });
+
   it('crosses over as a grid in metres', () => {
     const { level, gridIn } = waters('river', valley);
     const at = levelIn(gridIn([left, middle], 0.4));

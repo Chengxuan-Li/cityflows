@@ -45,7 +45,7 @@ import type { ContextFeature } from '../schema';
 import type { CompiledCity } from '../network';
 import { movementLight, signalLight } from '../render/layers/signals';
 import type { SignalStates } from '../render/types';
-import { mapPalettes, markingThemes, style, type MapPalette } from '../render/style';
+import { mapPalettes, markingThemes, overWater, style, type MapPalette } from '../render/style';
 import { FrameDemand, renderContinuously } from '../render/frame-demand';
 import { boundsOf, frameView, type Bounds } from '../render/camera';
 import {
@@ -1715,7 +1715,8 @@ export class Scene3D {
                 clear,
                 groundAt,
                 features.flatMap((f) =>
-                  f.kind === 'area' && (f.class === 'water' || f.sub === 'pier')
+                  f.kind === 'area' &&
+                  (f.class === 'water' || f.sub === 'pier' || (this.plantFrame && overWater(f)))
                     ? [{ class: f.class, sub: f.sub, rings: f.rings }]
                     : [],
                 ),

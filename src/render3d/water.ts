@@ -49,6 +49,7 @@ import {
   waterwayWidthM,
   type MapPalette,
 } from '../render/style';
+import { landCoverTypes } from '../render/land-cover';
 import { valueNoise } from './ground-cover';
 import { currentMS, waterMaterial } from './water-shader';
 import { finish } from './steps';
@@ -695,10 +696,13 @@ export function* waterParts(
     copingSide = copingTop.clone().multiplyScalar(0.85),
     grass = c(palette.context.waterBank),
     earth = c(palette.context.waterEarth),
-    sand = c(palette.context.landuseSub.beach!);
+    // Where the beach itself runs down to the water (`Terrain.waterAt`, src/earth) its foot is of the sand
+    // the model city draws, a little wet.
+    runs = !!terrain?.waterAt,
+    sand = c(runs ? landCoverTypes.beach!.model : palette.context.landuseSub.beach!);
   const wetEarth = earth.clone().multiplyScalar(0.72),
     mud = earth.clone().multiplyScalar(0.55),
-    wetSand = sand.clone().multiplyScalar(0.8),
+    wetSand = sand.clone().multiplyScalar(runs ? 0.9 : 0.8),
     sunkSand = sand.clone().multiplyScalar(0.62),
     bankGrass = grass.clone().lerp(earth, 0.3).multiplyScalar(0.92);
   const stats: WaterStats = {

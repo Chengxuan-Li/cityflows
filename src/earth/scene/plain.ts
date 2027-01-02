@@ -18,7 +18,7 @@ import { landCoverOf } from '../../render/land-cover';
 import { placeTrees, plantAt, type Tree } from '../../render/vegetation';
 import { createRandom } from '../../geo/random';
 import { treeContext } from '../../render/street';
-import { mapPalettes } from '../../render/style';
+import { mapPalettes, overWater } from '../../render/style';
 import { lookOf } from '../../render3d/building-look';
 import { builtDensity } from '../../render3d/built-density';
 import { buildContext, type SourceRange } from '../../render3d/context';
@@ -367,7 +367,7 @@ export function plainTile(
         (p, radius) => inside(p) && clear(p, radius),
         () => 0,
         features.flatMap((f) =>
-          f.kind === 'area' && (f.class === 'water' || f.sub === 'pier')
+          f.kind === 'area' && (f.class === 'water' || overWater(f))
             ? [{ class: f.class, ...(f.sub && { sub: f.sub }), rings: f.rings }]
             : [],
         ),
