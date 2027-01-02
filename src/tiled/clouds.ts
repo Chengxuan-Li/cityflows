@@ -569,12 +569,19 @@ export function shadeOf(cover: number, strength: number, gain: number) {
  * mean of the shadows taken back, so the mean light stays the light model's (at most 2). */
 export function shadeGain(layer: TiledCloudLayer, preset: WeatherPreset) {
   if (preset === 'clear' || layer.genus !== 'cumulus') return 1;
-  const { range } = layerRange(layer);
-  const q = fieldQuantiles();
-  let sum = 0;
-  for (const f of q) sum += shadeOf((f - range[0]) / (range[1] - range[0]), 1, 1);
-  return Math.min(2, q.length / sum);
+  const key = `${preset}/${layer.cover}`;
+  let gain = gains.get(key);
+  if (gain === undefined) {
+    const { range } = layerRange(layer);
+    const q = fieldQuantiles();
+    let sum = 0;
+    for (const f of q) sum += shadeOf((f - range[0]) / (range[1] - range[0]), 1, 1);
+    gains.set(key, (gain = Math.min(2, q.length / sum)));
+  }
+  return gain;
 }
+/** `shadeGain` by preset and cover (the light's ease sets the weather every frame). */
+const gains = new Map<string, number>();
 /** A deck's breaks (TASK-582 follow-up): where the weather's light has almost no sun left, the
  * ground seen through a break is in the sun, the rest in the deck's shadow. Under the deck the
  * light is the light model's; in a break the sun comes back to half a clear day's (at most 15
@@ -1090,7 +1097,8 @@ export function createTiledClouds(
     cloudPhase: { value: new Vector4(1, 0, 0, 0) },
     cloudEnvPhase: { value: new Vector4(1, 0, 0, 0) },
     cloudTallPhase: { value: new Vector4(0, 0, 1, 0) },
-    cloudRange: { value: new Vector4(0, 1, 0, 1) },
+    // Until the thresholds are set (`ranges`): cover everywhere, for what falls under the layer.
+    cloudRange: { value: new Vector4(-10, -9, 0, 1) },
   };
   const shade = {
     ...cover,
@@ -1172,6 +1180,15 @@ export function createTiledClouds(
     shadowStrength = 0;
   /** When the march's program was first linked, ms (null: not yet): the clouds fade in from it. */
   let linkedMs: number | null = null;
+  /** Whether the clouds' own programs (the field's bake, the march) may start compiling, and
+   * their thresholds be worked out: once the drawn style's programs have (StylePass.whenReady).
+   * Started with the page they competed with the scene's programs and first tiles (the A2 cold
+   * load's first ground drew some 0.35 s later). */
+  let compileStarted = false,
+    mayCompile = false;
+  /** Whether the layers' thresholds are set (`ranges`), and the settings they wait for. */
+  let ranged = false,
+    pendingRanges: VisualSettings | null = null;
   const sun = new Vector3(),
     sky = new Vector3();
   const clearColor = new Color();
@@ -1218,7 +1235,7 @@ export function createTiledClouds(
    * `skyClouds`), or null where the layers are off or out of view. */
   styles.skyClouds = (depth: DepthTexture) => {
     const low = layers[0];
-    if (!on || !low || !light || !weather || !slabInView()) return null;
+    if (!on || !low || !light || !weather || !baked || !ranged || !slabInView()) return null;
     const u = march.uniforms;
     u.cloudNoise!.value = sharedNoise();
     u.cloudDepth!.value = depth;
@@ -1300,6 +1317,54 @@ export function createTiledClouds(
     return { texture: target.texture, sun, sky };
   };
 
+  /** The layers' thresholds on the field, their slabs and kinds, and the shadows' layer, for the
+   * Look's settings `visual` (setWeather). */
+  function ranges() {
+    const visual = pendingRanges;
+    const low = layers[0];
+    if (!visual || !weather) return;
+    pendingRanges = null;
+    const u = march.uniforms;
+    if (low) {
+      const [tallLo, tallHi] = tallRange();
+      layers.forEach((layer, i) => {
+        const genus = genera[layer.genus];
+        const { range, breakAt } = layerRange(layer, i);
+        const fibrous = genus.shape === 2;
+        // The city's steps: 40 m in a heaped layer and 30 m in a deck (or an eighth of a thin
+        // layer); a sixth of a cirrus layer, which is smooth.
+        const minStep = fibrous
+          ? layer.thicknessM / 6
+          : Math.min(genus.shape === 1 ? 30 : 40, layer.thicknessM / 8);
+        slabs[i]!.set(layer.baseM, layer.baseM + layer.thicknessM, minStep, genus.steps);
+        const ambient = 1 + 0.1125 * genus.sigma * layer.thicknessM * 0.66 * 0.75;
+        kinds[i]!.set(genus.shape, genus.sigma, ambient, genus.grain);
+        if (i === 0) {
+          cover.cloudRange.value.set(...range, tallLo, tallHi);
+          u.cloudBreak!.value = breakAt;
+        } else {
+          places[i]!.z = range[0];
+          places[i]!.w = range[1];
+          // The city's light on a base falls off with the square of its height over the low
+          // layer's.
+          reads[i]!.w = (low.baseM / layer.baseM) ** 2;
+        }
+      });
+      u.cloudTowers!.value = low.towers;
+      const deckGain = deckBreakGain(low, weather!);
+      const deck = low.genus !== 'cumulus';
+      shade.cloudShadeLayer.value.set(
+        low.baseM,
+        low.baseM + low.thicknessM,
+        deck ? 1 / deckGain : SHADE_TRANSMIT,
+        deck ? deckGain : shadeGain(low, visual.weather),
+      );
+      shade.cloudShadeDeck.value.set(deck ? 1 : 0, u.cloudBreak!.value as number, low.towers, 0);
+      move();
+    }
+    ranged = true;
+  }
+
   /** The layers' readings of the field at the clock's time: their drift, their life. */
   function move() {
     if (!weather) return;
@@ -1332,46 +1397,13 @@ export function createTiledClouds(
       on = visual.clouds && !!low;
       fogHeight = visual.fogHeight;
       visibility = next.visibilityM * visual.fogDistance;
-      const u = march.uniforms;
-      u.cloudCount!.value = layers.length;
-      if (low) {
-        const [tallLo, tallHi] = tallRange();
-        layers.forEach((layer, i) => {
-          const genus = genera[layer.genus];
-          const { range, breakAt } = layerRange(layer, i);
-          const fibrous = genus.shape === 2;
-          // The city's steps: 40 m in a heaped layer and 30 m in a deck (or an eighth of a thin
-          // layer); a sixth of a cirrus layer, which is smooth.
-          const minStep = fibrous
-            ? layer.thicknessM / 6
-            : Math.min(genus.shape === 1 ? 30 : 40, layer.thicknessM / 8);
-          slabs[i]!.set(layer.baseM, layer.baseM + layer.thicknessM, minStep, genus.steps);
-          const ambient = 1 + 0.1125 * genus.sigma * layer.thicknessM * 0.66 * 0.75;
-          kinds[i]!.set(genus.shape, genus.sigma, ambient, genus.grain);
-          if (i === 0) {
-            cover.cloudRange.value.set(...range, tallLo, tallHi);
-            u.cloudBreak!.value = breakAt;
-          } else {
-            places[i]!.z = range[0];
-            places[i]!.w = range[1];
-            // The city's light on a base falls off with the square of its height over the low
-            // layer's.
-            reads[i]!.w = (low.baseM / layer.baseM) ** 2;
-          }
-        });
-        u.cloudTowers!.value = low.towers;
-        const deckGain = deckBreakGain(low, next);
-        const deck = low.genus !== 'cumulus';
-        shade.cloudShadeLayer.value.set(
-          low.baseM,
-          low.baseM + low.thicknessM,
-          deck ? 1 / deckGain : SHADE_TRANSMIT,
-          deck ? deckGain : shadeGain(low, visual.weather),
-        );
-        shade.cloudShadeDeck.value.set(deck ? 1 : 0, u.cloudBreak!.value as number, low.towers, 0);
-        move();
-      }
-      (u.cloudSunDir!.value as Vector3).set(...lit.sun).normalize();
+      march.uniforms.cloudCount!.value = layers.length;
+      // The thresholds need the field's quantiles (some 0.2 s of the main thread the first time):
+      // not before the page's first frame (`ranges`).
+      ranged = false;
+      pendingRanges = visual;
+      if (mayCompile) ranges();
+      (march.uniforms.cloudSunDir!.value as Vector3).set(...lit.sun).normalize();
       const [sx, sy, sz] = lit.sun;
       const length = Math.hypot(sx, sy, sz) || 1;
       const up = sy / length;
@@ -1382,7 +1414,7 @@ export function createTiledClouds(
         sx / length,
         Math.max(0.08, up),
         sz / length,
-        shadowStrength * opacity,
+        ranged ? shadowStrength * opacity : 0,
       );
     },
     /** TASK-581: the layers' opacity, 0 to 1 (a weather switch fades them out and in). */
@@ -1397,9 +1429,14 @@ export function createTiledClouds(
     /** Before drawing: the camera's target and its distance to it. */
     frame(_target: Vector3, distance: number) {
       if (!on || !layers.length || !weather) return;
-      if (!baked) bakeField();
+      if (!compileStarted) {
+        compileStarted = true;
+        void styles.whenReady().then(() => (mayCompile = true));
+      }
+      if (mayCompile && !ranged) ranges();
+      if (!baked && mayCompile) bakeField();
       move();
-      shade.cloudShadeSun.value.w = shadowStrength * opacity;
+      shade.cloudShadeSun.value.w = ranged ? shadowStrength * opacity : 0;
       const y = camera.position.y;
       layers.forEach((layer, i) => {
         const { clear, veil } = viewClearing(distance, y, layer);
