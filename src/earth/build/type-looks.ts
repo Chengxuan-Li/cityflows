@@ -33,18 +33,22 @@ export function typedLook(type: BuildingType, rules: Rules): BuildingLook {
 }
 
 /** The look of the walls and roofs under `rules`: one for all, or each building's where some have a
- * type (`ruledBuildings` gives it). */
+ * type (`ruledBuildings` gives it). `rulesOf`: the rules of a building by its `ref`, where an accepted
+ * area gives some of them rules of their own (src/earth/places). */
 export function looksOf(
   rules: Rules,
+  rulesOf?: (ref?: string) => Rules,
 ): BuildingLook | ((building: { ref?: string }) => BuildingLook | undefined) | undefined {
-  const plain = lookOf(rules);
-  if (rules.types === 'none') return plain;
-  const byType = new Map<string, BuildingLook>();
+  if (!rulesOf && rules.types === 'none') return lookOf(rules);
+  /** By the rules, then by the type's id; '' for none. */
+  const looks = new Map<Rules, Map<string, BuildingLook | undefined>>();
   return (building) => {
-    const type = typeOf(building as { type?: string });
-    if (!type) return plain;
-    let look = byType.get(type.id);
-    if (!look) byType.set(type.id, (look = typedLook(type, rules)));
-    return look;
+    const own = rulesOf?.(building.ref) ?? rules;
+    const type = own.types === 'none' ? undefined : typeOf(building as { type?: string });
+    let byType = looks.get(own);
+    if (!byType) looks.set(own, (byType = new Map()));
+    const id = type?.id ?? '';
+    if (!byType.has(id)) byType.set(id, type ? typedLook(type, own) : lookOf(own));
+    return byType.get(id);
   };
 }

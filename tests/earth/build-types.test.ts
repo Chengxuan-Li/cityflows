@@ -173,4 +173,16 @@ describe('the look of a typed building', () => {
     expect(each(house)).toEqual(typedLook(type, regional));
     expect(each(house)).toBe(each(house));
   });
+
+  it('is by the rules of each building where an area has rules of its own', () => {
+    const area: Rules = { ...regional, roofPitchDeg: 50, changed: ['roofPitchDeg'] };
+    const each = looksOf(regional, (ref) => (ref === 'in' ? area : regional));
+    if (typeof each !== 'function') throw new Error('one look for all');
+    expect(each({ ref: 'in' })).toEqual(lookOf(area));
+    expect(each({ ref: 'out' })).toEqual(lookOf(regional));
+    const typed = (ref: string) => each({ ref, type: type.id } as { ref: string });
+    expect(typed('in')).toEqual(typedLook(type, area));
+    expect(typed('in')!.roofPitchDeg).toBe(50);
+    expect(typed('out')).toEqual(typedLook(type, regional));
+  });
 });
