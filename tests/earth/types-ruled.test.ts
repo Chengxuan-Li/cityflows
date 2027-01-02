@@ -14,6 +14,7 @@ import { applyEdit } from '../../src/earth/rules/edit';
 import { ruledBuildings } from '../../src/earth/rules/apply';
 import { explainBuilding } from '../../src/earth/rules/explain';
 import { rulesFor } from '../../src/earth/rules/regional';
+import { typeNamesAt } from '../../src/earth/types/here';
 import { typeNamed, type BuildingFacts, type TypedBuilding } from '../../src/earth/types';
 import { heightTo } from '../../src/render/building-height';
 import { themeLayout } from '../../src/render3d/themes';
@@ -207,6 +208,13 @@ describe('a link from before there were types', () => {
     expect(decodeRules(encodeRules(withoutTypes(france)))).toEqual(withoutTypes(france));
     expect(decodeRules(encodeRules(withoutTypes(plain)))?.types).toBe('none');
     expect(decodeRules(encodeRules(france))).toEqual(france);
+  });
+});
+
+describe('the types of a place', () => {
+  it('are named for the text for an agent, where there are any', () => {
+    expect(typeNamesAt({ lon: 2.35, lat: 48.86 })).toContain('Haussmann block');
+    expect(typeNamesAt({ lon: 7.85, lat: 47.99 })).toEqual([]);
   });
 });
 

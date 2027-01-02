@@ -274,5 +274,6 @@
     }
   },
   "required": ["name", "at", "types"],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "description": "Which types of the library a place uses, and which buildings get each. Save it as src/earth/types/places/<place>.json; no code is changed. A building gets a type at random, by \"share\", among those whose conditions it meets; the same building always gets the same one. On the map, use and age are mostly missing, and height and floors often: conditions on the size of the ground it covers, on its sides and on how much it touches its neighbours are always known. A fact that is not known breaks no condition in \"where\". So a type that would be unusual where it is wrong, such as a tower, needs \"required\": one of its entries must hold on facts that are known. Exactly one type has neither; it is for all that fits no other, so it must be the plainest."
 }

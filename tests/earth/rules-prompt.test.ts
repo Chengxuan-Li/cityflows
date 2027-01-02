@@ -56,6 +56,16 @@ describe('the text for an agent', () => {
       expect(agentPrompt('x', plain, { mapped: none })).not.toContain('in view,');
   });
 
+  it('names the types of buildings there, and says that a rule goes before them all', () => {
+    const types = ['Haussmann block', 'Small house of the outer quarters'];
+    const text = agentPrompt('x', ours, { types });
+    for (const name of types) expect(text).toContain(`- ${name}`);
+    expect(text).toMatch(/every building .* whatever its type/);
+    expect(text).toMatch(/only .*holds for the whole place/);
+    for (const none of [undefined, []])
+      expect(agentPrompt('x', ours, { types: none })).toBe(agentPrompt('x', ours));
+    expect(agentPrompt('x', ours)).not.toMatch(/whatever its type/);
+  });
   it('gives the rules of now, and the reasons that were recorded', () => {
     const read = validateEdit({ ...edit, why: 'Steep "slate"\u2028roofs' });
     const now = applyEdit(ours, read.ok ? read.edit : {});

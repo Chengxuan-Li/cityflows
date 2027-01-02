@@ -196,24 +196,42 @@ const parts = z
   .describe('What is added to the building');
 const own = lookSchemas(true, hex),
   changes = lookSchemas(false, hex);
+/** What an agent that has only the schema needs to know. */
+const howToType = [
+  'How one type of building looks, whatever the place. Save it as src/earth/types/library/<id>.json; no code is changed.',
+  'Look at photographs or a survey of real buildings of the type first, and say in "source" what you looked at.',
+  'Think of what tells the type from the others of its place at a glance: from the street, the wall, its colours, the windows, the ground floor and what stands out from the front; from above, the shape, the covering and the colours of the roof.',
+  'Say only what holds for most buildings of the type. Colours are of weathered walls and roofs in daylight, muted; give 3 to 6 that differ a little.',
+  'If one of the looks in "like" is near, start from it and give only what is different: an object is merged field by field, a list replaces the whole list, and null takes away a field that need not be there. Without "like", "facade" and "roof" must be whole.',
+  'Heights follow from it: floors that are mapped take ground.heightM and storeyM. A height that was surveyed is never changed.',
+].join(' ');
+const howToPlace = [
+  'Which types of the library a place uses, and which buildings get each. Save it as src/earth/types/places/<place>.json; no code is changed.',
+  'A building gets a type at random, by "share", among those whose conditions it meets; the same building always gets the same one.',
+  'On the map, use and age are mostly missing, and height and floors often: conditions on the size of the ground it covers, on its sides and on how much it touches its neighbours are always known.',
+  'A fact that is not known breaks no condition in "where". So a type that would be unusual where it is wrong, such as a tower, needs "required": one of its entries must hold on facts that are known.',
+  'Exactly one type has neither; it is for all that fits no other, so it must be the plainest.',
+].join(' ');
 /** A file of the library. */
-export const typeSchema = z.union([
-  z
-    .strictObject({
-      ...said,
-      like: z
-        .enum(buildingThemes)
-        .describe('The look it starts from; facade and roof then hold only what is different'),
-      facade: changes.facade.optional(),
-      // Themes have no shares of shapes.
-      roof: changes.roof.required({ shapes: true, pitchDeg: true }),
-      ...{ parts: parts.optional(), floors },
-    })
-    .describe('A type that starts from a look that is there'),
-  z
-    .strictObject({ ...said, ...own, parts: parts.optional(), floors })
-    .describe('A type with a look of its own'),
-]);
+export const typeSchema = z
+  .union([
+    z
+      .strictObject({
+        ...said,
+        like: z
+          .enum(buildingThemes)
+          .describe('The look it starts from; facade and roof then hold only what is different'),
+        facade: changes.facade.optional(),
+        // Themes have no shares of shapes.
+        roof: changes.roof.required({ shapes: true, pitchDeg: true }),
+        ...{ parts: parts.optional(), floors },
+      })
+      .describe('A type that starts from a look that is there'),
+    z
+      .strictObject({ ...said, ...own, parts: parts.optional(), floors })
+      .describe('A type with a look of its own'),
+  ])
+  .describe(howToType);
 
 const range = z
   .tuple([z.number().nullable(), z.number().nullable()])
@@ -243,31 +261,33 @@ const outline = z
   .max(200)
   .describe('Corners as [longitude, latitude], the first not repeated');
 /** A place file. */
-export const placeSchema = z.strictObject({
-  name: text('The place'),
-  at: z.strictObject({ outline }).describe('The ground it is for'),
-  areas: z
-    .record(z.string(), z.strictObject({ outline, source: text('Where the outline is from') }))
-    .optional()
-    .describe('Smaller areas that a condition may name'),
-  types: z
-    .array(
-      z.strictObject({
-        type: z.string().describe('The id of a type of the library'),
-        where: where.optional().describe('All must hold. What the map does not know passes'),
-        required: z
-          .array(where)
-          .min(1)
-          .optional()
-          .describe('One of these must hold, and the map must know all it asks for'),
-        share: share.gt(0),
-        floors: floors.optional(),
-      }),
-    )
-    .min(4)
-    .max(8)
-    .describe('Exactly one has neither where nor required: the type for all that fits no other'),
-});
+export const placeSchema = z
+  .strictObject({
+    name: text('The place'),
+    at: z.strictObject({ outline }).describe('The ground it is for'),
+    areas: z
+      .record(z.string(), z.strictObject({ outline, source: text('Where the outline is from') }))
+      .optional()
+      .describe('Smaller areas that a condition may name'),
+    types: z
+      .array(
+        z.strictObject({
+          type: z.string().describe('The id of a type of the library'),
+          where: where.optional().describe('All must hold. What the map does not know passes'),
+          required: z
+            .array(where)
+            .min(1)
+            .optional()
+            .describe('One of these must hold, and the map must know all it asks for'),
+          share: share.gt(0),
+          floors: floors.optional(),
+        }),
+      )
+      .min(4)
+      .max(8)
+      .describe('Exactly one has neither where nor required: the type for all that fits no other'),
+  })
+  .describe(howToPlace);
 
 /** What a schema has against a file, each with the field it is about. */
 function against(schema: z.ZodType, file: unknown): string[] {

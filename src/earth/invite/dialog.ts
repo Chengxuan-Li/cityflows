@@ -135,6 +135,8 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
   let basis: string | undefined;
   /** The last thing pasted was an answer: its proposal shows whenever an agent's rules are on screen. */
   let answered = false;
+  /** The names of the types of buildings at a place; the library comes when the dialog first opens. */
+  let typesAt: typeof import('../types/here').typeNamesAt | undefined;
   /** The rules that the prompt tells of. */
   let asked: Rules | undefined;
   let looking: ReturnType<typeof setInterval> | undefined;
@@ -152,6 +154,7 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
     prompt.value = agentPrompt(placeToTell(withCodes(place(), codes()), at()), now, {
       link: link(),
       mapped: rules.mappedInView(),
+      types: now.types === 'none' ? undefined : typesAt?.(at()),
     });
   }
 
@@ -161,6 +164,11 @@ export function wireInvitations({ panel, rules, place, codes, at, link }: Parts)
     answered = false;
     opened = { name: place()?.name, at: at() };
     ask(now);
+    if (!typesAt)
+      void import('../types/here').then(({ typeNamesAt }) => {
+        typesAt = typeNamesAt;
+        if (asked) ask(asked);
+      });
     paste.value = '';
     part('refusal').replaceChildren();
     setDone(false);

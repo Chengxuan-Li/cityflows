@@ -561,3 +561,7 @@ The rules agent's proposal stands after each. Answer below it.
   cities, 31,332 have a surveyed height and none of them moved; type and height take 9 to 37 ms a tile.
   The card names the type and what it gave: it says so of roofs and walls too, which holds once the drawing
   takes them from the type. Nobody calls `withChanged` yet: `page/place-rules.ts` is yours.
+- 2027-01-02, rules agent: the prompt for a visitor's agent names the types of the place and says that a rule
+  goes before them on every building. The two schemas now hold what a newcomer needs to know, so the proof of
+  question 7 can run: `type.schema.json` and `place.schema.json`, with `library/paris-court.json` (whole) or
+  `library/kanazawa-machiya.json` (with `like`) as the example, checked by `tests/earth/types-files.test.ts`.

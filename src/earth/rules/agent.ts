@@ -37,6 +37,8 @@ interface View {
   /** The page's address as it is now, whole: an agent with a browser adds its edit to it. */
   link?: string;
   mapped?: Mapped;
+  /** The names of the types that buildings have there (src/earth/types). */
+  types?: readonly string[];
 }
 
 /** The rules as JSON, a rule to a line. */
@@ -75,6 +77,15 @@ function knownIn({ buildings, height, roof, colour }: Mapped): string {
   return `Of the ${n(buildings)} buildings in view, the map knows the height of ${n(height)}, the roof shape of ${n(roof)} and a colour of ${n(colour)}. `;
 }
 
+/** That buildings there have types, and what a rule does to them. */
+function typesIn(types: readonly string[]): string {
+  return `
+Each building here already has a type, guessed from its size, its height and its neighbours. The type gives it its walls, windows, roof and storeys:
+${types.map((name) => `- ${name}`).join('\n')}
+The rules below are what is drawn where there is no type. A rule that you set goes before the types: every building gets it, whatever its type. So set a rule only if it holds for the whole place, such as a roof colour that is right for all of these. A mean height or a mix of wall colours takes the differences between the types away.
+`;
+}
+
 /** What an agent writes before its JSON where it could not look; whoever pastes the answer sees it,
  * and the page reads the JSON alone (invite/answer.ts). */
 const notLooked = 'Not looked at on the map.';
@@ -93,14 +104,18 @@ Then answer with your last JSON.
 `;
 
 /** A text for the visitor's own AI agent: what to write so that `validateEdit` takes it. */
-export function agentPrompt(place: string | Spot, rules: Rules, { link, mapped }: View = {}) {
+export function agentPrompt(
+  place: string | Spot,
+  rules: Rules,
+  { link, mapped, types }: View = {},
+) {
   const [low, high] = limits.heightM;
   return `Correct how buildings look on a 3D map, so that it looks more like the real place.
 ${link ? lookFirst : ''}
 ${lineOf(place)}
 
 ${mapped?.buildings ? knownIn(mapped) : ''}What is mapped always stays. Rules draw the rest.
-The rules now:
+${types?.length ? typesIn(types) : ''}The rules now:
 ${valuesIn(rules)}
 ${reasonsIn(rules)}
 Think of what homes and blocks of flats there really look like, and find what is wrong in these rules. Your answer is one JSON object${link ? ', with nothing else but that line' : ' and nothing else'}. This shows the form, not the answer:
