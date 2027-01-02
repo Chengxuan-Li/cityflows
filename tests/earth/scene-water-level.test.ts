@@ -168,6 +168,19 @@ describe('the level of the water', () => {
       expect(Math.abs(over(x + 20, 5) - over(x, 5))).toBeLessThan(3);
   });
 
+  it('has one beach on both sides of the edge of two tiles', () => {
+    const beside = [
+      north(EXTENT - 900, EXTENT + 40, { natural: 'beach' }),
+      north(EXTENT + 40, EXTENT + 900, { natural: 'wood' }),
+    ];
+    const steep = (x: number, y: number) => high(x, y) - (3 * (x - left)) / EXTENT;
+    const [here, there] = [tile.x, tile.x + 1].map((x) =>
+      watersOf(river('river'), boxOf(x), steep, beside)!,
+    );
+    for (let y = edge - 250; y < edge + 50; y += 7)
+      expect(here!.ground(left + EXTENT, y)).toBeCloseTo(there!.ground(left + EXTENT, y), 6);
+  });
+
   it('keeps the bank of a beach that a wall holds, and of a high wooded shore', () => {
     const wall = {
       ...{ type: 2, props: { source_tags: JSON.stringify({ man_made: 'quay' }) } },
