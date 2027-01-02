@@ -233,14 +233,14 @@ export function TiledMap({
       const s = view.stats();
       setState({ run: runOf(s), gpu: s.view3d?.gpu ?? null });
       // TASK-587: a day's traffic shows at every time; a seek there reads the time's slice.
+      // TASK-746: outside a window's hours the page says nothing (the owner hid the
+      // "Car traffic runs … only" chip); only a seek's progress shows.
       const off =
-        s.cars || s.startS === null || s.endS === null
+        s.cars || s.startS === null || s.endS === null || !s.seeking
           ? null
-          : s.seeking
-            ? s.day
-              ? `Loading the car traffic at ${hhmm(s.dayTimeS)}…`
-              : `Running the car traffic to ${hhmm(s.dayTimeS)}…`
-            : `Car traffic runs ${hhmm(s.startS)}–${hhmm(s.endS)} only`;
+          : s.day
+            ? `Loading the car traffic at ${hhmm(s.dayTimeS)}…`
+            : `Running the car traffic to ${hhmm(s.dayTimeS)}…`;
       setCarsOff((was) => (was === off ? was : off));
       // A release without traffic (its geometry alone) has no clock to wait for.
       const loading = s.timeS === null && s.traffic !== false;
