@@ -339,10 +339,12 @@ const noEffects = {
 // TASK-511 (docs/findings/2026-12-09-511-weather): the rain and snow cost the GPU at most 6%, so
 // they are on from Balanced. The cloud layer costs up to 9.5% in three presets but 14% with rain at
 // London City (its camera inside the nimbostratus), after two attempts, so it was off in every
-// preset, like the focal blur. It does not draw in the default clear weather. (Owner 2026-12-11:
-// the model-city-style branch's presets win over main's TASK-516, which had the cloud layer on from
-// Balanced.) Owner 2026-12-18: the cloud layer is on by default, from Balanced up, past the 10%
-// rule, as the reflected scene is (TASK-538).
+// preset, like the focal blur. (Owner 2026-12-11: the model-city-style branch's presets win over
+// main's TASK-516, which had the cloud layer on from Balanced.) Owner 2026-12-18: the cloud layer is
+// on by default, from Balanced up, past the 10% rule, as the reflected scene is (TASK-538). Owner
+// 2027-01-01: the default clear weather has a few clouds too, so the layer draws in the default
+// look: 0.05 to 0.35 ms on the GPU's 2.8 ms a frame (+2% in two runs, +14% in a third) in Freiburg
+// with the sky in view, at 1920 x 1028.
 // TASK-524 (docs/findings/2026-12-10-524-wet-snow): wet and snowy surfaces (with round 2's drainage
 // map, grains, roof lift and snow banks) cost the GPU at most 0.07 ms (6.4% of the Balanced frame)
 // and the frame at most 6% at London City and Munich, so they are on from Balanced; they draw

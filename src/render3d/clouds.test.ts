@@ -60,7 +60,7 @@ describe('cloud noise and the weather field', () => {
     );
 
   test('a heaped or fibrous layer covers its oktas at every time; a deck spans trough to crest', () => {
-    for (const w of ['partlyCloudy', 'overcast', 'rain', 'snow'] as const)
+    for (const w of ['clear', 'partlyCloudy', 'overcast', 'rain', 'snow'] as const)
       cloudLayers(weatherOf[w]).forEach((layer, i) => {
         const { shape, octaves } = genera[layer.genus];
         const [low, high] = coverageRange(layer, i);
@@ -182,9 +182,9 @@ describe('layers at their heights, each in its own wind', () => {
       altocumulus: [2_000, 7_000],
       cirrus: [5_000, 13_000],
     } as const;
-    for (const w of ['partlyCloudy', 'overcast', 'rain', 'snow'] as const) {
+    for (const w of ['clear', 'partlyCloudy', 'overcast', 'rain', 'snow'] as const) {
       const layers = cloudLayers(weatherOf[w]);
-      expect(layers.length).toBeGreaterThan(1);
+      expect(layers.length).toBeGreaterThan(w === 'clear' ? 0 : 1);
       expect(layers.length).toBeLessThanOrEqual(4);
       layers.forEach((layer, i) => {
         const [low, high] = etage[layer.genus];
@@ -196,7 +196,6 @@ describe('layers at their heights, each in its own wind', () => {
         if (next) expect(next.baseM).toBeGreaterThan(layer.baseM + layer.thicknessM);
       });
     }
-    expect(cloudLayers(weatherOf.clear)).toEqual([]);
     expect(cloudLayers(weatherOf.fog)).toEqual([]);
   });
 
@@ -260,6 +259,6 @@ describe('a camera in and above the layer', () => {
     expect(fallsAt(rain, 0)).toBe(true);
     expect(fallsAt(rain, deckTop - 1)).toBe(true);
     expect(fallsAt(rain, deckTop + 1)).toBe(false);
-    expect(fallsAt(weatherOf.clear, 30_000)).toBe(true);
+    expect(fallsAt(weatherOf.fog, 30_000)).toBe(true);
   });
 });

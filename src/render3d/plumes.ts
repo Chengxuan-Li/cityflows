@@ -34,7 +34,7 @@ import { pixelScale } from './airfield-lights';
 import { cloudColors, sharedNoise } from './clouds';
 import type { Weather } from './effects';
 import type { StructureInstance } from './structures';
-import { weatherBalance } from './weather';
+import { cloudyLayer, weatherBalance } from './weather';
 
 // Plumes over chimneys and cooling towers, in the model city only (looks' `extras.plumes`):
 // animated volumes of water vapour, purely visual.
@@ -291,8 +291,9 @@ const cold: Record<Season, number> = { winter: 1, autumn: 0.4, spring: 0.4, summ
 /** The weather's plume: its humidity from the preset's sky, rain, snow and fog; its cold from the
  * season and snow; its turbulence from the wind. */
 export function plumeWeather(weather: Weather, season: Season): PlumeWeather {
-  const fog = !weather.clouds && weather.visibilityM < 1000;
-  const deck = !!weather.clouds && weather.clouds.genus !== 'cumulus';
+  const layer = cloudyLayer(weather);
+  const fog = !layer && weather.visibilityM < 1000;
+  const deck = !!layer && layer.genus !== 'cumulus';
   const [lengthD, density] =
     weather.precipitation === 'snow'
       ? [18, 1]
@@ -302,7 +303,7 @@ export function plumeWeather(weather: Weather, season: Season): PlumeWeather {
           ? [14, 0.95]
           : deck
             ? [8, 0.75]
-            : weather.clouds
+            : layer
               ? [4, 0.55]
               : [2.5, 0.35];
   const chill = weather.precipitation === 'snow' || weather.snowCover > 0 ? 1 : cold[season];
@@ -313,7 +314,7 @@ export function plumeWeather(weather: Weather, season: Season): PlumeWeather {
     density: density + 0.25 * chill * (1 - density),
     turbulence: Math.max(wind, fog ? plumeTuning.fogTurbulence : plumeTuning.turbulence),
     stability: fog ? 0.5 : 1,
-    lidM: fog ? 300 : (weather.clouds?.baseM ?? null),
+    lidM: fog ? 300 : (layer?.baseM ?? null),
     lidWide: fog ? plumeTuning.fogWide : plumeTuning.lidWide,
     windMs: weather.windMs,
     windFromDeg: weather.windFromDeg,

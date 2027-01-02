@@ -8,9 +8,12 @@ import {
   weatherPresets,
   type VisualSettings,
 } from '../../src/render/lighting';
+import { cloudColors } from '../../src/render3d/clouds';
+import { plumeWeather } from '../../src/render3d/plumes';
 import { fairWeather, setSky, skyGlsl, skyUniforms } from '../../src/render3d/effects';
 import {
   cieSkies,
+  cloudyLayer,
   diffuseFraction,
   shadowDirect,
   weatherBalance,
@@ -30,8 +33,10 @@ const stored = (v: VisualSettings) => {
 };
 
 describe('V511 weather presets', () => {
-  test('clear is 510’s fair weather; each preset takes its CIE sky type', () => {
-    expect(weatherOf.clear).toBe(fairWeather);
+  test('clear is 510’s fair weather and its clouds; each preset takes its CIE sky type', () => {
+    const { clouds, ...clear } = weatherOf.clear;
+    expect(clouds).not.toBeNull();
+    expect({ ...clear, clouds: null }).toEqual(fairWeather);
     // ISO 15469:2004, table 1: (a, b, c, d, e).
     expect(cieSkies[1]).toEqual({ a: 4, b: -0.7, c: 0, d: -1, e: 0 });
     expect(cieSkies[3]).toEqual({ a: 1.1, b: -0.8, c: 0, d: -1, e: 0 });
@@ -58,9 +63,16 @@ describe('V511 weather presets', () => {
   });
 
   test('cloud layers follow their genus: cumulus near 1 km, stratiform low; fog has none', () => {
-    expect(weatherOf.clear.clouds).toBeNull();
     expect(weatherOf.fog.clouds).toBeNull();
     const cu = weatherOf.partlyCloudy.clouds!;
+    // Clear has few clouds (1 to 2 oktas), higher, far shallower and fewer than partly cloudy's.
+    const few = weatherOf.clear.clouds!;
+    expect(few.genus).toBe('cumulus');
+    expect(few.cover).toBeGreaterThanOrEqual(1 / 8);
+    expect(few.cover).toBeLessThanOrEqual(2 / 8);
+    expect(few.baseM).toBeGreaterThan(cu.baseM);
+    expect(few.thicknessM).toBeLessThan(cu.thicknessM / 3);
+    expect(weatherOf.clear.aloft).toEqual([]);
     expect(cu.genus).toBe('cumulus');
     expect(cu.baseM).toBe(1_000);
     expect(cu.cover).toBeCloseTo(3.5 / 8);
@@ -71,6 +83,19 @@ describe('V511 weather presets', () => {
     }
     expect(weatherOf.rain.clouds!.genus).toBe('nimbostratus');
     expect(weatherOf.overcast.clouds!.genus).toBe('stratocumulus');
+  });
+
+  test('few clouds are only drawn: they grey no sky, lid no plume and light no night', () => {
+    expect(cloudyLayer(weatherOf.clear)).toBeNull();
+    expect(cloudyLayer(weatherOf.fog)).toBeNull();
+    for (const w of ['partlyCloudy', 'overcast', 'rain', 'snow'] as const)
+      expect(cloudyLayer(weatherOf[w])).toBe(weatherOf[w].clouds);
+    const night = sceneLight({ ...defaultVisual, mode: 'night' }, 0);
+    expect(cloudColors('model', night, weatherOf.clear)).toEqual(
+      cloudColors('model', night, fairWeather),
+    );
+    for (const season of ['summer', 'winter'] as const)
+      expect(plumeWeather(weatherOf.clear, season)).toEqual(plumeWeather(fairWeather, season));
   });
 
   test('rain falls at 9 m/s, snow at 1 m/s; only snow leaves the season its cover hook', () => {

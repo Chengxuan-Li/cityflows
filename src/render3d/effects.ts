@@ -98,7 +98,8 @@ export interface Weather {
 }
 /** A fair day's city air: a clear sky, and visibility in the WMO's "moderate" band (4 to 10 km),
  * so the haze shows across a city's few kilometres. A clearness index of 0.75 is a cloudless
- * mid-latitude day; a light breeze (Beaufort 2) from the prevailing west-south-west. */
+ * mid-latitude day; a light breeze (Beaufort 2) from the prevailing west-south-west. The Clear
+ * preset adds its few clouds (weather.ts). */
 export const fairWeather: Weather = {
   sky: clearSky,
   visibilityM: weatherVisibilityM.clear,

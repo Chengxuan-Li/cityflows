@@ -29,7 +29,7 @@ import { hexToLinear, mix32, type DrawnMapStyle, type SceneLight } from '../rend
 import { fairWeather, skyUniforms, type CloudLayer, type Weather } from './effects';
 import { cloudFieldGlsl, fieldLevels, fieldQuantile } from './cloud-field';
 import { looks } from './style-looks';
-import { cloudLayers, diffuseFraction, weatherBalance, windAt } from './weather';
+import { cloudLayers, cloudyLayer, diffuseFraction, weatherBalance, windAt } from './weather';
 
 // TASK-511's cloud layers, drawn as volumes (docs/findings/2026-12-10-clouds).
 // - Each layer lies at its genus's height (weather.ts), whatever the camera's: the camera can look
@@ -714,7 +714,7 @@ export function cloudColors(style: DrawnMapStyle, light: SceneLight, weather: We
   let glow = [0, 0, 0];
   if (style === 'model') {
     // Clouds over a lit city reflect its sodium and warm-white light (style-pass.ts's glow).
-    const cover = weather.clouds?.cover ?? 0;
+    const cover = cloudyLayer(weather)?.cover ?? 0;
     glow = [1, 0.62, 0.36].map((c) => c * 0.12 * light.artificial * (0.5 + cover));
   } else if (style === 'diorama' || style === 'lowpoly') {
     // A soft gray: little color, and part of the sun's light moved to the sky's, so the lit and

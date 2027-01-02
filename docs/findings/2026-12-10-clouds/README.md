@@ -239,13 +239,14 @@ mid-latitude tropopause near 11 km):
 
 | Preset | Low | Aloft |
 | --- | --- | --- |
+| Clear (2027-01-01) | cumulus 1,250 to 2,050 m, 2 oktas | none |
 | Partly cloudy | cumulus 1,000 to 3,500 m (round 5), 3.5 oktas | altocumulus 5,000 to 5,300 m, 2 oktas; cirrus 8,500 to 9,700 m, 2 oktas |
 | Overcast | stratocumulus 700 to 1,500 m (round 5) | altocumulus 3,200 to 3,700 m, 5 oktas (seen from above the deck) |
 | Rain | nimbostratus 600 to 2,600 m | the front's cirrostratus 7,000 to 8,500 m, 7 oktas |
 | Snow | nimbostratus 500 to 2,000 m | cirrostratus 6,500 to 7,700 m, 6 oktas (winter's lower tropopause) |
 
-Clear and fog have none. The scene's light, the haze's cover, the plumes' lid and the rain's top read the low layer
-as before.
+Fog has none. The scene's light, the haze's cover, the plumes' lid and the rain's top read the low layer
+as before; to the first three Clear's few clouds count as none (`cloudyLayer`).
 
 **One march, every layer.** The march loops over up to three slabs in the order the ray meets them (a ray up: lowest
 first; down: highest first; the ones on the camera's other side it misses), with one transmittance through all of
