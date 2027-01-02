@@ -44,15 +44,21 @@ const JUNCTION_M = 15;
 /** So many to a tile at most, those nearest its middle: as the app has round its camera. */
 const GROVE_TREES = 6000;
 
+/** Whether the app would plant at a place, as far as the map's areas say: not in water, nor in a house. */
+export function openIn(features: ContextFeature[]) {
+  const open = vegetationClearance(nowhere, { nodes: {}, places: {}, context: { features } }, true);
+  return (p: Vec2, radius: number) => open(p, radius, false);
+}
+
 export function grovesOf(
   features: ContextFeature[],
   place: { geo: GeoReference; half: number },
+  /** `clear`: of the streets and of what `openIn` says. */
   street: { clear: (p: Vec2, radius: number) => boolean; junctions: readonly Vec2[] },
   built: ((x: number, y: number) => number) | undefined,
   existing: readonly Tree[],
 ): Tree[] {
   const { geo, half } = place;
-  const open = vegetationClearance(nowhere, { nodes: {}, places: {}, context: { features } }, true);
   const near = new Map<string, Vec2[]>();
   const cell = (n: number) => Math.floor(n / JUNCTION_M);
   for (const p of street.junctions)
@@ -68,8 +74,7 @@ export function grovesOf(
     !near
       .get(`${cell(p.x)},${cell(p.y)}`)
       ?.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < JUNCTION_M) &&
-    street.clear(p, radius) &&
-    open(p, radius, false);
+    street.clear(p, radius);
   return finish(
     grovesIn(
       plantFrame(geo),

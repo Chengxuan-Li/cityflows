@@ -439,6 +439,9 @@ export function osmOf(facts: Facts, { minX, minY, maxX, maxY }: Box, mPerUnit: n
       // every coastline it is given, and these are the islets' alone, the mainland's being the ocean's
       // outline: it took the islet for the sea, or all the land round it.
       if (tags.natural === 'coastline') delete tags.natural;
+      // A reserve is a border, not what grows in it: the app takes it for a wood (render/land-cover.ts), as in
+      // a city it mostly is one, and a tidal marsh with its ponds was a forest.
+      if (tags.leisure === 'nature_reserve') delete tags.leisure;
       for (const [k, v] of Object.entries(tags)) if (typeof v !== 'string') tags[k] = String(v);
       const source = osmSource(feature.props);
       const name = `${layer}:${feature.id}`;

@@ -48,7 +48,7 @@ import { arraysOf, buffersIn, packed, type Arrays } from './arrays';
 import { deckMesh, decksOf, type DeckMesh, type Way } from './decks';
 import { bareGround, laid, sloped } from './laid';
 import { rangeOf, type Grid } from './land';
-import { grovesOf, junctionsOf, nowhere } from './planting';
+import { grovesOf, junctionsOf, nowhere, openIn } from './planting';
 import {
   joinedArrays,
   middlesOf,
@@ -315,14 +315,18 @@ export function plainTile(
   const density = builtDensity(buildings, 8);
   const { width = 0, height = 0, data } = density?.texture.image ?? {};
   const clear = clearOf(obstacles, half);
-  const stand = [...trees, ...woodTrees(woods, tile.tile)].filter(({ pos, crownM }) =>
-    clear(pos, crownM / 4),
-  );
+  const open = openIn(features);
+  const free = (p: Vec2, radius: number) => clear(p, radius) && open(p, radius);
+  const stand = [
+    ...trees.filter(({ pos, crownM }) => clear(pos, crownM / 4)),
+    // A wood goes on over its ponds on the map; its trees do not.
+    ...woodTrees(woods, tile.tile).filter(({ pos, crownM }) => free(pos, crownM / 4)),
+  ];
   const junctions = junctionsOf(osm.way, positions, ({ tag }) => {
     const kind = (tag.highway ?? '').replace(/_link$/, '');
     return !!streets[kind] && kind !== 'service';
   });
-  const groves = grovesOf(features, { geo, half }, { clear, junctions }, density?.at, stand);
+  const groves = grovesOf(features, { geo, half }, { clear: free, junctions }, density?.at, stand);
   const ground = packed(arraysOf(context.ground));
   const raised = terrain && {
     ...{ grid, sideM },

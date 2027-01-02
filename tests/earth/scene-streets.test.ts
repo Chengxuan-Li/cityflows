@@ -98,6 +98,22 @@ describe('Overture’s streets as the importer reads them', () => {
     );
     expect(way.map(({ tag }) => tag)).toEqual([{ man_made: 'pier' }]);
   });
+  it('takes the border of a reserve for no wood', () => {
+    const area = (id: string, tags: object): RawFeature => ({
+      ...{ id, type: 3, crosses: false, props: { source_tags: JSON.stringify(tags) } },
+      geometry: [[[100, 100], [900, 100], [900, 900], [100, 900], [100, 100]]], // prettier-ignore
+    });
+    const { way } = osmOf(
+      facts({
+        land: [area('wood', { natural: 'wood', leisure: 'nature_reserve' })],
+        landUse: [area('reserve', { leisure: 'nature_reserve' })],
+      }),
+      box,
+      0.6,
+    );
+    expect(way.map(({ tag }) => tag)).toEqual(expect.arrayContaining([{ natural: 'wood' }, {}]));
+    expect(way).toHaveLength(2);
+  });
   /** A street from west to east with a rule of access for its first half and one for the rest. */
   const halves = (first: object, second: object, more: object = {}) => {
     const street = line('s', [[100, 500], [900, 500]], []); // prettier-ignore
