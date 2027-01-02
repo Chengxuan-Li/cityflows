@@ -577,7 +577,8 @@ export type PartName = keyof typeof partKinds;
 const kinds: Readonly<Record<string, PartKind>> = partKinds;
 
 /** Draws those of a look's parts that the building has, by its seed: the same in every view. A kind that
- * there is none of is left out (the test of the files names it). */
+ * there is none of is left out (the test of the files names it). A size is held within its kind's limits:
+ * a type is data from anyone, and no number in it makes a part larger than a part is. */
 export function drawParts(b: ThemedBuilding, kit: ThemeKit, parts: readonly LookPart[]) {
   /** The shares so far of the kinds that stand in one place. */
   const before = new Map<number, number>();
@@ -589,9 +590,10 @@ export function drawParts(b: ThemedBuilding, kit: ThemeKit, parts: readonly Look
     const drawn = b.hash(own.salt);
     if (drawn < from || drawn >= from + part.share) continue;
     const size = Object.fromEntries(
-      Object.entries(own.sizes).map(([name, { usual }]) => {
+      Object.entries(own.sizes).map(([name, { usual, least, most }]) => {
         const given = part[name];
-        return [name, typeof given === 'number' ? given : usual];
+        const within = typeof given === 'number' && Number.isFinite(given) ? given : usual;
+        return [name, Math.min(most, Math.max(least, within))];
       }),
     );
     own.draw(b, kit, size, part.colour);

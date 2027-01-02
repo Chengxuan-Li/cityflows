@@ -128,6 +128,15 @@ describe('a part', () => {
     expect(out(of({}))).toBeCloseTo(partKinds.stoop.sizes.depthM.usual, 1);
     expect(out(of({ depthM: 2 }))).toBeCloseTo(2, 1);
   });
+  it('holds a size within the limits of its kind', () => {
+    const of = (depthM: number) =>
+      drawn(withParts([{ kind: 'stoop', share: 1, depthM }]), townParts);
+    const out = (pieces: Piece[]) => -Math.min(...pieces.map(({ low }) => low.z));
+    const { least, most, usual } = partKinds.stoop.sizes.depthM;
+    expect(out(of(100_000))).toBeCloseTo(most, 1);
+    expect(out(of(-5))).toBeCloseTo(least, 1);
+    expect(out(of(Number.NaN))).toBeCloseTo(usual, 1);
+  });
   it.each(names)('of the kind %s stands on the ground, out of the neighbours', (kind) => {
     const sloping = kind === 'deep-eaves' || kind === 'snow-guards';
     const id = withParts([{ kind, share: 1 }], sloping ? 'kanazawa-machiya' : undefined);
