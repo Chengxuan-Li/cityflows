@@ -80,6 +80,24 @@ describe('Overture’s streets as the importer reads them', () => {
     const { way } = osmOf(facts({ segments }), box, 0.6);
     expect(way[0]!.nd.filter((id) => way[1]!.nd.includes(id))).toEqual([]);
   });
+  it('takes no second street from the line of a bridge, and keeps a pier', () => {
+    const mapped = (id: string, tags: object): RawFeature => ({
+      ...line(id, [[100, 100], [900, 100]], []), // prettier-ignore
+      props: { source_tags: JSON.stringify(tags) },
+    });
+    const { way } = osmOf(
+      facts({
+        infrastructure: [
+          mapped('bridge', { bridge: 'yes', highway: 'footway' }),
+          mapped('rails', { bridge: 'viaduct', railway: 'light_rail' }),
+          mapped('pier', { man_made: 'pier', highway: 'footway' }),
+        ],
+      }),
+      box,
+      0.6,
+    );
+    expect(way.map(({ tag }) => tag)).toEqual([{ man_made: 'pier' }]);
+  });
   /** A street from west to east with a rule of access for its first half and one for the rest. */
   const halves = (first: object, second: object, more: object = {}) => {
     const street = line('s', [[100, 500], [900, 500]], []); // prettier-ignore

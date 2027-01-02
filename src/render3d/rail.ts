@@ -132,7 +132,7 @@ const trackAt = (track: Track, p: Vec2) => {
   return find(p).along;
 };
 
-/** The rail top above the terrain at `p` on `track`, in the 3D frame. */
+/** The rail top above the terrain at `p` on `track`, or above the line its bridge spans, in the 3D frame. */
 export function railElevation(
   heights: ReturnType<typeof cityHeights>,
   rail: RailHeights,
@@ -140,7 +140,7 @@ export function railElevation(
   s: number,
   p: Vec2,
 ) {
-  return heights.terrain.groundAt(p.x, p.y) + railHeightAt(rail, track, s);
+  return heights.railGroundAt(p, track.idx) + railHeightAt(rail, track, s);
 }
 
 /** Vertex-colour triangles with face normals, for the structures' meshes. */
@@ -949,7 +949,7 @@ export function railPassages(
     });
   };
   const atPavement = (t: Track, p: Vec2, h: number) => {
-    const z = heights.terrain.groundAt(p.x, p.y) + h;
+    const z = heights.railGroundAt(p, t.idx) + h;
     return index.search(p.x, p.y, p.x, p.y).some((i) => {
       const s = surfaces[i];
       return !!s && s.layer === t.layer && contains(s, p) && Math.abs(s.height(p) - z) < 0.2;
@@ -966,7 +966,7 @@ function* clearanceFloors(
   raised: Sample[],
 ) {
   const field = heightField(rail, [...deck.bridges, ...raised]);
-  const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
+  const ground = (p: Vec2) => heights.railGroundAt(p);
   const floors: RailClearanceFloor[] = [];
   const known = new Map<Vec2, number>();
   for (const [i, triangle] of deck.triangles.entries()) {
@@ -1284,7 +1284,7 @@ function* buildStructures(
   const deckMemo = new Map<Vec2, number>();
   const deckTop = (p: Vec2) => {
     let z = deckMemo.get(p);
-    if (z === undefined) deckMemo.set(p, (z = ground(p) + deckField(p)));
+    if (z === undefined) deckMemo.set(p, (z = heights.railGroundAt(p) + deckField(p)));
     return z;
   };
   const onDeck = alongRings(decks.rings),
@@ -1321,7 +1321,11 @@ function* buildStructures(
   for (const t of graph.tracks.filter((t) => rail.grades[t.idx] === 'bridge'))
     for (let s = structure.pierSpacingM / 2; s < t.lengthM; s += structure.pierSpacingM) {
       const p = pointAtDistance(t.line, t.cumulative, s),
-        h = railHeightAt(rail, t, s) - structure.deckDepthM;
+        h =
+          heights.railGroundAt(p, t.idx) -
+          ground(p) +
+          railHeightAt(rail, t, s) -
+          structure.deckDepthM;
       const heading = headingAtDistance(t.line, t.cumulative, s);
       const u = { x: Math.cos(heading), y: Math.sin(heading) },
         half = structure.pierM / 2;
@@ -1508,7 +1512,11 @@ export function* railParts(
   // TASK-509: on terrain, cuttings the terrain model already holds are not cut again.
   const base =
     city.rail &&
-    fitCuttingsToTerrain(city.rail, railHeights(city, roadGrades, nodeGrades), heights.terrain);
+    fitCuttingsToTerrain(
+      city.rail,
+      heights.overSpans(railHeights(city, roadGrades, nodeGrades)),
+      heights.terrain,
+    );
   yield;
   let rail = base;
   const bridge = rail && (yield* bridgeDeck(city.rail!, rail));

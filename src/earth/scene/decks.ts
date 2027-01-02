@@ -1,11 +1,16 @@
-/** The bridges over the water of a tile of the plain town on ground with heights: straight decks from
- * bank to bank. What the elevation has of a bridge is not in the ground (water-level.ts). No DOM. */
+/** The bridges over the water and the valleys of a tile of the plain town on ground with heights: straight
+ * decks from bank to bank, as the full piece has them (render3d/heights.ts `bridgeSpans`). What the
+ * elevation has of a bridge is not in the ground (water-level.ts). No DOM. */
+import { distance, nearestOnPolyline } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 
 /** A street, a path or a rail by the nodes it goes through. */
 export interface Way {
   nodes: readonly number[];
   bridge: boolean;
+  layer?: number;
+  /** Of a street with its pavements: half its width, metres. */
+  streetM?: number;
 }
 /** A deck's line with its heights. */
 export interface Deck<W> {
@@ -15,6 +20,13 @@ export interface Deck<W> {
 
 /** A cut deck this far over or under the ground between the banks is a high bridge's, metres. */
 const HIGH_M = 4;
+/** And so deep a valley under its line is crossed without water, metres, as in the full piece
+ * (render3d/heights.ts `gorgeDepthM`). */
+const VALLEY_M = 2;
+/** A path's bridge no further from a street's on its layer than this is one deck with it, metres, and is
+ * looked at so often. */
+const ABREAST_M = 4;
+const ABREAST_STEP_M = 8;
 
 /** What the decks are made on. */
 export interface Site {
@@ -25,9 +37,10 @@ export interface Site {
   isWater: (p: Vec2) => boolean;
 }
 
-/** The decks in a tile, whose edges lie `half` from its middle. The bridges that cross no water lie on the
- * ground, as all else does, and are left out. What the tile's edge cuts ends on it at the ground's height
- * there, which the tile beside it has too; but a high bridge goes on level, each tile knowing its own bank. */
+/** The decks in a tile, whose edges lie `half` from its middle. The bridges that cross neither water nor a
+ * valley lie on the ground, as all else does, and are left out. What the tile's edge cuts ends on it at the
+ * ground's height there, which the tile beside it has too; but a high bridge goes on level, each tile
+ * knowing its own bank. */
 export function decksOf<W extends Way>(
   ways: readonly W[],
   { at, ground, isWater }: Site,
@@ -84,7 +97,7 @@ export function decksOf<W extends Way>(
   for (const { keys } of parts) for (let i = 1; i < keys.length; i++) join(keys[i - 1]!, keys[i]!);
 
   const heights = new Map<string, number>();
-  const wet = new Set<string>();
+  const over = new Set<string>();
   const seen = new Set<string>();
   for (const first of beside.keys()) {
     if (seen.has(first)) continue;
@@ -106,8 +119,6 @@ export function decksOf<W extends Way>(
         );
       }),
     );
-    if (!crosses) continue;
-    for (const key of whole) wet.add(key);
     const ends = whole.filter((key) => landed.has(key) || beside.get(key)!.length === 1);
     const held = new Set<string>();
     for (const key of ends)
@@ -146,13 +157,70 @@ export function decksOf<W extends Way>(
         heights.set(key, sum / weight);
       }
     }
+    const falls = () =>
+      whole.some((key) =>
+        beside.get(key)!.some(({ key: next, m }) => {
+          const [p, q] = [places.get(key)!, places.get(next)!];
+          const [a, b] = [heights.get(key)!, heights.get(next)!];
+          const n = Math.ceil(m / 4);
+          return Array.from({ length: n }, (_, i) => (i + 0.5) / n).some(
+            (t) =>
+              a + (b - a) * t - ground({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }) >=
+              VALLEY_M,
+          );
+        }),
+      );
+    if (crosses || falls()) for (const key of whole) over.add(key);
   }
-  return parts
-    .filter(({ keys }) => wet.has(keys[0]!))
+  const decks = parts
+    .filter(({ keys }) => over.has(keys[0]!))
     .map(({ way, keys }) => ({
       way,
       line: keys.map((key) => ({ ...places.get(key)!, h: heights.get(key)! })),
     }));
+  const streets = decks.flatMap(({ way, line }) => {
+    if (way.streetM === undefined) return [];
+    const along = [0];
+    for (let i = 1; i < line.length; i++)
+      along.push(along[i - 1]! + distance(line[i - 1]!, line[i]!));
+    return [{ layer: way.layer ?? 1, reach: way.streetM + ABREAST_M, line, along }];
+  });
+  return decks.map((deck) => (deck.way.streetM === undefined ? abreast(deck, streets) : deck));
+}
+
+/** A path's deck with the height of the street's beside it, which ends on another bank than it. */
+function abreast<W extends Way>(
+  deck: Deck<W>,
+  streets: readonly { layer: number; reach: number; line: Deck<W>['line']; along: number[] }[],
+): Deck<W> {
+  let any = false;
+  const at = (p: Deck<W>['line'][number]) => {
+    for (const { layer, reach, line, along } of streets) {
+      if (layer !== (deck.way.layer ?? 1)) continue;
+      const near = nearestOnPolyline(line, p);
+      if (near.away > reach) continue;
+      const i = Math.max(
+        1,
+        along.findIndex((s) => s >= near.along),
+      );
+      const [a, b] = [line[i - 1]!, line[i]!];
+      const t = (near.along - along[i - 1]!) / (along[i]! - along[i - 1]! || 1);
+      any = true;
+      return { ...p, h: a.h + (b.h - a.h) * Math.min(1, t) };
+    }
+    return p;
+  };
+  const line = deck.line.flatMap((p, i) => {
+    const q = deck.line[i + 1];
+    const n = q ? Math.ceil(distance(p, q) / ABREAST_STEP_M) : 1;
+    return Array.from({ length: n }, (_, k) => {
+      const t = k / n;
+      return q && k
+        ? { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, h: p.h + (q.h - p.h) * t }
+        : p;
+    }).map(at);
+  });
+  return any ? { ...deck, line } : deck;
 }
 
 /** Where a line from one place to another crosses the tile's edge, in order: none, one or two. */

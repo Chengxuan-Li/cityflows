@@ -101,6 +101,8 @@ const railClasses: Record<string, string> = {
   funicular: 'funicular',
 };
 
+const railways = new Set(Object.values(railClasses));
+
 /** A segment's OSM tags at a place along it. `undefined`: nothing the importer draws. */
 function segmentTags(props: Props, at: number | undefined): Tags | undefined {
   const tags: Tags = {};
@@ -148,6 +150,10 @@ function segmentTags(props: Props, at: number | undefined): Tags | undefined {
   if (typeof props['@name'] === 'string') tags.name = props['@name'];
   return tags;
 }
+
+/** Whether a line is a street or a rail that the segments have. */
+const isStreet = ({ highway = '', railway = '' }: Tags) =>
+  roadClasses.has(highway.replace(/_link$/, '')) || railways.has(railway);
 
 /** Points that only mean something on the street they lie on. */
 const onStreet = (tags: Tags) =>
@@ -461,6 +467,13 @@ export function osmOf(facts: Facts, { minX, minY, maxX, maxY }: Box, mPerUnit: n
             addNode(id, p, tags);
           }
       } else if (feature.type === 2) {
+        // A bridge's or a pier's line has the tags of the street on it too, which is among the segments with
+        // its layer: here it would be a second street beside it, on the lowest layer.
+        if (isStreet(tags)) {
+          delete tags.highway;
+          delete tags.railway;
+          if (!tags.man_made && !tags.leisure && !tags.waterway) continue;
+        }
         feature.geometry.forEach((line, part) => {
           const ids = line.map((p) => place(p, name)).filter((id, i, all) => id !== all[i - 1]);
           if (ids.length < 2) return;

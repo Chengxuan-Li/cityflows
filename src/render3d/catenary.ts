@@ -73,7 +73,7 @@ export function buildCatenary(
         city,
         roadGrades,
         nodeGrades,
-        (t, s, p, h) => heights.terrain.groundAt(p.x, p.y) + elevation(t.idx, s, h),
+        (t, s, p, h) => heights.railGroundAt(p, t.idx) + elevation(t.idx, s, h),
       )
     : undefined;
   const nearest = new Map<number, ReturnType<typeof polylineNearest>>();
@@ -99,7 +99,7 @@ export function buildCatenary(
     }
     return delta;
   };
-  const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
+  const ground = (p: Vec2, track?: number) => heights.railGroundAt(p, track);
   const { contactM, messengerM } = catenaryRule;
   const masts: Box[] = [],
     beams: Box[] = [],
@@ -129,7 +129,9 @@ export function buildCatenary(
   };
   for (const s of lines?.supports ?? []) {
     // Heights from the highest rail the support spans, so every wire passes under its beam.
-    const base = Math.max(...s.drops.map((d) => ground(d.pos) + elevation(d.track, d.s, d.h)));
+    const base = Math.max(
+      ...s.drops.map((d) => ground(d.pos, d.track) + elevation(d.track, d.s, d.h)),
+    );
     const messenger = base + contactM + messengerM;
     const portal = s.kind === 'portal';
     const beamZ = messenger + (portal ? size.beamGapM : size.armGapM);
@@ -153,7 +155,11 @@ export function buildCatenary(
     }
     // Hangers from the beam or arm to the wire at each drop, drawn with the wires as lines.
     for (const d of s.drops) {
-      const z = ground(d.pos) + elevation(d.track, d.s, d.h) + contactM + (portal ? messengerM : 0);
+      const z =
+        ground(d.pos, d.track) +
+        elevation(d.track, d.s, d.h) +
+        contactM +
+        (portal ? messengerM : 0);
       hangers.push(d.pos.x, z, d.pos.y, d.pos.x, beamZ, d.pos.y);
     }
   }
@@ -200,8 +206,8 @@ export function buildCatenary(
         const a = w.points[k - 1]!,
           b = w.points[k]!;
         const length = Math.hypot(b.pos.x - a.pos.x, b.pos.y - a.pos.y);
-        const za = ground(a.pos) + a.h + lift(a.pos, w.tracks) + contactM,
-          zb = ground(b.pos) + b.h + lift(b.pos, w.tracks) + contactM;
+        const za = ground(a.pos, w.tracks[0]) + a.h + lift(a.pos, w.tracks) + contactM,
+          zb = ground(b.pos, w.tracks[0]) + b.h + lift(b.pos, w.tracks) + contactM;
         const k2 = Math.min(1, (length / sag.spanM) ** 2);
         const pieces = Math.max(1, Math.min(4, Math.ceil(length / 15)));
         const point = (f: number, lift: number, drop: number) => [

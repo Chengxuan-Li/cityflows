@@ -251,7 +251,14 @@ export function plainTile(
     const kind = (tag.highway ?? '').replace(/_link$/, '');
     const wide = streets[kind] ? widthOf(tag, kind) : (paths[kind] ?? (rail ? TRACK_M : 0));
     if (!wide || tag.tunnel === 'yes' || tag.indoor === 'yes' || tag.area === 'yes') return [];
-    return [{ nodes, bridge, line, kind, wide, pavement: streets[kind]?.[1], rail }];
+    const pavement = streets[kind]?.[1];
+    return [
+      {
+        ...{ nodes, bridge, line, kind, wide, pavement, rail },
+        layer: Number(tag.layer) || 1,
+        ...(pavement !== undefined && { streetM: wide / 2 + pavement }),
+      },
+    ];
   });
   const decks = shore
     ? decksOf(

@@ -180,8 +180,11 @@ export function* heightParts(city: CompiledCity, source: CityGeometry) {
         roads,
         nodes,
         barriersOf(features).flatMap((b) => b.pieces),
+        source.spansByLayer,
       )
     : undefined;
+  const railSpans =
+    source.spansByLayer && source.terrain && city.rail ? trackSpans(city.rail, terrain) : undefined;
   yield;
   const clearance = profileBridges(city, features, water, roads, nodes, walks, spans);
   yield;
@@ -255,6 +258,11 @@ export function* heightParts(city: CompiledCity, source: CityGeometry) {
     nodes,
     roads,
     terrain,
+    /** What a track's rail heights stand on: the ground, or the line its bridge spans (`trackSpans`). */
+    railGroundAt: (p: Vec2, track?: number): number =>
+      railSpans?.lineAt(p, track) ?? terrain.groundAt(p.x, p.y),
+    /** The network's rail heights as they are over those lines. */
+    overSpans: (rail: RailHeights): RailHeights => railSpans?.over(rail) ?? rail,
     nodeGrades,
     clearance,
     walks,
@@ -830,8 +838,16 @@ export interface BridgeSpans {
   walkProfiles: (RoadProfile | undefined)[];
   walkNodeBase: (number | undefined)[];
   /** The road bridge a point of a walk `widthM` wide (heading `heading`) runs abreast of, and the
-   * station there. */
-  beside: (p: Vec2, widthM: number, heading?: number) => { road: number; s: number } | undefined;
+   * station there. `layer`: the walk's, which the road must have too where the source asks for it
+   * (`CityGeometry.spansByLayer`). */
+  beside: (
+    p: Vec2,
+    widthM: number,
+    heading?: number,
+    layer?: number,
+  ) => { road: number; s: number } | undefined;
+  /** By walk node index, the highest layer of the footbridges there. */
+  walkLayers: readonly number[];
 }
 
 /** The values at a graph's free vertices that are the mean of their neighbours' (weighted by
@@ -925,6 +941,7 @@ export function bridgeSpans(
   roadHeights: RoadHeight[],
   nodeHeights: number[],
   barrierLines: readonly (readonly Vec2[])[] = [],
+  byLayer = false,
 ): BridgeSpans {
   const ground = (p: Vec2) => terrain.groundAt(p.x, p.y);
   const lengthOf = (r: CRoad) => r.stations.at(-1)! - r.stations[0]!;
@@ -1048,12 +1065,12 @@ export function bridgeSpans(
   }
   if (!spanning.length) index.add(0, 0, 0, 0);
   index.finish();
-  const beside = (p: Vec2, widthM: number, heading?: number) => {
+  const beside = (p: Vec2, widthM: number, heading?: number, layer?: number) => {
     let best: { road: number; s: number } | undefined,
       nearestM = Infinity;
     for (const i of index.search(p.x, p.y, p.x, p.y)) {
       const r = spanning[i];
-      if (!r) continue;
+      if (!r || (byLayer && layer !== undefined && layer !== r.grade)) continue;
       const edge = pointInPolygon(p, rings[i]!) ? 0 : nearestOnPolyline(rings[i]!, p).away;
       const near = nearestOnPolyline(r.reference, p);
       const s = near.along - r.stations[0]!;
@@ -1108,6 +1125,9 @@ export function bridgeSpans(
   const levelled = new Set(along.map((l) => l.idx));
   const widest = city.walk.nodes.map(() => 0);
   for (const l of links) for (const n of [l.from, l.to]) widest[n] = Math.max(widest[n]!, l.widthM);
+  const walkLayers = city.walk.nodes.map(() => 0);
+  for (const l of links)
+    for (const n of [l.from, l.to]) walkLayers[n] = Math.max(walkLayers[n]!, l.layer);
   const walkPins = new Map<number, number>();
   const onRoad = new Set<number>();
   for (const l of links)
@@ -1119,7 +1139,7 @@ export function bridgeSpans(
         continue;
       }
       const p = city.walk.nodes[n]!.pos;
-      const b = beside(p, widest[n]!);
+      const b = beside(p, widest[n]!, undefined, walkLayers[n]);
       if (b) {
         walkPins.set(n, roads[b.road]!(b.s));
         onRoad.add(n);
@@ -1154,6 +1174,7 @@ export function bridgeSpans(
         pointAtDistance(l.line, l.cumulative, stations[i]!),
         l.widthM,
         headingAtDistance(l.line, l.cumulative, stations[i]!),
+        l.layer,
       );
       if (!b) continue;
       line[i] = roads[b.road]!(b.s);
@@ -1224,7 +1245,142 @@ export function bridgeSpans(
   }
   const walkNodeBase: BridgeSpans['walkNodeBase'] = city.walk.nodes.map(() => undefined);
   for (const [n, share] of nodeShare) walkNodeBase[n] = walkLevel[n]! * 5 * share;
-  return { terrain, roads, nodes, walks, walkNodes, walkProfiles, walkNodeBase, beside };
+  return {
+    ...{ terrain, roads, nodes, walks, walkNodes, walkProfiles, walkNodeBase, beside },
+    walkLayers,
+  };
+}
+
+/** Beside a track's centre line its bridge's deck reaches so far, metres. */
+const railDeckReachM = 8;
+
+/**
+ * On terrain, the lines the tracks' bridges span, as `bridgeSpans` has them for the roads: without them a
+ * track lies as high over the ground under it as the network has it, down one side of a gorge and up the
+ * other. A structure is every bridge joined through nodes where no other track meets it, straight between
+ * the ground at its ends; it spans where the ground falls `gorgeDepthM` below that line. There the network's
+ * profile counts only by the share of it that the ground lacks where it is deepest (a track's profile is at
+ * its full height over the abutments already, where nothing passes under it), and the ramps that lead up to
+ * it are as much lower.
+ */
+function trackSpans(graph: RailGraph, terrain: Terrain) {
+  const ground = (p: Vec2) => terrain.groundAt(p.x, p.y);
+  const bridges = graph.tracks.filter((t) => trackGrade(t) === 'bridge' && t.lengthM > 0);
+  const isBridge = new Set(bridges.map((t) => t.idx));
+  const abutment = (n: number) => {
+    const { tracks } = graph.nodes[n]!;
+    return tracks.length < 2 || tracks.some((t) => !isBridge.has(t));
+  };
+  const pinned = new Map<number, number>();
+  const group = new UnionFind(graph.tracks.length);
+  for (const t of bridges)
+    for (const n of [t.fromNode, t.toNode])
+      if (abutment(n)) pinned.set(n, ground(graph.nodes[n]!.pos));
+      else for (const other of graph.nodes[n]!.tracks) group.join(other, t.idx);
+  const levels = spanLevels(
+    graph.nodes.length,
+    bridges.map((t) => [t.fromNode, t.toNode, t.lengthM] as const),
+    pinned,
+    (n) => ground(graph.nodes[n]!.pos),
+  );
+  const ends = new Map<number, readonly [number, number]>();
+  const stations = (t: RailGraph['tracks'][number]) => {
+    const count = Math.max(1, Math.ceil(t.lengthM / liftStepM));
+    return Array.from({ length: count + 1 }, (_, i) => (i * t.lengthM) / count);
+  };
+  const lineOf = (t: RailGraph['tracks'][number], s: number) => {
+    const [a, b] = ends.get(t.idx)!;
+    return a + (b - a) * Math.max(0, Math.min(1, s / t.lengthM));
+  };
+  const under = (t: RailGraph['tracks'][number], s: number) =>
+    lineOf(t, s) - ground(pointAtDistance(t.line, t.cumulative, s));
+  const depths = new Map<number, number>();
+  for (const t of bridges) {
+    const [a, b] = [levels[t.fromNode], levels[t.toNode]];
+    if (a === undefined || b === undefined) continue;
+    ends.set(t.idx, [a, b]);
+    const g = group.find(t.idx);
+    depths.set(g, Math.max(depths.get(g) ?? 0, ...stations(t).map((s) => under(t, s))));
+  }
+  const spanning = bridges.filter(
+    (t) => ends.has(t.idx) && depths.get(group.find(t.idx))! >= gorgeDepthM,
+  );
+  const spans = new Set(spanning.map((t) => t.idx));
+
+  const near = graph.tracks.filter((t) => trackGrade(t) !== 'tunnel');
+  const index = new Flatbush(Math.max(1, near.length));
+  for (const t of near) {
+    const b = boxOf(t.line),
+      r = railDeckReachM;
+    index.add(b.minX - r, b.minY - r, b.maxX + r, b.maxY + r);
+  }
+  if (!near.length) index.add(0, 0, 0, 0);
+  index.finish();
+  /** The line of a track's bridge at a place, or without a track that of the nearest one's. */
+  const lineAt = (p: Vec2, track?: number) => {
+    if (track !== undefined && !spans.has(track)) return undefined;
+    let best: { t: RailGraph['tracks'][number]; along: number } | undefined,
+      away = railDeckReachM;
+    if (track === undefined) {
+      for (const i of index.search(p.x, p.y, p.x, p.y)) {
+        const t = near[i];
+        const on = t && nearestOnPolyline(t.line, p);
+        if (on && on.away < away) [best, away] = [{ t, along: on.along }, on.away];
+      }
+      if (!best || !spans.has(best.t.idx)) return undefined;
+    } else {
+      const t = graph.tracks[track]!;
+      best = { t, along: nearestOnPolyline(t.line, p).along };
+    }
+    return lineOf(best.t, best.along);
+  };
+
+  const over = (rail: RailHeights): RailHeights => {
+    if (!spanning.length) return rail;
+    const tops = new Map<number, number>();
+    for (const t of spanning) {
+      const g = group.find(t.idx);
+      tops.set(g, Math.max(tops.get(g) ?? 0, ...rail.profiles[t.idx]!));
+    }
+    const shareOf = (t: number) => {
+      if (!spans.has(t)) return 1;
+      const g = group.find(t);
+      return Math.max(0, 1 - depths.get(g)! / (tops.get(g)! || 1));
+    };
+    // A ramp has the share of the bridge it leads to, and between two it goes from one to the other.
+    const nodes = new Map<number, number>();
+    const heap = new MinHeap();
+    const away = new Map<number, number>();
+    for (const t of bridges)
+      for (const n of [t.fromNode, t.toNode]) {
+        nodes.set(n, Math.max(nodes.get(n) ?? 0, shareOf(t.idx)));
+        if (!away.has(n)) heap.push(n, 0);
+        away.set(n, 0);
+      }
+    for (let n = heap.pop(); n !== undefined; n = heap.pop()) {
+      const d = heap.cost;
+      if (d > away.get(n)!) continue;
+      for (const i of graph.nodes[n]!.tracks) {
+        const t = graph.tracks[i]!;
+        const to = t.fromNode === n ? t.toNode : t.fromNode;
+        if (d + t.lengthM >= (away.get(to) ?? Infinity)) continue;
+        away.set(to, d + t.lengthM);
+        nodes.set(to, nodes.get(n)!);
+        heap.push(to, d + t.lengthM);
+      }
+    }
+    const profiles = graph.tracks.map((t) => {
+      const profile = rail.profiles[t.idx]!;
+      const [a, b] = isBridge.has(t.idx)
+        ? [shareOf(t.idx), shareOf(t.idx)]
+        : [nodes.get(t.fromNode) ?? 1, nodes.get(t.toNode) ?? 1];
+      if ((a === 1 && b === 1) || !profile.some((h) => h > 0)) return profile;
+      const points = profile.length > 1 ? profile : Float64Array.of(profile[0]!, profile[0]!);
+      return points.map((h, i) => (h > 0 ? h * (a + ((b - a) * i) / (points.length - 1)) : h));
+    });
+    return { ...rail, profiles };
+  };
+  return { lineAt, over };
 }
 
 /** Disjoint sets of indices. */
@@ -2601,6 +2757,7 @@ export function profileBridges(
           pos[v]!,
           l.widthM,
           headingAtDistance(l.line, l.cumulative, along),
+          l.layer,
         );
         if (abreast) {
           const h =
@@ -2821,7 +2978,8 @@ export function profileBridges(
       // walks) abreast of a road bridge holds the road's height there, as the deck beside it does.
       if (walkPass && spans)
         for (const [n, v] of walkVertex) {
-          const abreast = pins[v] && spans.beside(city.walk.nodes[n]!.pos, 0);
+          const abreast =
+            pins[v] && spans.beside(city.walk.nodes[n]!.pos, 0, undefined, spans.walkLayers[n]);
           if (!abreast || spans.walkNodes[n] === undefined) continue;
           base[v] = spans.walkNodeBase[n] = Math.max(
             spans.walkNodeBase[n] ?? base[v]!,

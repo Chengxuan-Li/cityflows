@@ -3,6 +3,7 @@ import { buildCity } from '../fixtures/build-city';
 import { compile } from '../network';
 import type { City } from '../schema';
 import { cityHeights, heightAt, roadStation } from './heights';
+import { buildRail, railElevation } from './rail';
 import { walkHeight } from './walk';
 
 // A bridge on terrain spans the line between its abutments, so over a gorge its deck stays at the
@@ -35,7 +36,7 @@ function gorgeTerrain(depthM: number): NonNullable<City['terrain']> {
 
 /** A street on layer 1 from x = -60 to 60 along y = 0 (raised at x = 0), at grade beyond; a footway
  * beside it on its north side and, if asked, a footbridge of its own at y = 150. */
-function gorgeCity(depthM: number | undefined, footbridge = false) {
+function gorgeCity(depthM: number | undefined, footbridge = false, byLayer?: boolean) {
   const { city, node, road, street } = buildCity('Gorge bridge', 557);
   const west = node(-60, 0),
     middle = node(0, 0, 1),
@@ -78,12 +79,41 @@ function gorgeCity(depthM: number | undefined, footbridge = false) {
       [0, 1],
       [60, 0],
     ]);
+  // Over the street a footbridge from further out on the rims, and beside them a track's bridge.
+  if (byLayer !== undefined) {
+    way('over', 0, [
+      [-100, 0],
+      [0, 2],
+      [100, 0],
+    ]);
+    for (const l of Object.values(walk.links)) if (l.id.startsWith('wl:over')) l.layer = 2;
+    const nodes = [-200, -100, 100, 200].map((x, i) => ({
+      ...{ id: `rn:${i}`, pos: { x, y: 80 }, layer: 0, kind: 'plain' as const },
+      provenance: { source: 'osm' as const },
+    }));
+    city.rail = {
+      nodes: Object.fromEntries(nodes.map((n) => [n.id, n])),
+      tracks: Object.fromEntries(
+        [0, 1, 2].map((i) => [
+          `rt:${i}`,
+          {
+            ...{ id: `rt:${i}`, from: `rn:${i}`, to: `rn:${i + 1}`, kind: 'light_rail' as const },
+            line: [nodes[i]!.pos, nodes[i + 1]!.pos],
+            ...(i === 1 ? { bridge: true, layer: 2 } : { layer: 0 }),
+            provenance: { source: 'osm' as const },
+          },
+        ]),
+      ),
+      platforms: {},
+    };
+  }
   city.walk = walk;
   if (depthM !== undefined) city.terrain = gorgeTerrain(depthM);
   const result = compile(city);
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
   const net = result.compiled;
-  const heights = cityHeights(net, city);
+  const source = { ...city, ...(byLayer && { spansByLayer: true }) };
+  const heights = cityHeights(net, source);
   const deck = (x: number) => {
     const r = net.roads.find((r) => {
       const xs = r.reference.map((p) => p.x);
@@ -98,7 +128,12 @@ function gorgeCity(depthM: number | undefined, footbridge = false) {
     })!;
     return walkHeight(net, heights, l)({ x, y }) - 0.14;
   };
-  return { deck, beside: footway(edge + 1.5), alone: footway(150) };
+  const rails = net.rail && buildRail(net, source, heights).heights!;
+  const track = (x: number) => {
+    const t = net.rail!.tracks.find(({ line: [a, b] }) => a!.x <= x && x <= b!.x)!;
+    return railElevation(heights, rails!, t, x - t.line[0]!.x, { x, y: 80 });
+  };
+  return { deck, beside: footway(edge + 1.5), alone: footway(150), over: footway(0), track };
 }
 
 it('spans a road bridge over a gorge between its rims, its footway beside it at its height', () => {
@@ -133,4 +168,18 @@ it('leaves a bridge over ground no lower than its abutments as it was without te
     expect(sloped.deck(x) - (100 + groundOf(x, 0))).toBeCloseTo(flat.deck(x), 1);
     expect(sloped.beside(x) - (100 + groundOf(x, 0))).toBeCloseTo(flat.beside(x), 1);
   }
+});
+
+it('spans a footbridge over a lower bridge and a track over the gorge where the source asks for it', () => {
+  const line = (x: number) => 100 + 0.05 * x;
+  const { deck, over, track } = gorgeCity(20, false, true);
+  for (let x = -95; x <= 95; x += 5) {
+    expect(Math.abs(over(x) - line(x))).toBeLessThan(5.5);
+    expect(Math.abs(track(x) - line(x))).toBeLessThan(0.5);
+    if (Math.abs(x) < 60) expect(Math.abs(deck(x) - line(x))).toBeLessThan(0.5);
+  }
+  // Its ramps are gone with the height that the gorge gives.
+  expect(Math.abs(track(-105) - line(-105))).toBeLessThan(0.5);
+  // As before without: the track goes down into the gorge.
+  expect(gorgeCity(20, false, false).track(0)).toBeLessThan(95);
 });

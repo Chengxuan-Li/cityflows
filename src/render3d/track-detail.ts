@@ -337,7 +337,7 @@ export class TrackDetail3D {
   }
 
   private formation(t: Track, p: Vec2, s: number) {
-    return this.heights.terrain.groundAt(p.x, p.y) + railHeightAt(this.rails, t, s);
+    return this.heights.railGroundAt(p, t.idx) + railHeightAt(this.rails, t, s);
   }
 
   /** Shows the chunks in range, building those not built yet within `budgetMs`. True while some
@@ -413,8 +413,8 @@ export class TrackDetail3D {
     const sleepers: { m: Matrix4; color: number }[] = [];
     const spans = new Map<number, [number, number][]>();
     const color = new Color();
-    const ground = (x: number, y: number) => this.heights.terrain.groundAt(x, y);
     for (const { track: t, s0, s1 } of chunk.pieces) {
+      const ground = (x: number, y: number) => this.heights.railGroundAt({ x, y }, t.idx);
       const kind = kindOf(t);
       const from = positions.length / 3;
       // Stations: the piece's ends and the line's vertices, at most `stepM` apart.

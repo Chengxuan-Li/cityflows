@@ -213,7 +213,25 @@ describe('a bridge over the water of the plain town', () => {
       [40, 14],
     ]);
   });
-  it('is the ground’s where it crosses no water', () => {
+  it('is the ground’s where it crosses no water and no valley', () => {
     expect(decksOf([way(true, 3, 4)], site, 500)).toEqual([]);
+  });
+  it('has a path beside a street on the street’s deck, and not one over it', () => {
+    const at = (node: number) => (node < 10 ? places[node] : { x: places[node - 10]!.x, y: 6 });
+    const ground = ({ x, y }: { x: number; y: number }) =>
+      site.ground({ x }) - (y && x > 0 ? 8 : 0);
+    const street = { ...way(true, 0, 3), layer: 1, streetM: 4 };
+    const heights = (layer: number) =>
+      decksOf([street, { ...way(true, 10, 13), layer }], { ...site, at, ground }, 500)[1]!.line;
+    for (const { x, h } of heights(1)) expect(h).toBeCloseTo(12 + x / 30);
+    expect(heights(2).map(({ h }) => h)).toEqual([10, 6]);
+  });
+  it('goes straight over a valley without water', () => {
+    const dry = {
+      ...{ ...site, isWater: () => false },
+      ground: (p: { x: number }) => site.ground(p) - (Math.abs(p.x) < 20 ? 9 : 0),
+    };
+    const [deck] = decksOf([way(true, 0, 1, 2, 3)], dry, 500);
+    expect(deck!.line.map(({ h }) => +h.toFixed(1))).toEqual([10, 11.3, 12.7, 14]);
   });
 });
