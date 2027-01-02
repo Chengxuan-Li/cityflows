@@ -205,7 +205,7 @@ async function check(path: string | undefined) {
     const why = !glb
       ? `there is no ${file}`
       : wrongWith(model, glb, createHash('sha256').update(new Uint8Array(glb)).digest('hex'));
-    if (glb) glbs.set(entry.history.id, glb);
+    if (glb && !why) glbs.set(entry.history.id, glb);
     if (why) wrong.push(`${entry.history.id}: ${model.file}: ${why}`);
   }
   if (!values.offline) {

@@ -7,6 +7,8 @@ import { eachPart, modelMatrix } from './model';
 import type { Model } from './types';
 
 const FLOAT = 5126;
+/** More corners than any model of a building has: a file that says so is not read through. */
+const MOST = 2_000_000;
 /** The corners of a model as they stand about the middle of its building's box, x east, y south.
  * Undefined where they are packed in a way that is not read here. */
 export function cornersOf(model: Partial<Model>, glb: ArrayBuffer): Vec2[] | undefined {
@@ -19,13 +21,25 @@ export function cornersOf(model: Partial<Model>, glb: ArrayBuffer): Vec2[] | und
     if (!part || sparse || componentType !== FLOAT || binary === undefined)
       throw new Error('packed');
     const start = binary + (part.byteOffset ?? 0) + byteOffset;
+    const stride = part.byteStride ?? 12;
+    // What the file says of itself, before it is gone by.
+    if (
+      ![count, stride, start - binary, byteOffset].every(
+        (n) => Number.isSafeInteger(n) && n >= 0,
+      ) ||
+      stride < 12 ||
+      corners.length + count > MOST ||
+      (count > 0 && start + (count - 1) * stride + 12 > glb.byteLength)
+    )
+      throw new Error('not as it says');
     const whole = at.clone().multiply(here);
     for (let i = 0; i < count; i++) {
-      const from = start + i * (part.byteStride ?? 12);
+      const from = start + i * stride;
       const [x, y, z] = [0, 4, 8].map((k) => view.getFloat32(from + k, true)) as [
         ...[number, number, number],
       ];
       const p = new Vector3(x, y, z).applyMatrix4(whole);
+      if (!Number.isFinite(p.x + p.z)) throw new Error('no place');
       corners.push({ x: p.x, y: p.z });
     }
   });

@@ -270,6 +270,29 @@ describe('where a model stands', () => {
       /does not stand on its building/,
     );
   });
+  it.each([
+    ['byteStride', { byteStride: 0 }, { count: 1e12 }],
+    ['count', {}, { count: 1e12 }],
+    ['count', {}, { count: 0.5 }],
+    ['byteOffset', { byteOffset: -40 }, {}],
+  ])('a file with a wrong %s is not read through', (_, bufferView, accessor) => {
+    const json = JSON.stringify({
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 1, ...accessor }],
+      bufferViews: [bufferView],
+    }).padEnd(600);
+    const bytes = new ArrayBuffer(20 + 600 + 8 + 12);
+    const view = new DataView(bytes);
+    [0x46546c67, 2, bytes.byteLength, 600, 0x4e4f534a].forEach((n, i) =>
+      view.setUint32(4 * i, n, true),
+    );
+    new Uint8Array(bytes).set(new TextEncoder().encode(json), 20);
+    expect(standsOn({}, bytes, outline)).toEqual({
+      look: expect.stringContaining('not checked') as string,
+    });
+  });
   it('a part left out is worth a look', () => {
     const wider = outline.map(({ x, y }) => ({ x: x * 1.3, y: y * 1.3 }));
     expect(standsOn(edit.model, glb, wider)).toEqual({
