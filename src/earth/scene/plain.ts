@@ -6,6 +6,7 @@ import { distance } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import { createGeoReference, lonLatToLocal } from '../../geo/projection';
 import { importContext } from '../../importers/osm/context';
+import { drivableClass } from '../../importers/osm/filter';
 import type { OsmData } from '../../importers/osm/parse';
 import {
   firstVisual,
@@ -237,6 +238,9 @@ export function plainTile(
   const { roofs, details } = roofsOf(context.roofs, features, {
     ...{ region, middleOf, fine, terrain },
     south: lat < 0,
+    streets: osm.way
+      .filter((way) => drivableClass(way))
+      .map(({ nd }) => nd.flatMap((id) => positions.get(id) ?? [])),
   });
   const corners = houses.getAttribute('position')?.count ?? 0;
 

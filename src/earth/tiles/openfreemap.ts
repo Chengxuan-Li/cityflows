@@ -2,8 +2,9 @@
  * Overture's cannot be read. */
 import { VectorTile, type VectorTileLayer } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
+import type { Vec2 } from '../../geo/vec2';
 import type { ContextAreaFeature } from '../../schema/city';
-import { TILE_Z, type TileId } from '../contract';
+import { TILE_Z, type TileFeatures, type TileId } from '../contract';
 import type { CoarseId } from '../page/footprint';
 import { builtSquares, giveFacts, outlinesNear, type Made, type Outlined } from '../types/facts';
 import { heightOf } from './facts';
@@ -103,15 +104,37 @@ function woodsOf(layer: VectorTileLayer | undefined): Wood[] {
   return woods;
 }
 
+/** A tile with the middles of the streets in it, in its frame: with them the builder knows which wall is a
+ * building's front (src/render3d/themes/extras.ts). Nothing draws them: the map does. */
+export type StreetedTile = TileFeatures & { streets?: Vec2[][] };
+
+/** The classes of the streets that the app drives on (src/importers/osm/filter.ts), as OpenMapTiles has
+ * them. */
+const STREETS = new Set([
+  ...['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service'],
+]);
+function streetsOf(layer: VectorTileLayer | undefined): Unit[][] {
+  const streets: Unit[][] = [];
+  for (let i = 0; i < (layer?.length ?? 0); i++) {
+    const feature = layer!.feature(i);
+    const { class: kind, service, brunnel } = feature.properties;
+    if (feature.type !== 2 || !STREETS.has(String(kind)) || brunnel === 'tunnel') continue;
+    if (service === 'driveway' || service === 'parking_aisle') continue;
+    streets.push(...ringsOf(feature));
+  }
+  return streets;
+}
+
 /** A tile's data, each layer read when it is first asked for. */
 function readTile(data: ArrayBuffer) {
   const { layers } = new VectorTile(new PbfReader(new Uint8Array(data)));
-  let outlines: Outline[] | undefined, woods: Wood[] | undefined;
+  let outlines: Outline[] | undefined, woods: Wood[] | undefined, streets: Unit[][] | undefined;
   return {
     outlines: () => (outlines ??= outlinesOf(layers.building)),
     /** The same, also where `outlines` was narrowed to some. */
     all: () => (outlines ??= outlinesOf(layers.building)),
     woods: () => (woods ??= woodsOf(layers.landcover)),
+    streets: () => (streets ??= streetsOf(layers.transportation)),
   };
 }
 type Read = ReturnType<typeof readTile>;
@@ -334,6 +357,15 @@ export class OpenFreeMapTiles {
         steps.map(async ({ dx, dy }) => ({ dx, dy, read: await this.at(tile, dx, dy, signal) })),
       ),
     );
+  }
+
+  /** The middles of the streets of a tile and a little round it, to a decimetre. The same data as the
+   * woods'. */
+  async streets(tile: TileId, signal?: AbortSignal): Promise<Vec2[][]> {
+    const mPerUnit = metresPerUnit(tile);
+    const read = await this.at(tile, 0, 0, signal);
+    const metres = (unit: number) => Math.round((unit - EXTENT / 2) * mPerUnit * 10) / 10;
+    return read.streets().map((line) => line.map(([x, y]) => ({ x: metres(x), y: metres(y) })));
   }
 
   /** The woods of a tile, cut at its edges. */

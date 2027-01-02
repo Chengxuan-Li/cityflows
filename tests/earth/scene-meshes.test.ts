@@ -147,6 +147,21 @@ describe('a tile of the plain town', () => {
     expect(corners(flat.buildings)).toBe(corners(tile.buildings));
     expect(flat.roofs).toEqual({ blocks: [], props: [] });
   });
+  it('has the parts of the types of its houses, also where all are of one shape', () => {
+    // Stacks and balconies are boxes: there is no tank in the town, and no cone.
+    const typed = (type?: string) => ({
+      ...houses,
+      features: houses.features.map((f) =>
+        f.kind === 'area' && f.class === 'building' && type ? { ...f, type } : f,
+      ),
+    });
+    const boxes = (type?: string) =>
+      plainTile(typed(type), streets, rules).roofs.props.reduce(
+        (sum, { shape, colours }) => sum + (shape === 'box' ? colours.length / 3 : 0),
+        0,
+      );
+    expect(boxes('paris-haussmann')).toBeGreaterThan(boxes());
+  });
   it('draws what stands on the roofs round what the camera looks at, less what the piece has', () => {
     const { roofs } = plainTile(houses, streets, rules);
     // The made-up houses have no chimneys.

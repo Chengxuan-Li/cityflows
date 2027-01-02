@@ -18,8 +18,10 @@ import { finishes, roofRegion } from '../../render3d/roof-finish';
 import { rooftopProps } from '../../render3d/rooftops';
 import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
+import { themeExtras, townParts } from '../../render3d/themes/extras';
 import type { BuildTile, TileMesh } from '../contract';
 import { ruledBuildings } from '../rules/apply';
+import type { StreetedTile } from '../tiles/openfreemap';
 import { asDrawn, finishColour, hexOf, kindOf, roofColour, shadeOf, wallColour } from './colour';
 import { trees } from './trees';
 import { looksOf } from './type-looks';
@@ -91,7 +93,7 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
     if (ranges.length) each(ranges, surfaceWriter(geometry, meshes, light, others));
   };
   const props = (group: { children: unknown[] }, standing: boolean) => {
-    for (const mesh of group.children as InstancedMesh[])
+    for (const mesh of (group.children as InstancedMesh[]).filter(({ count }) => count))
       each(
         mesh.userData.sources as SourceRange[],
         instanceWriter(mesh, meshes.roofs, standing, detail === 'full' ? 0 : THIN_M),
@@ -126,6 +128,15 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
     );
   if (detail === 'full')
     props(balconies(context.roofs, middle, EVERYWHERE, region, sun).group, false);
+  // The balcony lines and the parts of building types (docs/building-types.md).
+  if (!light) {
+    const { streets = [] } = tile as StreetedTile;
+    const how =
+      detail === 'full'
+        ? { detailM: EVERYWHERE, typesOnly: true }
+        : { ...townParts, seenOnly: true };
+    props(themeExtras(context.roofs, streets, middle, EVERYWHERE, { region, ...how }).group, false);
+  }
 
   const areas = tile.features.filter((f): f is ContextAreaFeature => f.kind === 'area');
   const made: TileMesh[] = [

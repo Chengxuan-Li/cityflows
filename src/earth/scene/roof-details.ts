@@ -12,6 +12,7 @@ import {
   Mesh,
   MeshLambertMaterial,
 } from 'three';
+import { WedgeGeometry } from '../../render3d/themes/extras';
 import { geometryOf } from './arrays';
 import { fill, type Lie, type Picked } from './instances';
 import {
@@ -59,6 +60,7 @@ export class RoofParts {
       box: meshOf(new BoxGeometry(1, 1, 1)),
       tank: meshOf(new CylinderGeometry(1, 1, 1, 12)),
       cap: meshOf(new ConeGeometry(1, 1, 12)),
+      wedge: meshOf(new WedgeGeometry().translate(0, -0.5, 0)),
     };
   }
 
@@ -109,7 +111,7 @@ export class RoofParts {
     if (reach === focused.reach && (!reach || Math.hypot(x - focused.x, y - focused.y) < MOVED_M))
       return;
     Object.assign(focused, { x, y, reach });
-    const chosen: Record<PropShape, Picked> = { box: [], tank: [], cap: [] };
+    const chosen: Record<PropShape, Picked> = { box: [], tank: [], cap: [], wedge: [] };
     for (const { blocks, props, at } of this.roofings) {
       const away = (u: number, v: number) => Math.hypot(at.x + u * at.k - x, at.y + v * at.k - y);
       for (const block of blocks) {

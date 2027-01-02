@@ -10,7 +10,7 @@ import { Host, Kept, netDefaults, type NetOptions } from './net';
 import type { CoarseId } from '../page/footprint';
 import { Towns } from './coarse';
 import { LandCover } from './cover';
-import { OpenFreeMapTiles, type Built } from './openfreemap';
+import { OpenFreeMapTiles, type Built, type StreetedTile } from './openfreemap';
 import { OVERTURE_RELEASE, OvertureTiles, type LeftOut } from './overture';
 
 export { OVERTURE_RELEASE } from './overture';
@@ -62,7 +62,8 @@ export interface TilesOptions extends Partial<NetOptions> {
   release?: string;
   /** The archive of towns; none if empty. */
   towns?: string;
-  /** Leave out the woods, which cost a request to OpenFreeMap for each tile (default: with them). */
+  /** Leave out the woods and the middles of the streets, which cost a request to OpenFreeMap for each tile
+   * (default: with them). */
   woods?: boolean;
 }
 
@@ -144,7 +145,7 @@ export function createTiles(options: TilesOptions = {}): Tiles {
     return { features, source: 'openfreemap', release: free.release } as const;
   }
 
-  async function load(tile: TileId, signal: AbortSignal): Promise<TileFeatures> {
+  async function load(tile: TileId, signal: AbortSignal): Promise<StreetedTile> {
     // Neighbours, borders and woods would share the line with a quick answer.
     if (firsts.size) {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -154,14 +155,16 @@ export function createTiles(options: TilesOptions = {}): Tiles {
       signal.throwIfAborted();
     }
     const frame = frameOf(tile);
-    const [{ features, source, release }, where, woods] = await Promise.all([
+    const [{ features, source, release }, where, woods, streets] = await Promise.all([
       buildings(tile, 'read', signal),
       orElse<Where>(countries.at(frame.lon, frame.lat, signal), {}, signal),
       withWoods ? orElse(free.woods(tile, signal), [], signal) : [],
+      withWoods ? orElse(free.streets(tile, signal), [], signal) : [],
     ]);
     return {
       ...{ tile, frame, features: [...features, ...woods], ...where, source, release },
       ...shapesFilled(features),
+      ...(streets.length && { streets }),
     };
   }
 

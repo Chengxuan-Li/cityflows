@@ -16,6 +16,8 @@ export interface Made {
   props?: Record<string, Value>;
   /** Outer rings clockwise on the screen, holes the other way. */
   rings: Unit[][];
+  /** They are lines, not areas. */
+  line?: true;
 }
 type Layers = Record<string, Made[]>;
 
@@ -65,8 +67,10 @@ export function vectorTile(layers: Layers, dx = 0, dy = 0): Uint8Array {
         layer.writeVarintField(15, 2);
         layer.writeStringField(1, name);
         layer.writeVarintField(5, EXTENT);
-        for (const { id, props, rings } of features) {
-          const here = rings.map((ring) => cut(ring, dx, dy)).filter((ring) => ring.length > 2);
+        for (const { id, props, rings, line } of features) {
+          const here = line
+            ? rings
+            : rings.map((ring) => cut(ring, dx, dy)).filter((ring) => ring.length > 2);
           if (!here.length) continue;
           const tags = Object.entries({ ...(id && { id }), ...props }).flatMap(([key, value]) => [
             placeIn(keys, key),
@@ -81,13 +85,13 @@ export function vectorTile(layers: Layers, dx = 0, dy = 0): Uint8Array {
               [x, y] = [toX, toY];
               return [...(i ? (i === 1 ? [2 | ((ring.length - 1) << 3)] : []) : [9]), ...move];
             }),
-            15,
+            ...(line ? [] : [15]),
           ]);
           layer.writeMessage(
             2,
             (_, feature) => {
               feature.writePackedVarint(2, tags);
-              feature.writeVarintField(3, 3);
+              feature.writeVarintField(3, line ? 2 : 3);
               feature.writePackedVarint(4, commands);
             },
             null,
@@ -150,7 +154,7 @@ export interface World {
   building_part?: Made[];
   /** Outlines in the units of the z8 tile that holds home. */
   division_area?: Made[];
-  free?: { building?: Made[]; landcover?: Made[] };
+  free?: { building?: Made[]; landcover?: Made[]; transportation?: Made[] };
   /** Tiles round home that hold something (default 2). */
   round?: number;
   home?: { x: number; y: number };

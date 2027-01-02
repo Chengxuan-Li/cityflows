@@ -10,6 +10,7 @@ import {
   OVERTURE_OWN_HOST,
   overtureHost,
 } from '../../src/earth/tiles/overture';
+import type { StreetedTile } from '../../src/earth/tiles/openfreemap';
 import type { Unit } from '../../src/earth/tiles/shapes';
 import type { TypedBuilding } from '../../src/earth/types';
 import type { ContextAreaFeature } from '../../src/schema/city';
@@ -834,6 +835,41 @@ describe('OpenFreeMap', () => {
   };
   const gone: Trouble = (url) =>
     url.includes('overturemaps') ? new Response('', { status: 410 }) : undefined;
+
+  it('gives the middles of the streets that are driven on, from the tile with the woods', async () => {
+    const line = (to: Unit, props: Record<string, string>): Made => ({
+      ...{ rings: [[[2048, 2048], to]], line: true, props },
+    });
+    const world: World = {
+      ...free,
+      free: {
+        ...free.free,
+        transportation: [
+          line([3048, 2048], { class: 'minor' }),
+          line([2048, 1048], { class: 'service', service: 'alley' }),
+          line([2048, 4000], { class: 'service', service: 'driveway' }),
+          line([100, 2048], { class: 'path' }),
+          line([100, 100], { class: 'motorway', brunnel: 'tunnel' }),
+        ],
+      },
+    };
+    const tiles = open(world, undefined, { woods: true });
+    const { streets, frame } = (await at(tiles)) as StreetedTile;
+    const thousand = Math.round((1000 * frame.sideM * 10) / 4096) / 10;
+    expect(streets).toEqual([
+      [
+        { x: 0, y: 0 },
+        { x: thousand, y: 0 },
+      ],
+      [
+        { x: 0, y: 0 },
+        { x: 0, y: -thousand },
+      ],
+    ]);
+    const asked = tiles.seen.asked.filter((url) => url.includes('openfreemap'));
+    expect(new Set(asked).size).toBe(asked.length);
+    expect('streets' in (await at(open(free, undefined, { woods: true })))).toBe(false);
+  });
 
   it('takes over for good when the archive is gone, and says so once', async () => {
     const tiles = open(free, gone);

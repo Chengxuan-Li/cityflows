@@ -2,7 +2,7 @@
  * where the map has none, what stands on roofs (chimneys, dormers, solar panels) and the edges and the
  * plant of flat ones. By the app's own rules and seeds, so that a roof is the same as the full piece comes
  * over it. No DOM: it runs in a worker (plain.ts). */
-import { Material, type InstancedMesh, type Mesh } from 'three';
+import { Material, type Group, type InstancedMesh, type Mesh } from 'three';
 import type { Vec2 } from '../../geo/vec2';
 import { withoutStructureOutlines } from '../../render/structures';
 import type { RoofSource, SourceRange } from '../../render3d/context';
@@ -12,6 +12,7 @@ import { guessedRoofs } from '../../render3d/guessed-roofs';
 import type { RoofRegion } from '../../render3d/roof-finish';
 import { rooftopProps } from '../../render3d/rooftops';
 import type { Terrain } from '../../render3d/terrain';
+import { themeExtras, townParts } from '../../render3d/themes/extras';
 import { worksBuildings } from '../../render3d/water-barriers';
 import type { ContextFeature } from '../../schema/city';
 import { arraysOf, buffersIn, type Arrays } from './arrays';
@@ -28,7 +29,7 @@ export interface RoofBlock {
 /** Which of the app's styles puts them there: those that guess roofs, on the roofs that stay flat, or the
  * one that leaves all roofs as they are mapped. */
 export type PropKit = 'guessed' | 'mapped';
-/** Boxes, tanks and their caps on flat roofs: a matrix, a colour and the middle of the building each. */
+/** Boxes, tanks and their caps on flat roofs, and the slopes of outside stairs: a matrix, a colour and the middle of the building each. */
 export interface RoofProps {
   kit: PropKit;
   shape: PropShape;
@@ -36,7 +37,7 @@ export interface RoofProps {
   colours: Float32Array;
   middles: Float32Array;
 }
-export const propShapes = ['box', 'tank', 'cap'] as const;
+export const propShapes = ['box', 'tank', 'cap', 'wedge'] as const;
 export type PropShape = (typeof propShapes)[number];
 
 export interface RoofDetails {
@@ -59,6 +60,8 @@ export function roofsOf(
     middleOf: MiddleOf;
     /** What the buildings stand on, where the ground has its heights. */
     terrain?: Terrain | undefined;
+    /** The middles of the streets, for the fronts of the buildings. */
+    streets: readonly (readonly Vec2[])[];
   },
 ): { roofs?: { arrays: Arrays; ranges: readonly SourceRange[] }; details: RoofDetails } {
   const { region, fine, middleOf, terrain } = how;
@@ -74,25 +77,31 @@ export function roofsOf(
     kit: PropKit,
     on: ContextFeature[],
     model?: Parameters<typeof rooftopProps>[5],
-  ): RoofProps[] => {
-    const { group } = rooftopProps(
-      fine ? withoutStructureOutlines(on, features) : [],
-      (rings) => (terrain ? buildingBase(rings, terrain) : 0),
-      ...([here, Infinity, false, model] as const),
+  ): RoofProps[] =>
+    listed(
+      kit,
+      rooftopProps(
+        fine ? withoutStructureOutlines(on, features) : [],
+        (rings) => (terrain ? buildingBase(rings, terrain) : 0),
+        ...([here, Infinity, false, model] as const),
+      ).group,
     );
-    return (group.children as InstancedMesh[]).map((mesh) => {
-      const { count } = mesh;
-      const middles = new Float32Array(2 * count);
-      for (const { ref, start, count } of mesh.userData.sources as SourceRange[])
-        for (let i = start; i < start + count; i++) middles.set(middleOf(ref), 2 * i);
-      return {
-        ...{ kit, shape: shapeOf(mesh) },
-        matrices: mesh.instanceMatrix.array as Float32Array,
-        colours: mesh.instanceColor!.array as Float32Array,
-        middles,
-      };
-    });
-  };
+  const listed = (kit: PropKit, group: Group): RoofProps[] =>
+    // One without copies has no colours either.
+    (group.children as InstancedMesh[])
+      .filter(({ count }) => count)
+      .map((mesh) => {
+        const { count } = mesh;
+        const middles = new Float32Array(2 * count);
+        for (const { ref, start, count } of mesh.userData.sources as SourceRange[])
+          for (let i = start; i < start + count; i++) middles.set(middleOf(ref), 2 * i);
+        return {
+          ...{ kit, shape: shapeOf(mesh) },
+          matrices: mesh.instanceMatrix.array as Float32Array,
+          colours: mesh.instanceColor!.array as Float32Array,
+          middles,
+        };
+      });
   const details: RoofDetails = {
     blocks: [],
     props: [
@@ -100,6 +109,13 @@ export function roofsOf(
         ...{ region, sun, roofs: guessed.roofInfo, kitsM: Infinity },
       }),
       ...propsOf('mapped', works),
+      // The balcony lines and the parts of building types, as the page's own tiles have them at `town`.
+      ...listed(
+        'guessed',
+        themeExtras(fine ? sources : [], how.streets, here, Infinity, {
+          ...{ region, ...townParts },
+        }).group,
+      ),
     ],
   };
   const mesh = guessed.group.children[0] as Mesh | undefined;
@@ -129,8 +145,10 @@ export function roofsOf(
 }
 type MiddleOf = (ref: string | undefined) => readonly [number, number];
 
-const shapeOf = ({ geometry: { type } }: InstancedMesh): PropShape =>
-  type === 'BoxGeometry' ? 'box' : type === 'ConeGeometry' ? 'cap' : 'tank';
+const shapes: Record<string, PropShape> = {
+  ...{ BoxGeometry: 'box', ConeGeometry: 'cap', WedgeGeometry: 'wedge' },
+};
+const shapeOf = ({ geometry: { type } }: InstancedMesh): PropShape => shapes[type] ?? 'tank';
 
 function cutRange({ ref, start, count }: SourceRange, from: number, to: number): SourceRange[] {
   const a = Math.max(start, from),
