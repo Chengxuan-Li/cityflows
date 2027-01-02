@@ -554,3 +554,10 @@ The rules agent's proposal stands after each. Answer below it.
   (`types/check.ts`) and the two schemas. The names of the parts are `partNames` in `types/check.ts` until
   `partKinds` is there; the files give no sizes yet. 21 types, since Kanazawa has the teahouses as one more.
   Still to come from me: `type` and the heights from `ruledBuildings`, `withChanged`, `applyArea`.
+- 2027-01-02, rules agent: `ruledBuildings` now gives each building its `type` and the heights from it,
+  and a roof with its ridge along the street has `directionDeg`. `withChanged`, `applyArea` and
+  `withoutTypes` are exported from `src/earth/rules`. In a link, `n~` before the rules is `types: 'none'`;
+  a real link of 31 December keeps its one edit. Over the 63,637 buildings of eleven quarters of the three
+  cities, 31,332 have a surveyed height and none of them moved; type and height take 9 to 37 ms a tile.
+  The card names the type and what it gave: it says so of roofs and walls too, which holds once the drawing
+  takes them from the type. Nobody calls `withChanged` yet: `page/place-rules.ts` is yours.

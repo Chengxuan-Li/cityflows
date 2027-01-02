@@ -51,6 +51,7 @@ export function linesOf(said: Explained, building: ContextAreaFeature, ruleName:
   const { sources = {}, roof } = building;
   /** A value without a source of its own has the building's. */
   const from = (how: From, ...fields: AreaSourced[]) => {
+    if (how === 'type') return `type: ${said.type?.name}`;
     if (how !== 'mapped') return how === 'rule' ? `rule: ${ruleName}` : 'generated';
     const source = [...fields, 'rings' as const].map((field) => sources[field]?.source);
     const first = source.find(Boolean);
@@ -69,6 +70,7 @@ export function linesOf(said: Explained, building: ContextAreaFeature, ruleName:
   });
   const flat = roofShape.value === 'flat';
   return [
+    ...(said.type ? [{ name: 'Type', value: said.type.name, from: 'guessed from the map' }] : []),
     {
       name: 'Height',
       ...(heightM.value !== undefined && { value: metres(heightM.value) }),

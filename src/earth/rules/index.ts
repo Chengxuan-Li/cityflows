@@ -2,14 +2,15 @@ import { maker } from './credit';
 import { hashText } from '../../geo/seed';
 import { roofOrder } from '../../render3d/building-look';
 import type { RuleName, Rules } from '../contract';
+import { ruleNames } from './edit';
 
 export { validateRules, limits, type Validated } from './validate';
-export { applyEdit, validateEdit, type ValidatedEdit } from './edit';
+export { applyArea, applyEdit, validateEdit, type ValidatedEdit } from './edit';
 export { encodeRules, decodeRules } from './link';
 export { agentPrompt, type Mapped, type Spot } from './agent';
 
 /** What a set of rules draws, without who made it. */
-export type RuleValues = Pick<Rules, RuleName>;
+export type RuleValues = Pick<Rules, RuleName | 'types'>;
 
 /** The values in one text: the same for two sets that draw the same. */
 export function valuesOf(rules: RuleValues): string {
@@ -23,6 +24,7 @@ export function valuesOf(rules: RuleValues): string {
     ),
     rules.roofPitchDeg,
     ...[rules.roofColours, rules.flatRoofColours, rules.wallColours].map(colours),
+    ...(rules.types ? [rules.types] : []),
   ]);
 }
 
@@ -40,6 +42,27 @@ export const named = (rules: Omit<Rules, 'version'>): Rules => ({
   ...rules,
   version: versionOf(rules),
 });
+
+/** The rules without the types of buildings (docs/building-types.md): the picture before them. */
+export const withoutTypes = (rules: Rules): Rules => named({ ...rules, types: 'none' });
+
+/** The rules with `changed` filled in: those that draw otherwise than the region's own. */
+export function withChanged(rules: Rules, regional: Rules): Rules {
+  // What blocks and flat roofs are drawn with where they have no rule of their own.
+  const whole = ({ apartmentHeightM, apartmentRoofShapes, flatRoofColours, ...own }: Rules) => ({
+    ...own,
+    apartmentHeightM: apartmentHeightM ?? own.defaultHeightM,
+    apartmentRoofShapes: apartmentRoofShapes ?? own.roofShapes,
+    flatRoofColours: flatRoofColours ?? own.roofColours,
+  });
+  const [mine, theirs] = [whole(rules), whole(regional)];
+  const changed = ruleNames.filter(
+    (key) => valuesOf({ ...theirs, [key]: mine[key] }) !== valuesOf(theirs),
+  );
+  const next = { ...rules, changed };
+  if (!changed.length) delete (next as Rules).changed;
+  return next;
+}
 
 /** The app's own look: every choice left to the generators. */
 export const current: Rules = named({

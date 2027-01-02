@@ -1,6 +1,6 @@
 import { roofOrder } from '../../render3d/building-look';
 import type { RuleColour, Rules } from '../contract';
-import { current, plain } from './index';
+import { current, named, plain, withoutTypes } from './index';
 import { packTerms } from './credit';
 import { applyEdit, validateEdit } from './edit';
 import { asRegional, asVisitors, isRegional } from './origin';
@@ -25,6 +25,7 @@ const readShares = (text: string) =>
       amount(share),
     ]),
   );
+const NO_TYPES = 'n~';
 const write = (text = '') => encodeURIComponent(text).replace(/[~!'()*]/g, hexed);
 const hexed = (c: string) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`;
 const colours = (list: readonly RuleColour[] = []) =>
@@ -46,8 +47,11 @@ export const encodeValues = (rules: Rules) =>
   ].join('~');
 
 /** The rules as a short text for a link's address (letters, digits and `-_.~*%` only): `p` and its
- * name for a regional set as it is, `r` and the texts for any other. */
+ * name for a regional set as it is, `r` and the texts for any other; an `n` before it where buildings
+ * are to have no types. What a visitor changed is never written: it follows from the region's set. */
 export function encodeRules(rules: Rules): string {
+  const { types, ...typed } = rules;
+  if (types) return `${NO_TYPES}${encodeRules(named(typed))}`;
   for (const known of [current, plain])
     if (rules.version === known.version && rules.name === known.name) return known.name;
   const terms = Object.entries(packTerms) as [keyof typeof packTerms, string][];
@@ -61,7 +65,9 @@ export function encodeRules(rules: Rules): string {
  * view and the light alone, and of the rules the values. */
 export function linkForEdit(link: string, rules: Rules): string {
   const text = encodeRules(rules);
-  const bare = text.startsWith('r~') ? `r~${encodeValues(rules)}`.replace(/~+$/, '') : text;
+  const before = rules.types ? NO_TYPES : '';
+  const own = text.startsWith(`${before}r~`);
+  const bare = own ? `${before}r~${encodeValues(rules)}`.replace(/~+$/, '') : text;
   const { origin, pathname, hash } = new URL(link);
   const fields = hash.slice(1).split('&');
   const ours = fields.filter((field) =>
@@ -86,6 +92,10 @@ export function decodeRules(text: string): Rules | null {
  * regional set to the last value comes back with the library's credit, whatever the text says of
  * itself; all others are a visitor's (`validateRules`), with the author the link gives. */
 function decodeWhole(text: string): Rules | null {
+  if (text.startsWith(NO_TYPES)) {
+    const rules = text.length > MOST ? null : decodeWhole(text.slice(NO_TYPES.length));
+    return rules && !rules.types ? withoutTypes(rules) : null;
+  }
   if (text === current.name) return current;
   if (text === plain.name) return plain;
   if (text.length > MOST) return null;

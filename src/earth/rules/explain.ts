@@ -21,10 +21,12 @@ import { buildingSeed } from '../../render/lighting';
 import { tagTopM } from '../../render3d/roofs';
 import type { ContextAreaFeature } from '../../schema/city';
 import type { RuleName, RuleReason, Rules, TileFeatures } from '../contract';
+import { typeOf } from '../types';
 import { ruledBuildings } from './apply';
 
-/** Where a value that is drawn comes from: the map, the rules, or the generator's own guess. */
-export type From = 'mapped' | 'rule' | 'generator';
+/** Where a value that is drawn comes from: the map, the rules, the type of the building, or the
+ * generator's own guess. */
+export type From = 'mapped' | 'rule' | 'type' | 'generator';
 export interface Said<T> {
   /** Absent where the generator chooses: it looks at the neighbours too. */
   value?: T;
@@ -34,7 +36,7 @@ export interface Said<T> {
 /** Who decided a value, the first of these layers that had one (src/earth/places), and why. The words
  * are of whoever made the entry or the edit. */
 export interface By extends RuleReason {
-  layer: 'correction' | 'mapped' | 'exception' | 'area' | 'region' | 'generator';
+  layer: 'correction' | 'mapped' | 'exception' | 'area' | 'type' | 'region' | 'generator';
   author?: string;
 }
 export type ExplainedValue = 'heightM' | 'roofShape' | 'roofPitchDeg' | 'roofColour' | 'wallColour';
@@ -47,6 +49,8 @@ export interface Explained {
   roofPitchDeg: Said<number>;
   roofColour: Said<string>;
   wallColour: Said<string>;
+  /** The type it was given, where its place has types (src/earth/types). */
+  type?: { id: string; name: string };
   /** The rules it was drawn by: their name, and the library's credit where they are or were made from
    * a regional set here. Rules from a file or a link have no credit (origin.ts). */
   rules: Pick<Rules, 'name' | 'credit'>;
@@ -86,6 +90,15 @@ export function explainBuilding(
     ...{ heightM: own, roofShape: own, roofPitchDeg: own, roofColour: own, wallColour: own },
     rules: { name: rules.name, ...(rules.credit && { credit: rules.credit }) },
   };
+  const type = typeOf(drawn[0]!);
+  if (type) said.type = { id: type.id, name: type.name };
+  /** What neither the map nor a changed rule gave is its type's. */
+  const byType = <T>(one: Said<T>, rule: RuleName): Said<T> => {
+    if (!type || one.from === 'mapped' || rules.changed?.includes(rule)) return one;
+    const { value } = one;
+    const { author } = type;
+    return { ...(value !== undefined && { value }), from: 'type', by: { layer: 'type', author } };
+  };
   /** With who decided each value, where someone other than the map and the rules did. */
   const told = (flat: boolean): Explained => {
     const by = <T>(value: ExplainedValue, one: Said<T>): Said<T> => ({
@@ -98,6 +111,7 @@ export function explainBuilding(
       roofPitchDeg: by('roofPitchDeg', said.roofPitchDeg),
       roofColour: by('roofColour', said.roofColour),
       wallColour: by('wallColour', said.wallColour),
+      ...(said.type && { type: said.type }),
       rules: said.rules,
     };
   };
@@ -150,5 +164,17 @@ export function explainBuilding(
     said.wallColour = { ...(piece.colour && { value: piece.colour }), ...map };
   else if (wall !== undefined && Math.floor(source.kind ?? 0) === facadeKinds.plain)
     said.wallColour = byRule(hex(wall), 'wallColours');
+  if (type) {
+    const flat = shape === 'flat';
+    said.heightM = byType(said.heightM, block ? 'apartmentHeightM' : 'defaultHeightM');
+    if (said.heightM.from === 'type') said.heightM.value = tagTopM(piece);
+    said.roofShape = byType(
+      { ...said.roofShape, value: shape },
+      block ? 'apartmentRoofShapes' : 'roofShapes',
+    );
+    said.roofPitchDeg = byType(said.roofPitchDeg, 'roofPitchDeg');
+    said.roofColour = byType(said.roofColour, flat ? 'flatRoofColours' : 'roofColours');
+    said.wallColour = byType(said.wallColour, 'wallColours');
+  }
   return told(shape === 'flat');
 }

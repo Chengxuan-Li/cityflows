@@ -9,6 +9,8 @@ const own: Required<RuleValues> = {
   ...{ roofShapes: {}, apartmentRoofShapes: {}, roofPitchDeg: 0 },
   ...{ roofColours: [], flatRoofColours: [], wallColours: [] },
 };
+/** The rules there are. */
+export const ruleNames = Object.keys(own) as RuleName[];
 const isRule = (key: unknown): key is RuleName =>
   typeof key === 'string' && Object.hasOwn(own, key);
 
@@ -35,6 +37,20 @@ export function applyEdit(rules: Rules, { set = {}, clear = [], why, evidence }:
   if (Object.keys(reasons).length) values.reasons = reasons;
   const next = named(values);
   return next.version === rules.version ? next : { ...next, name: changedName(rules.name) };
+}
+
+/** The rules with an area's edit made to them, but not to what the visitor changed, which goes before it.
+ * Both go before the type of a building, so the area's stand in `changed` too. */
+export function applyArea(rules: Rules, { set = {}, clear = [], ...words }: RuleEdit): Rules {
+  const held = new Set(rules.changed);
+  const free = {
+    set: Object.fromEntries(Object.entries(set).filter(([key]) => !held.has(key as RuleName))),
+    clear: clear.filter((key) => !held.has(key)),
+  };
+  const names = [...(Object.keys(free.set) as RuleName[]), ...free.clear];
+  if (!names.length) return rules;
+  const next = applyEdit(rules, { ...free, ...words });
+  return { ...next, changed: [...held, ...names] };
 }
 
 export type ValidatedEdit = { ok: true; edit: RuleEdit } | { ok: false; errors: string[] };
