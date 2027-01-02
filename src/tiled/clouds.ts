@@ -1180,12 +1180,11 @@ export function createTiledClouds(
     shadowStrength = 0;
   /** When the march's program was first linked, ms (null: not yet): the clouds fade in from it. */
   let linkedMs: number | null = null;
-  /** Whether the clouds' own programs (the field's bake, the march) may start compiling, and
-   * their thresholds be worked out: once the drawn style's programs have (StylePass.whenReady).
-   * Started with the page they competed with the scene's programs and first tiles (the A2 cold
-   * load's first ground drew some 0.35 s later). */
-  let compileStarted = false,
-    mayCompile = false;
+  /** Whether the clouds may start loading: the field's bake, the march's program (compiled in the
+   * background, `passReady`) and the thresholds (some 0.2 s of the main thread). The owner's rule
+   * (TASK-744): the clouds load after the geometry, so the view calls `allow` once its first
+   * buildings draw and its own tiles are all shown (view3d.ts); they fade in when ready. */
+  let mayCompile = false;
   /** Whether the layers' thresholds are set (`ranges`), and the settings they wait for. */
   let ranged = false,
     pendingRanges: VisualSettings | null = null;
@@ -1417,6 +1416,10 @@ export function createTiledClouds(
         ranged ? shadowStrength * opacity : 0,
       );
     },
+    /** The view's geometry is in: the clouds may load (`mayCompile`). */
+    allow() {
+      mayCompile = true;
+    },
     /** TASK-581: the layers' opacity, 0 to 1 (a weather switch fades them out and in). */
     set opacity(value: number) {
       opacity = value;
@@ -1429,10 +1432,6 @@ export function createTiledClouds(
     /** Before drawing: the camera's target and its distance to it. */
     frame(_target: Vector3, distance: number) {
       if (!on || !layers.length || !weather) return;
-      if (!compileStarted) {
-        compileStarted = true;
-        void styles.whenReady().then(() => (mayCompile = true));
-      }
       if (mayCompile && !ranged) ranges();
       if (!baked && mayCompile) bakeField();
       move();
