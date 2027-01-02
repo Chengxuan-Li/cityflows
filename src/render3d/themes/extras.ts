@@ -255,7 +255,8 @@ function wallsOf(
 
 /** A continuous balcony along each street wall on the storeys `lines` names: a stone slab on
  * consoles, an iron railing (a handrail, a bottom rail, uprights every 0.3 m; beyond
- * `themeDetailM` a dark screen in their place), stopping 0.25 m short of the wall's ends. */
+ * `themeDetailM` a dark screen in their place, none at the ends), stopping 0.25 m short of the wall's
+ * ends. */
 function balconyLines(
   b: ThemedBuilding,
   lines: NonNullable<NonNullable<Theme['facade']>['balconyLines']>,
@@ -327,9 +328,28 @@ function balconyLines(
             lines.rail,
           );
         }
+      // Its ends have the same railing: a plate there is a black box to whoever looks along the street.
       for (const u of [u0 + 0.03, u1 - 0.03]) {
-        const p = kit.at(wall, u, d / 2);
-        kit.box(p.x, y, p.y, wall.angle, { along: 0.04, up: 0.98, across: d }, lines.rail);
+        const side = kit.at(wall, u, d / 2),
+          post = kit.at(wall, u, d - 0.03);
+        for (const [up, size] of [
+          [0.92, { along: 0.06, up: 0.06, across: d }],
+          [0.04, { along: 0.04, up: 0.05, across: d }],
+        ] as const)
+          kit.box(side.x, y + up, side.y, wall.angle, size, lines.rail);
+        kit.box(post.x, y, post.y, wall.angle, { along: 0.04, up: 0.98, across: 0.04 }, lines.rail);
+        if (b.distanceM > themeDetailM) continue;
+        for (let out = d - 0.33; out > 0.05; out -= 0.3) {
+          const p = kit.at(wall, u, out);
+          kit.box(
+            p.x,
+            y + 0.09,
+            p.y,
+            wall.angle,
+            { along: 0.025, up: 0.83, across: 0.025 },
+            lines.rail,
+          );
+        }
       }
     }
   }
