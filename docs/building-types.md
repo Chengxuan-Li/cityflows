@@ -1,6 +1,7 @@
 # Building types on the Earth page: the contract
 
-Status: **agreed on 2027-01-02. Code may start.**
+Status: **change proposed on 2027-01-02 after the owner's review. The globe agent checks it; until
+`contract agreed:` nobody writes code that rests on a changed part** (they are named in the Log).
 
 Two agents work on this: the **rules agent** (types as data, which building gets which type, the
 agent prompt) and the **globe agent** (drawing). They settle the contract in this file and nowhere
@@ -34,14 +35,14 @@ buildings in a tile; "touches" and "width" are of those over 40 m².
   height and floors make it better where they are known.
 - Age is not in the tiles at all.
 - Wall colour and material are missing nearly everywhere; only in Midtown do 6-8 % have them.
-- Outlines of an old town are not mapped as such. A place's file brings its own.
+- Outlines of an old town are not mapped as such. A place file brings its own.
 
 ## How a building gets its type
 
 ```
 tile reader          facts of each building, measured once in the tile's own frame
    |
-ruledBuildings       chooses the type, and sets the height where none is surveyed
+ruledBuildings       chooses the type (its id), and sets the height where none is surveyed
    |                 (both views call it: build/index.ts, scene/plain.ts, scene/piece.ts)
 buildContext etc.    draws the building by its type
 ```
@@ -51,6 +52,10 @@ buildContext etc.    draws the building by its type
 1. the building's `ref`, for its seed (`buildingSeed`);
 2. its own facts;
 3. its own position. Which place's types apply is decided for each building, not for each tile or view.
+
+What is stored on a building is the **id** of its type, never its row in the shader's table: the rows will
+be given out differently later. Only `src/render3d` turns an id into a row, when it builds a mesh, and no
+row leaves it.
 
 Facts must be measured in the reader and nowhere later: the detailed scene turns the outlines into
 another frame, at a slightly different scale, and a building near a limit would change its type.
@@ -71,6 +76,8 @@ interface BuildingFacts {
   fills: number;
   /** How much of its outline stands against other buildings, 0 to 1. */
   touches: number;
+  /** How the walls that do run: a compass bearing, 0 to 180. Absent where there are none. */
+  sidesDeg?: number;
   /** How much of the ground round it is built on, 0 to 1. */
   built: number;
   /** Its middle, degrees. */
@@ -79,41 +86,30 @@ interface BuildingFacts {
 }
 ```
 
-## A type is data
+## The look and the choice are two kinds of file
 
-One file for each place, `src/earth/types/places/<place>.json`. The page finds the files by itself, so a
-contributor adds a file or a type and changes no code. A test reads every file and says what is wrong
-with it in plain words.
+- **The library**, `src/earth/types/library/<id>.json`: one file for each type, which says how it looks. It
+  knows nothing of any place.
+- **The place files**, `src/earth/types/places/<place>.json`: which types of the library a place uses, which
+  buildings get each, and how common it is. Two places can use one type without a copy.
+
+The page finds both by itself, so a contributor adds files and changes no code. A test reads every file and
+says what is wrong with it in plain words.
 
 ```ts
-interface PlaceTypes {
-  name: string;
-  /** Where these types are used: a ring of [lon, lat]. */
-  outline: [number, number][];
-  /** Smaller areas that `where.inside` may name, such as an old town, and where each is known from. */
-  areas?: Record<string, { ring: [number, number][]; source: string }>;
-  /** 4 to 8. The first whose `where` is empty is for all that fits no other. */
-  types: BuildingType[];
-}
-
+/** A file of the library. */
 interface BuildingType {
-  /** Unique over all files, such as `nyc-brownstone`. */
+  /** The file's name, without `.json`: such as `nyc-brownstone`. Never changed once it is in `main`. */
   id: string;
   name: string;
+  /** Who is to be credited; of an agent, the exact model too. */
+  author: string;
   /** Where its look is known from. */
   source: string;
+  licence: string;
   /** One of the 14 themes, whose look it starts from; `facade`, `roof` and `parts` then hold only what
    * is different. */
   like?: BuildingTheme;
-
-  // The choice: the rules agent's code reads these.
-  where: Where;
-  /** How common it is among the types that fit a building equally well. */
-  share: number;
-  /** Floors over the ground where neither height nor floors are mapped, with their shares. */
-  floors: [number, number][];
-
-  // The look: the globe agent's code reads these.
   facade: ThemeFacade;
   /** `ridge: 'street'`: it runs towards the walls that touch a neighbour. */
   roof: ThemeRoof & {
@@ -122,9 +118,35 @@ interface BuildingType {
     ridge?: 'street';
   };
   parts: Part[];
+  /** Floors over the ground where neither height nor floors are mapped, with their shares. */
+  floors: [number, number][];
 }
 
-/** All that are given must hold. A fact that the map does not have rules nothing out. */
+/** A place file. */
+interface PlaceTypes {
+  name: string;
+  /** What ground it is for. Now an outline alone; `{ country: 'FR' }` and `{ region: 'US-NY' }` come later
+   * as other forms of the same field. Until then the reader says that it does not know them yet. */
+  at: { outline: [lon: number, lat: number][] };
+  /** Smaller areas that `inside` may name, such as an old town, and where each is known from. */
+  areas?: Record<string, { outline: [lon: number, lat: number][]; source: string }>;
+  /** 4 to 8. Exactly one has neither `where` nor `required`: the type for all that fits no other. */
+  types: PlaceType[];
+}
+interface PlaceType {
+  /** The id of a type of the library. */
+  type: string;
+  /** All of these must hold. A fact that is not known passes. */
+  where?: Where;
+  /** At least one of these must hold, and all of its facts must be known. */
+  required?: Where[];
+  /** How common it is among the types that fit the same building. */
+  share: number;
+  /** In place of the type's own floors. */
+  floors?: [number, number][];
+}
+
+/** All that are given must hold. */
 interface Where {
   use?: string[];
   areaM2?: Range;
@@ -137,8 +159,34 @@ interface Where {
   floors?: Range;
   inside?: string[];
 }
+/** Both ends count as within; `null` is open. */
 type Range = [from: number | null, to: number | null];
 ```
+
+- In a file, colours are `"#rrggbb"`, as in a rules file, and are converted on reading.
+- With `like`, objects are merged field by field at every depth, a list replaces the whole list, and `null`
+  takes an optional field away. Without `like`, the facade and the roof must be whole.
+- `typeOf` and `allTypes` give types with all of that done, sorted by id.
+- Each of the two formats is also a JSON Schema, `src/earth/types/type.schema.json` and
+  `place.schema.json`, with one small example each.
+
+### A missing fact makes nothing unusual
+
+A tower is unusual, so it must not be chosen because nothing is known. `required` is for that:
+
+```json
+{
+  "type": "nyc-glass-tower",
+  "where": { "heightM": [60, null] },
+  "required": [{ "heightM": [60, null] }, { "areaM2": [2500, null], "inside": ["midtown"] }],
+  "share": 2
+}
+```
+
+A known height of 60 m meets it. Of unknown height, only a building of 2,500 m² in Midtown does. One that is
+known to be 12 m high fails at `where`, however large it is. The reader refuses a place file in which a type
+without `required` could make a building of unknown height taller than 10 floors, or has a `where` that only
+buildings over 30 m or 10 floors can meet.
 
 `ThemeFacade` and `ThemeRoof` stay as they are in `src/render3d/themes`: they are plain data already.
 What is not data there are the `extras` functions. They become named parts with numbers:
@@ -158,18 +206,88 @@ type Part = { kind: PartKind; share: number; colour?: Rgb; [size: string]: unkno
 | `lattice` and deep eaves | `machiya` has the lattice | Kanazawa |
 | `snow-guards` (rows on the roof) | new, only if cheap | Kanazawa |
 
-In a file, colours are `"#rrggbb"`. With `like`, objects are merged field by field at every depth, a list
-replaces the whole list, and `null` takes an optional field away. Without `like`, the facade and the roof
-must be whole. `typeOf` and `allTypes` give types with all of that done, the files sorted by name and the
-types in the order of their file. The format is also a JSON Schema beside the files,
-`src/earth/types/place-types.schema.json`, with one small example.
-
 An unknown `kind` is an error in the file's test, not on the page: the page leaves it out.
+
+## How a type is chosen
+
+For each building that is a house, a block or of unknown use; churches, halls, works, sheds and the like get
+no type and stay as they are.
+
+1. **Named.** If an accepted entry names a type for the building (`type`, see "Who wins"), it has that one.
+   An id that the library does not have counts as none.
+2. **The place.** The place file in whose outline the building's middle lies. If there are several, the one
+   with the smallest outline; if none, or if the building has no facts, it gets no type. (Later: an outline goes before a region's
+   code, and that before a country's.)
+3. **Facts.** Those of the reader, `use` as mapped, and height and floors as mapped. A height that a machine
+   worked out counts as known, since the building is drawn at it. Where only one of height and floors is
+   known, the other follows at 3.2 m a floor, rounded to a whole floor. This is for the choice alone.
+4. **Which types fit.** Those whose `where` has no condition that a known fact breaks, and of whose
+   `required`, where there is one, at least one entry holds wholly on known facts.
+5. **Equally well.** All types that fit, fit equally well. There are no points for more or narrower
+   conditions, so nobody wins by writing more of them, and a fact that is missing only leaves more types
+   in. Whoever wants one type to go before another gives them conditions that do not overlap.
+6. **None fits:** the type without conditions. It is not among the others in 4.
+7. **The seed picks.** With `s = buildingSeed(building)`, each type that fits draws
+   `u = stream('type ' + id)(s)`, a number from 0 to 1, and the one with the least `-ln(u) / share` is
+   chosen; if two are equal, the first by id. So a type is chosen as often as its share among those that
+   fit. Each type draws for itself, so the order in the file means nothing, and a type that is added later
+   takes some buildings for itself and changes no others.
+8. **Floors**, where neither height nor floors are mapped: the type's list (the place's, where it gives one),
+   read with `stream('type floors')(s)` along the shares.
+
+### Three worked examples
+
+Real buildings. The types and numbers are only part of a place's list, and will still change.
+
+**1. Paris, nothing known:** `overture:building/29a2e566-77cc-4f4c-99b7-85c1dabe9f78`, 208 m², 12.5 by 26.5 m,
+touches 0.65, built 0.61; no use, no height, no floors. Seed 10126196.
+
+| Type | Conditions | Fits | Share | `u` | `-ln(u) / share` |
+| --- | --- | --- | --- | --- | --- |
+| `paris-haussmann` | `areaM2` 120-1500, `touches` from 0.25, `floors` 5-8 | yes, floors unknown | 5 | 0.096 | **0.469** |
+| `paris-faubourg` | `areaM2` 40-600, `touches` from 0.2, `floors` 2-6 | yes, floors unknown | 4 | 0.104 | 0.565 |
+| `paris-infill` | `areaM2` from 80, `floors` 4-10 | yes, floors unknown | 1 | 0.153 | 1.878 |
+| `paris-court` | `areaM2` to 120, `floors` to 3 | no: 208 m² | 2 | | |
+| `paris-tower` | required: `floors` from 10, or `areaM2` from 1500 with `touches` to 0.1 | no: floors unknown, 208 m² | 1 | | |
+| `paris-small-house` | none | only if no other fits | | | |
+
+It is a Haussmann block. Its floors are `[[5, 1], [6, 4], [7, 3]]` and the draw is 0.062, so 5 floors. The
+street storey is 5.4 m and stands for two of them, the others are 3.1 m: 5.4 + 3 × 3.1 + 0.3 = **15.0 m** to
+the eaves. If 3 floors were mapped, only `paris-faubourg` would fit.
+
+**2. New York, height surveyed:** `overture:building/eb28adfe-2b54-4a7b-9dfb-4c3d26bc5020` in Brooklyn, 76 m²,
+6.0 by 13.2 m, touches 0.69; 10.1 m high. That counts as 3 floors. Seed 5760753.
+
+| Type | Conditions | Fits | Share | `u` | `-ln(u) / share` |
+| --- | --- | --- | --- | --- | --- |
+| `nyc-brownstone` | `widthM` 4.5-8, `touches` from 0.4, `heightM` 8-16 | yes | 5 | 0.813 | **0.041** |
+| `nyc-outer-row-house` | `widthM` 4.5-9, `touches` from 0.2, `heightM` 5-11 | yes | 3 | 0.801 | 0.074 |
+| `nyc-tenement` | `widthM` 6-16, `heightM` 14-25 | no: 10.1 m | 4 | | |
+| `nyc-glass-tower` | as above | no: 10.1 m | 2 | | |
+
+It is a brownstone, and stays **10.1 m** high.
+
+**3. Kanazawa, nothing known:** `overture:building/7177ecb8-991c-4aa7-9c23-f793d1f327fc`, 74 m², 4.3 by 18.7 m,
+touches 0.51; no use, no height, no floors. Seed 10727103.
+
+| Type | Conditions | Fits | Share | `u` | `-ln(u) / share` |
+| --- | --- | --- | --- | --- | --- |
+| `kanazawa-machiya` | `widthM` 3.5-8, `touches` from 0.25, `floors` to 3 | yes | 5 | 0.272 | 0.260 |
+| `kanazawa-siding-house` | `areaM2` 40-200, `floors` to 3 | yes | 3 | 0.563 | **0.191** |
+| `kanazawa-narrow-block` | `widthM` to 10; required: `floors` from 4 | no: floors unknown | 1 | | |
+
+It is a house with siding, 2 floors: 2.7 + 3 + 0.3 = **6.0 m** to the eaves. It may well be a town house in
+truth. That is the kind of mistake the round accepts: of a hundred such buildings about 62 get the town
+house.
+
+A test holds the three examples.
 
 ## Heights
 
-- **A surveyed height never changes.** With a mapped `heightM` the top of the building is where it was
-  before this work. A test compares all buildings of the three cities before and after.
+- **A surveyed height never changes** by a type or a rule. With a mapped `heightM` the top of the building is
+  where it was before this work. A test compares all buildings of the three cities before and after. Only an
+  accepted entry for the building itself can change it, and the reviewer is then told that it contradicts
+  the survey.
 - **Mapped floors** use the type's own storey height instead of 3 m:
   `ground.heightM + (floors - ground.levels) * storeyM + 0.3`, which is what `themeLayout` draws. With
   fewer floors than the street storey spans it is `floors * storeyM`. This reaches the eaves.
@@ -179,14 +297,30 @@ An unknown `kind` is an error in the file's test, not on the page: the page leav
 
 ## Who wins
 
-1. What is mapped: height, roof shape, colour, material.
-2. A rule that the visitor changed.
-3. The type.
-4. The region's rules, where a building has no type.
+From the strongest to the weakest, for each thing by itself (height, roof shape, a colour):
 
-For 2, `changed` holds the rules whose value is not the one in the region's set. It is worked out from the
-two sets each time and is not written into the link, so a link from before this work is read the same way. Churches,
-halls, works, sheds and the like get no type and stay as they are.
+| | | Where it is |
+| --- | --- | --- |
+| a | an accepted entry for this building | written on the building before `ruledBuildings` (`src/earth/places/apply.ts`) |
+| b | what is mapped | on the building |
+| c | a rule that the visitor changed | `Rules.changed` |
+| d | an accepted entry for an area | an edit of the rules for its buildings (`TileFeatures.edits`) |
+| e | the type | `type` on the building |
+| f | the region's rules | the other rules |
+
+- If an entry contradicts a surveyed height, that is flagged to its reviewer, and the accepted entry still
+  wins. The places branch does both already (`decide.ts`).
+- **Entries that name a type.** The field `type`, the id of a type, is reserved in the entries for a building
+  and for an area. The places agent adds it to the format later. It decides which type a building has at e,
+  an entry for the building before one for an area; the look of that type gains no rank by it, so a mapped
+  colour still wins over it. It is written as `type` on the building, and `ruledBuildings` keeps a `type` that
+  is there already.
+- **c before d.** `applyArea(rules, edit)` leaves out the rules in `changed` and adds the names of the others
+  to it, as both go before the type. The places branch uses `applyEdit` there today; whoever brings that
+  branch and this one together puts `applyArea` in its place (`src/earth/places/ruled.ts`).
+- **Old links.** `changed` holds every rule whose value is not the one in the region's own set. It is worked
+  out from the two sets each time and is not written into a link. So a link from before this work, which has
+  no such list, keeps its visitor's edits. A test reads a real link that the page wrote before this work.
 
 ## What each side gives the other
 
@@ -201,30 +335,41 @@ interface Rules {
 /** What `ruledBuildings` gives: the building, and the id of its type. */
 type TypedBuilding = ContextAreaFeature & { facts?: BuildingFacts; type?: string };
 
+// src/earth/types/facts.ts, by the rules agent: called by the readers of tiles alone
+export function measure(
+  own: readonly Outlined[],
+  around: readonly Outlined[],
+  tile: TileId,
+  squares: readonly number[],
+): BuildingFacts[];
 // src/earth/types/index.ts, by the rules agent
-export function measure(own: Outline[], around: Outline[], tile: TileId): BuildingFacts[];
 export function typeOf(building: TypedBuilding): BuildingType | undefined;
+/** All types of the library, sorted by id. */
+export const allTypes: readonly BuildingType[];
 // src/earth/rules/index.ts, by the rules agent
 /** The rules with `changed` filled in against the region's set. */
 export function withChanged(rules: Rules, regional: Rules): Rules;
-/** All types of all files in a fixed order, for the shader's table. */
-export const allTypes: readonly BuildingType[];
+/** The rules with an area's edit made to them, but not to what the visitor changed. */
+export function applyArea(rules: Rules, edit: RuleEdit): Rules;
 ```
 
 | | Rules agent | Globe agent |
 | --- | --- | --- |
 | Files | `src/earth/types/**`, `src/earth/rules/**`, `src/render/building-height.ts`, `tests/earth/types-*`, `tests/earth/rules-*` | `src/render3d/**`, `src/earth/build/**`, `src/earth/scene/**`, `src/earth/tiles/**`, `src/earth/page/**`, `src/earth/contract.ts` |
-| Does | facts, choice, heights, the three files, checking a file, agent prompt, the page for the owner | the shader's table for types, roofs by type, parts, both views, the phone's `light` tiles |
+| Does | facts, choice, heights, the library and the place files, checking a file, agent prompt, the page for the owner | the shader's table for types, roofs by type, parts, both views, the phone's `light` tiles |
 | In the other's files | asks here first | asks here first |
 
 - One branch, `proto/building-types`. Small commits, `git pull --rebase` before each push, no force push.
-- The rules agent puts a first version of all three files there as its first step, so that the drawing has
-  real data to work with. The looks in them may change until the end.
+- The rules agent puts a first version of the library and of the three place files there as its first step
+  after the agreement, so that the drawing has real data to work with. The looks in them may change until the end.
 - With `types: 'none'`, and everywhere outside the three cities, each picture must stay as it is now. Both
   sides keep the pinned pictures of Freiburg.
 - The app's own cities do not change.
 - `src/earth/contract.ts` is the globe agent's by the owner's list. The globe agent makes the change above
   in one commit right after the agreement, word for word as it stands here.
+- The places agent is changing `src/earth/build/index.ts`, `src/earth/page/main.ts`, `src/earth/contract.ts` and
+  `src/render3d/context.ts` on `proto/earth-places`. Changes there stay small, and its work is taken in as soon
+  as it is in `main`.
 - `src/render3d/building-look.ts` reads nothing but the rules. The rules agent may change it and says so in
   the Log.
 - The kinds of parts, with the sizes each reads and their limits, are data in
@@ -244,6 +389,8 @@ The globe agent's promise, so that the rules agent can test against it.
 | Editor view, `full` | yes | yes | all |
 | Editor view, `town` | yes | yes | see question 2 |
 | Editor view, `light` (phones, far tiles) | wall colour, bays, storeys, the street storey's colour | yes | none |
+
+The `light` tiles must still be recognisable by walls, colours and roofs alone.
 
 - The same building has the same type, floors, roof shape and colours in every row. Only the amount of
   detail differs.
@@ -279,6 +426,8 @@ The rules agent's proposal stands after each. Answer below it.
      every worker and on the page: sort the files by name and keep each file's own order. I need `typeOf`
      to give the whole facade and roof, with `like` already worked in (question 6).
    - Rules: agreed.
+   - Owner: one table is fine for this round.
+   - Rules: `allTypes` is now sorted by id. The row stays within `src/render3d`.
 2. **Parts in the editor view.** Today the app adds `extras` only within 400 m of the camera, and the editor
    has none. Which parts can the editor's tiles carry? *Proposal: stacks, tanks, stoops and fire escapes at
    `full` and `town`, none at `light`.*
@@ -289,6 +438,7 @@ The rules agent's proposal stands after each. Answer below it.
      camera. I report the bytes a tile gains in the three cities. If a tile grows by more than 15 %, I cut
      fire escapes at `town` first and say so here.
    - Rules: agreed, with the 0.35 m and the 15 %.
+   - Owner: as proposed. The light tiles must still be recognisable by walls, colours and roofs alone.
 3. **Mansards.** Can a guessed mansard stand on Paris's deep, crooked outlines, or does it fall back to flat?
    This decides more than anything else how Paris looks from above. *Proposal: where it cannot, a steep zinc
    slope along the edge and a flat top.*
@@ -299,6 +449,7 @@ The rules agent's proposal stands after each. Answer below it.
      hundred, I build your proposal as the fallback. Agreed as the fallback in any case.
    - Rules: agreed. `guessRoof` also leaves a roof flat over 1,500 m² or 25 m; please count those with the
      failed skeletons, since Haussmann blocks come near both.
+   - Owner: as proposed: a steep zinc slope along the edge and a flat top where a mansard cannot stand.
 4. **The ridge of row houses.** Kanazawa's town houses have the ridge along the street, whatever their longer
    side is. *Proposal: for a type that says so, the ridge runs towards the walls that touch a neighbour.
    Leave it out of this round if it is not a small change.*
@@ -308,6 +459,8 @@ The rules agent's proposal stands after each. Answer below it.
      a building whose type asks for it and whose roof direction is not mapped. Then the drawing needs no
      change. A type would say it as `roof.ridge: 'street'`, a field your code reads. Agreed in that form?
    - Rules: agreed in that form. I write the bearing only for a building that touches a neighbour on a side.
+   - Owner: leave it out if it is not small.
+   - Rules: it is small, so it stays in.
 5. **The reader.** `measure` needs one call in `tiles/overture.ts`, where the cut pieces are still known. Do
    you add the call, or may I? *Proposal: I do, in one commit that you look at.*
    - Globe: agreed, you do. Three things to keep: the facts ride on the building as plain numbers, so
@@ -315,12 +468,14 @@ The rules agent's proposal stands after each. Answer below it.
      (`fetchTileFirst`) and the OpenFreeMap reader get the same call or the buildings there have no facts
      and no type; and the time a tile takes to read goes into the Log.
    - Rules: agreed, all three.
+   - Owner: the rules agent adds the one call; the globe agent looks at the commit.
 6. **The file's form** (globe agent).
    - Globe: colours in a file as `"#rrggbb"`, as in a rules file; the reader turns them into the numbers of
      `ThemeFacade`. With `like`, objects are merged field by field at every depth, a list replaces the
      whole list, and `null` takes an optional field away (`"shutters": null`). Without `like` the facade
      and the roof must be whole. `typeOf` and `allTypes` give types with all of that done.
    - Rules: agreed, and written into the text above.
+   - Owner: `"#rrggbb"`, converted on reading.
 7. **A schema for a newcomer** (globe agent). The owner's goal for the round, as it was given to me, has a
    second half: an agent that is new to the project can contribute with only the schema.
    - Globe: proposal: one JSON Schema beside the files, `src/earth/types/place-types.schema.json`, and one
@@ -345,6 +500,8 @@ The rules agent's proposal stands after each. Answer below it.
      for its buildings, so `applyEdit` writes its names into `changed` and it ranks as 2. A `type` for
      one building by an entry can come later.
    - Rules: agreed.
+   - Owner: decides the order; it is under "Who wins" now. An entry for a building is above what is
+     mapped, and an area entry is below what the visitor changed.
 
 ## Log
 
@@ -360,3 +517,10 @@ The rules agent's proposal stands after each. Answer below it.
 - 2027-01-02, rules agent: agreed to draft 2. Wrote the answers to questions 4, 6, 7 and 8 into the text:
   `roof.ridge`, the file's form, the schema, and `changed` as the difference from the region's set
   (`withChanged`). The exception for the first drawing is fine with me.
+- 2027-01-02, rules agent: **contract change**, from the owner's review of draft 1. Changed: "Who wins" (the
+  places' entries, `applyArea`, the reserved `type`); the look and the choice are two kinds of file
+  (`library/`, `places/`; `author`, `licence`; `at`); `required`; the new section "How a type is chosen" with
+  three examples; `allTypes` sorted by id, and no row outside `src/render3d`; the places agent's files; the
+  owner's answers under the questions. Not changed, so work on it can go on: the facts, the parts, `ThemeFacade`
+  and `ThemeRoof`, the heights, what each view draws.
+  For the globe agent to check: `allTypes` by id; `type` kept where it is set already; `applyArea`.
