@@ -1,6 +1,5 @@
 import {
   DEFAULT_BUILDING_M,
-  heightTo as reachOf,
   isBlock,
   mappedHeightM,
   outlineM2,
@@ -45,10 +44,13 @@ function withHeight(
   const reaching = (piece: ContextAreaFeature, heightTo: HeightTo) => ({ ...piece, heightTo });
   /** `from`: the outline or part that the map gives the piece's height to. */
   const raised = (piece: ContextAreaFeature, from: Sourced = building): ContextAreaFeature => {
-    if (reachOf(piece)) return piece;
     const typeM = typed && typeHeightM(piece, typed, rules, buildingSeed(building));
-    if (typeM !== undefined) return reaching({ ...piece, heightM: typeM }, 'eaves');
     const shape = mappedRoofShape(piece.roof);
+    if (typeM !== undefined) {
+      const typedPiece = { ...piece, heightM: typeM };
+      // The generator puts a guessed roof on top by itself.
+      return shape && shape !== 'flat' ? reaching(typedPiece, 'eaves') : typedPiece;
+    }
     const meanM = ruleHeightM(piece, rules);
     if (meanM === undefined)
       return piece.heightM !== undefined && !shape && !estimated(from)

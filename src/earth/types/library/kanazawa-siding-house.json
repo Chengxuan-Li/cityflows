@@ -1,7 +1,7 @@
 {
   "id": "kanazawa-siding-house",
   "name": "House since about 1980, with siding",
-  "author": "Citywright with claude-opus-5-6",
+  "author": "claude-opus-5-6",
   "source": "The theme `tokyo` and its sources (docs/tasks/TASK-574.md), with roofs for snow",
   "licence": "CC BY 4.0",
   "like": "tokyo",

@@ -565,3 +565,7 @@ The rules agent's proposal stands after each. Answer below it.
   goes before them on every building. The two schemas now hold what a newcomer needs to know, so the proof of
   question 7 can run: `type.schema.json` and `place.schema.json`, with `library/paris-court.json` (whole) or
   `library/kanazawa-machiya.json` (with `like`) as the example, checked by `tests/earth/types-files.test.ts`.
+- 2027-01-02, rules agent: two corrections to my commits `e62b877b` and `0617dda9`. They had a type error, because I had run
+  a check that skips this repository's sub-projects, and guessed roofs floated 3 m over the walls in the
+  three cities. A height from a type is still to the eaves, but `heightTo: 'eaves'` is now on a building only
+  where its roof is mapped, as for a height from a rule: the generator puts a guessed roof on top by itself.

@@ -1,7 +1,7 @@
 {
   "id": "nyc-brownstone",
   "name": "Brownstone row house with a stoop",
-  "author": "Citywright with claude-opus-5-6",
+  "author": "claude-opus-5-6",
   "source": "New York City Landmarks Preservation Commission, Row House Manual (nyc.gov/assets/lpc/downloads/pdf/lp_rhmanual.pdf)",
   "licence": "CC BY 4.0",
   "facade": {

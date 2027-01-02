@@ -1,7 +1,7 @@
 {
   "id": "paris-infill",
   "name": "Newer building between old ones",
-  "author": "Citywright with claude-opus-5-6",
+  "author": "claude-opus-5-6",
   "source": "Flats built since about 1980 on single plots, in the height of the street",
   "licence": "CC BY 4.0",
   "facade": {

@@ -1,7 +1,7 @@
 {
   "id": "nyc-apartment-house",
   "name": "Apartment house before 1940",
-  "author": "Citywright with claude-opus-5-6",
+  "author": "claude-opus-5-6",
   "source": "Elevator houses of 6 to 15 floors, brick over a stone base; the theme `us-grid` and its sources (docs/tasks/TASK-574.md)",
   "licence": "CC BY 4.0",
   "facade": {

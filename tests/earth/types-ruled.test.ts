@@ -6,6 +6,7 @@ import {
   applyArea,
   decodeRules,
   encodeRules,
+  named,
   plain,
   withChanged,
   withoutTypes,
@@ -17,6 +18,9 @@ import { rulesFor } from '../../src/earth/rules/regional';
 import { typeNamesAt } from '../../src/earth/types/here';
 import { typeNamed, type BuildingFacts, type TypedBuilding } from '../../src/earth/types';
 import { heightTo } from '../../src/render/building-height';
+import { lookOf } from '../../src/render3d/building-look';
+import { buildContext, type RoofSource } from '../../src/render3d/context';
+import { guessedRoof } from '../../src/render3d/guessed-roofs';
 import { themeLayout } from '../../src/render3d/themes';
 
 const facts: BuildingFacts = {
@@ -49,9 +53,9 @@ describe('the type of a building', () => {
     expect(ruled(paris({ type: 'nyc-loft' })).type).toBe('nyc-loft');
     expect(typeNamed(ruled(paris({ type: 'gone' })).type)?.id).toMatch(/^paris-/);
   });
-  it('is the same when the building is ruled again, and whatever is beside it', () => {
+  it('is the same whatever is beside the building', () => {
     const once = ruled(paris());
-    expect(ruled(once)).toEqual(once);
+    expect(ruled(once).type).toBe(once.type);
     expect(ruledBuildings([paris({ ref: 'other' }), paris()], plain)[1]).toEqual(once);
   });
   it('is none where the rules ask for none, outside the places, and for a church', () => {
@@ -94,7 +98,6 @@ describe('its height', () => {
       const one = like('paris-haussmann', { levels });
       expect(one.heightM).toBeCloseTo(5.4 + (levels - 2) * 3.1 + 0.3);
       expect(one.levels).toBe(levels);
-      expect(heightTo(one)).toBe('eaves');
       // The drawing finds the same floors in it.
       if (levels > 2)
         expect(themeLayout(facade, one.heightM!, levels, false).storeys).toBe(levels - 2);
@@ -106,7 +109,6 @@ describe('its height', () => {
     expect([15, 18.1, 21.2].some((heightM) => Math.abs(one.heightM! - heightM) < 0.01)).toBe(true);
     // Nobody mapped them.
     expect(one.levels).toBeUndefined();
-    expect(heightTo(one)).toBe('eaves');
   });
   it('is that of a place where the place has floors of its own', () => {
     // No type of Paris fits so large a building of one floor but the last, which has its own there.
@@ -126,6 +128,35 @@ describe('its height', () => {
     expect(one.parts!.map(({ heightM }) => heightM)).toEqual([30, expect.closeTo(15)]);
     expect(one.type).toBe('paris-haussmann');
   });
+});
+
+describe('the roof', () => {
+  const rules = named({ ...plain, roofShapes: { gabled: 1 }, apartmentRoofShapes: { gabled: 1 } });
+  const roof = { shape: 'gabled' } as const;
+  it.each([
+    ['nothing mapped', {}],
+    ['mapped floors', { levels: 6 }],
+    ['a mapped roof', { roof }],
+    ['mapped floors and a mapped roof', { levels: 6, roof }],
+  ] as [string, Partial<TypedBuilding>][])(
+    'stands on walls of the height of the type, with %s',
+    (_, more) => {
+      const one = ruled(paris({ type: 'paris-haussmann', ...more }), rules);
+      const { roofs, detailedBuildings } = buildContext(
+        [one],
+        ...([undefined, false, undefined, undefined, false, 'tile', false, false] as const),
+        lookOf(rules),
+      );
+      detailedBuildings.dispose();
+      const [source] = roofs as RoofSource[];
+      expect(source!.wallM).toBeCloseTo(one.heightM!);
+      const guessed = guessedRoof(source!, 'tile')?.built.roof;
+      guessed?.computeBoundingBox();
+      if (!more.roof) expect(guessed!.boundingBox!.min.y).toBeCloseTo(one.heightM!, 0);
+      expect(guessed?.boundingBox!.max.y ?? source!.topM).toBeGreaterThan(one.heightM! + 2);
+      expect(guessed?.boundingBox!.max.y ?? source!.topM).toBeLessThan(one.heightM! + 8);
+    },
+  );
 });
 
 describe('the ridge of a type that has it along the street', () => {

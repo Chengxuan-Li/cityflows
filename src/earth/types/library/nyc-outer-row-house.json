@@ -1,7 +1,7 @@
 {
   "id": "nyc-outer-row-house",
   "name": "Row house of the outer parts",
-  "author": "Citywright with claude-opus-5-6",
+  "author": "claude-opus-5-6",
   "source": "Landmarks Preservation Commission on Ridgewood and its Mathews houses (s-media.nyc.gov/agencies/lpc/lp/2448.pdf): two and three floors of light and red brick in long rows",
   "licence": "CC BY 4.0",
   "facade": {

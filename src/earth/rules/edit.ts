@@ -4,7 +4,7 @@ import { named, type RuleValues } from './index';
 import { cleanText, isObject, limits, objectOf, readRules } from './validate';
 
 /** What each field is where it is left to the map and the generator. */
-const own: Required<RuleValues> = {
+const own: Required<Pick<Rules, RuleName>> = {
   ...{ defaultHeightM: DEFAULT_BUILDING_M, apartmentHeightM: DEFAULT_BUILDING_M },
   ...{ roofShapes: {}, apartmentRoofShapes: {}, roofPitchDeg: 0 },
   ...{ roofColours: [], flatRoofColours: [], wallColours: [] },
