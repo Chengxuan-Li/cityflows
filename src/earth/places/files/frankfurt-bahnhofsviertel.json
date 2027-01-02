@@ -1,0 +1,1016 @@
+{
+  "format": "earth-place-3",
+  "name": "Frankfurt am Main: Bahnhofsviertel and the towers beside it",
+  "area": [
+    [8.669385, 50.102346],
+    [8.661794, 50.105045],
+    [8.659956, 50.107],
+    [8.660372, 50.109611],
+    [8.667126, 50.114357],
+    [8.667687, 50.114474],
+    [8.669152, 50.114433],
+    [8.672425, 50.113373],
+    [8.674891, 50.111426],
+    [8.675118, 50.111149],
+    [8.675436, 50.110281],
+    [8.67486, 50.10545],
+    [8.669518, 50.10238]
+  ],
+  "entries": [
+    {
+      "affects": {
+        "building": {
+          "at": [8.662437, 50.106662],
+          "osm": "osm:way/154495112",
+          "ref": "overture:building/beffbf47-011e-4374-bf86-a5c65051b1f2"
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "ffm-hauptbahnhof.glb",
+          "sha256": "91a60abf1641714fdaab1badd7a992066256e6104883f90f499ec10ec7ba0487",
+          "heightM": 35.43
+        }
+      },
+      "why": "The station is the first thing a visitor sees, and the map has it as one gabled block of three storeys; the detailed view draws five red barrel halls. In fact the five halls are glazed and grey, behind a sandstone head building under dark roofs, with the three great halls in the middle higher than the two outer ones.",
+      "method": "The model is this building's LoD2 geometry from Hessen (walls and roofs as surveyed, no textures), put in the place format's frame: metres, x east, y up, z south, the origin at the middle of the north-south box round the map's outline, y = 0 at the lowest LoD2 ground point; east-west metres on a sphere of radius 6371 km, which matches `place building` to 0.2 m. Only LoD2 records with 80 % or more of their ground inside the map's outline are kept. Flat-shaded, one colour per part: the colour of each part from the named photos (median of the facade) and the roofs from the orthophoto.",
+      "evidence": "Measured: ground 96.1 m, eaves 123.8 m, ridge 131.6 m above sea level (LoD2), so 35.4 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:1-214_CAB_take_%22Final_Flight%22_over_Southern_Germany_before_Change_of_Command_(9174169).jpg (U.S. Amy photo by Claudia Neve, Public domain, Taken on 1); https://commons.wikimedia.org/wiki/File:Hauptbahnhof_Frankfurt.jpg (Thomas Wolf, www.foto-tw.de, CC BY-SA 3.0 de, 2013-05-25).",
+      "confidence": "Sure of the shape and heights, which are surveyed (the arches come as LoD2's flat strips, about 2 m wide). The roof colours are measured; the two wall colours (sandstone, grey glass ends) are from two aerial photos and less sure. The glazing is drawn as a solid grey roof: the format has no transparency.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-hauptbahnhof"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.674362, 50.111237],
+          "osm": "osm:way/183060777",
+          "ref": "overture:building/8f241af3-7367-4251-aa92-edd6f3dd93fb"
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "ffm-commerzbank-tower.glb",
+          "sha256": "a66636dd3cf96fb9a9c6c9c9ec42d44eeb63aa99a4df7cf9fc80af8d756838d6",
+          "heightM": 262.3
+        }
+      },
+      "why": "Frankfurt's tallest building is a rounded triangle whose three corner cores rise above the sides, where sky gardens step down; a value entry can give it one height only. The model has the corners at 193 to 262 m and the garden sides at about 162 m, as surveyed.",
+      "method": "The model is this building's LoD2 geometry from Hessen (walls and roofs as surveyed, no textures), put in the place format's frame: metres, x east, y up, z south, the origin at the middle of the north-south box round the map's outline, y = 0 at the lowest LoD2 ground point; east-west metres on a sphere of radius 6371 km, which matches `place building` to 0.2 m. Only LoD2 records with 80 % or more of their ground inside the map's outline are kept. Flat-shaded, one colour per part: the colour of each part from the named photos (median of the facade) and the roofs from the orthophoto.",
+      "evidence": "Measured: ground 97.5 m, eaves 291.8 m, ridge 359.8 m above sea level (LoD2), so 262.3 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:20120331Frankfurt04.jpg (AnRo0002, CC0, Taken on 3); https://commons.wikimedia.org/wiki/File:Commerzbank-Hochhaus_2010-09-06_01.jpg (Commerzbank AG, CC BY-SA 3.0 de, 2010-09-06).",
+      "confidence": "Sure of the plan and the heights of the parts. The mast above the roof (to about 300 m) is not in LoD2 and not in the model. The facade colour is a mean of silver aluminium and glass from two photos.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-commerzbank-tower"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.672197, 50.112542],
+          "osm": "osm:way/11526963",
+          "ref": "overture:building/bd1dd3be-f93a-4790-ae9b-c9d287ac1a0c"
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "ffm-main-tower.glb",
+          "sha256": "031ea8ff31cbb195193a106e34524132beb82f68a535019cbea699e0f2e035df",
+          "heightM": 195.3
+        }
+      },
+      "why": "Main Tower is two towers: a blue glass cylinder of 195 m beside a darker square tower of 177 m. The map has one block of 170 m.",
+      "method": "The model is this building's LoD2 geometry from Hessen (walls and roofs as surveyed, no textures), put in the place format's frame: metres, x east, y up, z south, the origin at the middle of the north-south box round the map's outline, y = 0 at the lowest LoD2 ground point; east-west metres on a sphere of radius 6371 km, which matches `place building` to 0.2 m. Only LoD2 records with 80 % or more of their ground inside the map's outline are kept. Flat-shaded, one colour per part: the colour of each part from the named photos (median of the facade) and the roofs from the orthophoto.",
+      "evidence": "Measured: ground 100.1 m, eaves 284.7 m, ridge 295.4 m above sea level (LoD2), so 195.3 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:2015-03-04_Top_of_Main_Tower_Frankfurt_Main_Hesse_Germany.jpg (Norbert Nagel, CC BY-SA 3.0, Taken on 4); https://commons.wikimedia.org/wiki/File:Maintower_Frankfurt.jpg (Thomas Wolf, www.foto-tw.de, CC BY-SA 3.0 de, 2012-06-26).",
+      "confidence": "Sure of both heights (LoD2) and of the two glass colours, which differ in every photo. The red and white mast on top is not in the model.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-main-tower"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.667997, 50.113746],
+          "osm": "osm:way/174461753",
+          "ref": "overture:building/d50d0fbb-5a58-4612-a5bc-88fd8abc1b59"
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "ffm-deutsche-bank-towers.glb",
+          "sha256": "b13a1f3ae2f776e151995f492beccb43da664fa96df3c7a7ed77724ff0bb4cbc",
+          "heightM": 157.32
+        }
+      },
+      "why": "The map has the Deutsche Bank complex as a 22 m podium with the twin towers as parts of 155 m, all in the same generated grey. The model gives the towers their surveyed 155 and 157 m, the podium its own heights of 7 to 22 m, and the towers the blue of their mirror glass.",
+      "method": "The model is this building's LoD2 geometry from Hessen (walls and roofs as surveyed, no textures), put in the place format's frame: metres, x east, y up, z south, the origin at the middle of the north-south box round the map's outline, y = 0 at the lowest LoD2 ground point; east-west metres on a sphere of radius 6371 km, which matches `place building` to 0.2 m. Only LoD2 records with 80 % or more of their ground inside the map's outline are kept. Flat-shaded, one colour per part: the colour of each part from the named photos (median of the facade) and the roofs from the orthophoto.",
+      "evidence": "Measured: ground 97.9 m, eaves 155.6 m, ridge 255.2 m above sea level (LoD2), so 157.3 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:000_259480_228848400470518_5355466_o_(8355008103).jpg (Roberto Strauss from Frankfurt am Main, Deutschland, CC BY 2.0, 2013-01-07); https://commons.wikimedia.org/wiki/File:Deutsche_Bank_Taunusanlage.jpg (Thomas Wolf, www.foto-tw.de, CC BY-SA 3.0 de, 2013-07-08).",
+      "confidence": "Sure of the geometry (LoD2). The mirror glass takes the sky's colour; the blue-grey given is a mean of the shaded and the lit tower in one photo.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-deutsche-bank-towers"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.671022, 50.109478],
+          "osm": "osm:way/11527438",
+          "ref": "overture:building/258e7131-6b6f-4c39-a26d-567362c871ed"
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "ffm-gallileo.glb",
+          "sha256": "3eef95526d75b71979781904c7f4f40dd35bdcb2b118ac1c666927804731b24a",
+          "heightM": 136.84
+        }
+      },
+      "why": "Gallileo is a green glass tower of 137 m on a lower block of stone along Gallusanlage; a value entry would raise the whole block to the tower's height.",
+      "method": "The model is this building's LoD2 geometry from Hessen (walls and roofs as surveyed, no textures), put in the place format's frame: metres, x east, y up, z south, the origin at the middle of the north-south box round the map's outline, y = 0 at the lowest LoD2 ground point; east-west metres on a sphere of radius 6371 km, which matches `place building` to 0.2 m. Only LoD2 records with 80 % or more of their ground inside the map's outline are kept. Flat-shaded, one colour per part: the colour of each part from the named photos (median of the facade) and the roofs from the orthophoto.",
+      "evidence": "Measured: ground 97.9 m, eaves 176.5 m, ridge 234.7 m above sea level (LoD2), so 136.8 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:Dresdner-Bank-Frankfurt-b.jpg (Dresdner_Bank,_Frankfurt.JPG: Daniel Berthold\nderivative work: dontworry (talk) 06:51, 12 March 2012 (UTC), CC BY-SA 3.0, 2005-10-06); https://commons.wikimedia.org/wiki/File:Gallileo-ffm001.jpg (dontworry, CC BY-SA 3.0, 2007-06).",
+      "confidence": "Sure of the geometry (LoD2). The green-blue glass is from two photos; the stone of the podium from one street photo.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-gallileo"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.668538, 50.112294],
+          "osm": "osm:way/400466121",
+          "ref": "overture:building/ceed77dc-ed79-47e7-82d3-274f9f8bb0b4"
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "ffm-marienturm.glb",
+          "sha256": "e009ee939f122d016f17ed52822632532bf322950f3a61e02f7bd3b97ee838d4",
+          "heightM": 152.65
+        }
+      },
+      "why": "Marienturm (2019) is a slender glass tower of 153 m standing on lower buildings; the map has one height over the whole outline.",
+      "method": "The model is this building's LoD2 geometry from Hessen (walls and roofs as surveyed, no textures), put in the place format's frame: metres, x east, y up, z south, the origin at the middle of the north-south box round the map's outline, y = 0 at the lowest LoD2 ground point; east-west metres on a sphere of radius 6371 km, which matches `place building` to 0.2 m. Only LoD2 records with 80 % or more of their ground inside the map's outline are kept. Flat-shaded, one colour per part: the colour of each part from the named photos (median of the facade) and the roofs from the orthophoto.",
+      "evidence": "Measured: ground 96.8 m, eaves 165.3 m, ridge 249.5 m above sea level (LoD2), so 152.7 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:Marienturm,_Frankfurt_am_Main_(LRM_20210418_193219).jpg (Matti Blume, CC BY-SA 4.0, 2021-04-18).",
+      "confidence": "Sure of the geometry (LoD2). On the north side the cadastral footprint reaches about 4 m past OpenStreetMap's outline, over the pavement. One finished photo; the others show it being built.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-marienturm"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.672977, 50.110569],
+          "osm": "osm:way/185439344",
+          "ref": "overture:building/e0eb65fd-a6e6-47b4-af43-55617b4fa3a7"
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "ffm-taunusturm.glb",
+          "sha256": "b7b07c0f9f749fc66975d72a0f342231eef93549aab48587a593a9bf8fb724b9",
+          "heightM": 170.79
+        }
+      },
+      "why": "The map's height for TaunusTurm is a machine's estimate of 21 m beside 40 storeys. LoD2 measures 171 m for the tower of glass between pale fins, and 18 to 69 m for the lower wings in the same outline, which one height cannot show.",
+      "method": "The model is this building's LoD2 geometry from Hessen (walls and roofs as surveyed, no textures), put in the place format's frame: metres, x east, y up, z south, the origin at the middle of the north-south box round the map's outline, y = 0 at the lowest LoD2 ground point; east-west metres on a sphere of radius 6371 km, which matches `place building` to 0.2 m. Only LoD2 records with 80 % or more of their ground inside the map's outline are kept. Flat-shaded, one colour per part: the colour of each part from the named photos (median of the facade) and the roofs from the orthophoto.",
+      "evidence": "Measured: ground 98.3 m, eaves 203.8 m, ridge 269.1 m above sea level (LoD2), so 170.8 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:Financial_District_@_Frankfurt_(17425676680).jpg (Guilhem Vellut from Annecy, France, CC BY 2.0, 2015-04-29); https://commons.wikimedia.org/wiki/File:Frankfurt_Taunusturm.20140417.jpg (Epizentrum, CC BY-SA 3.0, 2014-04-17).",
+      "confidence": "Sure of the geometry (LoD2) and fairly sure of the colours from two photos.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-taunusturm"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.673963, 50.10952],
+          "osm": "osm:way/72842961",
+          "ref": "overture:building/942450e8-1310-47c3-82c7-7df6d6f4fb84"
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "ffm-eurotower.glb",
+          "sha256": "f740c97c401ec4eeaa6231051dae2c49bfc8b5bfc018ba968e4afa5463f36f38",
+          "heightM": 150.76
+        }
+      },
+      "why": "The map's height for the Eurotower is a machine's estimate of 23 m beside 40 storeys. LoD2 measures 151 m for the slab with its grey-blue window bands and 4 to 17 m for the dark podium round it, in the same outline.",
+      "method": "The model is this building's LoD2 geometry from Hessen (walls and roofs as surveyed, no textures), put in the place format's frame: metres, x east, y up, z south, the origin at the middle of the north-south box round the map's outline, y = 0 at the lowest LoD2 ground point; east-west metres on a sphere of radius 6371 km, which matches `place building` to 0.2 m. Only LoD2 records with 80 % or more of their ground inside the map's outline are kept. Flat-shaded, one colour per part: the colour of each part from the named photos (median of the facade) and the roofs from the orthophoto.",
+      "evidence": "Measured: ground 96.7 m, eaves 148.6 m, ridge 247.4 m above sea level (LoD2), so 150.8 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:Eurotower_mit_Euro-Skulptur.jpg (Thomas Wolf, www.foto-tw.de, CC BY-SA 3.0 de, 2019-07-10); https://commons.wikimedia.org/wiki/File:Frankfurt_Eurotower.20130603.jpg (Epizentrum, CC BY-SA 3.0, 2013-06-03).",
+      "confidence": "Sure of the geometry (LoD2) and of the colours in two photos.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-eurotower"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.66863, 50.111713],
+          "osm": "osm:way/344115977",
+          "ref": "overture:building/2175556e-cfcb-4f22-82e4-dd20436ea5cd"
+        }
+      },
+      "edit": {
+        "model": {
+          "file": "ffm-taunusanlage-8.glb",
+          "sha256": "4483ed2fe59e145dcd8de2c6264f71a3e232ea6daf69e8561344b591052e47a9",
+          "heightM": 68.71
+        }
+      },
+      "why": "The new office tower at Taunusanlage 8 reaches 69 m over lower wings of 11 to 24 m (LoD2); the map has 24 m over the whole outline, a machine's estimate.",
+      "method": "The model is this building's LoD2 geometry from Hessen (walls and roofs as surveyed, no textures), put in the place format's frame: metres, x east, y up, z south, the origin at the middle of the north-south box round the map's outline, y = 0 at the lowest LoD2 ground point; east-west metres on a sphere of radius 6371 km, which matches `place building` to 0.2 m. Only LoD2 records with 80 % or more of their ground inside the map's outline are kept. Flat-shaded, one colour per part: the colour of each part from the named photos (median of the facade) and the roofs from the orthophoto.",
+      "evidence": "Measured: ground 97.3 m, eaves 151.1 m, ridge 166.0 m above sea level (LoD2), so 68.7 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:Taunusanlage_8,_Frankfurt_am_Main_(LRM_20210418_193239RR).jpg (Matti Blume, CC BY-SA 4.0, 2021-04-18).",
+      "confidence": "Sure of the geometry (LoD2, dated 29 June 2026). One photo of the finished tower; the lower wings' colour is a guess from an older photo of the site.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-taunusanlage-8"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.669133, 50.10967],
+          "osm": "osm:way/11527403",
+          "ref": "overture:building/b91e925e-2205-4b89-83c3-577d4dc1d3b7"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 166.3,
+          "material": "metal",
+          "roof": {
+            "shape": "flat",
+            "colour": "#a2a3a2"
+          },
+          "colour": "#929fab",
+          "levels": 32
+        }
+      },
+      "why": "The map's silver (#c0c0c0) reads as white. The Silberturm is aluminium with dark window bands, a mid blue-grey at any distance.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 97.0 m, eaves 254.9 m, ridge 263.3 m above sea level (LoD2), so 166.3 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#a2a3a2). Photos: https://commons.wikimedia.org/wiki/File:2018_Silberturm.jpg (Geographer, CC BY-SA 4.0, 2018-10-08); https://commons.wikimedia.org/wiki/File:Frankfurt_Silver_Tower.20130616.jpg (Epizentrum, CC BY-SA 3.0, 2013-06-16).",
+      "confidence": "Sure of the height (LoD2 166.3 m) and storeys; the colour is a mean over bands of metal and glass.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-silberturm"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.669411, 50.110384],
+          "osm": "osm:way/174435268",
+          "ref": "overture:building/db664b47-a2fb-4243-ab3b-34595378fb63"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 154.1,
+          "material": "glass",
+          "roof": {
+            "shape": "flat",
+            "colour": "#66727c"
+          },
+          "colour": "#738a95"
+        }
+      },
+      "why": "Skyper's curved glass tower is pale green-blue, not the generic glass of the map.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 97.4 m, eaves 251.5 m, ridge 251.5 m above sea level (LoD2), so 154.1 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#66727c). Photos: https://commons.wikimedia.org/wiki/File:Financial_District_@_Frankfurt_(16991596013).jpg (Guilhem Vellut from Annecy, France, CC BY 2.0, 2015-04-29); https://commons.wikimedia.org/wiki/File:Skyper_Frankfurt.jpg (unknown, CC BY-SA 3.0, undated).",
+      "confidence": "Sure of the height (LoD2). The colour is from two photos taken on clear days; the glass reflects the sky.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-skyper"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.672421, 50.111289],
+          "osm": "osm:way/11527497",
+          "ref": "overture:building/805fd4a0-3a60-4e0e-9cd1-a6af67ddc355"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 108.9,
+          "material": "granite",
+          "roof": {
+            "shape": "flat",
+            "colour": "#656e77"
+          },
+          "colour": "#76594c",
+          "levels": 27
+        }
+      },
+      "why": "Japan Center is the one tower of red-brown granite among the glass ones, under a dark roof cap.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.5 m, eaves 206.4 m, ridge 207.3 m above sea level (LoD2), so 108.9 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#656e77). Photos: https://commons.wikimedia.org/wiki/File:Financial_District_@_Frankfurt_(17610858562).jpg (Guilhem Vellut from Annecy, France, CC BY 2.0, 2015-04-29); https://commons.wikimedia.org/wiki/File:Frankfurt_Main_Japan_Tower_6240a.jpg (Jerry Fischer. / color, contrast, density and sharpness slightly adjusted by Eva K., CC BY-SA 3.0 de, 2009-02-27).",
+      "confidence": "Sure of the height (LoD2), the storeys and the stone colour. The roof cap's overhang cannot be said.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-japan-center"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.673055, 50.111599],
+          "osm": "osm:way/598133203",
+          "ref": "overture:building/03b39512-178f-407b-8b5c-2ae90ed606b2"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 186.6,
+          "material": "glass",
+          "roof": {
+            "shape": "flat",
+            "colour": "#636f78"
+          },
+          "colour": "#34444c",
+          "levels": 45
+        }
+      },
+      "why": "Omniturm is dark glass, darker than its neighbours, and 187 m to its roof (the map has 183 m).",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.1 m, eaves 284.7 m, ridge 284.7 m above sea level (LoD2), so 186.6 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#636f78). Photos: https://commons.wikimedia.org/wiki/File:Omniturm_Frankfurt_09-19.jpg (Silesia711, CC BY-SA 4.0, 2019-09-21).",
+      "confidence": "Sure of the height (LoD2). The twist of its middle storeys cannot be said in values.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-omniturm"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.66678, 50.112715],
+          "osm": "osm:way/11527118",
+          "ref": "overture:building/5d66be71-f312-4e49-bcb3-acc22f5bab7b"
+        }
+      },
+      "edit": {
+        "set": {
+          "colour": "#4f6270",
+          "material": "glass"
+        }
+      },
+      "why": "Trianon is grey-green glass. It is mapped in five OpenStreetMap parts (170 to 186 m), which keep their heights; LoD2 measures 189.7 m to the top, so the part of 170 m is low, but an entry cannot reach a part.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 95.4 m, eaves 275.1 m, ridge 285.1 m above sea level (LoD2), so 189.7 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:Frankfurt_Am_Main-Trianon-Ansicht_vom_Messeturm-20130525.jpg (Mylius, GFDL 1.2, 2013-05-25); https://commons.wikimedia.org/wiki/File:Frankfurt_Trianon.S%C3%BCd.20130618.jpg (Epizentrum, CC BY-SA 3.0, 2013-06-18).",
+      "confidence": "Sure of the colour in two photos. The upturned pyramid at its top cannot be said.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-trianon"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.671938, 50.113081],
+          "osm": "osm:way/72863293",
+          "ref": "overture:building/1e4b05dd-a891-42e0-9f57-537aa7034401"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 107.3,
+          "material": "glass",
+          "roof": {
+            "shape": "flat",
+            "colour": "#898d8e"
+          },
+          "colour": "#85929f",
+          "levels": 31
+        }
+      },
+      "why": "Eurotheum is a light grey tower with a dark window grid; the map has the right height but no colour.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 101.3 m, eaves 208.6 m, ridge 208.6 m above sea level (LoD2), so 107.3 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#898d8e). Photos: https://commons.wikimedia.org/wiki/File:Eurotheum_Frankfurt_am_Main.jpg (Choinowski, CC BY-SA 4.0, 2021-08-26).",
+      "confidence": "Sure of the height (LoD2). One photo, taken in shade.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-eurotheum"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.668367, 50.112703],
+          "osm": "osm:way/11527735",
+          "ref": "overture:building/28448632-3897-45e5-a9d6-422195460908"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 71.8,
+          "material": "glass",
+          "roof": {
+            "shape": "flat",
+            "colour": "#5d6a74"
+          },
+          "colour": "#42505c",
+          "levels": 16
+        }
+      },
+      "why": "Taunusanlage 11 is a dark glass tower; the map's grey-blue (#778899) is too light.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 97.6 m, eaves 169.5 m, ridge 169.5 m above sea level (LoD2), so 71.8 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#5d6a74). Photos: https://commons.wikimedia.org/wiki/File:Frankfurt.Taunusanlage_11.20150909.jpg (Epizentrum, CC BY-SA 3.0, Taken on 9); https://commons.wikimedia.org/wiki/File:Marienturm_Frankfurt_05-19.jpg (Silesia711, CC BY-SA 4.0, 2019-05-13).",
+      "confidence": "Sure of the height (LoD2 71.8 m) and the colour in two photos.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-taunusanlage-11"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.674839, 50.110201],
+          "osm": "osm:way/72761486",
+          "ref": "overture:building/f8c7905b-df3a-4f6c-bf03-e27535bf4f00"
+        }
+      },
+      "edit": {
+        "set": {
+          "colour": "#aaa397",
+          "material": "stone"
+        }
+      },
+      "why": "The Junior-Haus (1951) on Kaiserplatz is pale stone around a glazed round stair tower, the first building of Kaiserstraße seen from the towers.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.9 m, eaves 125.9 m, ridge 131.5 m above sea level (LoD2), so 32.6 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:Frankfurt_Junior-Haus_2011-1.jpg (Photo: Andreas Praefcke, CC BY 3.0, 2011-03); https://commons.wikimedia.org/wiki/File:Junior_Haus_-_Francfort-sur-le-Main_(DE71)_-_2025-11-29_-_3.jpg (Chabe01, CC BY-SA 4.0, 2025-11-29).",
+      "confidence": "Its five OpenStreetMap parts carry the storeys (1 to 10), so only the stone is given. LoD2 has 32.6 m to the top of the stair tower. The stone colour is between a sunlit and an overcast photo. The glazed stair tower cannot be said.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-junior-haus"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.671732, 50.108705],
+          "osm": "osm:way/85517959",
+          "ref": "overture:building/bb063bc8-29da-4b23-95fa-02b42df5c136"
+        }
+      },
+      "edit": {
+        "set": {
+          "colour": "#8d8072",
+          "material": "sandstone"
+        }
+      },
+      "why": "The Fürstenhof (1902) on Gallusanlage is a neo-baroque block of red-beige sandstone under dark curved roofs with corner domes. The map says nothing of it but \"retail\".",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.0 m, eaves 123.1 m, ridge 128.6 m above sea level (LoD2), so 30.6 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:Frankfurt_Am_Main-Fuerstenhof_von_Osten-20120315.jpg (Mylius, GFDL 1.2, 2012-03-15); https://commons.wikimedia.org/wiki/File:Frankfurt_Gallusanlage_2_F%C3%BCrstenhof.20130922.jpg (Epizentrum, CC BY-SA 3.0, 2013-09-22).",
+      "confidence": "Sure of the height (LoD2 30.6 m), the storeys and the wall colour. The roof colour is from the photos (slate and zinc), darker than the orthophoto's median, which takes in the flat roofs of the courtyard wings. The domes, and the modern glass wing on the east side, cannot be said; the lower courtyard wings (6 to 22 m) are raised to the block's height.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-fuerstenhof"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.665023, 50.107912],
+          "osm": "osm:way/1217158197",
+          "ref": "overture:building/0b0893dc-5a0a-4335-adc1-f3bd1a382799"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 28.1,
+          "levels": 6,
+          "colour": "#b0aa98",
+          "material": "sandstone",
+          "roof": {
+            "shape": "flat",
+            "colour": "#e6e0d8"
+          }
+        }
+      },
+      "why": "The Englischer Hof (1903) at Kaiserstraße 76 is a cream sandstone block with a round corner on Bahnhofsplatz, among the first buildings a visitor sees on leaving the station.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.9 m, eaves 123.1 m, ridge 127.0 m above sea level (LoD2), so 28.1 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#e6e0d8). Photos: https://commons.wikimedia.org/wiki/File:Frankfurt_Am_Hauptbahnhof_10.20130310.jpg (Epizentrum, CC BY 3.0, 2013-03-10); https://commons.wikimedia.org/wiki/File:Frankfurt_Kaiserstra%C3%9Fe_76.20130315.jpg (Epizentrum, CC BY 3.0, 2013-03-15).",
+      "confidence": "Sure of the height (LoD2 28.1 m), the flat roof and the storeys; the cream is between a sunlit and a shaded photo.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-englischer-hof"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.666195, 50.108123],
+          "osm": "osm:way/174307574",
+          "ref": "overture:building/af6e0d4d-b4b4-4820-a20c-442916f2a723"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 26.8,
+          "levels": 5,
+          "colour": "#8a705f",
+          "material": "sandstone",
+          "roof": {
+            "shape": "mansard",
+            "heightM": 4.9,
+            "levels": 1,
+            "colour": "#70777d"
+          }
+        }
+      },
+      "why": "The Kaiser-Friedrich-Bau (1896) at Kaiserstraße 68 is red Main sandstone under a dark slate mansard, with a green copper corner tower; the map knows nothing of it.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.5 m, eaves 120.5 m, ridge 125.3 m above sea level (LoD2), so 26.8 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#70777d). Photos: https://commons.wikimedia.org/wiki/File:Frankfurt_Moselstra%C3%9Fe_29.20130328.jpg (Epizentrum, CC BY 3.0, 2013-03-28); https://commons.wikimedia.org/wiki/File:Frankfurt_am_Main_-_Kaiser-Friedrich-Bau.jpg (Fred Romero from Paris, France, CC BY 2.0, Taken on 5); https://commons.wikimedia.org/wiki/File:Frankfurt_am_Main_-_Kaiser-Friedrich-Bau_%26_Westendstra%C3%9Fe_1_Tower_(1).jpg (Fred Romero from Paris, France, CC BY 2.0, Taken on 5).",
+      "confidence": "Sure of the height (LoD2 26.8 m to the ridge, eaves at 21.9 m), the storeys and the roof. The copper corner tower cannot be said.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-kaiser-friedrich-bau"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.6646, 50.108176],
+          "osm": "osm:way/106616587",
+          "ref": "overture:building/73580a5d-1383-4202-9aae-53f9151978c1"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 24.4,
+          "levels": 6,
+          "colour": "#9a9085",
+          "material": "sandstone",
+          "roof": {
+            "shape": "flat",
+            "colour": "#e7e1d9"
+          }
+        }
+      },
+      "why": "The Merkurbau at Am Hauptbahnhof 12 is a buff sandstone block with a round corner, facing the station across the square; the map says nothing of it.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.6 m, eaves 121.8 m, ridge 123.0 m above sea level (LoD2), so 24.4 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#e7e1d9). Photos: https://commons.wikimedia.org/wiki/File:Frankfurt_Am_Hauptbahnhof_12.20130313.jpg (Epizentrum, CC BY 3.0, 2013-03-13); https://commons.wikimedia.org/wiki/File:Frankfurt_Taunusstra%C3%9Fe_49.Am_Hauptbahnhof_12.20130407.jpg (Epizentrum, CC BY 3.0, 2013-04-07).",
+      "confidence": "Sure of the height (LoD2 24.4 m), the flat roof and the storeys; the colour is between an overcast and a lit photo.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-merkurbau"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.665462, 50.107385],
+          "osm": "osm:way/173965698",
+          "ref": "overture:building/fad691a4-f955-4adb-bad1-560589aca926"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 23.5,
+          "levels": 6,
+          "colour": "#aa9f8e",
+          "material": "sandstone",
+          "roof": {
+            "shape": "flat",
+            "colour": "#cad0ce"
+          }
+        }
+      },
+      "why": "Haus Austria (1899) on the corner of Kaiserstraße and Am Hauptbahnhof is buff sandstone under a flat roof; the map has a gabled roof.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.9 m, eaves 120.6 m, ridge 122.4 m above sea level (LoD2), so 23.5 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#cad0ce). Photos: https://commons.wikimedia.org/wiki/File:2020-03-06-Haus-Austria-Kaiserstr-Am-Hauptbahnhof-Frankfurt-Main.jpg (Gunnar Klack, CC BY-SA 4.0, 2020-03-06); https://commons.wikimedia.org/wiki/File:Frankfurt_Am_Hauptbahnhof_8.20130310.jpg (Epizentrum, CC BY 3.0, 2013-03-10).",
+      "confidence": "Sure of the height (LoD2 23.5 m), the flat roof (LoD2 and the orthophoto) and the storeys. The colour is from an overcast photo.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-haus-austria"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.669051, 50.108873],
+          "osm": "osm:way/174326352",
+          "ref": "overture:building/772c03b2-1261-4ec2-b82b-33951581c0b4"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 28.2,
+          "levels": 5,
+          "roof": {
+            "shape": "gabled",
+            "heightM": 4.5,
+            "colour": "#6e777f"
+          }
+        }
+      },
+      "why": "Haus zum Reichsadler (1900) at Kaiserstraße 48 stands 28 m to its ridge (LoD2) under a dark pitched roof; the map has no height for it.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 97.9 m, eaves 121.6 m, ridge 126.1 m above sea level (LoD2), so 28.2 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#6e777f).",
+      "confidence": "Sure of the height and the colour of the roof (measured). No photo of it with a free licence was found, so its walls are left to the rules.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-haus-zum-reichsadler"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.667983, 50.1072],
+          "osm": "osm:way/174140557",
+          "ref": "overture:building/c2181c85-1e3a-44d7-a754-adcd45981aab"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 25.9,
+          "roof": {
+            "shape": "mansard",
+            "heightM": 5.6,
+            "colour": "#76777b"
+          }
+        }
+      },
+      "why": "The Kronprinzenbau (1895) on the corner of Münchener Straße stands 26 m to its ridge under a dark mixed roof, a mansard with a flat top (LoD2 roof type 5000).",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.5 m, eaves 118.7 m, ridge 124.3 m above sea level (LoD2), so 25.9 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#76777b).",
+      "confidence": "Sure of the height and roof colour (measured). No free photo found: walls and storeys are left to the rules.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-kronprinzenbau"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.666024, 50.105946],
+          "osm": "osm:way/85519218",
+          "ref": "overture:building/c959396e-8ff2-456b-b7c5-82d1a864e129"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 24.4,
+          "levels": 4,
+          "colour": "#a27f72",
+          "material": "sandstone",
+          "roof": {
+            "shape": "mansard",
+            "heightM": 5.5,
+            "levels": 1,
+            "colour": "#808488"
+          }
+        }
+      },
+      "why": "The old wing of the Parkhotel (1905, now Le Méridien) on Wiesenhüttenplatz is red sandstone with green-painted bays under a slate mansard with dormers.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.4 m, eaves 117.3 m, ridge 122.8 m above sea level (LoD2), so 24.4 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#808488). Photos: https://commons.wikimedia.org/wiki/File:Frankfurt_Wiesenh%C3%BCttenplatz_36-38.20130402.jpg (Epizentrum, CC BY 3.0, 2013-04-02); https://commons.wikimedia.org/wiki/File:H%C3%B4tel_M%C3%A9ridien_-_Francfort-sur-le-Main_(DE71)_-_2025-11-29_-_2.jpg (Chabe01, CC BY-SA 4.0, 2025-11-29).",
+      "confidence": "Sure of the height (LoD2 24.4 m) and storeys. The wall is between a sunlit and an evening photo; the green bays cannot be said with one wall colour.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-parkhotel"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.667287, 50.106343],
+          "osm": "osm:way/85519225",
+          "ref": "overture:building/01a8b8a7-b4b5-4bc3-b048-99a0482fb387"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 26.2,
+          "levels": 4,
+          "colour": "#aba9a7",
+          "material": "plaster",
+          "roof": {
+            "shape": "hipped",
+            "heightM": 6.1,
+            "colour": "#72787d"
+          }
+        }
+      },
+      "why": "The Karmeliterschule (1902) is a pale plastered school under a high dark hipped roof with a lantern; the map has 16 m from a machine's estimate, LoD2 measures 26 m.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.3 m, eaves 118.4 m, ridge 124.5 m above sea level (LoD2), so 26.2 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#72787d). Photos: https://commons.wikimedia.org/wiki/File:Frankfurt_Moselstra%C3%9Fe_11.Karmeliterschule.20130328.jpg (Epizentrum, CC BY 3.0, 2013-03-28); https://commons.wikimedia.org/wiki/File:Frankfurt_Moselstra%C3%9Fe_11.Karmeliterschule.20130331.jpg (Epizentrum, CC BY 3.0, 2013-03-31).",
+      "confidence": "Sure of the height, the roof and the storeys. The wall colour is from two overcast photos; the red sandstone dressings cannot be said.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-karmeliterschule"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.672548, 50.107914],
+          "osm": "osm:way/174288903",
+          "ref": "overture:building/d045870f-9165-474c-bb87-5269339b6c03"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 28.8,
+          "colour": "#ae958e",
+          "material": "sandstone",
+          "roof": {
+            "shape": "mansard",
+            "heightM": 4,
+            "colour": "#63686c"
+          }
+        }
+      },
+      "why": "The building at Gutleutstraße 3-5 (1878) is pink sandstone under a dark slate mansard with a pointed corner spire.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 96.9 m, eaves 122.8 m, ridge 125.7 m above sea level (LoD2), so 28.8 m to the highest point. Photos: https://commons.wikimedia.org/wiki/File:Frankfurt_Untermainanlage_9.Gutleutstra%C3%9Fe_1.20130404.jpg (Epizentrum, CC BY 3.0, 2013-04-04).",
+      "confidence": "Sure of the height (LoD2 28.8 m). The roof colour is from the photo: the orthophoto's median is light, from the flat top of the mansard. One photo, overcast. The spire cannot be said.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-hotel-ernst"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.670252, 50.11055],
+          "osm": "osm:way/174435254",
+          "ref": "overture:building/2905a920-affd-4ecc-b1b7-9e4cc8b15df5"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 29.7,
+          "levels": 5,
+          "colour": "#aca195",
+          "material": "stone",
+          "roof": {
+            "shape": "mansard",
+            "heightM": 8.6,
+            "colour": "#6b7279"
+          }
+        }
+      },
+      "why": "The stone office building at Taunusanlage 1, at the foot of Skyper, is beige stone under a tall dark mansard; the map's colour (#ffe0a0) is a bright yellow.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 97.8 m, eaves 118.8 m, ridge 127.4 m above sea level (LoD2), so 29.7 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#6b7279). Photos: https://commons.wikimedia.org/wiki/File:Frankfurt_Taunusanlage_1.Taunusstra%C3%9Fe_2.20130401.jpg (Epizentrum, CC BY 3.0, 2013-04-01).",
+      "confidence": "Sure of the height (LoD2), storeys and roof. One photo for the stone.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-holzmann-villa"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.665601, 50.107068],
+          "osm": "osm:way/43332958",
+          "ref": "overture:building/5a3c5e47-c2b7-42ba-8ef1-78d0384ec562"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 26.7,
+          "levels": 7,
+          "roof": {
+            "shape": "flat",
+            "colour": "#6f7479"
+          }
+        }
+      },
+      "why": "The Schimmelpfeng-Haus on the corner of Am Hauptbahnhof and Kaiserstraße has a flat roof at 26.7 m (LoD2 and the orthophoto); the map gives it a gabled roof.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.8 m, eaves 122.2 m, ridge 125.6 m above sea level (LoD2), so 26.7 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#6f7479).",
+      "confidence": "Sure of the height and the flat roof. The only free photos are from the 1960s, in black and white, so the walls are left to the rules.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-schimmelpfeng-haus"
+      }
+    },
+    {
+      "affects": {
+        "building": {
+          "at": [8.665573, 50.106298],
+          "osm": "osm:way/173992027",
+          "ref": "overture:building/9f5c4d7b-c0bd-41e9-b8a5-e815839ee872"
+        }
+      },
+      "edit": {
+        "set": {
+          "heightM": 27.2,
+          "levels": 8,
+          "colour": "#b37f62",
+          "material": "render",
+          "roof": {
+            "shape": "flat",
+            "colour": "#898683"
+          }
+        }
+      },
+      "why": "The hotel at Am Hauptbahnhof 2, at the south end of the station square, is an orange rendered block of eight storeys with a flat roof.",
+      "method": "Heights from the Hessian LoD2 model (cadastral footprint, airborne laser heights): ground to the highest point of the roof. Roof colour: median of the roof in the 20 cm orthophoto with shadows and glare left out. Wall colour: median of the wall in the named photos, with the windows left out where the wall is masonry; where a photo is sunlit it was passed over for a shaded one or toned down. Storeys from OpenStreetMap or counted in the photos. Made by an AI agent from these sources alone; no photo is used as a texture.",
+      "evidence": "Measured: ground 98.5 m, eaves 125.7 m, ridge 125.7 m above sea level (LoD2), so 27.2 m to the highest point. Roof colour: median of the roof in the orthophoto, shadows left out (#898683). Photos: https://commons.wikimedia.org/wiki/File:25hours_Hotel_The_Goldman,_Frankfurt_am_Main_(P1032662).jpg (Matti Blume, CC BY-SA 4.0, 2024-12-25); https://commons.wikimedia.org/wiki/File:25hours_Hotel_The_Goldman,_Frankfurt_am_Main_(P1032663).jpg (Matti Blume, CC BY-SA 4.0, 2024-12-25).",
+      "confidence": "Sure of the height (LoD2), storeys and roof; the orange is from two overcast photos.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0), photos on Wikimedia Commons, the building found by its OpenStreetMap way",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-am-hauptbahnhof-2"
+      }
+    },
+    {
+      "affects": {
+        "area": [
+          [8.660549, 50.109539],
+          [8.663351, 50.110557],
+          [8.666513, 50.111903],
+          [8.668514, 50.113223],
+          [8.671085, 50.11012],
+          [8.672872, 50.10812],
+          [8.673609, 50.106553],
+          [8.674673, 50.10551],
+          [8.669379, 50.102481],
+          [8.665354, 50.106203],
+          [8.665019, 50.106987],
+          [8.664611, 50.10753],
+          [8.663993, 50.107953],
+          [8.663206, 50.108241]
+        ]
+      },
+      "edit": {
+        "set": {
+          "defaultHeightM": 21.8,
+          "apartmentHeightM": 22.4,
+          "roofShapes": {
+            "gabled": 0.566,
+            "flat": 0.305,
+            "mansard": 0.088,
+            "skillion": 0.02,
+            "hipped": 0.016,
+            "pyramidal": 0.004
+          },
+          "apartmentRoofShapes": {
+            "flat": 0.639,
+            "gabled": 0.151,
+            "mansard": 0.118,
+            "hipped": 0.067,
+            "pyramidal": 0.017,
+            "skillion": 0.008
+          },
+          "roofPitchDeg": 54.0,
+          "roofColours": [
+            {
+              "colour": "#757a80",
+              "share": 0.425
+            },
+            {
+              "colour": "#898f92",
+              "share": 0.201
+            },
+            {
+              "colour": "#656e76",
+              "share": 0.192
+            },
+            {
+              "colour": "#827c7c",
+              "share": 0.098
+            },
+            {
+              "colour": "#a5abac",
+              "share": 0.084
+            }
+          ],
+          "flatRoofColours": [
+            {
+              "colour": "#868889",
+              "share": 0.383
+            },
+            {
+              "colour": "#75787c",
+              "share": 0.342
+            },
+            {
+              "colour": "#9f9fa0",
+              "share": 0.154
+            },
+            {
+              "colour": "#3a5161",
+              "share": 0.074
+            },
+            {
+              "colour": "#bfbab8",
+              "share": 0.047
+            }
+          ]
+        }
+      },
+      "why": "The Bahnhofsviertel is built of five- to seven-storey blocks of about 1900 and later offices, not houses: the eaves are at about 22 m whatever the plot's size. The region's rules (5.5 m for a house, 12 m for a block, gabled red roofs) draw it as a town of low red roofs.",
+      "method": "From the Hessian LoD2 model and the 20 cm orthophoto, over the 482 buildings of the Bahnhofsviertel outside the 30 with entries of their own: 80 % (385) to fit the rule, 20 % (97) kept back to test it. Eaves: the median of LoD2's mean eaves height above the ground, for plots under 300 m2 (defaultHeightM) and over (apartmentHeightM); the README does not say where a house ends, so 300 m2 is my choice. Roof shapes: LoD2's roof types (code 5000, mixed, counted as mansard: here they are mansards with a flat top). Pitch: the median of the pitched roofs. Roof colours: five clusters (CIE Lab) of each roof's median colour in the orthophoto, separately for pitched and flat roofs.",
+      "evidence": "Tested on the 97 buildings kept back. Eaves height, mean error: 3.3 m with this rule, 13.3 m with the region's. Roof shapes, total variation distance from the buildings kept back: 0.08 (small plots) and 0.14 (large) with this rule, 0.41 and 0.60 with the region's house shares. Roof colours, mean CIE76 distance from each roof to the nearest colour: 3.5 (pitched) and 3.1 (flat) with these colours; 7.3 with one mid grey; 50.0 with terracotta. Sources: Hessian 3D building models LoD2 (HVBG, dl-de/zero-2-0, https://gds.hessen.de); Hessian orthophotos DOP20 (HVBG, dl-de/zero-2-0, https://inspire-hessen.de/raster/dop20/ows).",
+      "confidence": "Sure of the heights and roof shapes, which are measured for every building. Fairly sure of the roof colours (one orthophoto, a low sun, winter). No wall colours: too few photos of the blocks without entries to count them.",
+      "author": "Claude Opus 5.5 (claude-opus-5-5), an AI agent",
+      "source": "LoD2 and DOP20 of Hesse (HVBG, dl-de/zero-2-0)",
+      "licence": "CC BY 4.0",
+      "date": "2027-01-02",
+      "history": {
+        "id": "ffm-bhv-area-rules"
+      }
+    }
+  ]
+}
