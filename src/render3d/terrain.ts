@@ -31,6 +31,9 @@ export interface Terrain {
     open?: boolean;
   }[];
   patchAreas?: PreparedAreas;
+  /** The level of the water at a place, where it is not found from this ground (water.ts `modelWater`):
+   * from the one that made the ground (src/earth), whose tiles must meet. No project has it. */
+  waterAt?: (x: number, y: number) => number | undefined;
 }
 
 /** TASK-514: polygons (outer ring, then holes) prepared so that a triangle no polygon edge

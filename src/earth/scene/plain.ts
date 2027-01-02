@@ -45,7 +45,8 @@ import type { ContextAreaFeature, ContextFeature } from '../../schema/city';
 import type { Rules, TileFeatures, TileId } from '../contract';
 import { ruledBuildings } from '../rules/apply';
 import { arraysOf, buffersIn, packed, type Arrays } from './arrays';
-import { bareGround, draped, laid, sloped } from './laid';
+import { deckMesh, decksOf, type DeckMesh, type Way } from './decks';
+import { bareGround, laid, sloped } from './laid';
 import { rangeOf, type Grid } from './land';
 import { grovesOf, junctionsOf, nowhere } from './planting';
 import {
@@ -56,14 +57,18 @@ import {
   type RoofDetails,
   type Stretches,
 } from './roofs';
+import { ROUND_M, shoresOf, shoreTerrain, wetIn, type Shores } from './shores';
 import { shapeOf, treePlace, type Planting } from './trees';
+import type { WaterGrid } from './water-level';
 
 export interface PlainTile {
   tile: TileId;
   /** The areas of land, water and the lines of rails, coloured by corner. */
   ground: Arrays;
-  /** The water over it as loose triangles, and at each corner how far the wind blows over it, metres. */
-  water: { corners: Float32Array; fetch: Float32Array };
+  /** The water over it, and on ground with heights its banks, its piers and weirs. */
+  water: Shores['water'];
+  banks?: Arrays;
+  docks?: Arrays;
   /** What the app paves in its two tones: footways with the pavements beside streets, and streets. */
   walks: Float32Array;
   roads: Float32Array;
@@ -132,6 +137,19 @@ const widthOf = (tag: OsmData['way'][number]['tag'], kind: string) => {
   return tag.oneway && !['motorway', 'trunk'].includes(kind) ? Math.min(own, 6) : own;
 };
 
+/** What runs along a line: a street with its pavements, a path, or a track, which only has its bridges
+ * drawn here. */
+interface BandWay extends Way {
+  line: Vec2[];
+  kind: string;
+  wide: number;
+  /** Of a street: on each side. */
+  pavement: number | undefined;
+  rail: boolean;
+}
+const RAILS = new Set(['rail', 'light_rail', 'tram', 'narrow_gauge', 'subway', 'funicular']);
+const TRACK_M = 4;
+
 /** Flat bands along lines, as loose triangles; the bends and ends are round. */
 class Bands {
   private readonly out: number[] = [];
@@ -161,7 +179,7 @@ const round = (p: Vec2, r: number, i: number) => [
 ];
 
 /** `look`: what the trees are planted and coloured by. `fine`: with what stands on the roofs. `grid`: how
- * high the ground lies; absent, it is level. */
+ * high the ground lies; absent, it is level. `level`: how high the water lies on it, where there is some. */
 export function plainTile(
   tile: TileFeatures,
   osm: OsmData,
@@ -169,16 +187,23 @@ export function plainTile(
   look = firstVisual,
   fine = true,
   grid?: Grid,
+  level?: WaterGrid,
 ): PlainTile {
   const { sideM, lon, lat } = tile.frame;
   const terrain = grid && createTerrain(grid);
   const geo = createGeoReference({ lon, lat });
   const positions = new Map(osm.node.map((node) => [node.id, lonLatToLocal(geo, node)]));
   const half = sideM / 2;
-  const bounds = { min: { x: -half, y: -half }, max: { x: half, y: half } };
-  const land = importContext(osm, positions, bounds, [], false).filter(
-    ({ class: kind }) => kind !== 'building',
-  );
+  const contextIn = (reach: number) =>
+    importContext(osm, positions, {
+      min: { x: -reach, y: -reach },
+      max: { x: reach, y: reach },
+    });
+  const land = contextIn(half).filter(({ class: kind }) => kind !== 'building');
+  // The water and its banks go on over the edge, so that the next tile has the same.
+  const around = grid && level && contextIn(half + ROUND_M);
+  /** The ground with the water cut out. */
+  const shore = around && shoreTerrain(grid, level, around);
   const buildings = ruledBuildings(
     tile.features.filter(
       (f): f is ContextAreaFeature => f.kind === 'area' && f.class === 'building',
@@ -189,9 +214,9 @@ export function plainTile(
   const features: ContextFeature[] = [...land, ...buildings];
   const region = roofRegion(tile.country?.toLowerCase(), tile.frame);
   const context = buildContext(
-    // The app lays a water's bed level; here the water itself lies on the slope.
+    // The app would lay a bed under the water.
     terrain ? features.filter((f) => f.class !== 'water') : features,
-    terrain,
+    shore ?? terrain,
     true,
     mapPalettes.light,
     undefined,
@@ -218,23 +243,52 @@ export function plainTile(
     roads = new Bands();
   const obstacles: { line: Vec2[]; halfM: number }[] = [];
   const inside = ({ x, y }: Vec2) => Math.abs(x) <= half && Math.abs(y) <= half;
-  for (const way of osm.way) {
-    const kind = (way.tag.highway ?? '').replace(/_link$/, '');
-    const wide = streets[kind] ? widthOf(way.tag, kind) : paths[kind];
-    if (!wide || way.tag.tunnel === 'yes' || way.tag.indoor === 'yes') continue;
-    if (way.tag.area === 'yes') continue;
-    const line = way.nd.flatMap((id) => positions.get(id) ?? []);
+  const ways = osm.way.flatMap((way): BandWay[] => {
+    const { tag, nd: nodes } = way;
+    const bridge = (tag.bridge ?? 'no') !== 'no';
+    const line = nodes.flatMap((id) => positions.get(id) ?? []);
+    const rail = RAILS.has(tag.railway ?? '');
+    const kind = (tag.highway ?? '').replace(/_link$/, '');
+    const wide = streets[kind] ? widthOf(tag, kind) : (paths[kind] ?? (rail ? TRACK_M : 0));
+    if (!wide || tag.tunnel === 'yes' || tag.indoor === 'yes' || tag.area === 'yes') return [];
+    return [{ nodes, bridge, line, kind, wide, pavement: streets[kind]?.[1], rail }];
+  });
+  const decks = shore
+    ? decksOf(
+        ways,
+        {
+          at: (node) => positions.get(node),
+          ground: (p) => shore.surfaceAt(p.x, p.y),
+          isWater: wetIn(shore),
+        },
+        half,
+      )
+    : [];
+  const decked = new Set(decks.map(({ way }) => way));
+  const deckWalks: DeckMesh[] = [],
+    deckRoads: DeckMesh[] = [];
+  for (const { way, line } of decks) {
+    const { wide, pavement, rail } = way;
+    if (pavement === undefined && !rail) deckWalks.push(deckMesh(line, wide));
+    else deckRoads.push(deckMesh(line, wide));
+    if (pavement) deckWalks.push(deckMesh(line, wide + 2 * pavement));
+  }
+  for (const way of ways) {
+    const { line, wide, pavement, rail } = way;
+    // The rails are the ground's own.
+    if (rail) continue;
     // A street over an edge is drawn on both sides of it, each up to one corner past the edge.
     let part: Vec2[] = [];
     const end = () => {
       if (part.length > 1) {
-        const [, pavement = 0] = streets[kind] ?? [];
-        if (!streets[kind]) walks.add(part, wide);
-        else {
-          if (pavement) walks.add(part, wide + 2 * pavement);
-          roads.add(part, wide);
+        if (!decked.has(way)) {
+          if (pavement === undefined) walks.add(part, wide);
+          else {
+            if (pavement) walks.add(part, wide + 2 * pavement);
+            roads.add(part, wide);
+          }
         }
-        obstacles.push({ line: part, halfM: wide / 2 + pavement });
+        obstacles.push({ line: part, halfM: wide / 2 + (pavement ?? 0) });
       }
       part = [];
     };
@@ -266,14 +320,18 @@ export function plainTile(
   const raised = terrain && {
     ...{ grid, sideM },
     range: rangeOf(terrainHeights(grid).map((h) => grid.baseM + h)),
-    bare: bareGround(terrain, sideM, DOWN_M),
-    walks: laid(walks.done(), terrain),
-    roads: laid(roads.done(), terrain),
+    bare: bareGround(terrain, sideM, DOWN_M, shore),
+    walks: laid(walks.done(), terrain, deckWalks),
+    roads: laid(roads.done(), terrain, deckRoads),
   };
+  const wet =
+    shore && around
+      ? shoresOf(shore, [...around, ...buildings], ways, half)
+      : { water: waterOf(terrain ? [] : features) };
   const made = {
     tile: tile.tile,
     ground: terrain ? sloped(ground, terrain) : ground,
-    water: waterOf(features, terrain),
+    ...wet,
     walks: raised ? new Float32Array() : walks.done(),
     roads: raised ? new Float32Array() : roads.done(),
     ...pitchesOf(features, half, terrain),
@@ -351,7 +409,7 @@ function pitchesOf(
 }
 
 /** The water, piers and beaches cut out, and the wind's way over it as the app takes it. */
-function waterOf(features: readonly ContextFeature[], terrain?: Terrain): PlainTile['water'] {
+function waterOf(features: readonly ContextFeature[]): PlainTile['water'] {
   const corners: number[] = [],
     fetch: number[] = [];
   for (const { outer, holes, widthM } of waterBodies(features)) {
@@ -360,7 +418,7 @@ function waterOf(features: readonly ContextFeature[], terrain?: Terrain): PlainT
       const up = (b!.x - a!.x) * (c!.y - a!.y) < (b!.y - a!.y) * (c!.x - a!.x);
       for (const p of up ? [a!, b!, c!] : [a!, c!, b!]) body.push(p.x, 0, p.y);
     }
-    for (const at of terrain ? draped(Float32Array.from(body), terrain) : body) corners.push(at);
+    for (const at of body) corners.push(at);
     while (fetch.length < corners.length / 3) fetch.push(2 * widthM);
   }
   return { corners: new Float32Array(corners), fetch: new Float32Array(fetch) };
@@ -518,11 +576,12 @@ function crownsOf(
 export const buffersOf = (tile: Omit<PlainTile, 'bytes'>) => [
   ...buffersIn(tile.ground),
   ...buffersIn(tile.buildings),
-  ...buffersIn(tile.pitches ?? {}),
+  ...[tile.pitches, tile.banks, tile.docks].flatMap((mesh) => buffersIn(mesh ?? {})),
   ...roofBuffers(tile.roofs),
   ...[
     tile.water.corners,
     tile.water.fetch,
+    ...[tile.water.flow, tile.water.index].flatMap((list) => list ?? []),
     tile.walks,
     tile.roads,
     tile.stretches,

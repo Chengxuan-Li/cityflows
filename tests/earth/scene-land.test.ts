@@ -18,6 +18,7 @@ import {
   lonLatToUnit,
   tileFrame,
   tilesOn,
+  unitToLonLat,
   WORLD,
 } from '../../src/earth/scene/streets/facts';
 import type { OsmData } from '../../src/importers/osm/parse';
@@ -106,6 +107,28 @@ describe('the ground of the full piece', () => {
     }
     const inside = Array.from({ length: 200 }, (_, i) => terrain.surfaceAt(3, -100 + i));
     expect(Math.min(...inside)).toBeLessThan(97);
+  });
+
+  it('is read as far as its cells reach, also where a tile of the ground ends beside it', async () => {
+    // At 52 degrees north its cells lie twice as many units out as at the equator.
+    const span = WORLD / 2 ** 13;
+    const [x, y] = lonLatToUnit(4.895, 52.38);
+    const reads: string[] = [];
+    const level = landOf(() => 3);
+    const counted = {
+      heightsIn: (id: { z: number; x: number; y: number }) => {
+        reads.push(`${id.x}/${id.y}`);
+        return level.heightsIn(id);
+      },
+    } as unknown as Elevation;
+    // The piece ends 180 units from the edge of a tile: more than a plain tile reads over its own.
+    const at = { lat: 52.38, lon: unitToLonLat(Math.ceil(x / span) * span - 3000, y).lon };
+    const own = groundOf(at, 2 * 2700 * groundOf(at).mPerUnit);
+    const raw = await readTown(counted, own.box);
+    const half = 2700 * own.mPerUnit;
+    const all = { min: { x: -half, y: -half }, max: { x: half, y: half } };
+    expect(pieceLand(at, all, raw).cols).toBeGreaterThan(100);
+    expect(new Set(reads.map((id) => id.split('/')[0])).size).toBeGreaterThan(1);
   });
 
   it('is not levelled for the streets at its edge', async () => {
