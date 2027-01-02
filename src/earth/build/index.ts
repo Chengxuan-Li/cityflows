@@ -7,7 +7,6 @@ import {
 } from 'three';
 import { balconies } from '../../render3d/balconies';
 import { buildingSeed } from '../../render/lighting';
-import { lookOf } from '../../render3d/building-look';
 import {
   buildContext,
   facadeKinds,
@@ -23,6 +22,7 @@ import type { BuildTile, TileMesh } from '../contract';
 import { ruledBuildings } from '../rules/apply';
 import { asDrawn, finishColour, hexOf, kindOf, roofColour, shadeOf, wallColour } from './colour';
 import { trees } from './trees';
+import { looksOf } from './type-looks';
 import { drawWindows, gridOf, type Grid } from './windows';
 import { Hashes, MeshWriter, facadeAttributes, gridAttributes } from './writer';
 
@@ -70,7 +70,7 @@ export const buildTile: BuildTile = (tile, rules, { detail = 'town' } = {}) => {
     [...land, ...buildings],
     // Themed: a building that names a design theme in `architecture` is drawn as that theme.
     ...([undefined, false, undefined, undefined, false, region, true, false] as const),
-    lookOf(rules),
+    looksOf(rules),
   );
   /** By the generator's own seed, the building pieces that are drawn otherwise. */
   const others = new Map(

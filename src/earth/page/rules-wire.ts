@@ -201,8 +201,9 @@ export function wireRules(parts: Parts) {
     const more = !fresh;
     if (fresh) count.begin();
     fresh = false;
-    count.want(next.version);
     rules.change(next, answer);
+    // The version that the tiles are built with.
+    count.want(rules.drawn!.version);
     history?.add(rules.state, { more, did });
     tellHistory();
     tellCount();
@@ -237,9 +238,9 @@ export function wireRules(parts: Parts) {
     fresh = true;
     given = step.state.changed ?? rules.own!;
     count.begin();
-    count.want(given.version);
     setPanel(given);
     rules.show(step.state);
+    count.want(rules.drawn!.version);
     tellHistory(`${way === 'undo' ? 'Undone' : 'Redone'}: ${step.did}`);
     tellCount();
     keepSoon();
@@ -353,6 +354,8 @@ export function wireRules(parts: Parts) {
     codes: () => rules.codes,
     /** The rules on screen; none before a place's are known. */
     shown: (): Rules | undefined => rules.changed ?? rules.own,
+    /** Those, as the town is drawn with them (`PlaceRules.drawn`). */
+    drawn: (): Rules | undefined => rules.drawn,
     /** The rules on screen, or the place's own, and whose they are. */
     told(this: void, before = false) {
       const { own, changed, origin: from } = rules;

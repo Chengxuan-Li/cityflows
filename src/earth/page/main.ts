@@ -615,7 +615,7 @@ if (inApp) {
     const { openAppView } = await import('../scene');
     return openAppView({
       ...{ map, viewOf, link: linkNow },
-      rules: () => (rules.inAddress() ? rules.shown() : undefined),
+      rules: () => (rules.inAddress() ? rules.drawn() : undefined),
       weak: () => small || !guard.load.shadows,
       roomy: gigabytes >= 8,
       room: () => Math.min(room, spared),

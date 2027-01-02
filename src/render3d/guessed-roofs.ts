@@ -35,7 +35,7 @@ import {
 } from './roof-finish';
 import { roofPlanKey, type ModelRoofInfo } from './rooftops';
 import { buildingHeights, buildRoof, tagTopM } from './roofs';
-import { themes } from './themes';
+import { lookNamed } from './themes';
 import { finish } from './steps';
 
 // The model city's guessed roofs (docs/decisions/2026-12-09-model-city-style.md). Most small
@@ -392,7 +392,7 @@ export const finishOf = (source: RoofSource, shape: RoofShape, region: RoofRegio
         region,
         buildingSeed(source.outline),
         source.style ? ageOfStyle(source.style[1]) : undefined,
-        source.theme && themes[source.theme].roof,
+        lookNamed(source.theme)?.roof,
         source.look,
       );
 
@@ -471,7 +471,7 @@ export function modelRoof(
         finish: finishFacade(0, finishOf(source, shape, region)),
         sun,
         density: small ? 0 : 1,
-        ...(source.theme && { theme: themes[source.theme].roof?.items }),
+        ...(source.theme && { theme: lookNamed(source.theme)?.roof?.items }),
       },
       region,
       parts,

@@ -139,7 +139,14 @@ describe("the place's rules", () => {
     setRules.mockClear();
     const next = higher(brittany);
     rules.change(next);
-    expect(setRules).toHaveBeenCalledExactlyOnceWith(next);
+    // As they are drawn: with what was changed of the place's own, in the version too.
+    expect(setRules).toHaveBeenCalledExactlyOnceWith(rules.drawn);
+    expect(rules.drawn).toMatchObject({
+      ...next,
+      changed: ['defaultHeightM'],
+      version: /^.+\..+$/,
+    });
+    expect(rules.drawn!.version.startsWith(next.version)).toBe(true);
     expect(next.version).not.toBe(brittany.version);
     rules.change({ ...brittany });
     expect(rules.changed).toBeUndefined();
@@ -166,7 +173,9 @@ describe('the rules in the address', () => {
     expect(again.atOnce).toEqual({ ...next, credit: undefined });
     expect(again.rules.changed).toEqual({ ...next, credit: undefined });
     expect(again.rules.own).toBe(brittany);
-    expect(again.names()).toEqual([next.name]);
+    // At once as the link has them; then with what they changed of the place's own.
+    expect(again.names()).toEqual([next.name, next.name]);
+    expect(again.rules.drawn!.changed).toEqual(['defaultHeightM']);
   });
 
   it("are left out while they are the place's own", async () => {

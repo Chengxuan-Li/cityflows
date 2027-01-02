@@ -1,7 +1,8 @@
 /** Which rules the town is drawn with: the place's own, or what the visitor made of them. No page
  * here: rules-wire.ts shows it. */
 import type { FetchTile, Rules } from '../contract';
-import { decodeRules, encodeRules, plain } from '../rules';
+import { decodeRules, encodeRules, plain, withChanged } from '../rules';
+import { ruleNames } from '../rules/edit';
 import type { rulesFor } from '../rules/regional';
 import type { Place } from './address';
 import { isChangeOf, sameValues, type Origin } from './whose';
@@ -66,6 +67,19 @@ export class PlaceRules implements RulesState {
     return { changed, origin, basis, fromAgent };
   }
 
+  /** The rules on screen as the town is drawn with them: the visitor's with what they changed of the
+   * place's own named (`Rules.changed`, docs/building-types.md), since a changed rule goes before a
+   * building's type. Two sets with the same values and other rules changed are drawn otherwise, so the
+   * version, by which tiles are told apart, names them too. */
+  get drawn(): Rules | undefined {
+    const { changed, own } = this;
+    if (!changed || !own) return changed ?? own;
+    const next = withChanged(changed, own);
+    if (!next.changed) return next;
+    const which = next.changed.map((name) => ruleNames.indexOf(name).toString(36)).join('');
+    return { ...next, version: `${next.version}.${which}` };
+  }
+
   /** A place was chosen; `link` is what `inAddress` gave when the address was written, `known` the state
    * it was written of, where this tab still has it. */
   choose(at: { lon: number; lat: number }, place?: Place, link?: string, known?: RulesState) {
@@ -78,7 +92,8 @@ export class PlaceRules implements RulesState {
     Object.assign(this, known);
     if (this.changed) this.options.setRules(this.changed);
     const settled = this.settle(mine, at, place);
-    this.ready = this.changed ? Promise.resolve() : settled;
+    // Also with a link's rules: which of them count as changed is known with the place's own.
+    this.ready = settled;
     this.options.onNews();
   }
 
@@ -95,7 +110,7 @@ export class PlaceRules implements RulesState {
   /** Exactly a state that was on screen at this place. */
   show({ changed, origin, basis, fromAgent }: RulesState) {
     Object.assign(this, { changed, origin, basis, fromAgent });
-    this.options.setRules(changed ?? this.own!);
+    this.options.setRules(this.drawn!);
     this.options.onNews();
   }
 
@@ -131,7 +146,10 @@ export class PlaceRules implements RulesState {
       this.own = rules;
       if (this.changed && sameValues(this.changed, rules)) this.changed = undefined;
       if (!this.changed) this.origin = 'place';
-      else if (this.origin === 'link' && isChangeOf(this.changed, rules)) this.origin = 'moved';
+      else {
+        if (this.origin === 'link' && isChangeOf(this.changed, rules)) this.origin = 'moved';
+        setRules(this.drawn!);
+      }
       onNews();
     };
     const codes = await Promise.race([found, late]);

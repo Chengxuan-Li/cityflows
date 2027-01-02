@@ -1,14 +1,13 @@
 import { BoxGeometry, CylinderGeometry, Group, MeshLambertMaterial, Vector3 } from 'three';
 import { pointInPolygon, segmentDistance } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
-import type { BuildingTheme } from '../../schema';
 import { buildingSeed } from '../../render/lighting';
 import type { RoofSource } from '../context';
 import { wallRuns } from '../context';
 import { facadeHash } from '../facade-style';
 import { Grid } from '../garage-doors';
 import { Batch } from '../rooftops';
-import { themeLayout, themes, type Theme } from '.';
+import { lookNamed, themeLayout, type Theme } from '.';
 
 // TASK-570: the themes' own objects on the Model city's themed buildings near the camera: the
 // continuous balcony lines every theme with `balconyLines` gets, then each theme's `extras` hook
@@ -39,7 +38,8 @@ export interface ThemeWall {
  * `base`; `layout` is the shader's storeys (themes/index.ts `themeLayout`), where the theme has a
  * facade. */
 export interface ThemedBuilding {
-  id: BuildingTheme;
+  /** A theme's id, or that of a look that was added (`addLooks`). */
+  id: string;
   theme: Theme;
   source: RoofSource;
   seed: number;
@@ -90,7 +90,7 @@ export function themeExtras(
     tubes = new Batch(tube, material);
   const near = (p: Vec2, reach = radiusM) => Math.hypot(p.x - focus.x, p.y - focus.y) <= reach;
   const themed = sources.filter(
-    (s) => s.theme && s.wallM !== undefined && near(s.outline.rings[0]![0]!),
+    (s) => lookNamed(s.theme) && s.wallM !== undefined && near(s.outline.rings[0]![0]!),
   );
   let count = 0;
   if (themed.length) {
@@ -140,7 +140,7 @@ export function themeExtras(
       }),
     };
     for (const source of themed) {
-      const theme = themes[source.theme!];
+      const theme = lookNamed(source.theme)!;
       const low = source.piece.minHeightM ?? 0;
       const wallM = source.wallM! - low;
       const facade = theme.facade;

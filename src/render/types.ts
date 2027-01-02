@@ -280,8 +280,9 @@ export type CityGeometry = {
   terrain?: City['terrain'];
   /** TASK-198: the mapped walk network, for its grades while the walk graph is deferred. */
   walk?: City['walk'];
-  /** What a place's rules say of buildings the map says nothing of (src/earth); no project has it. */
-  look?: BuildingLook;
+  /** What a place's rules say of buildings the map says nothing of (src/earth), for all or for each; no
+   * project has it. */
+  look?: BuildingLook | ((building: { ref?: string }) => BuildingLook | undefined);
   /** On terrain, a box at whose edge the ground is not graded for the roads: another scene's ground goes
    * on there (src/earth); no project has it. */
   groundMeets?: { min: Vec2; max: Vec2 };

@@ -6,7 +6,6 @@ import { paintedCity } from '../../render/road-paint';
 import { mapPalettes } from '../../render/style';
 import type { CityGeometry } from '../../render/types';
 import { walkGeometry } from '../../render/walk-geometry';
-import { lookOf } from '../../render3d/building-look';
 import { smoothFacadeNormals } from '../../render3d/facade-normals';
 import { withUnlabelledGarages } from '../../render3d/garage-doors';
 import { asMapped } from '../../render3d/mapped-source';
@@ -15,6 +14,7 @@ import { buildMapContext } from '../../render3d/geometry';
 import { cityHeights } from '../../render3d/heights';
 import type { City } from '../../schema/city';
 import type { Rules } from '../contract';
+import { looksOf } from '../build/type-looks';
 import { extentOf } from './piece';
 import { levelIn, type WaterGrid } from './water-level';
 import type { BuiltPiece } from './wire';
@@ -22,7 +22,7 @@ import type { BuiltPiece } from './wire';
 /** The city as the scene takes it. `water`: how high its water lies (`Piece`). */
 export const sourceOf = (city: City, rules: Rules, water?: WaterGrid): CityGeometry => ({
   ...city,
-  look: lookOf(rules),
+  look: looksOf(rules),
   ...(city.terrain && { groundMeets: extentOf(city) }),
   ...(water && { waterAt: levelIn(water) }),
 });

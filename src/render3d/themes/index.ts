@@ -132,11 +132,46 @@ export const themes: Record<BuildingTheme, Theme> = {
 /** A theme's row in the shader's table (`themeTexture`), from 1; 0 is no theme. */
 export const themeRow = (id: BuildingTheme) => buildingThemes.indexOf(id) + 1;
 
-/** The theme a building draws in the Model city: its own where the city opts in, else none. */
+/** A look that is data alone and drawn as a theme is: a building type (src/earth/types), by its id. */
+export interface Look extends Theme {
+  id: string;
+}
+const added: Look[] = [];
+const addedAt = new Map<string, number>();
+/** The wall's style has six bits for the row (facade-style.ts `styleBits.theme`). */
+const ROWS = 64;
+
+/** Adds looks behind the themes, in the order given. A wall names its look by the row, so the order is
+ * to be the same in every worker and on the page, and all are to be there before the first
+ * `themeTexture`. One that is there already stays. */
+export function addLooks(list: readonly Look[]) {
+  for (const look of list) {
+    if (addedAt.has(look.id) || look.id in themes) continue;
+    if (buildingThemes.length + 1 + added.length >= ROWS)
+      throw new Error(`No row left in the table of looks for ${look.id}`);
+    addedAt.set(look.id, added.length);
+    added.push(look);
+  }
+}
+
+const isTheme = (id: string): id is BuildingTheme => Object.hasOwn(themes, id);
+/** The look of that id, a theme or one that was added; undefined for any other. */
+export const lookNamed = (id: string | undefined): Theme | undefined =>
+  id === undefined ? undefined : isTheme(id) ? themes[id] : added[addedAt.get(id) ?? -1];
+/** Its row in the shader's table; 0, no theme, for an id that names none. No row leaves src/render3d:
+ * what a building carries is the id. */
+export const lookRow = (id: string) =>
+  isTheme(id) ? themeRow(id) : addedAt.has(id) ? buildingThemes.length + 1 + addedAt.get(id)! : 0;
+
+/** The look a building draws in the Model city: that of its type (`type`, an added look's id) where it
+ * has one; else its theme where the city opts in; else none. */
 export function themeOf(
   architecture: BuildingTheme | undefined,
   themed: boolean,
-): { id: BuildingTheme; theme: Theme } | undefined {
+  type?: string,
+): { id: string; theme: Theme } | undefined {
+  const own = type === undefined ? undefined : added[addedAt.get(type) ?? -1];
+  if (own) return { id: own.id, theme: own };
   if (!themed || !architecture) return undefined;
   return { id: architecture, theme: themes[architecture] };
 }
@@ -253,14 +288,15 @@ export function themeTexels(f: ThemeFacade): number[] {
   ];
 }
 
-/** The shader's table: a row of `THEME_TEXELS` texels per theme (`themeRow`), row 0 empty; the
- * themes without a facade stay empty (the shader never reads them: their walls carry no theme). */
+/** The shader's table: a row of `THEME_TEXELS` texels per theme (`themeRow`) and per added look
+ * (`lookRow`), row 0 empty; those without a facade stay empty (the shader never reads them: their
+ * walls carry no theme). */
 export function themeTexture() {
-  const rows = buildingThemes.length + 1;
+  const rows = buildingThemes.length + 1 + added.length;
   const data = new Float32Array(THEME_TEXELS * 4 * rows);
-  for (const id of buildingThemes) {
-    const facade = themes[id].facade;
-    if (facade) data.set(themeTexels(facade), themeRow(id) * THEME_TEXELS * 4);
+  for (const id of [...buildingThemes, ...added.map((look) => look.id)]) {
+    const facade = lookNamed(id)?.facade;
+    if (facade) data.set(themeTexels(facade), lookRow(id) * THEME_TEXELS * 4);
   }
   const texture = new DataTexture(data, THEME_TEXELS, rows, RGBAFormat, FloatType);
   texture.minFilter = texture.magFilter = NearestFilter;

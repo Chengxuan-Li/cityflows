@@ -141,7 +141,9 @@ it('applies rules from elsewhere as a change in the panel', async () => {
     const next = higher(20);
     if (how === 'panel') panel.change!(next);
     else wire.apply(next);
-    expect(setRules).toHaveBeenLastCalledWith(next);
+    // As they are drawn: with what was changed of the place's own named.
+    expect(setRules).toHaveBeenLastCalledWith(wire.drawn());
+    expect(wire.drawn()).toMatchObject({ ...next, version: `${next.version}.0` });
     expect(wire.shown()).toEqual(next);
     expect(wire.counted()).toEqual({ changed: 0, counting: true });
     rebuild();

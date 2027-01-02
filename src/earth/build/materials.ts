@@ -2,6 +2,8 @@ import { MeshLambertMaterial, type Material, type MeshLambertMaterialParameters 
 import { windowLitGlsl } from '../../render/lighting';
 import { head, looks } from '../../render3d/style-looks';
 import { themeTexture } from '../../render3d/themes';
+// The types are rows of that table.
+import './type-looks';
 import { facadeAttributes, gridAttributes, type AttributeSizes } from './writer';
 
 // How the page draws the meshes of a built tile, by their `material`. `facades` are the walls and

@@ -28,8 +28,8 @@ import type { BuildingLook } from './building-look';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import { parallelOffset, pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import type { BuildingTheme, ContextFeature } from '../schema';
-import { themedVerdict, themeOf, themeRow } from './themes';
+import type { ContextFeature } from '../schema';
+import { lookRow, themedVerdict, themeOf } from './themes';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
 import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
@@ -672,8 +672,9 @@ export interface RoofSource {
   /** TASK-546: the verdict its walls were drawn by (facade-style.ts `buildingVerdict`), which its
    * guessed roof reads too. */
   verdict?: BuildingVerdict;
-  /** TASK-570: its design theme (themes/index.ts), where the city draws themes. */
-  theme?: BuildingTheme;
+  /** TASK-570: its design theme (themes/index.ts), where the city draws themes, or the id of its
+   * building type (`themeOf`). */
+  theme?: string;
   /** The rules it is drawn by where the map says nothing. */
   look?: BuildingLook;
   /** Its guessed roof where that is in its height, under which its walls were drawn lower
@@ -727,8 +728,9 @@ export function buildContext(
   themed = false,
   /** Whether `buildings`, the plain blocks, are made too; off, that mesh is empty. */
   blocks = true,
-  /** The rules for what the map does not say (building-look.ts); absent, the generators' own. */
-  look?: BuildingLook,
+  /** The rules for what the map does not say (building-look.ts); absent, the generators' own. A
+   * function where they differ from building to building. */
+  looks?: BuildingLook | ((building: { ref?: string }) => BuildingLook | undefined),
 ) {
   const start = performance.now();
   // The buildings of weirs, dams and lock gates take the works look (water-barriers.ts).
@@ -817,9 +819,9 @@ export function buildContext(
       // TASK-521: its floodlight level (church-lights.ts).
       const flood = floodLevel(feature.sub, outline.heightM, outline.areaM2);
       // TASK-570: its design theme, where the city opts in (`context.themes`).
-      const theme = themeOf(feature.architecture, themed);
+      const theme = themeOf(feature.architecture, themed, (feature as { type?: string }).type);
       const facadeTheme = theme?.theme.facade && {
-        row: themeRow(theme.id),
+        row: lookRow(theme.id),
         facade: theme.theme.facade,
       };
       for (const piece of pieces) {
@@ -827,6 +829,7 @@ export function buildContext(
         const minimum = piece.minHeightM ?? (canopy ? 3 : 0);
         const landings =
           isElevator(piece) || towers.has(piece) ? elevatorLandings(piece.rings, walk) : undefined;
+        const look = typeof looks === 'function' ? looks(feature) : looks;
         // TASK-544: its age guess, for a flat roof's greening and a new block's look. TASK-546: the
         // verdict the walls and the guessed roof share; a penthouse's roof terrace.
         const verdict = facadeTheme

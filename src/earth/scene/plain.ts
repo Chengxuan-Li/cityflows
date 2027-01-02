@@ -19,7 +19,6 @@ import { placeTrees, plantAt, type Tree } from '../../render/vegetation';
 import { createRandom } from '../../geo/random';
 import { treeContext } from '../../render/street';
 import { mapPalettes } from '../../render/style';
-import { lookOf } from '../../render3d/building-look';
 import { builtDensity } from '../../render3d/built-density';
 import { buildContext, type SourceRange } from '../../render3d/context';
 import { FLOOD_ATTRIBUTE } from '../../render3d/church-lights';
@@ -59,6 +58,7 @@ import {
 } from './roofs';
 import { ROUND_M, shoresOf, shoreTerrain, wetIn, type Shores } from './shores';
 import { shapeOf, treePlace, type Planting } from './trees';
+import { looksOf } from '../build/type-looks';
 import type { WaterGrid } from './water-level';
 
 export interface PlainTile {
@@ -225,7 +225,7 @@ export function plainTile(
     // Themed, as the piece is (piece.ts).
     true,
     false,
-    lookOf(rules),
+    looksOf(rules),
   );
   const houses = context.detailedBuildings;
   // At sea there is none, and the mesh has no directions.
