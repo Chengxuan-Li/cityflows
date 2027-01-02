@@ -98,36 +98,56 @@ export function noiseTexture() {
     // One feature point a cell, at a random place in it.
     const points = Float32Array.from({ length: period ** 3 * 3 }, (_, i) => random(i, seed + 7));
     const wrap = (i: number) => (i + period) % period;
-    for (let z = 0; z < size; z++)
-      for (let y = 0; y < size; y++)
-        for (let x = 0; x < size; x++) {
-          const fx = (x + 0.5) / cell,
-            fy = (y + 0.5) / cell,
-            fz = (z + 0.5) / cell;
-          const x0 = Math.floor(fx),
-            y0 = Math.floor(fy),
-            z0 = Math.floor(fz);
-          const tx = fade(fx - x0),
-            ty = fade(fy - y0),
-            tz = fade(fz - z0);
-          const at = (i: number, j: number, k: number) =>
-            lattice[wrap(x0 + i) + wrap(y0 + j) * period + wrap(z0 + k) * period ** 2]!;
-          const plane = (k: number) =>
-            lerp(lerp(at(0, 0, k), at(1, 0, k), tx), lerp(at(0, 1, k), at(1, 1, k), tx), ty);
-          const texel = x + y * size + z * size * size;
-          value[texel]! += weight * lerp(plane(0), plane(1), tz);
-          let nearest = 9;
-          for (let k = -1; k <= 1; k++)
-            for (let j = -1; j <= 1; j++)
-              for (let i = -1; i <= 1; i++) {
-                const c = wrap(x0 + i) + wrap(y0 + j) * period + wrap(z0 + k) * period ** 2;
-                const dx = x0 + i + points[c * 3]! - fx,
-                  dy = y0 + j + points[c * 3 + 1]! - fy,
-                  dz = z0 + k + points[c * 3 + 2]! - fz;
-                nearest = Math.min(nearest, dx * dx + dy * dy + dz * dz);
-              }
-          worley[texel]! += weight * Math.max(0, 1 - Math.sqrt(nearest));
+    const index = (x: number, y: number, z: number) =>
+      wrap(x) + wrap(y) * period + wrap(z) * period ** 2;
+    const at = Float64Array.from({ length: cell }, (_, i) => (i + 0.5) / cell);
+    const ease = at.map(fade);
+    const near = new Float64Array(27 * 3);
+    // The default look makes this texture before its first picture, so it goes cell by cell: the
+    // texels of a cell share its eight lattice values and the feature points of the 27 cells round
+    // it. A function of its own, which the browser compiles after the first few cells (together a
+    // quarter of the time of one loop over the texels).
+    const fill = (x0: number, y0: number, z0: number) => {
+      const corner = (i: number, j: number, k: number) => lattice[index(x0 + i, y0 + j, z0 + k)]!;
+      const c000 = corner(0, 0, 0),
+        c100 = corner(1, 0, 0),
+        c010 = corner(0, 1, 0),
+        c110 = corner(1, 1, 0),
+        c001 = corner(0, 0, 1),
+        c101 = corner(1, 0, 1),
+        c011 = corner(0, 1, 1),
+        c111 = corner(1, 1, 1);
+      let n = 0;
+      for (let k = -1; k <= 1; k++)
+        for (let j = -1; j <= 1; j++)
+          for (let i = -1; i <= 1; i++) {
+            const c = index(x0 + i, y0 + j, z0 + k) * 3;
+            near[n++] = i + points[c]!;
+            near[n++] = j + points[c + 1]!;
+            near[n++] = k + points[c + 2]!;
+          }
+      for (let z = 0; z < cell; z++)
+        for (let y = 0; y < cell; y++) {
+          const row = x0 * cell + (y0 * cell + y) * size + (z0 * cell + z) * size * size;
+          for (let x = 0; x < cell; x++) {
+            const tx = ease[x]!,
+              ty = ease[y]!;
+            const low = lerp(lerp(c000, c100, tx), lerp(c010, c110, tx), ty),
+              high = lerp(lerp(c001, c101, tx), lerp(c011, c111, tx), ty);
+            value[row + x]! += weight * lerp(low, high, ease[z]!);
+            let nearest = 9;
+            for (let p = 0; p < near.length; p += 3) {
+              const dx = near[p]! - at[x]!,
+                dy = near[p + 1]! - at[y]!,
+                dz = near[p + 2]! - at[z]!;
+              nearest = Math.min(nearest, dx * dx + dy * dy + dz * dz);
+            }
+            worley[row + x]! += weight * Math.max(0, 1 - Math.sqrt(nearest));
+          }
         }
+    };
+    for (let z = 0; z < period; z++)
+      for (let y = 0; y < period; y++) for (let x = 0; x < period; x++) fill(x, y, z);
   }
   const data = new Uint8Array(size ** 3 * 2);
   for (let i = 0; i < size ** 3; i++) {
