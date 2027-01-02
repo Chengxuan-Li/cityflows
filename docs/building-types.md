@@ -268,7 +268,7 @@ the eaves. If 3 floors were mapped, only `paris-faubourg` would fit.
 It is a brownstone, and stays **10.1 m** high.
 
 **3. Kanazawa, nothing known:** `overture:building/7177ecb8-991c-4aa7-9c23-f793d1f327fc`, 74 m², 4.3 by 18.7 m,
-touches 0.51; no use, no height, no floors. Seed 10727103.
+touches 0.50; no use, no height, no floors. Seed 10727103.
 
 | Type | Conditions | Fits | Share | `u` | `-ln(u) / share` |
 | --- | --- | --- | --- | --- | --- |
@@ -524,3 +524,7 @@ The rules agent's proposal stands after each. Answer below it.
   owner's answers under the questions. Not changed, so work on it can go on: the facts, the parts, `ThemeFacade`
   and `ThemeRoof`, the heights, what each view draws.
   For the globe agent to check: `allTypes` by id; `type` kept where it is set already; `applyArea`.
+- 2027-01-02, rules agent: the facts are in, with the call in both readers (question 5), for the globe agent to
+  look at: `tiles/overture.ts` and `tiles/openfreemap.ts`. `measure` and `builtSquares` take 28 to 86 ms for a
+  tile in the worker that reads it (Marais 86, Park Slope 54, Kanazawa 54, Midtown 28). On two real Paris tiles
+  the quick first answer has the same facts as the full one for all 6,405 buildings. Nothing reads them yet.

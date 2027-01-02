@@ -11,6 +11,7 @@ import {
   overtureHost,
 } from '../../src/earth/tiles/overture';
 import type { Unit } from '../../src/earth/tiles/shapes';
+import type { TypedBuilding } from '../../src/earth/types';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { box, HOME, hole, osm, serve, type Made, type Trouble, type World } from './tiles-served';
 
@@ -110,8 +111,10 @@ describe('what a building says', () => {
     expect(tile.frame).toEqual(frameOf(HOME));
     expect([tile.source, tile.release]).toEqual(['overture', OVERTURE_RELEASE]);
     const [feature] = buildingsOf(tile);
-    const { rings, ...facts } = feature!;
-    expect(facts).toEqual({
+    // What is measured of it is not mapped (types-reader.test.ts).
+    const { rings, facts, ...mapped } = feature as TypedBuilding;
+    expect(facts).toBeDefined();
+    expect(mapped).toEqual({
       kind: 'area',
       class: 'building',
       ref: 'overture:building/full',
@@ -152,7 +155,7 @@ describe('what a building says', () => {
       ],
     });
     const [bare, odd, kind] = buildingsOf(await at(tiles));
-    const keys = ['kind', 'class', 'rings', 'ref'];
+    const keys = ['kind', 'class', 'rings', 'ref', 'facts'];
     expect(Object.keys(bare!).sort()).toEqual([...keys].sort());
     expect(Object.keys(odd!).sort()).toEqual([...keys].sort());
     expect(kind).toMatchObject({ sub: 'civic', minHeightM: 6 });

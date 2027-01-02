@@ -5,6 +5,7 @@ import { PbfReader } from 'pbf';
 import type { ContextAreaFeature } from '../../schema/city';
 import { TILE_Z, type TileId } from '../contract';
 import type { CoarseId } from '../page/footprint';
+import { builtSquares, giveFacts, outlinesNear, type Made, type Outlined } from '../types/facts';
 import { heightOf } from './facts';
 import { Kept, type Host } from './net';
 import {
@@ -108,6 +109,8 @@ function readTile(data: ArrayBuffer) {
   let outlines: Outline[] | undefined, woods: Wood[] | undefined;
   return {
     outlines: () => (outlines ??= outlinesOf(layers.building)),
+    /** The same, also where `outlines` was narrowed to some. */
+    all: () => (outlines ??= outlinesOf(layers.building)),
     woods: () => (woods ??= woodsOf(layers.landcover)),
   };
 }
@@ -135,6 +138,12 @@ function areOne(a: Placed, b: Placed) {
   return seen > 0 && sharedArea(ours, theirs) > seen / 2;
 }
 
+/** One name for an outline in whichever tile it is found whole, and for each piece of a cut one. */
+const nameOf = ({ box, looks, polygons }: Outline, dx: number, dy: number) => {
+  const { minX, minY, maxX, maxY } = shiftBox(box, dx, dy);
+  return `${minX} ${minY} ${maxX} ${maxY} ${looks} ${polygons[0]![0]!.length}`;
+};
+
 type Placed = Outline & { dx: number; dy: number; placed: Box };
 
 /** The buildings a tile owns, of its own data and that of its neighbours. The tiles give no ids,
@@ -145,7 +154,8 @@ function ownBuildings(
 ): ContextAreaFeature[] {
   const mPerUnit = metresPerUnit(tile),
     least = LEAST_M2 / mPerUnit ** 2;
-  const found: { polygon: Polygon; look: Look; looks: string }[] = [];
+  /** `whole`: the tile's own data hold all of it. */
+  const found: { polygon: Polygon; look: Look; looks: string; id: string; whole: boolean }[] = [];
   const near: Placed[] = [],
     known = new Set<string>();
   for (const { dx, dy, read } of reads)
@@ -157,13 +167,17 @@ function ownBuildings(
         box.maxX < EXTENT - reach &&
         box.maxY < EXTENT - reach;
       if (alone) {
-        if (!dx && !dy) found.push({ polygon: polygons[0]!, look, looks: outline.looks });
+        if (!dx && !dy)
+          found.push({
+            ...{ polygon: polygons[0]!, look, looks: outline.looks },
+            ...{ id: nameOf(outline, 0, 0), whole: true },
+          });
         continue;
       }
       const placed = shiftBox(box, dx, dy);
       if (!cut) {
         // Two tiles hold the same whole outline.
-        const key = `${placed.minX} ${placed.minY} ${placed.maxX} ${placed.maxY} ${outline.looks} ${polygons[0]![0]!.length}`;
+        const key = nameOf(outline, dx, dy);
         const twin = `${key} ${dx} ${dy}`;
         if (known.has(key) && !known.has(twin)) continue;
         known.add(key).add(twin);
@@ -172,14 +186,21 @@ function ownBuildings(
     }
   const grouped = new Set<Placed>();
   const cuts = near.filter(({ cut }) => cut);
+  // The pieces of one building, each of which has a name of its own.
+  const groups = new Map<string, string>();
   const add = (group: Placed[]) => {
+    const names = group.map((one) => nameOf(one, one.dx, one.dy));
+    for (const name of names) groups.set(name, names[0]!);
     const wholes = group.filter(({ cut }) => !cut);
     const polygons = wholes.length
       ? wholes.flatMap((whole) => shift(whole.polygons, whole.dx, whole.dy))
       : joinPieces(group);
     for (const polygon of polygons)
       if (isOwn(boxOf(polygon)))
-        found.push({ polygon, look: group[0]!.look, looks: group[0]!.looks });
+        found.push({
+          ...{ polygon, look: group[0]!.look, looks: group[0]!.looks, id: names[0]! },
+          whole: wholes.some(({ dx, dy }) => !dx && !dy),
+        });
   };
   for (const first of cuts) {
     if (grouped.has(first)) continue;
@@ -198,22 +219,50 @@ function ownBuildings(
   for (const outline of near) if (!grouped.has(outline)) add([outline]);
 
   const names = new Map<string, number>();
-  return found
+  const made: (Made & { whole: boolean })[] = [];
+  const buildings = found
     .filter(({ polygon }) => areaOf(polygon) > least)
-    .map(({ polygon, look, looks }): ContextAreaFeature => {
+    .map(({ polygon, look, looks, id, whole }): ContextAreaFeature => {
       // Named by its place on the Earth and its look: the same in whichever order tiles come.
       const box = boxOf(polygon);
       const name = `openfreemap:building/${tile.x * EXTENT + box.minX}-${tile.y * EXTENT + box.minY}-${box.maxX - box.minX}x${box.maxY - box.minY}@${looks.replaceAll(' ', ',')}`;
       const nth = names.get(name) ?? 0;
       names.set(name, nth + 1);
-      return {
+      const building: ContextAreaFeature = {
         kind: 'area',
         class: 'building',
         rings: toFrame(polygon, mPerUnit),
         ref: nth ? `${name}#${nth}` : name,
         ...look,
       };
+      made.push({ id, polygon, building, whole });
+      return building;
     });
+
+  // Those that the tile holds whole are measured by its own data, as in the quick first answer.
+  const outlinedIn = (read: Read, dx: number, dy: number): Outlined[] =>
+    read.all().flatMap((one) => {
+      const name = nameOf(one, dx, dy);
+      return one.polygons.map((polygon) => ({ id: groups.get(name) ?? name, polygon }));
+    });
+  const [home] = reads.filter(({ dx, dy }) => !dx && !dy);
+  const own = outlinedIn(home!.read, 0, 0),
+    squares = builtSquares(own);
+  giveFacts(
+    made.filter(({ whole }) => whole),
+    own,
+    tile,
+    squares,
+  );
+  const joined = made.filter(({ whole }) => !whole);
+  if (joined.length)
+    giveFacts(
+      joined,
+      reads.flatMap(({ dx, dy, read }) => outlinesNear(joined, outlinedIn(read, dx, dy), dx, dy)),
+      tile,
+      squares,
+    );
+  return buildings;
 }
 
 /** Tiles kept as read. */

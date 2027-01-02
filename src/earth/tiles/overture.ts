@@ -5,6 +5,7 @@ import { PbfReader } from 'pbf';
 import { PMTiles, type RangeResponse, type Source } from 'pmtiles';
 import type { ContextAreaFeature } from '../../schema/city';
 import { TILE_Z, type TileId } from '../contract';
+import { builtSquares, giveFacts, outlinesNear, type Made, type Outlined } from '../types/facts';
 import { factsOf, isUnderground, type Props } from './facts';
 import { Kept, type Host } from './net';
 import {
@@ -120,6 +121,10 @@ interface Read {
   /** Parts of the buildings that are not in `done`, by building and part. */
   parts: Parts;
   leftOut: LeftOut;
+  /** All that stands over the ground in the tile's data, and how much of its squares is built on: for
+   * what is measured of its buildings (../types/facts.ts). */
+  outlines: Outlined[];
+  squares: number[];
 }
 
 interface Raw {
@@ -150,13 +155,14 @@ function putPart(parts: Parts, building: string, id: string, piece: CutPiece) {
 }
 
 /** A building in its tile's frame. One of several outlines gives several features, whose refs end
- * in `#0`, `#1` and so on; its parts go to the first. */
+ * in `#0`, `#1` and so on; its parts go to the first. Each is added to `made` too. */
 function featuresOf(
   id: string,
   props: Props,
   polygons: Polygon[],
   parts: Iterable<[string, Props, Polygon[]]>,
   mPerUnit: number,
+  made: Made[],
 ): ContextAreaFeature[] {
   const least = LEAST_M2.building / mPerUnit ** 2,
     leastPart = LEAST_M2.part / mPerUnit ** 2;
@@ -165,6 +171,7 @@ function featuresOf(
     const ref = `overture:building/${id}${large.length > 1 ? `#${i}` : ''}`;
     return { kind: 'area', class: 'building', ...factsOf(props, toFrame(polygon, mPerUnit), ref) };
   });
+  made.push(...features.map((building, i) => ({ id, polygon: large[i]!, building })));
   const [first] = features;
   if (!first) return features;
   const drawn = [...parts].flatMap(([partId, partProps, outlines]) => {
@@ -189,6 +196,8 @@ export function readTile(data: ArrayBuffer | undefined, tile: TileId): Read {
     shared: new Map(),
     parts: new Map(),
     leftOut: { underground: 0, tooSmall: 0 },
+    outlines: [],
+    squares: [],
   };
   if (!data) return read;
   const mPerUnit = metresPerUnit(tile);
@@ -213,6 +222,7 @@ export function readTile(data: ArrayBuffer | undefined, tile: TileId): Read {
     if (piece.cut) cutParts.add(building);
     putPart(read.parts, building, raw.id, piece);
   }
+  const made: Made[] = [];
   for (const raw of buildings) {
     const { id, props } = raw,
       piece = pieceOf(raw),
@@ -221,6 +231,7 @@ export function readTile(data: ArrayBuffer | undefined, tile: TileId): Read {
       if (own && !piece.cut) read.leftOut.underground++;
       continue;
     }
+    read.outlines.push(...piece.polygons.map((polygon) => ({ id, polygon })));
     if (!own || piece.cut || cutParts.has(id)) {
       read.shared.set(id, piece);
       continue;
@@ -228,12 +239,14 @@ export function readTile(data: ArrayBuffer | undefined, tile: TileId): Read {
     const partsHere = [...(read.parts.get(id) ?? [])].map(
       ([partId, [part]]): [string, Props, Polygon[]] => [partId, part!.props, part!.polygons],
     );
-    const features = featuresOf(id, props, piece.polygons, partsHere, mPerUnit);
+    const features = featuresOf(id, props, piece.polygons, partsHere, mPerUnit, made);
     if (!features.length) read.leftOut.tooSmall++;
     read.done.push(...features);
     read.settled.add(id);
     read.parts.delete(id);
   }
+  read.squares = builtSquares(read.outlines);
+  giveFacts(made, read.outlines, tile, read.squares);
   return read;
 }
 
@@ -244,7 +257,7 @@ const FAR = 3;
 /** The tile's own buildings that no one tile holds whole and to itself. `read` gives the tile so
  * many tiles east and south of it. */
 async function joinShared(
-  mPerUnit: number,
+  tile: TileId,
   read: (dx: number, dy: number) => Promise<Read>,
   leftOut: LeftOut,
 ): Promise<ContextAreaFeature[]> {
@@ -263,7 +276,9 @@ async function joinShared(
   });
 
   const ids = new Set([...round.values()].flatMap((at) => [...at.read.shared.keys()]));
-  const features: ContextAreaFeature[] = [];
+  const mPerUnit = metresPerUnit(tile);
+  const features: ContextAreaFeature[] = [],
+    made: Made[] = [];
   for (const id of ids) {
     const pieces: Placed[] = [];
     let settled = false;
@@ -326,10 +341,15 @@ async function joinShared(
       outlineOf(pieces),
       [...parts].map(([partId, all]) => [partId, all[0]!.props, outlineOf(all)]),
       mPerUnit,
+      made,
     );
     if (!found.length) leftOut.tooSmall++;
     features.push(...found);
   }
+  const around = [...round.values()].flatMap(({ dx, dy, read: { outlines } }) =>
+    outlinesNear(made, outlines, dx, dy),
+  );
+  giveFacts(made, around, tile, round.get('0,0')!.read.squares);
   return features;
 }
 
@@ -374,7 +394,7 @@ export class OvertureTiles {
     const own = this.at(tile, 0, 0, signal);
     const leftOut = { underground: 0, tooSmall: 0 };
     const joined = await joinShared(
-      metresPerUnit(tile),
+      tile,
       (dx, dy) => (dx || dy ? this.at(tile, dx, dy, signal) : own),
       leftOut,
     );
