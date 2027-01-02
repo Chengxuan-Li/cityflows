@@ -1,0 +1,71 @@
+{
+  "id": "paris-court",
+  "name": "Low building in a courtyard",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Workshops and sheds behind the street fronts, as in Reports of the Commission du Vieux Paris on faubourg houses (cdn.paris.fr)",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "render",
+      "colours": ["#d8cfbd", "#c9bfac", "#e3dccd", "#bfb6a6", "#b98f74"]
+    },
+    "ground": {
+      "heightM": 3.4,
+      "levels": 1,
+      "shop": {
+        "unitM": 3.5,
+        "glazingM": 2.4,
+        "fascia": ["#3d4a44", "#4a4038"],
+        "frame": "#2f3336"
+      },
+      "base": {
+        "kind": "base",
+        "colour": "#b9af9d",
+        "door": "#4a5a52"
+      }
+    },
+    "storeyM": 2.8,
+    "windows": {
+      "widthM": 1.7,
+      "bayM": 2.8,
+      "sillM": 0.8,
+      "headM": 0.5,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#3a4144"
+      },
+      "panes": [4, 3]
+    },
+    "trim": "#cbc2b0"
+  },
+  "roof": {
+    "shapes": {
+      "skillion": 0.45,
+      "gabled": 0.4,
+      "flat": 0.15
+    },
+    "pitchDeg": 22,
+    "pitched": {
+      "metal": 0.75,
+      "tile": 0.25
+    },
+    "flat": {
+      "metal": 0.5,
+      "bitumen": 0.5
+    },
+    "colours": {
+      "metal": ["#7d858b", "#6f777c", "#8f979b"],
+      "tile": ["#8c5a48", "#7d5344"]
+    },
+    "items": {
+      "chimney": 0.2,
+      "dormer": 0,
+      "window": 1.5
+    }
+  },
+  "floors": [
+    [1, 4],
+    [2, 4],
+    [3, 1]
+  ]
+}

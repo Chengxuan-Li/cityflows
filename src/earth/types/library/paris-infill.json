@@ -1,0 +1,73 @@
+{
+  "id": "paris-infill",
+  "name": "Newer building between old ones",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Flats built since about 1980 on single plots, in the height of the street",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "panel",
+      "colours": ["#efece4", "#dcd7cb", "#c9b79c", "#b9bcbb"]
+    },
+    "ground": {
+      "heightM": 3.5,
+      "levels": 1,
+      "shop": {
+        "unitM": 6,
+        "glazingM": 2.9,
+        "fascia": ["#3b4248", "#8a8f92"],
+        "frame": "#3a3e41"
+      },
+      "base": {
+        "kind": "base",
+        "colour": "#8f8d87",
+        "door": "#3a4044"
+      }
+    },
+    "storeyM": 2.8,
+    "windows": {
+      "widthM": 1.6,
+      "bayM": 3,
+      "sillM": 0.1,
+      "headM": 0.4,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#4a4f53"
+      },
+      "panes": [2, 1],
+      "french": [0, 1, 2, 3, 4, 5, 6, 7]
+    },
+    "trim": "#d6d2c8",
+    "corniceM": 0.15,
+    "balconettes": [0, 1, 2, 3, 4, 5, 6, 7]
+  },
+  "roof": {
+    "shapes": {
+      "flat": 0.7,
+      "mansard": 0.3
+    },
+    "pitchDeg": 30,
+    "mansard": {
+      "metal": 1
+    },
+    "flat": {
+      "gravel": 0.5,
+      "green": 0.3,
+      "membrane": 0.2
+    },
+    "colours": {
+      "metal": ["#6f777c", "#8a9196"]
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0.5,
+      "window": 0.3
+    }
+  },
+  "floors": [
+    [5, 1],
+    [6, 3],
+    [7, 4],
+    [8, 2]
+  ]
+}

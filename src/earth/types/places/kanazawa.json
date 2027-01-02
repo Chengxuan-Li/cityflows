@@ -1,0 +1,121 @@
+{
+  "name": "Kanazawa",
+  "at": {
+    "outline": [
+      [136.57, 36.505],
+      [136.73, 36.505],
+      [136.73, 36.63],
+      [136.57, 36.63]
+    ]
+  },
+  "areas": {
+    "teahouse quarters east": {
+      "outline": [
+        [136.6655, 36.5717],
+        [136.6682, 36.5717],
+        [136.6682, 36.5733],
+        [136.6655, 36.5733]
+      ],
+      "source": "A rough box round Higashiyama Higashi, drawn by hand beside its car park in OpenStreetMap"
+    },
+    "teahouse quarters river": {
+      "outline": [
+        [136.6602, 36.5708],
+        [136.6622, 36.5728],
+        [136.663, 36.5724],
+        [136.661, 36.5704]
+      ],
+      "source": "A rough box round Kazuemachi, drawn by hand beside its park in OpenStreetMap"
+    },
+    "nagamachi": {
+      "outline": [
+        [136.6475, 36.5617],
+        [136.653, 36.5617],
+        [136.653, 36.5662],
+        [136.6475, 36.5662]
+      ],
+      "source": "A rough box round Nagamachi, drawn by hand round its car park and garden in OpenStreetMap"
+    }
+  },
+  "types": [
+    {
+      "type": "kanazawa-chaya",
+      "where": {
+        "inside": ["teahouse quarters east", "teahouse quarters river"],
+        "floors": [null, 3],
+        "areaM2": [30, 400]
+      },
+      "share": 60
+    },
+    {
+      "type": "kanazawa-samurai",
+      "where": {
+        "inside": ["nagamachi"],
+        "floors": [null, 2],
+        "areaM2": [60, 600],
+        "touches": [null, 0.35]
+      },
+      "share": 25
+    },
+    {
+      "type": "kanazawa-machiya",
+      "where": {
+        "widthM": [3.5, 10],
+        "touches": [0.1, null],
+        "floors": [null, 3],
+        "heightM": [null, 11],
+        "areaM2": [35, 300]
+      },
+      "share": 9
+    },
+    {
+      "type": "kanazawa-tiled-house",
+      "where": {
+        "touches": [null, 0.35],
+        "areaM2": [45, 450],
+        "floors": [null, 2],
+        "heightM": [null, 10]
+      },
+      "share": 5
+    },
+    {
+      "type": "kanazawa-siding-house",
+      "where": {
+        "areaM2": [null, 350],
+        "floors": [null, 3],
+        "heightM": [null, 12]
+      },
+      "share": 4
+    },
+    {
+      "type": "kanazawa-flats",
+      "where": {
+        "floors": [3, null],
+        "heightM": [9, null]
+      },
+      "required": [
+        {
+          "floors": [4, null]
+        },
+        {
+          "use": ["apartments", "residential", "dormitory"],
+          "areaM2": [200, null]
+        },
+        {
+          "floors": [3, null],
+          "areaM2": [200, null]
+        }
+      ],
+      "share": 4
+    },
+    {
+      "type": "kanazawa-shop-block",
+      "share": 5,
+      "floors": [
+        [2, 3],
+        [3, 2],
+        [4, 1]
+      ]
+    }
+  ]
+}

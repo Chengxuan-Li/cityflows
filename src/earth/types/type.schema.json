@@ -1,0 +1,1328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "description": "The name of the file, without .json"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "What people call it"
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Who is to be credited; of an agent, the exact model too"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Where its look is known from"
+        },
+        "licence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "On what terms you give it, such as CC BY 4.0"
+        },
+        "like": {
+          "type": "string",
+          "enum": [
+            "medieval",
+            "haussmann",
+            "eixample",
+            "microdistrict",
+            "hdb",
+            "condo",
+            "xiaoqu",
+            "uk-terrace",
+            "back-to-back",
+            "uk-postwar",
+            "us-grid",
+            "sprawl",
+            "tokyo",
+            "machiya"
+          ],
+          "description": "The look it starts from; facade and roof then hold only what is different"
+        },
+        "facade": {
+          "type": "object",
+          "properties": {
+            "wall": {
+              "type": "object",
+              "properties": {
+                "material": {
+                  "type": "string",
+                  "enum": ["brick", "render", "stone", "panel", "metal", "siding", "glass"]
+                },
+                "colours": {
+                  "minItems": 1,
+                  "maxItems": 12,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$",
+                    "description": "A colour, sRGB"
+                  },
+                  "description": "Each building takes one; a colour listed twice is twice as common"
+                },
+                "halfTimber": {
+                  "anyOf": [
+                    {
+                      "type": "boolean",
+                      "description": "A timber frame over the storeys above the street"
+                    },
+                    { "type": "null" }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "ground": {
+              "type": "object",
+              "properties": {
+                "heightM": {
+                  "type": "number",
+                  "minimum": 2,
+                  "maximum": 8,
+                  "description": "The street storey, from the ground to the next floor, metres"
+                },
+                "levels": {
+                  "anyOf": [
+                    { "type": "number", "const": 1 },
+                    { "type": "number", "const": 2 }
+                  ],
+                  "description": "How many mapped floors it stands for: 2 for a ground floor with a low floor over it"
+                },
+                "shop": {
+                  "type": "object",
+                  "properties": {
+                    "unitM": {
+                      "type": "number",
+                      "minimum": 2,
+                      "maximum": 15,
+                      "description": "The width of one shop, metres"
+                    },
+                    "glazingM": {
+                      "type": "number",
+                      "minimum": 1,
+                      "maximum": 6,
+                      "description": "How high its glass reaches, metres"
+                    },
+                    "fascia": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "description": "A colour, sRGB"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "description": "A colour, sRGB"
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "description": "The colours of the signs"
+                    },
+                    "frame": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    },
+                    "arched": { "type": ["boolean", "null"] }
+                  },
+                  "additionalProperties": false,
+                  "description": "The street storey where there is a shop"
+                },
+                "base": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["base", "void", "garage", "lattice"],
+                      "description": "base: windows on a base, and doors; void: open between columns; garage: garage doors; lattice: timber lattice"
+                    },
+                    "colour": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    },
+                    "door": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "The street storey where there is no shop"
+                },
+                "rusticated": {
+                  "anyOf": [
+                    { "type": "boolean", "description": "Deep horizontal joints" },
+                    { "type": "null" }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "storeyM": {
+              "type": "number",
+              "minimum": 2.8,
+              "maximum": 4.2,
+              "description": "One storey over the street storey, metres"
+            },
+            "windows": {
+              "type": "object",
+              "properties": {
+                "widthM": {
+                  "type": "number",
+                  "minimum": 0.3,
+                  "maximum": 6,
+                  "description": "One window, with its frame, metres"
+                },
+                "bayM": {
+                  "type": "number",
+                  "minimum": 0.8,
+                  "maximum": 12,
+                  "description": "From the middle of one window to the next, metres"
+                },
+                "sillM": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 2,
+                  "description": "From the floor to the window, metres"
+                },
+                "headM": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 2,
+                  "description": "From the window to the next floor, metres"
+                },
+                "frame": {
+                  "type": "object",
+                  "properties": {
+                    "widthM": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 0.5,
+                      "description": "The frame, metres"
+                    },
+                    "colour": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "panes": {
+                  "type": "array",
+                  "prefixItems": [
+                    { "type": "integer", "minimum": 0, "maximum": 12 },
+                    { "type": "integer", "minimum": 0, "maximum": 12 }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "Panes across and up"
+                },
+                "heightScale": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        { "type": "number" },
+                        { "type": "number" },
+                        { "type": "number" },
+                        { "type": "number" }
+                      ],
+                      "items": false,
+                      "minItems": 4,
+                      "maxItems": 4,
+                      "description": "The height of the windows of the first four storeys, times"
+                    },
+                    { "type": "null" }
+                  ]
+                },
+                "french": {
+                  "anyOf": [
+                    {
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": { "type": "integer", "minimum": 0, "maximum": 7 },
+                      "description": "Storeys whose windows reach the floor, 0 the first over the street"
+                    },
+                    { "type": "null" }
+                  ]
+                },
+                "surround": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "widthM": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 0.6,
+                          "description": "The moulding round a window, metres"
+                        },
+                        "capM": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1,
+                          "description": "What is over it, metres"
+                        },
+                        "cap": { "type": "string", "enum": ["lintel", "pediment", "arch"] }
+                      },
+                      "additionalProperties": false
+                    },
+                    { "type": "null" }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "trim": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "description": "The colour of mouldings, string courses and the cornice"
+            },
+            "courseM": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "A band at every floor, metres"
+                },
+                { "type": "null" }
+              ]
+            },
+            "corniceM": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 2,
+                  "description": "The cornice along the top of the wall, metres"
+                },
+                { "type": "null" }
+              ]
+            },
+            "quoinM": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 2,
+                  "description": "Corner stones, metres"
+                },
+                { "type": "null" }
+              ]
+            },
+            "balconettes": {
+              "anyOf": [
+                {
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": { "type": "integer", "minimum": 0, "maximum": 7 },
+                  "description": "Storeys with a rail across their French windows"
+                },
+                { "type": "null" }
+              ]
+            },
+            "balconyLines": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "storeys": {
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": { "type": "integer", "minimum": 0, "maximum": 7 },
+                      "description": "Storeys, counted from 0 for the first over the street storey"
+                    },
+                    "top": { "type": "boolean", "description": "On the top storey too" },
+                    "depthM": {
+                      "type": "number",
+                      "minimum": 0.2,
+                      "maximum": 3,
+                      "description": "How far they stand out, metres"
+                    },
+                    "rail": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    },
+                    "slab": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "Balconies along the whole front"
+                },
+                { "type": "null" }
+              ]
+            },
+            "shutters": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": { "type": "string", "enum": ["louvred", "lattice"] },
+                    "share": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1,
+                      "description": "How many windows have them, 0 to 1"
+                    },
+                    "colours": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "description": "A colour, sRGB"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "description": "A colour, sRGB"
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                { "type": "null" }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "roof": {
+          "type": "object",
+          "properties": {
+            "shapes": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "enum": [
+                  "flat",
+                  "skillion",
+                  "gabled",
+                  "half-hipped",
+                  "hipped",
+                  "pyramidal",
+                  "gambrel",
+                  "mansard"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000,
+                "description": "How common, against the others; any scale"
+              },
+              "description": "The shapes of the roofs that are not mapped, with their shares"
+            },
+            "pitchDeg": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 70,
+              "description": "How steep, degrees"
+            },
+            "ridge": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "street",
+                  "description": "In a row of houses the ridge runs along the street, whatever the longer side"
+                },
+                { "type": "null" }
+              ]
+            },
+            "pitched": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "enum": [
+                      "tile",
+                      "slate",
+                      "concrete",
+                      "metal",
+                      "shingle",
+                      "copper",
+                      "gravel",
+                      "bitumen",
+                      "membrane",
+                      "green",
+                      "glass",
+                      "solar",
+                      "ribbed",
+                      "pavers",
+                      "deck"
+                    ]
+                  },
+                  "additionalProperties": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000,
+                    "description": "How common, against the others; any scale"
+                  },
+                  "description": "What sloping roofs are covered with"
+                },
+                { "type": "null" }
+              ]
+            },
+            "mansard": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "enum": [
+                      "tile",
+                      "slate",
+                      "concrete",
+                      "metal",
+                      "shingle",
+                      "copper",
+                      "gravel",
+                      "bitumen",
+                      "membrane",
+                      "green",
+                      "glass",
+                      "solar",
+                      "ribbed",
+                      "pavers",
+                      "deck"
+                    ]
+                  },
+                  "additionalProperties": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000,
+                    "description": "How common, against the others; any scale"
+                  },
+                  "description": "What mansard roofs are covered with"
+                },
+                { "type": "null" }
+              ]
+            },
+            "flat": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "enum": [
+                      "tile",
+                      "slate",
+                      "concrete",
+                      "metal",
+                      "shingle",
+                      "copper",
+                      "gravel",
+                      "bitumen",
+                      "membrane",
+                      "green",
+                      "glass",
+                      "solar",
+                      "ribbed",
+                      "pavers",
+                      "deck"
+                    ]
+                  },
+                  "additionalProperties": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000,
+                    "description": "How common, against the others; any scale"
+                  },
+                  "description": "What flat roofs are covered with"
+                },
+                { "type": "null" }
+              ]
+            },
+            "colours": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "enum": [
+                      "tile",
+                      "slate",
+                      "concrete",
+                      "metal",
+                      "shingle",
+                      "copper",
+                      "gravel",
+                      "bitumen",
+                      "membrane",
+                      "green",
+                      "glass",
+                      "solar",
+                      "ribbed",
+                      "pavers",
+                      "deck"
+                    ]
+                  },
+                  "additionalProperties": {
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    }
+                  },
+                  "description": "The colours of each covering"
+                },
+                { "type": "null" }
+              ]
+            },
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "chimney": {
+                      "anyOf": [
+                        { "type": "number", "minimum": 0, "maximum": 10 },
+                        { "type": "null" }
+                      ]
+                    },
+                    "dormer": {
+                      "anyOf": [
+                        { "type": "number", "minimum": 0, "maximum": 10 },
+                        { "type": "null" }
+                      ]
+                    },
+                    "window": {
+                      "anyOf": [
+                        { "type": "number", "minimum": 0, "maximum": 10 },
+                        { "type": "null" }
+                      ]
+                    },
+                    "dormerBayM": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 10,
+                          "description": "From one dormer to the next, metres"
+                        },
+                        { "type": "null" }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "How many, against what is usual: 1 as usual, 0 none"
+                },
+                { "type": "null" }
+              ]
+            }
+          },
+          "required": ["shapes", "pitchDeg"],
+          "additionalProperties": false
+        },
+        "parts": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "chimney-stacks",
+                  "fire-escape",
+                  "water-tank",
+                  "stoop",
+                  "porch",
+                  "lattice",
+                  "deep-eaves",
+                  "snow-guards"
+                ]
+              },
+              "share": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "How many of the buildings have it, 0 to 1"
+              },
+              "colour": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "description": "A colour, sRGB"
+              }
+            },
+            "required": ["kind", "share"],
+            "additionalProperties": {
+              "anyOf": [
+                { "type": "number" },
+                { "type": "boolean" },
+                {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$",
+                  "description": "A colour, sRGB"
+                }
+              ]
+            }
+          },
+          "description": "What is added to the building"
+        },
+        "floors": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              { "type": "integer", "minimum": 1, "maximum": 100 },
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000,
+                "description": "How common, against the others; any scale"
+              }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "Numbers of floors over the ground, each with its share, where the map has none"
+        }
+      },
+      "required": ["id", "name", "author", "source", "licence", "like", "roof", "floors"],
+      "additionalProperties": false,
+      "description": "A type that starts from a look that is there"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "description": "The name of the file, without .json"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "What people call it"
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Who is to be credited; of an agent, the exact model too"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Where its look is known from"
+        },
+        "licence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "On what terms you give it, such as CC BY 4.0"
+        },
+        "facade": {
+          "type": "object",
+          "properties": {
+            "wall": {
+              "type": "object",
+              "properties": {
+                "material": {
+                  "type": "string",
+                  "enum": ["brick", "render", "stone", "panel", "metal", "siding", "glass"]
+                },
+                "colours": {
+                  "minItems": 1,
+                  "maxItems": 12,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$",
+                    "description": "A colour, sRGB"
+                  },
+                  "description": "Each building takes one; a colour listed twice is twice as common"
+                },
+                "halfTimber": {
+                  "type": "boolean",
+                  "description": "A timber frame over the storeys above the street"
+                }
+              },
+              "required": ["material", "colours"],
+              "additionalProperties": false
+            },
+            "ground": {
+              "type": "object",
+              "properties": {
+                "heightM": {
+                  "type": "number",
+                  "minimum": 2,
+                  "maximum": 8,
+                  "description": "The street storey, from the ground to the next floor, metres"
+                },
+                "levels": {
+                  "anyOf": [
+                    { "type": "number", "const": 1 },
+                    { "type": "number", "const": 2 }
+                  ],
+                  "description": "How many mapped floors it stands for: 2 for a ground floor with a low floor over it"
+                },
+                "shop": {
+                  "type": "object",
+                  "properties": {
+                    "unitM": {
+                      "type": "number",
+                      "minimum": 2,
+                      "maximum": 15,
+                      "description": "The width of one shop, metres"
+                    },
+                    "glazingM": {
+                      "type": "number",
+                      "minimum": 1,
+                      "maximum": 6,
+                      "description": "How high its glass reaches, metres"
+                    },
+                    "fascia": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "description": "A colour, sRGB"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "description": "A colour, sRGB"
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "description": "The colours of the signs"
+                    },
+                    "frame": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    },
+                    "arched": { "type": "boolean" }
+                  },
+                  "required": ["unitM", "glazingM", "fascia", "frame"],
+                  "additionalProperties": false,
+                  "description": "The street storey where there is a shop"
+                },
+                "base": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["base", "void", "garage", "lattice"],
+                      "description": "base: windows on a base, and doors; void: open between columns; garage: garage doors; lattice: timber lattice"
+                    },
+                    "colour": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    },
+                    "door": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    }
+                  },
+                  "required": ["kind", "colour", "door"],
+                  "additionalProperties": false,
+                  "description": "The street storey where there is no shop"
+                },
+                "rusticated": { "type": "boolean", "description": "Deep horizontal joints" }
+              },
+              "required": ["heightM", "levels", "shop", "base"],
+              "additionalProperties": false
+            },
+            "storeyM": {
+              "type": "number",
+              "minimum": 2.8,
+              "maximum": 4.2,
+              "description": "One storey over the street storey, metres"
+            },
+            "windows": {
+              "type": "object",
+              "properties": {
+                "widthM": {
+                  "type": "number",
+                  "minimum": 0.3,
+                  "maximum": 6,
+                  "description": "One window, with its frame, metres"
+                },
+                "bayM": {
+                  "type": "number",
+                  "minimum": 0.8,
+                  "maximum": 12,
+                  "description": "From the middle of one window to the next, metres"
+                },
+                "sillM": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 2,
+                  "description": "From the floor to the window, metres"
+                },
+                "headM": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 2,
+                  "description": "From the window to the next floor, metres"
+                },
+                "frame": {
+                  "type": "object",
+                  "properties": {
+                    "widthM": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 0.5,
+                      "description": "The frame, metres"
+                    },
+                    "colour": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    }
+                  },
+                  "required": ["widthM", "colour"],
+                  "additionalProperties": false
+                },
+                "panes": {
+                  "type": "array",
+                  "prefixItems": [
+                    { "type": "integer", "minimum": 0, "maximum": 12 },
+                    { "type": "integer", "minimum": 0, "maximum": 12 }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "Panes across and up"
+                },
+                "heightScale": {
+                  "type": "array",
+                  "prefixItems": [
+                    { "type": "number" },
+                    { "type": "number" },
+                    { "type": "number" },
+                    { "type": "number" }
+                  ],
+                  "items": false,
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "The height of the windows of the first four storeys, times"
+                },
+                "french": {
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": { "type": "integer", "minimum": 0, "maximum": 7 },
+                  "description": "Storeys whose windows reach the floor, 0 the first over the street"
+                },
+                "surround": {
+                  "type": "object",
+                  "properties": {
+                    "widthM": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 0.6,
+                      "description": "The moulding round a window, metres"
+                    },
+                    "capM": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1,
+                      "description": "What is over it, metres"
+                    },
+                    "cap": { "type": "string", "enum": ["lintel", "pediment", "arch"] }
+                  },
+                  "required": ["widthM", "capM", "cap"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["widthM", "bayM", "sillM", "headM", "frame", "panes"],
+              "additionalProperties": false
+            },
+            "trim": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "description": "The colour of mouldings, string courses and the cornice"
+            },
+            "courseM": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "A band at every floor, metres"
+            },
+            "corniceM": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 2,
+              "description": "The cornice along the top of the wall, metres"
+            },
+            "quoinM": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 2,
+              "description": "Corner stones, metres"
+            },
+            "balconettes": {
+              "maxItems": 8,
+              "type": "array",
+              "items": { "type": "integer", "minimum": 0, "maximum": 7 },
+              "description": "Storeys with a rail across their French windows"
+            },
+            "balconyLines": {
+              "type": "object",
+              "properties": {
+                "storeys": {
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": { "type": "integer", "minimum": 0, "maximum": 7 },
+                  "description": "Storeys, counted from 0 for the first over the street storey"
+                },
+                "top": { "type": "boolean", "description": "On the top storey too" },
+                "depthM": {
+                  "type": "number",
+                  "minimum": 0.2,
+                  "maximum": 3,
+                  "description": "How far they stand out, metres"
+                },
+                "rail": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$",
+                  "description": "A colour, sRGB"
+                },
+                "slab": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$",
+                  "description": "A colour, sRGB"
+                }
+              },
+              "required": ["storeys", "top", "depthM", "rail", "slab"],
+              "additionalProperties": false,
+              "description": "Balconies along the whole front"
+            },
+            "shutters": {
+              "type": "object",
+              "properties": {
+                "kind": { "type": "string", "enum": ["louvred", "lattice"] },
+                "share": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "How many windows have them, 0 to 1"
+                },
+                "colours": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$",
+                      "description": "A colour, sRGB"
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "required": ["kind", "share", "colours"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["wall", "ground", "storeyM", "windows", "trim"],
+          "additionalProperties": false
+        },
+        "roof": {
+          "type": "object",
+          "properties": {
+            "shapes": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "enum": [
+                  "flat",
+                  "skillion",
+                  "gabled",
+                  "half-hipped",
+                  "hipped",
+                  "pyramidal",
+                  "gambrel",
+                  "mansard"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000,
+                "description": "How common, against the others; any scale"
+              },
+              "description": "The shapes of the roofs that are not mapped, with their shares"
+            },
+            "pitchDeg": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 70,
+              "description": "How steep, degrees"
+            },
+            "ridge": {
+              "type": "string",
+              "const": "street",
+              "description": "In a row of houses the ridge runs along the street, whatever the longer side"
+            },
+            "pitched": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "enum": [
+                  "tile",
+                  "slate",
+                  "concrete",
+                  "metal",
+                  "shingle",
+                  "copper",
+                  "gravel",
+                  "bitumen",
+                  "membrane",
+                  "green",
+                  "glass",
+                  "solar",
+                  "ribbed",
+                  "pavers",
+                  "deck"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000,
+                "description": "How common, against the others; any scale"
+              },
+              "description": "What sloping roofs are covered with"
+            },
+            "mansard": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "enum": [
+                  "tile",
+                  "slate",
+                  "concrete",
+                  "metal",
+                  "shingle",
+                  "copper",
+                  "gravel",
+                  "bitumen",
+                  "membrane",
+                  "green",
+                  "glass",
+                  "solar",
+                  "ribbed",
+                  "pavers",
+                  "deck"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000,
+                "description": "How common, against the others; any scale"
+              },
+              "description": "What mansard roofs are covered with"
+            },
+            "flat": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "enum": [
+                  "tile",
+                  "slate",
+                  "concrete",
+                  "metal",
+                  "shingle",
+                  "copper",
+                  "gravel",
+                  "bitumen",
+                  "membrane",
+                  "green",
+                  "glass",
+                  "solar",
+                  "ribbed",
+                  "pavers",
+                  "deck"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000,
+                "description": "How common, against the others; any scale"
+              },
+              "description": "What flat roofs are covered with"
+            },
+            "colours": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "enum": [
+                  "tile",
+                  "slate",
+                  "concrete",
+                  "metal",
+                  "shingle",
+                  "copper",
+                  "gravel",
+                  "bitumen",
+                  "membrane",
+                  "green",
+                  "glass",
+                  "solar",
+                  "ribbed",
+                  "pavers",
+                  "deck"
+                ]
+              },
+              "additionalProperties": {
+                "minItems": 1,
+                "maxItems": 12,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$",
+                  "description": "A colour, sRGB"
+                }
+              },
+              "description": "The colours of each covering"
+            },
+            "items": {
+              "type": "object",
+              "properties": {
+                "chimney": { "type": "number", "minimum": 0, "maximum": 10 },
+                "dormer": { "type": "number", "minimum": 0, "maximum": 10 },
+                "window": { "type": "number", "minimum": 0, "maximum": 10 },
+                "dormerBayM": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 10,
+                  "description": "From one dormer to the next, metres"
+                }
+              },
+              "additionalProperties": false,
+              "description": "How many, against what is usual: 1 as usual, 0 none"
+            }
+          },
+          "required": ["shapes", "pitchDeg"],
+          "additionalProperties": false
+        },
+        "parts": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "chimney-stacks",
+                  "fire-escape",
+                  "water-tank",
+                  "stoop",
+                  "porch",
+                  "lattice",
+                  "deep-eaves",
+                  "snow-guards"
+                ]
+              },
+              "share": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "How many of the buildings have it, 0 to 1"
+              },
+              "colour": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "description": "A colour, sRGB"
+              }
+            },
+            "required": ["kind", "share"],
+            "additionalProperties": {
+              "anyOf": [
+                { "type": "number" },
+                { "type": "boolean" },
+                {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$",
+                  "description": "A colour, sRGB"
+                }
+              ]
+            }
+          },
+          "description": "What is added to the building"
+        },
+        "floors": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              { "type": "integer", "minimum": 1, "maximum": 100 },
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000,
+                "description": "How common, against the others; any scale"
+              }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "Numbers of floors over the ground, each with its share, where the map has none"
+        }
+      },
+      "required": ["id", "name", "author", "source", "licence", "facade", "roof", "floors"],
+      "additionalProperties": false,
+      "description": "A type with a look of its own"
+    }
+  ]
+}

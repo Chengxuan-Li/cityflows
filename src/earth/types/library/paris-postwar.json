@@ -1,0 +1,75 @@
+{
+  "id": "paris-postwar",
+  "name": "Post-war block or tower",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Blocks of the 1950s to 1970s in the 13th arrondissement (OpenStreetMap: 10 to 30 floors)",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "panel",
+      "colours": ["#e2ddd1", "#d2cec4", "#eae6dc", "#c6c3bc", "#d9c9ae"]
+    },
+    "ground": {
+      "heightM": 3.4,
+      "levels": 1,
+      "shop": {
+        "unitM": 6,
+        "glazingM": 2.6,
+        "fascia": ["#4c5560", "#7a5a48"],
+        "frame": "#4a4d50"
+      },
+      "base": {
+        "kind": "void",
+        "colour": "#a7a49c",
+        "door": "#3f474c"
+      }
+    },
+    "storeyM": 2.8,
+    "windows": {
+      "widthM": 2,
+      "bayM": 2.9,
+      "sillM": 0.9,
+      "headM": 0.4,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#eceae4"
+      },
+      "panes": [2, 1]
+    },
+    "trim": "#f0ede5",
+    "courseM": 0.25,
+    "corniceM": 0.2,
+    "balconyLines": {
+      "storeys": [0, 1, 2, 3, 4, 5, 6, 7],
+      "top": true,
+      "depthM": 1.1,
+      "rail": "#8f979c",
+      "slab": "#dedad0"
+    }
+  },
+  "roof": {
+    "shapes": {
+      "flat": 1
+    },
+    "pitchDeg": 0,
+    "flat": {
+      "gravel": 0.7,
+      "bitumen": 0.3
+    },
+    "colours": {
+      "gravel": ["#a9a59c", "#b7b2a8"]
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0,
+      "window": 0
+    }
+  },
+  "floors": [
+    [8, 3],
+    [9, 3],
+    [10, 2],
+    [13, 1],
+    [17, 1]
+  ]
+}

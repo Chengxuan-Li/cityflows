@@ -1,0 +1,72 @@
+{
+  "id": "kanazawa-shop-block",
+  "name": "Shop and office block",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Buildings of 3 to 6 floors along the main streets of the centre, tiled fronts",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "panel",
+      "colours": ["#d5d0c4", "#b9a58c", "#a3765c", "#e6e3dc", "#8f8a82"]
+    },
+    "ground": {
+      "heightM": 3.8,
+      "levels": 1,
+      "shop": {
+        "unitM": 6,
+        "glazingM": 3,
+        "fascia": ["#3a5f8a", "#b5483a"],
+        "frame": "#8a8f92"
+      },
+      "base": {
+        "kind": "garage",
+        "colour": "#9a968c",
+        "door": "#70757a"
+      }
+    },
+    "storeyM": 3.3,
+    "windows": {
+      "widthM": 2.6,
+      "bayM": 3.3,
+      "sillM": 0.9,
+      "headM": 0.7,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#a9afb2"
+      },
+      "panes": [3, 1]
+    },
+    "trim": "#c9c5ba",
+    "corniceM": 0.3
+  },
+  "roof": {
+    "shapes": {
+      "flat": 1
+    },
+    "pitchDeg": 0,
+    "flat": {
+      "membrane": 0.5,
+      "concrete": 0.5
+    },
+    "colours": {
+      "membrane": ["#a9b0ae", "#8f9a96"],
+      "concrete": ["#a5a39c"]
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0,
+      "window": 0
+    }
+  },
+  "parts": [
+    {
+      "kind": "water-tank",
+      "share": 0.5
+    }
+  ],
+  "floors": [
+    [3, 5],
+    [4, 3],
+    [5, 1]
+  ]
+}

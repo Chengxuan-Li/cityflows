@@ -1,0 +1,83 @@
+{
+  "id": "nyc-brownstone",
+  "name": "Brownstone row house with a stoop",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "New York City Landmarks Preservation Commission, Row House Manual (nyc.gov/assets/lpc/downloads/pdf/lp_rhmanual.pdf)",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "stone",
+      "colours": ["#6f4636", "#7a5040", "#5f3c2d", "#84584a", "#8f6a54", "#6b4535"]
+    },
+    "ground": {
+      "heightM": 3,
+      "levels": 1,
+      "shop": {
+        "unitM": 6,
+        "glazingM": 2.4,
+        "fascia": ["#2f2622", "#3b2f2a"],
+        "frame": "#2f2622"
+      },
+      "base": {
+        "kind": "base",
+        "colour": "#5f3c2d",
+        "door": "#3a241a"
+      },
+      "rusticated": true
+    },
+    "storeyM": 3.5,
+    "windows": {
+      "widthM": 1.1,
+      "bayM": 1.95,
+      "sillM": 0.5,
+      "headM": 0.5,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#2b2320"
+      },
+      "panes": [1, 2],
+      "heightScale": [1.1, 1, 0.92, 0.85],
+      "surround": {
+        "widthM": 0.18,
+        "capM": 0.35,
+        "cap": "lintel"
+      }
+    },
+    "trim": "#5a382b",
+    "corniceM": 0.95
+  },
+  "roof": {
+    "shapes": {
+      "flat": 1
+    },
+    "pitchDeg": 0,
+    "flat": {
+      "bitumen": 0.55,
+      "membrane": 0.35,
+      "gravel": 0.1
+    },
+    "colours": {
+      "bitumen": ["#4a4b4d", "#5b5a58", "#8d8f8e"],
+      "membrane": ["#b9bcba", "#c9cac6"]
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0,
+      "window": 0
+    }
+  },
+  "parts": [
+    {
+      "kind": "stoop",
+      "share": 0.95
+    },
+    {
+      "kind": "chimney-stacks",
+      "share": 0.5
+    }
+  ],
+  "floors": [
+    [3, 4],
+    [4, 5]
+  ]
+}

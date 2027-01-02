@@ -1,0 +1,78 @@
+{
+  "id": "nyc-loft",
+  "name": "Loft building",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Warehouses and workshops of SoHo and the Garment District, large windows between slim piers, cornices, tanks on the roof",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "stone",
+      "colours": ["#d9d0bc", "#c6bca6", "#b9a68c", "#e2dccd", "#a3553f"]
+    },
+    "ground": {
+      "heightM": 5,
+      "levels": 1,
+      "shop": {
+        "unitM": 5,
+        "glazingM": 4,
+        "fascia": ["#2b2f33", "#4a3a2e"],
+        "frame": "#23262a"
+      },
+      "base": {
+        "kind": "base",
+        "colour": "#8f8a7e",
+        "door": "#2a2d30"
+      }
+    },
+    "storeyM": 3.9,
+    "windows": {
+      "widthM": 2.5,
+      "bayM": 2.95,
+      "sillM": 0.6,
+      "headM": 0.45,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#3b4043"
+      },
+      "panes": [3, 2]
+    },
+    "trim": "#e0d8c6",
+    "courseM": 0.35,
+    "corniceM": 1.1
+  },
+  "roof": {
+    "shapes": {
+      "flat": 1
+    },
+    "pitchDeg": 0,
+    "flat": {
+      "bitumen": 0.55,
+      "membrane": 0.35,
+      "gravel": 0.1
+    },
+    "colours": {
+      "bitumen": ["#4a4b4d", "#5b5a58", "#8d8f8e"],
+      "membrane": ["#b9bcba", "#c9cac6"]
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0,
+      "window": 0
+    }
+  },
+  "parts": [
+    {
+      "kind": "water-tank",
+      "share": 0.9
+    },
+    {
+      "kind": "fire-escape",
+      "share": 0.5
+    }
+  ],
+  "floors": [
+    [5, 3],
+    [6, 4],
+    [8, 2]
+  ]
+}

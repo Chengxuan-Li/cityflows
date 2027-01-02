@@ -1,0 +1,81 @@
+{
+  "id": "paris-house",
+  "name": "Small house of the outer quarters",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Rows and lanes of the 13th arrondissement (houses of 2 and 3 floors in OpenStreetMap), brick and millstone",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "brick",
+      "colours": ["#b98a63", "#a9694c", "#c39a72", "#9c5b43", "#d9cdb6"]
+    },
+    "ground": {
+      "heightM": 3.1,
+      "levels": 1,
+      "shop": {
+        "unitM": 4,
+        "glazingM": 2.3,
+        "fascia": ["#4a5a3f", "#6a3b2f"],
+        "frame": "#3b342d"
+      },
+      "base": {
+        "kind": "base",
+        "colour": "#a79a84",
+        "door": "#35513f"
+      }
+    },
+    "storeyM": 2.8,
+    "windows": {
+      "widthM": 1.05,
+      "bayM": 2.7,
+      "sillM": 0.85,
+      "headM": 0.55,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#f0ece2"
+      },
+      "panes": [2, 3],
+      "surround": {
+        "widthM": 0.14,
+        "capM": 0.24,
+        "cap": "arch"
+      }
+    },
+    "trim": "#e6dcc8",
+    "corniceM": 0.25,
+    "shutters": {
+      "kind": "louvred",
+      "share": 0.7,
+      "colours": ["#4f6b57", "#e6e2d8"]
+    }
+  },
+  "roof": {
+    "shapes": {
+      "gabled": 0.75,
+      "hipped": 0.25
+    },
+    "pitchDeg": 40,
+    "pitched": {
+      "tile": 0.85,
+      "slate": 0.15
+    },
+    "colours": {
+      "tile": ["#a3563f", "#94503c", "#b0654a"]
+    },
+    "items": {
+      "chimney": 1.2,
+      "dormer": 0.3,
+      "window": 0.4
+    }
+  },
+  "parts": [
+    {
+      "kind": "chimney-stacks",
+      "share": 0.6
+    }
+  ],
+  "floors": [
+    [2, 5],
+    [3, 3]
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "id": "kanazawa-samurai",
+  "name": "Samurai house behind an earthen wall",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "City of Kanazawa, plan for the landscape of Nagamachi (www4.city.kanazawa.lg.jp/material/files/group/71/hoshin-nagamachi.pdf)",
+  "licence": "CC BY 4.0",
+  "like": "machiya",
+  "facade": {
+    "wall": {
+      "material": "render",
+      "colours": ["#d9c294", "#cdb382", "#e6dcc4", "#c2a673"]
+    },
+    "ground": {
+      "heightM": 3,
+      "levels": 1,
+      "shop": {
+        "unitM": 4,
+        "glazingM": 2,
+        "fascia": ["#3b2c22", "#4a3a2e"],
+        "frame": "#3b2c22"
+      },
+      "base": {
+        "kind": "lattice",
+        "colour": "#6b4f38",
+        "door": "#4a3323"
+      }
+    },
+    "windows": {
+      "widthM": 1.7,
+      "bayM": 3.4,
+      "sillM": 0.9,
+      "headM": 0.8,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#3b2c22"
+      },
+      "panes": [6, 1]
+    },
+    "trim": "#4a3626",
+    "corniceM": 0.15
+  },
+  "roof": {
+    "shapes": {
+      "gabled": 0.5,
+      "hipped": 0.5
+    },
+    "pitchDeg": 27,
+    "pitched": {
+      "tile": 1
+    },
+    "flat": {
+      "metal": 0.6,
+      "membrane": 0.4
+    },
+    "colours": {
+      "tile": ["#26282c", "#2f3237", "#34373b", "#1f2124"],
+      "metal": ["#4a4d50", "#5b5f62"]
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0,
+      "window": 0
+    }
+  },
+  "parts": [
+    {
+      "kind": "deep-eaves",
+      "share": 1
+    },
+    {
+      "kind": "snow-guards",
+      "share": 0.8
+    }
+  ],
+  "floors": [
+    [1, 3],
+    [2, 5]
+  ]
+}

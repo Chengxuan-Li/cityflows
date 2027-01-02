@@ -1,0 +1,83 @@
+{
+  "id": "kanazawa-machiya",
+  "name": "Town house (machiya)",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "City of Kanazawa, lists and plans of its machiya (www4.city.kanazawa.lg.jp/material/files/group/24, group/71): wooden, two floors, black pantiles, wall to wall on the street",
+  "licence": "CC BY 4.0",
+  "like": "machiya",
+  "facade": {
+    "wall": {
+      "material": "siding",
+      "colours": ["#5a4030", "#4a3528", "#6b4c38", "#3d2d24", "#77583f"]
+    },
+    "ground": {
+      "heightM": 2.9,
+      "levels": 1,
+      "shop": {
+        "unitM": 3,
+        "glazingM": 2.1,
+        "fascia": ["#2f241d", "#433329"],
+        "frame": "#2f241d"
+      },
+      "base": {
+        "kind": "lattice",
+        "colour": "#3a2a20",
+        "door": "#5c3f2b"
+      }
+    },
+    "windows": {
+      "widthM": 1.9,
+      "bayM": 3,
+      "sillM": 1,
+      "headM": 0.75,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#2f241d"
+      },
+      "panes": [8, 1]
+    },
+    "trim": "#2f241d",
+    "corniceM": 0.2
+  },
+  "roof": {
+    "shapes": {
+      "gabled": 1
+    },
+    "pitchDeg": 24,
+    "pitched": {
+      "tile": 1
+    },
+    "flat": {
+      "metal": 0.6,
+      "membrane": 0.4
+    },
+    "colours": {
+      "tile": ["#26282c", "#2f3237", "#34373b", "#1f2124"],
+      "metal": ["#4a4d50", "#5b5f62"]
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0,
+      "window": 0
+    },
+    "ridge": "street"
+  },
+  "parts": [
+    {
+      "kind": "lattice",
+      "share": 0.9
+    },
+    {
+      "kind": "deep-eaves",
+      "share": 1
+    },
+    {
+      "kind": "snow-guards",
+      "share": 0.8
+    }
+  ],
+  "floors": [
+    [1, 1],
+    [2, 9]
+  ]
+}

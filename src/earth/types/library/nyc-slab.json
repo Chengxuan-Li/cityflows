@@ -1,0 +1,72 @@
+{
+  "id": "nyc-slab",
+  "name": "Brick slab in a park",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Public housing of the 1940s to 1960s: plain red brick, 6 to 21 floors, lawns round it (New York City Housing Authority)",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "brick",
+      "colours": ["#a3553f", "#96503c", "#b06a4f", "#8f4a38"]
+    },
+    "ground": {
+      "heightM": 3.2,
+      "levels": 1,
+      "shop": {
+        "unitM": 8,
+        "glazingM": 2.4,
+        "fascia": ["#5b656c", "#7a3a30"],
+        "frame": "#4a4f53"
+      },
+      "base": {
+        "kind": "base",
+        "colour": "#8f4a38",
+        "door": "#3a4f6a"
+      }
+    },
+    "storeyM": 2.8,
+    "windows": {
+      "widthM": 1.5,
+      "bayM": 3.4,
+      "sillM": 0.85,
+      "headM": 0.45,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#e2e2de"
+      },
+      "panes": [1, 2]
+    },
+    "trim": "#a3553f",
+    "corniceM": 0.2
+  },
+  "roof": {
+    "shapes": {
+      "flat": 1
+    },
+    "pitchDeg": 0,
+    "flat": {
+      "bitumen": 0.55,
+      "membrane": 0.35,
+      "gravel": 0.1
+    },
+    "colours": {
+      "bitumen": ["#4a4b4d", "#5b5a58", "#8d8f8e"],
+      "membrane": ["#b9bcba", "#c9cac6"]
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0,
+      "window": 0
+    }
+  },
+  "parts": [
+    {
+      "kind": "water-tank",
+      "share": 0.3
+    }
+  ],
+  "floors": [
+    [7, 3],
+    [10, 1]
+  ]
+}

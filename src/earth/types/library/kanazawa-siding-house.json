@@ -1,0 +1,37 @@
+{
+  "id": "kanazawa-siding-house",
+  "name": "House since about 1980, with siding",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "The theme `tokyo` and its sources (docs/tasks/TASK-574.md), with roofs for snow",
+  "licence": "CC BY 4.0",
+  "like": "tokyo",
+  "roof": {
+    "shapes": {
+      "gabled": 0.45,
+      "skillion": 0.3,
+      "hipped": 0.15,
+      "flat": 0.1
+    },
+    "pitchDeg": 22,
+    "pitched": {
+      "metal": 0.55,
+      "tile": 0.25,
+      "slate": 0.2
+    },
+    "colours": {
+      "metal": ["#3f4347", "#55595c", "#5f5148"],
+      "tile": ["#26282c", "#2f3237", "#34373b", "#1f2124"],
+      "slate": ["#4b4e55", "#42464d"]
+    }
+  },
+  "parts": [
+    {
+      "kind": "snow-guards",
+      "share": 0.6
+    }
+  ],
+  "floors": [
+    [2, 9],
+    [3, 1]
+  ]
+}

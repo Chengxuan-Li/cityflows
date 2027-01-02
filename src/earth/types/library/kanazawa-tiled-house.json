@@ -1,0 +1,81 @@
+{
+  "id": "kanazawa-tiled-house",
+  "name": "Wooden house under black tiles",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Houses on plots of their own, as seen over the city; the black glazed tiles are those of the machiya",
+  "licence": "CC BY 4.0",
+  "like": "tokyo",
+  "facade": {
+    "wall": {
+      "material": "render",
+      "colours": ["#d8cdb6", "#c9bb9f", "#e6dfd0", "#a58a68", "#b9ac97"]
+    },
+    "ground": {
+      "heightM": 2.9,
+      "levels": 1,
+      "shop": {
+        "unitM": 4,
+        "glazingM": 2.2,
+        "fascia": ["#4a4038", "#6b6358"],
+        "frame": "#6b6358"
+      },
+      "base": {
+        "kind": "base",
+        "colour": "#8f8472",
+        "door": "#4a3626"
+      }
+    },
+    "storeyM": 2.8,
+    "windows": {
+      "widthM": 1.7,
+      "bayM": 3.1,
+      "sillM": 0.85,
+      "headM": 0.6,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#6b5a4a"
+      },
+      "panes": [4, 1],
+      "french": [0]
+    },
+    "trim": "#6b5644",
+    "corniceM": 0.15
+  },
+  "roof": {
+    "shapes": {
+      "hipped": 0.45,
+      "gabled": 0.55
+    },
+    "pitchDeg": 26,
+    "pitched": {
+      "tile": 1
+    },
+    "flat": {
+      "metal": 0.6,
+      "membrane": 0.4
+    },
+    "colours": {
+      "tile": ["#26282c", "#2f3237", "#34373b", "#1f2124"],
+      "metal": ["#4a4d50", "#5b5f62"]
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0,
+      "window": 0
+    }
+  },
+  "parts": [
+    {
+      "kind": "deep-eaves",
+      "share": 1
+    },
+    {
+      "kind": "snow-guards",
+      "share": 0.8
+    }
+  ],
+  "floors": [
+    [2, 9],
+    [1, 1]
+  ]
+}

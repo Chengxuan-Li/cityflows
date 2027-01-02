@@ -1,0 +1,133 @@
+{
+  "name": "New York",
+  "at": {
+    "outline": [
+      [-74.26, 40.49],
+      [-74.25, 40.555],
+      [-74.205, 40.635],
+      [-74.14, 40.645],
+      [-74.05, 40.655],
+      [-74.03, 40.69],
+      [-74.02, 40.74],
+      [-74.012, 40.765],
+      [-73.985, 40.8],
+      [-73.955, 40.85],
+      [-73.922, 40.916],
+      [-73.86, 40.903],
+      [-73.81, 40.89],
+      [-73.755, 40.875],
+      [-73.75, 40.81],
+      [-73.72, 40.77],
+      [-73.7, 40.74],
+      [-73.725, 40.68],
+      [-73.74, 40.6],
+      [-73.95, 40.55],
+      [-74.05, 40.58]
+    ]
+  },
+  "areas": {
+    "manhattan south": {
+      "outline": [
+        [-74.02, 40.7],
+        [-73.998, 40.704],
+        [-73.975, 40.709],
+        [-73.969, 40.73],
+        [-73.965, 40.745],
+        [-73.956, 40.758],
+        [-73.994, 40.775],
+        [-74.011, 40.757],
+        [-74.015, 40.725]
+      ],
+      "source": "Drawn by hand along the shores and 59th to 62nd Street"
+    }
+  },
+  "types": [
+    {
+      "type": "nyc-brownstone",
+      "where": {
+        "widthM": [4.5, 8.2],
+        "touches": [0.35, null],
+        "heightM": [10.4, 18],
+        "areaM2": [45, 220]
+      },
+      "share": 5
+    },
+    {
+      "type": "nyc-tenement",
+      "where": {
+        "widthM": [6.5, 17],
+        "touches": [0.25, null],
+        "heightM": [10.5, 24],
+        "areaM2": [80, 900]
+      },
+      "share": 4
+    },
+    {
+      "type": "nyc-apartment-house",
+      "where": {
+        "areaM2": [280, null],
+        "heightM": [15, 60],
+        "built": [0.1, 0.52]
+      },
+      "share": 5
+    },
+    {
+      "type": "nyc-loft",
+      "share": 4
+    },
+    {
+      "type": "nyc-stone-tower",
+      "where": {
+        "heightM": [45, null],
+        "built": [0.3, null]
+      },
+      "required": [
+        {
+          "heightM": [45, null]
+        },
+        {
+          "areaM2": [2500, null],
+          "inside": ["manhattan south"],
+          "built": [0.5, null]
+        }
+      ],
+      "share": 3
+    },
+    {
+      "type": "nyc-glass-tower",
+      "where": {
+        "heightM": [45, null],
+        "built": [0.2, null]
+      },
+      "required": [
+        {
+          "heightM": [45, null]
+        }
+      ],
+      "share": 3
+    },
+    {
+      "type": "nyc-slab",
+      "where": {
+        "heightM": [18, 75],
+        "touches": [null, 0.1],
+        "built": [null, 0.3],
+        "areaM2": [350, null]
+      },
+      "required": [
+        {
+          "heightM": [18, 75]
+        }
+      ],
+      "share": 9
+    },
+    {
+      "type": "nyc-outer-row-house",
+      "where": {
+        "areaM2": [null, 350],
+        "heightM": [null, 11]
+      },
+      "share": 5
+    }
+  ]
+}

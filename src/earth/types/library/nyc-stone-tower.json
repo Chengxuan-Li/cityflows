@@ -1,0 +1,74 @@
+{
+  "id": "nyc-stone-tower",
+  "name": "Stone and brick tower",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Towers of the 1910s to 1930s in Midtown and Downtown: light brick and limestone, windows in upright rows",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "stone",
+      "colours": ["#d6c9ac", "#c9b894", "#e0d6c0", "#b9a68a", "#cbbfa8"]
+    },
+    "ground": {
+      "heightM": 6,
+      "levels": 1,
+      "shop": {
+        "unitM": 7,
+        "glazingM": 4.6,
+        "fascia": ["#3a3226", "#2b2f33"],
+        "frame": "#4a3f2e"
+      },
+      "base": {
+        "kind": "base",
+        "colour": "#a89c86",
+        "door": "#4a3f2e"
+      },
+      "rusticated": true
+    },
+    "storeyM": 3.5,
+    "windows": {
+      "widthM": 1.25,
+      "bayM": 2.3,
+      "sillM": 0.7,
+      "headM": 0.35,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#3f4447"
+      },
+      "panes": [1, 2]
+    },
+    "trim": "#e6dcc6",
+    "corniceM": 1.2
+  },
+  "roof": {
+    "shapes": {
+      "flat": 1
+    },
+    "pitchDeg": 0,
+    "flat": {
+      "bitumen": 0.55,
+      "membrane": 0.35,
+      "gravel": 0.1
+    },
+    "colours": {
+      "bitumen": ["#4a4b4d", "#5b5a58", "#8d8f8e"],
+      "membrane": ["#b9bcba", "#c9cac6"]
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0,
+      "window": 0
+    }
+  },
+  "parts": [
+    {
+      "kind": "water-tank",
+      "share": 0.8
+    }
+  ],
+  "floors": [
+    [20, 2],
+    [28, 1],
+    [38, 1]
+  ]
+}

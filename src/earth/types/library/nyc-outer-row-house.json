@@ -1,0 +1,81 @@
+{
+  "id": "nyc-outer-row-house",
+  "name": "Row house of the outer parts",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Landmarks Preservation Commission on Ridgewood and its Mathews houses (s-media.nyc.gov/agencies/lpc/lp/2448.pdf): two and three floors of light and red brick in long rows",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "brick",
+      "colours": ["#c9a871", "#b5874f", "#a4553d", "#8f4a38", "#d3b98a", "#9a5f48"]
+    },
+    "ground": {
+      "heightM": 3,
+      "levels": 1,
+      "shop": {
+        "unitM": 6,
+        "glazingM": 2.4,
+        "fascia": ["#2f5a3a", "#8a2f2a"],
+        "frame": "#3a3d3f"
+      },
+      "base": {
+        "kind": "base",
+        "colour": "#a89a84",
+        "door": "#e6e2d8"
+      }
+    },
+    "storeyM": 3,
+    "windows": {
+      "widthM": 1.15,
+      "bayM": 2.1,
+      "sillM": 0.75,
+      "headM": 0.5,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#f0eee8"
+      },
+      "panes": [1, 2],
+      "surround": {
+        "widthM": 0.08,
+        "capM": 0.24,
+        "cap": "lintel"
+      }
+    },
+    "trim": "#e0d6bf",
+    "corniceM": 0.5
+  },
+  "roof": {
+    "shapes": {
+      "flat": 1
+    },
+    "pitchDeg": 0,
+    "flat": {
+      "bitumen": 0.55,
+      "membrane": 0.35,
+      "gravel": 0.1
+    },
+    "colours": {
+      "bitumen": ["#4a4b4d", "#5b5a58", "#8d8f8e"],
+      "membrane": ["#b9bcba", "#c9cac6"]
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0,
+      "window": 0
+    }
+  },
+  "parts": [
+    {
+      "kind": "porch",
+      "share": 0.5
+    },
+    {
+      "kind": "stoop",
+      "share": 0.4
+    }
+  ],
+  "floors": [
+    [2, 7],
+    [3, 3]
+  ]
+}

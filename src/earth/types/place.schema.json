@@ -1,0 +1,278 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 300, "description": "The place" },
+    "at": {
+      "type": "object",
+      "properties": {
+        "outline": {
+          "minItems": 3,
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              { "type": "number", "minimum": -180, "maximum": 180 },
+              { "type": "number", "minimum": -85, "maximum": 85 }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "Corners as [longitude, latitude], the first not repeated"
+        }
+      },
+      "required": ["outline"],
+      "additionalProperties": false,
+      "description": "The ground it is for"
+    },
+    "areas": {
+      "description": "Smaller areas that a condition may name",
+      "type": "object",
+      "propertyNames": { "type": "string" },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "outline": {
+            "minItems": 3,
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                { "type": "number", "minimum": -180, "maximum": 180 },
+                { "type": "number", "minimum": -85, "maximum": 85 }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "Corners as [longitude, latitude], the first not repeated"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Where the outline is from"
+          }
+        },
+        "required": ["outline", "source"],
+        "additionalProperties": false
+      }
+    },
+    "types": {
+      "minItems": 4,
+      "maxItems": 8,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": { "type": "string", "description": "The id of a type of the library" },
+          "where": {
+            "description": "All must hold. What the map does not know passes",
+            "type": "object",
+            "properties": {
+              "use": {
+                "description": "The kind as mapped, such as house or apartments",
+                "minItems": 1,
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "areaM2": {
+                "description": "The ground it covers, m²",
+                "type": "array",
+                "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "widthM": {
+                "description": "The shorter side of the narrowest box round it",
+                "type": "array",
+                "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "lengthM": {
+                "description": "The longer side",
+                "type": "array",
+                "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "fills": {
+                "description": "How much of that box it fills, 0 to 1",
+                "type": "array",
+                "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "touches": {
+                "description": "How much of its outline stands against other buildings, 0 to 1",
+                "type": "array",
+                "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "built": {
+                "description": "How much of the ground round it is built on, 0 to 1",
+                "type": "array",
+                "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "heightM": {
+                "description": "Its height",
+                "type": "array",
+                "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "floors": {
+                "description": "Its floors over the ground",
+                "type": "array",
+                "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "inside": {
+                "description": "In one of these areas of this file",
+                "minItems": 1,
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            },
+            "additionalProperties": false
+          },
+          "required": {
+            "description": "One of these must hold, and the map must know all it asks for",
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "use": {
+                  "description": "The kind as mapped, such as house or apartments",
+                  "minItems": 1,
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "areaM2": {
+                  "description": "The ground it covers, m²",
+                  "type": "array",
+                  "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "widthM": {
+                  "description": "The shorter side of the narrowest box round it",
+                  "type": "array",
+                  "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "lengthM": {
+                  "description": "The longer side",
+                  "type": "array",
+                  "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "fills": {
+                  "description": "How much of that box it fills, 0 to 1",
+                  "type": "array",
+                  "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "touches": {
+                  "description": "How much of its outline stands against other buildings, 0 to 1",
+                  "type": "array",
+                  "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "built": {
+                  "description": "How much of the ground round it is built on, 0 to 1",
+                  "type": "array",
+                  "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "heightM": {
+                  "description": "Its height",
+                  "type": "array",
+                  "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "floors": {
+                  "description": "Its floors over the ground",
+                  "type": "array",
+                  "prefixItems": [{ "type": ["number", "null"] }, { "type": ["number", "null"] }],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "inside": {
+                  "description": "In one of these areas of this file",
+                  "minItems": 1,
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "share": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000,
+            "description": "How common, against the others; any scale"
+          },
+          "floors": {
+            "minItems": 1,
+            "maxItems": 12,
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                { "type": "integer", "minimum": 1, "maximum": 100 },
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000,
+                  "description": "How common, against the others; any scale"
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "Numbers of floors over the ground, each with its share, where the map has none"
+          }
+        },
+        "required": ["type", "share"],
+        "additionalProperties": false
+      },
+      "description": "Exactly one has neither where nor required: the type for all that fits no other"
+    }
+  },
+  "required": ["name", "at", "types"],
+  "additionalProperties": false
+}

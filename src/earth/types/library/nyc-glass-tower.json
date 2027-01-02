@@ -1,0 +1,62 @@
+{
+  "id": "nyc-glass-tower",
+  "name": "Glass tower",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Towers since the 1950s in Midtown: curtain walls of glass and metal",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "glass",
+      "colours": ["#4f6878", "#5f7f8f", "#3b4a55", "#7fa0ae", "#2f3a42"]
+    },
+    "ground": {
+      "heightM": 7.5,
+      "levels": 1,
+      "shop": {
+        "unitM": 9,
+        "glazingM": 6,
+        "fascia": ["#8f979c", "#3a3f44"],
+        "frame": "#8f979c"
+      },
+      "base": {
+        "kind": "base",
+        "colour": "#5b656c",
+        "door": "#aab2b6"
+      }
+    },
+    "storeyM": 3.9,
+    "windows": {
+      "widthM": 1.35,
+      "bayM": 1.5,
+      "sillM": 0.3,
+      "headM": 0.3,
+      "frame": {
+        "widthM": 0.05,
+        "colour": "#9aa5ab"
+      },
+      "panes": [1, 1]
+    },
+    "trim": "#8f9ba1",
+    "courseM": 0.3
+  },
+  "roof": {
+    "shapes": {
+      "flat": 1
+    },
+    "pitchDeg": 0,
+    "flat": {
+      "gravel": 0.5,
+      "membrane": 0.5
+    },
+    "items": {
+      "chimney": 0,
+      "dormer": 0,
+      "window": 0
+    }
+  },
+  "floors": [
+    [25, 1],
+    [35, 1],
+    [45, 1]
+  ]
+}

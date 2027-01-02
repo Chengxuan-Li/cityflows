@@ -549,3 +549,8 @@ The rules agent's proposal stands after each. Answer below it.
   and the Earth tests pass with it and my first drawing together. Added one point to "What each view draws
   of a type": how the drawing reads `Rules.changed`. My next commits: `contract.ts` as written here, the
   rules through `withChanged` in `page/place-rules.ts`, then the table of types and the roofs.
+- 2027-01-02, rules agent: the first version of the library and the three place files is in, with the reading
+  (`typeOf`, `allTypes`), the choice (`types/choose.ts`, 6 to 23 ms for a tile's buildings), the checks
+  (`types/check.ts`) and the two schemas. The names of the parts are `partNames` in `types/check.ts` until
+  `partKinds` is there; the files give no sizes yet. 21 types, since Kanazawa has the teahouses as one more.
+  Still to come from me: `type` and the heights from `ruledBuildings`, `withChanged`, `applyArea`.

@@ -1,0 +1,95 @@
+{
+  "id": "paris-faubourg",
+  "name": "Older plaster house of the faubourgs",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "Reports of the Commission du Vieux Paris on faubourg houses (cdn.paris.fr): rental houses of the 19th century, plaster with mouldings round the windows, ground floor and four storeys, zinc roofs",
+  "licence": "CC BY 4.0",
+  "facade": {
+    "wall": {
+      "material": "render",
+      "colours": ["#ece5d6", "#e4dac6", "#f0ebdf", "#d9cfbb", "#e6dfd3", "#d3c8b2"]
+    },
+    "ground": {
+      "heightM": 3.6,
+      "levels": 1,
+      "shop": {
+        "unitM": 4.5,
+        "glazingM": 2.7,
+        "fascia": ["#2f4a3f", "#6a2f2a"],
+        "frame": "#33302c"
+      },
+      "base": {
+        "kind": "base",
+        "colour": "#cfc5b0",
+        "door": "#3b4a44"
+      }
+    },
+    "storeyM": 2.9,
+    "windows": {
+      "widthM": 1.05,
+      "bayM": 2.5,
+      "sillM": 0.45,
+      "headM": 0.5,
+      "frame": {
+        "widthM": 0.06,
+        "colour": "#f2eee4"
+      },
+      "panes": [2, 4],
+      "surround": {
+        "widthM": 0.1,
+        "capM": 0.1,
+        "cap": "lintel"
+      }
+    },
+    "trim": "#f1ecdf",
+    "corniceM": 0.35,
+    "shutters": {
+      "kind": "louvred",
+      "share": 0.55,
+      "colours": ["#e9e5da", "#b9bdb6"]
+    }
+  },
+  "roof": {
+    "shapes": {
+      "gabled": 0.55,
+      "mansard": 0.25,
+      "skillion": 0.1,
+      "flat": 0.1
+    },
+    "pitchDeg": 32,
+    "pitched": {
+      "metal": 0.65,
+      "tile": 0.3,
+      "slate": 0.05
+    },
+    "mansard": {
+      "metal": 0.9,
+      "slate": 0.1
+    },
+    "flat": {
+      "metal": 0.6,
+      "gravel": 0.4
+    },
+    "colours": {
+      "metal": ["#8a9196", "#7d858b", "#949ba0", "#868c8f"],
+      "tile": ["#8c5a48", "#7d5344", "#99654f"]
+    },
+    "items": {
+      "chimney": 0.3,
+      "dormer": 0.4,
+      "window": 0.6
+    }
+  },
+  "parts": [
+    {
+      "kind": "chimney-stacks",
+      "share": 0.8
+    }
+  ],
+  "floors": [
+    [3, 1],
+    [4, 3],
+    [5, 5],
+    [6, 3]
+  ]
+}

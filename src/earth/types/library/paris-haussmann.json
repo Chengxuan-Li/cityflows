@@ -1,0 +1,26 @@
+{
+  "id": "paris-haussmann",
+  "name": "Haussmann block",
+  "author": "Citywright with claude-opus-5-6",
+  "source": "The theme `haussmann` and its sources (bench/judge/places/haussmann.txt)",
+  "licence": "CC BY 4.0",
+  "like": "haussmann",
+  "roof": {
+    "shapes": {
+      "mansard": 0.92,
+      "flat": 0.08
+    },
+    "pitchDeg": 35
+  },
+  "parts": [
+    {
+      "kind": "chimney-stacks",
+      "share": 0.9
+    }
+  ],
+  "floors": [
+    [5, 1],
+    [6, 4],
+    [7, 3]
+  ]
+}
