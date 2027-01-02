@@ -132,9 +132,18 @@ export const themes: Record<BuildingTheme, Theme> = {
 /** A theme's row in the shader's table (`themeTexture`), from 1; 0 is no theme. */
 export const themeRow = (id: BuildingTheme) => buildingThemes.indexOf(id) + 1;
 
+/** Something added to a building of a look, in numbers: `kind` names what (parts.ts `partKinds`, which
+ * says what sizes it reads, metres), `share` how many of the buildings have it. */
+export interface LookPart {
+  kind: string;
+  share: number;
+  colour?: Rgb;
+  [size: string]: unknown;
+}
 /** A look that is data alone and drawn as a theme is: a building type (src/earth/types), by its id. */
 export interface Look extends Theme {
   id: string;
+  parts?: readonly LookPart[];
 }
 const added: Look[] = [];
 const addedAt = new Map<string, number>();
@@ -156,7 +165,7 @@ export function addLooks(list: readonly Look[]) {
 
 const isTheme = (id: string): id is BuildingTheme => Object.hasOwn(themes, id);
 /** The look of that id, a theme or one that was added; undefined for any other. */
-export const lookNamed = (id: string | undefined): Theme | undefined =>
+export const lookNamed = (id: string | undefined): (Theme & Pick<Look, 'parts'>) | undefined =>
   id === undefined ? undefined : isTheme(id) ? themes[id] : added[addedAt.get(id) ?? -1];
 /** Its row in the shader's table; 0, no theme, for an id that names none. No row leaves src/render3d:
  * what a building carries is the id. */

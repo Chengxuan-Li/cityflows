@@ -1681,6 +1681,7 @@ export class Scene3D {
               Object.values(this.source.roads ?? {}).map((road) => road.centerline),
               centre,
               themeRadiusM,
+              { region: this.roofRegion() },
             )
           : undefined;
       if (themeParts) group.add(themeParts.group);

@@ -1,5 +1,6 @@
 import type { Theme } from '.';
-import { themeDetailM, type ThemedBuilding, type ThemeKit, type ThemeWall } from './extras';
+import { themeDetailM, type ThemedBuilding, type ThemeKit } from './extras';
+import { floorY, frontWall, platform, porch } from './pieces';
 
 // TASK-570, group D (TASK-574): the Americas and Japan. Sources and their places, by parameter, in
 // docs/tasks/TASK-574.md; the written descriptions the judge scores them against are
@@ -7,48 +8,6 @@ import { themeDetailM, type ThemedBuilding, type ThemeKit, type ThemeWall } from
 
 const houseKinds = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'bungalow']);
 const isHouse = (b: ThemedBuilding) => houseKinds.has(b.source.outline.sub ?? '');
-
-/** The longest street wall (else the longest back wall) at least `min` metres long. */
-function frontWall(b: ThemedBuilding, min: number, kind: ThemeWall['kind'] = 'street') {
-  let best: ThemeWall | undefined;
-  for (const w of b.walls)
-    if (w.kind === kind && w.length >= min && (!best || w.length > best.length)) best = w;
-  return best;
-}
-
-/** Storeys over the street storey, and the height of a storey's floor over the ground at `base`. */
-const floorY = (b: ThemedBuilding, s: number) =>
-  b.base + b.low + b.layout!.streetH + s * b.layout!.pitch;
-
-/** A porch on a street wall: a raised slab, two posts and a flat roof, `w` wide and `d` deep, its
- * middle `u` metres along the wall. */
-function porch(
-  b: ThemedBuilding,
-  kit: ThemeKit,
-  wall: ThemeWall,
-  u: number,
-  w: number,
-  d: number,
-  tone: number,
-  roofTone: number,
-) {
-  const y = b.base + b.low;
-  const c = kit.at(wall, u, d / 2);
-  kit.box(c.x, y, c.y, wall.angle, { along: w, up: 0.4, across: d }, 0xb9b3a6);
-  const roofY = y + Math.min(2.7, b.layout!.streetH - 0.2);
-  kit.box(c.x, roofY, c.y, wall.angle, { along: w + 0.3, up: 0.14, across: d + 0.2 }, roofTone);
-  for (const side of [-1, 1]) {
-    const p = kit.at(wall, u + (side * (w - 0.2)) / 2, d - 0.15);
-    kit.box(
-      p.x,
-      y + 0.4,
-      p.y,
-      wall.angle,
-      { along: 0.14, up: roofY - y - 0.4, across: 0.14 },
-      tone,
-    );
-  }
-}
 
 /** Fire escapes: on a wall a platform with a rail at each upper floor, a ladder between them. */
 function fireEscape(b: ThemedBuilding, kit: ThemeKit) {
@@ -60,15 +19,7 @@ function fireEscape(b: ThemedBuilding, kit: ThemeKit) {
   const iron = 0x2c2f31;
   for (let s = 0; s < storeys; s++) {
     const y = floorY(b, s);
-    const slab = kit.at(wall, u, 0.5);
-    kit.box(slab.x, y - 0.06, slab.y, wall.angle, { along: 1.6, up: 0.06, across: 1.0 }, iron);
-    const front = kit.at(wall, u, 0.98);
-    kit.box(front.x, y + 0.95, front.y, wall.angle, { along: 1.6, up: 0.04, across: 0.04 }, iron);
-    kit.box(front.x, y + 0.4, front.y, wall.angle, { along: 1.6, up: 0.03, across: 0.03 }, iron);
-    for (const side of [-0.78, 0.78]) {
-      const p = kit.at(wall, u + side, 0.98);
-      kit.box(p.x, y, p.y, wall.angle, { along: 0.04, up: 0.95, across: 0.04 }, iron);
-    }
+    platform(kit, wall, u, y, 1.6, 1, iron);
     if (s > 0) {
       const ladder = kit.at(wall, u + 0.45, 0.4);
       kit.box(
