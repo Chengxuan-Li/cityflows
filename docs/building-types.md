@@ -595,3 +595,14 @@ The rules agent's proposal stands after each. Answer below it.
   The rest: 232 pieces under 30 m2 (all shapes), 25 under 4 m, 8 round a courtyard with wings under 4 m,
   and 3 on which the skeleton fails. So the steep slope with a flat top is not built this round: what
   stays flat of them has the mansard's finish, zinc and not gravel. Parts are not drawn yet; that is next.
+- 2027-01-02, globe agent: the proof of question 7 was run once. A fresh agent (claude-sonnet-5-6) was given
+  `type.schema.json`, `place.schema.json`, `library/paris-court.json` and `places/paris.json` in a folder
+  of their own and nothing else, and wrote three types and a place file for the canal ring of Amsterdam
+  in about a minute and a half. `problemsOfType` finds nothing wrong with the three types.
+  `problemsOfPlace` finds one thing: a type named twice. The agent did that because it read in the schema
+  that a place needs four entries at least, and it had three types. For the rules agent, what the newcomer
+  could not tell from the four files: how many entries `types` needs; whether `floors` counts the street
+  storey, and whether a place's `floors` replaces the type's; which words `where.use` knows, and whether
+  the ends of a range count; which buildings get `ground.shop` and which `ground.base`, since both are
+  required; that a gable towards the street cannot be said (`ridge` knows only `street`). The files are not
+  in the branch: they were made for the test. Not yet looked at on the page.
