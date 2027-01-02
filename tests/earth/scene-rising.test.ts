@@ -108,6 +108,10 @@ describe('the plain town in the place of the blocks', () => {
     expect(likeTheMap(firstVisual)).toBe(true);
     expect(likeTheMap({ ...firstVisual, mode: 'night' })).toBe(false);
     expect(likeTheMap({ ...firstVisual, weather: 'snow' })).toBe(false);
+    // The map's sky has no clouds.
+    const fair = { ...firstVisual, weather: 'partlyCloudy' } as const;
+    expect(likeTheMap({ ...fair, clouds: true })).toBe(false);
+    expect(likeTheMap({ ...fair, clouds: false })).toBe(true);
   });
 
   it('finds its tiles in the grid of the pass, also where the world begins anew', () => {

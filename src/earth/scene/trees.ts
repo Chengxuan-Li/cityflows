@@ -52,6 +52,9 @@ export interface Planting {
   form: 'leaf' | 'bare' | 'plain';
   /** Up close its branches have no leaves. */
   twigs: boolean;
+  /** So many of them, the first, stand in every style; the rest are the groves and what grows on the
+   * banks, which only some styles have. */
+  own: number;
   matrices: Float32Array;
   colours: Float32Array;
 }
@@ -66,6 +69,12 @@ export function shapeOf(kit: TreeKit, winter: boolean, seasonal: boolean): Shape
   return { kit, form: sheds ? 'bare' : 'plain', twigs: true };
 }
 const needle = (kit: TreeKit) => kit === 'cone' || kit === 'cypress';
+/** The same kit in the styles that keep the map's shapes: bare or whole, without lobes and boughs. */
+const mapShape = ({ kit, form }: Shape): Shape => ({
+  kit,
+  form: form === 'bare' ? 'bare' : 'plain',
+  twigs: false,
+});
 
 /** Within how far of what the camera looks at the trees have branches, and further out the app's crowns,
  * metres, from a camera so far from it: the first as Scene3D has it for the city's own trees. */
@@ -131,6 +140,8 @@ export function farShape(plants: Shape): BufferGeometry {
 /** The trees of a tile, each kit a mesh. */
 export interface Stand {
   meshes: InstancedMesh[];
+  /** Of each mesh, its kit and how many of it stand, in all and in every style. */
+  kits: { shape: Shape; all: number; own: number }[];
   at: Lie;
 }
 
@@ -158,28 +169,62 @@ export class Trees {
   /** Meshes for a tile's trees, empty until `keep`. */
   stand(plantings: readonly Planting[]): Stand {
     const meshes = plantings.map((plants) => {
-      const key = `${plants.kit} ${plants.form} ${plants.twigs}`;
-      let made = this.far.get(key);
-      if (!made) {
-        const material = new MeshLambertMaterial({ vertexColors: true });
-        made = {
-          shape: farShape(plants),
-          material: this.leftOut(
-            plants.form === 'leaf' ? leafy(material, needle(plants.kit), false) : material,
-          ),
-        };
-        this.far.set(key, made);
-      }
+      const key = keyOf(plants);
       if (!this.near.has(key)) this.near.set(key, this.nearOf(plants));
-      const mesh = treesOf(made.shape, made.material);
+      const { shape, material } = this.farOf(plants);
+      const mesh = treesOf(shape, material);
       mesh.castShadow = this.cast;
       mesh.customDepthMaterial = this.depth;
-      mesh.name = key;
       return mesh;
     });
-    const stand = { meshes, at: { x: 0, y: 0, k: 1 } };
+    const kits = plantings.map(({ kit, form, twigs }) => {
+      return { shape: { kit, form, twigs }, all: 0, own: 0 };
+    });
+    const stand = { meshes, kits, at: { x: 0, y: 0, k: 1 } };
     this.stands.add(stand);
     return stand;
+  }
+
+  private farOf(shape: Shape) {
+    const key = keyOf(shape);
+    let made = this.far.get(key);
+    if (!made) {
+      const material = new MeshLambertMaterial({ vertexColors: true });
+      made = {
+        shape: farShape(shape),
+        material: this.leftOut(
+          shape.form === 'leaf' ? leafy(material, needle(shape.kit), false) : material,
+        ),
+      };
+      this.far.set(key, made);
+    }
+    return made;
+  }
+
+  /** What the style has of them: the groves and the plants of the banks, and the app's own crowns in place
+   * of the map's shapes. */
+  setStyle(groves: boolean, crowns: boolean) {
+    if (groves === this.groves && crowns === this.crowns) return;
+    Object.assign(this, { groves, crowns });
+    for (const stand of this.stands) this.dress(stand);
+  }
+  private groves = true;
+  private crowns = true;
+
+  /** Has a tile's trees drawn as the style has them. */
+  private dress({ meshes, kits }: Stand) {
+    meshes.forEach((mesh, n) => {
+      const { shape, all, own } = kits[n]!;
+      const drawn = this.crowns ? shape : mapShape(shape);
+      const made = this.farOf(drawn);
+      mesh.geometry = made.shape;
+      mesh.material = made.material;
+      mesh.name = keyOf(drawn);
+      mesh.count = this.groves ? all : own;
+      mesh.visible = this.show && mesh.count > 0;
+      mesh.computeBoundingSphere();
+    });
+    this.focused.x = NaN;
   }
 
   /** Those of a tile's trees that stand (`stands` takes a place in the tile's frame), and where the tile
@@ -192,7 +237,7 @@ export class Trees {
   ) {
     stand.at = at;
     stand.meshes.forEach((mesh, n) => {
-      const { matrices, colours } = plantings[n]!;
+      const { matrices, colours, own } = plantings[n]!;
       const count = matrices.length / 16;
       const kept: number[] = [];
       for (let i = 0; i < count; i++)
@@ -206,11 +251,10 @@ export class Trees {
       mesh.dispose();
       mesh.instanceMatrix = new InstancedBufferAttribute(some(matrices, 16), 16);
       mesh.instanceColor = new InstancedBufferAttribute(some(colours, 3), 3);
-      mesh.count = kept.length;
-      mesh.visible = this.show && kept.length > 0;
-      mesh.computeBoundingSphere();
+      const late = kept.findIndex((i) => i >= own);
+      Object.assign(stand.kits[n]!, { all: kept.length, own: late < 0 ? kept.length : late });
     });
-    this.focused.x = NaN;
+    this.dress(stand);
   }
 
   /** Whether they are drawn at all, up close from the next `focus` on. */
@@ -244,7 +288,9 @@ export class Trees {
   /** What the camera looks at, in the scene's x and z, and from how far. */
   focus(x: number, y: number, awayM: number) {
     const { focused } = this;
-    const { branched, crowns } = this.show ? reachOf(awayM) : { branched: 0, crowns: 0 };
+    // The map's shapes are the same near and far.
+    const { branched, crowns } =
+      this.show && this.crowns ? reachOf(awayM) : { branched: 0, crowns: 0 };
     // By steps: at each one all are chosen again.
     const same =
       Math.abs(branched - focused.branched) < 40 && Math.abs(crowns - focused.crowns) < 60;
@@ -363,6 +409,8 @@ export class Trees {
     return material;
   }
 }
+
+const keyOf = ({ kit, form, twigs }: Shape) => `${kit} ${form} ${twigs}`;
 
 function treesOf(shape: BufferGeometry, material: Material) {
   const mesh = new InstancedMesh(shape, material, 0);

@@ -16,6 +16,7 @@ import { geometryOf } from './arrays';
 import { fill, type Lie, type Picked } from './instances';
 import {
   propShapes,
+  type PropKit,
   type PropShape,
   type RoofDetails,
   type RoofProps,
@@ -89,7 +90,7 @@ export class RoofParts {
   keep(roofing: Roofing, at: Lie, stands: (x: number, y: number) => boolean) {
     roofing.at = at;
     for (const block of roofing.blocks)
-      block.some = keepStretches(block.mesh.geometry, block.stretches, stands);
+      block.some = keepStretches(block.mesh.geometry, block.stretches, stands) > 0;
     for (const { middles, stands: kept } of roofing.props)
       for (let i = 0; i < kept.length; i++) kept[i] = +stands(middles[2 * i]!, middles[2 * i + 1]!);
     this.focused.x = NaN;
@@ -112,13 +113,14 @@ export class RoofParts {
     for (const { blocks, props, at } of this.roofings) {
       const away = (u: number, v: number) => Math.hypot(at.x + u * at.k - x, at.y + v * at.k - y);
       for (const block of blocks) {
-        const near = block.some && away(block.x, block.y) < reach + block.r;
+        const near =
+          block.some && this.kit === 'guessed' && away(block.x, block.y) < reach + block.r;
         // What is out of sight leaves the graphics card.
         if (block.mesh.visible && !near) block.mesh.geometry.dispose();
         block.mesh.visible = near;
       }
       if (reach)
-        for (const each of props)
+        for (const each of props.filter(({ kit }) => kit === this.kit))
           for (let i = 0; i < each.stands.length; i++)
             if (each.stands[i] && away(each.middles[2 * i]!, each.middles[2 * i + 1]!) < reach)
               chosen[each.shape].push([each, i, at]);
@@ -128,6 +130,13 @@ export class RoofParts {
 
   /** Whether they are drawn at all, from the next `focus` on. */
   shown = true;
+  /** Those of which kit; what stands on guessed roofs goes with its own. None: the style has none. */
+  set kind(kit: PropKit | undefined) {
+    if (kit === this.kit) return;
+    this.kit = kit;
+    this.focused.x = NaN;
+  }
+  private kit: PropKit | undefined = 'guessed';
 
   /** Whether they throw a shadow, as the buildings do. */
   set casting(cast: boolean) {
@@ -149,24 +158,27 @@ export class RoofParts {
   }
 }
 
-/** Draws of a mesh only the buildings that stand; whether any does. */
+/** Draws of a mesh only the buildings that stand; how many of its first `first` corners are drawn. */
 export function keepStretches(
   geometry: BufferGeometry,
   stretches: Stretches,
   stands: (x: number, y: number) => boolean,
+  first = Infinity,
 ) {
   const total = geometry.getAttribute('position')?.count ?? 0;
   const index = new Uint32Array(total);
-  let n = 0;
+  let n = 0,
+    early = 0;
   for (let i = 0; i < stretches.length; i += 4) {
     if (!stands(stretches[i + 2]!, stretches[i + 3]!)) continue;
     const end = stretches[i]! + stretches[i + 1]!;
     for (let j = stretches[i]!; j < end; j++) index[n++] = j;
+    if (end <= first) early = n;
   }
   // Three.js frees no index but the one a geometry has as it is disposed; the rest is loaded again.
   if (geometry.index) geometry.dispose();
   geometry.setIndex(
     n === total ? null : new BufferAttribute(n ? index.slice(0, n) : new Uint32Array(3), 1),
   );
-  return n > 0;
+  return early;
 }
