@@ -1,6 +1,7 @@
 /** The page's address: the view and the place it shows, after the `#`, so that a reload or a link
  * opens the same view: `#at=47.99590,7.85220,15.60,-20,60&name=Freiburg&in=DE&region=...`. */
 import { cleanName, coordinates } from './place-words';
+import { sceneIn, type Scene } from './which-view';
 
 /** Where the map looks: degrees, the map's zoom, bearing and pitch. */
 export interface View {
@@ -36,16 +37,16 @@ export interface Address {
   place?: Place;
   /** The rules where they are not the place's own, as `encodeRules` writes them; not yet checked. */
   rules?: string;
-  /** The town opens in the app's own scene (src/earth/scene): a switch while that is tried. */
-  scene?: 'app';
+  /** The view that opens whatever the device is (which-view.ts): the app's own scene (src/earth/scene)
+   * or the page's lighter tiles. Absent: what suits the device. */
+  scene?: Scene;
   light?: SharedLight;
   /** The ground has its heights (terrain.ts): a switch while that is tried. */
   terrain?: true;
 }
 
-/** Whether an address has that switch, also one that names no view: `#scene=app`. */
-export const wantsScene = (hash: string) =>
-  new URLSearchParams(hash.replace(/^#/, '')).get('scene') === 'app';
+/** Whether an address names the app's own scene, also one that names no view: `#scene=app`. */
+export const wantsScene = (hash: string) => sceneIn(hash) === 'app';
 
 /** The light an address names, one word each; which words there are, the scene knows. */
 export function lightOf(hash: string): SharedLight | undefined {

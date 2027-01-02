@@ -30,15 +30,7 @@ import {
 } from '../tiles/remote';
 import { TOWNS_ARCHIVE } from '../tiles/coarse';
 import { Ahead } from './ahead';
-import {
-  MAX_PITCH,
-  MAX_ZOOM,
-  lightOf,
-  readAddress,
-  wantsScene,
-  wantsTerrain,
-  writeAddress,
-} from './address';
+import { MAX_PITCH, MAX_ZOOM, lightOf, readAddress, wantsTerrain, writeAddress } from './address';
 import type { Place, View } from './address';
 import { arrivalAt, flightEase, flightMs, tilesOnTheWay, townNear, type TownAt } from './arrival';
 import { BlockStream } from './block-stream';
@@ -50,7 +42,7 @@ import { BLOCKS_FROM, BLOCKS_Z, HOUSES_FROM, NEAR_ZOOM } from './handover';
 import { wireCompare } from './compare';
 import { discPx, globeBeside, hasGrown, movedFor, zoomFor } from './first-globe';
 import { Ground } from './ground';
-import { LoadGuard, rememberedStep, rememberStep } from './load-guard';
+import { LOADS, LoadGuard, rememberedStep, rememberStep } from './load-guard';
 import { retryMap } from './map-retry';
 import { LongWait } from './long-wait';
 import {
@@ -79,6 +71,15 @@ import { LEVELS, nearOnly, sparing } from './tile-levels';
 import { wireTerrain } from './terrain';
 import { atItsCentre } from './town-centre';
 import { TownLayer } from './town-layer';
+import {
+  canDrawDetailed,
+  chooseView,
+  chosenView,
+  foundWeak,
+  rememberWeak,
+  sceneIn,
+  whichView,
+} from './which-view';
 import { themeIn, withTheme } from '../tiles/try-theme';
 import { warmPrograms } from './warm-programs';
 import { WhoDraws } from './who-draws';
@@ -126,8 +127,27 @@ const tried = themeIn(location.hash);
 /** The page opened by a switch from the other view. */
 const kept = takeSwitch(location.hash);
 let place = start?.place;
-/** The switch of the address: the town opens in the app's own scene (../scene). */
-const inApp = wantsScene(location.hash);
+/** The view the address names, if it names one: it stays in the address, and a switch writes the other. */
+const named = sceneIn(location.hash);
+const memory = (navigator as { deviceMemory?: number }).deviceMemory;
+/** Which view opens, and who decided (which-view.ts). A full piece of a large town takes a gigabyte, so
+ * a computer gets the detailed view only with 8 GB, or with eight threads where the browser does not
+ * tell its memory. */
+const opened: ReturnType<typeof whichView> =
+  !named && kept?.to
+    ? // A switch of a moment ago, also where the browser keeps nothing from visit to visit.
+      { scene: kept.to, by: kept.left.slow ? 'device' : 'visitor' }
+    : whichView(named, chosenView(), {
+        small,
+        weak:
+          foundWeak() ||
+          // In this tab even the lighter view gave up its shadows.
+          LOADS[rememberedStep()]?.shadows === false ||
+          (memory === undefined ? (navigator.hardwareConcurrency ?? 4) < 8 : memory < 8) ||
+          !canDrawDetailed(),
+      });
+/** The town opens in the app's own scene (../scene). */
+const inApp = opened.scene === 'app';
 /** The light the address came with, for that scene. */
 const startLight = lightOf(location.hash);
 /** The other one: the ground has its heights, in either drawing. */
@@ -191,6 +211,13 @@ const guard = new LoadGuard(({ keep }) => {
   look();
   draws.app?.lighter();
   map.triggerRepaint();
+  // The detailed view opened because the device looked fit for it, and it is not: the lighter one
+  // opens in its place once the camera rests.
+  if (opened.by === 'device' && draws.byApp && !guard.load.shadows) {
+    const leave = () => switchView('replaceState', true);
+    if (map.isMoving()) map.once('moveend', leave);
+    else leave();
+  }
 }, rememberedStep());
 /** What the guard leaves for the tiles, bytes. */
 let spared = Infinity;
@@ -528,7 +555,8 @@ const addressOf = (view: View, scene = draws.byApp) =>
     view,
     place: rules.isAway(view) ? undefined : place,
     rules: rules.inAddress(),
-    ...(scene && { scene: 'app' }),
+    // A link opens what suits whoever opens it, unless this page was opened with a view by name.
+    ...(named && { scene: scene ? ('app' as const) : ('light' as const) }),
     // The editor has one light: the address keeps the scene's for the way back.
     light: draws.app ? draws.app.light() : startLight,
     ...(wantsHeights && { terrain: true }),
@@ -553,11 +581,17 @@ wireDrop(map);
 /** The page is about to open anew: its address is written. */
 let leaving = false;
 /** Opens the other view of the same: a new entry in the browser's history, or in the place of this one. */
-function switchView(put: 'pushState' | 'replaceState' = 'pushState') {
+function switchView(put: 'pushState' | 'replaceState' = 'pushState', slow = false) {
   if (leaving) return;
   const view = bound ?? viewOf();
-  history.replaceState(SWITCHED, '');
-  history[put](SWITCHED, '', addressOf(view, !draws.byApp));
+  const to = draws.byApp ? 'light' : 'app';
+  // The visitor's own choice is kept for the next visit; a view that was too slow is not one.
+  if (slow) rememberWeak();
+  else chooseView(to);
+  if (named) {
+    history.replaceState(SWITCHED, '');
+    history[put](SWITCHED, '', addressOf(view, !draws.byApp));
+  } else history.replaceState(history.state, '', addressOf(view));
   leaving = true;
   const { hash } = location;
   keepOwn(hash, place);
@@ -565,8 +599,9 @@ function switchView(put: 'pushState' | 'replaceState' = 'pushState') {
   const left = {
     ...{ comparing: compare.on, card: isOpen('.card'), model: isOpen('.drop') },
     look: !!draws.app && !draws.app.likeEditor(),
+    ...(slow && { slow }),
   };
-  keepSwitch({ hash, view, rules: rules.keep(), left });
+  keepSwitch({ hash, view, rules: rules.keep(), left, to });
   location.reload();
 }
 const switcher = wireSwitch(() => switchView());
@@ -594,7 +629,10 @@ if (inApp) {
       onCover: () => map.triggerRepaint(),
       toEditor: () => switchView(),
       toGlobe: () => goTo({ ...START, ...middleOf(viewOf()), zoom: firstZoom() }),
-      giveUp: () => draws.own(),
+      giveUp: () => {
+        if (opened.by === 'device') rememberWeak();
+        draws.own();
+      },
     });
   };
   void draws.open(script).then((app) => {
@@ -792,7 +830,8 @@ map.once('load', () => {
   tell();
 });
 window.addEventListener('hashchange', () => {
-  const other = wantsScene(location.hash) !== draws.byApp;
+  const now = sceneIn(location.hash);
+  const other = !!now && (now === 'app') !== draws.byApp;
   // Back or Forward over a switch: what is on screen now goes along, as with the button.
   if (other && history.state === SWITCHED) return switchView('replaceState');
   // The switches are read once, as the page opens.

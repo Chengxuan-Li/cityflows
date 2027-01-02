@@ -4,6 +4,7 @@
 import './switch-view.css';
 import type { View } from './address';
 import type { KeptRules } from './rules-wire';
+import type { Scene } from './which-view';
 
 const KEY = 'earth-switch';
 /** The state of the browser's history on both sides of a switch: its Back is a switch too. */
@@ -18,6 +19,8 @@ export interface Left {
   model?: boolean;
   /** Another light, look or choice of layers than the editor draws. */
   look?: boolean;
+  /** The detailed view was too slow on this device, and the page left it by itself. */
+  slow?: boolean;
 }
 /** What the detailed scene cannot do here. */
 interface Lacks {
@@ -34,6 +37,8 @@ export interface Kept {
   view: View;
   rules?: KeptRules;
   left: Left;
+  /** The view that opens, where the address does not name it (which-view.ts). */
+  to?: Scene;
 }
 
 export function keepSwitch(kept: Kept) {
@@ -61,6 +66,7 @@ const sentences: Record<keyof (Left & Lacks), string> = {
   card: 'Building cards are in the editor only.',
   model: 'Drop your model again in the editor.',
   look: 'Look and Show work in the detailed view only.',
+  slow: 'The detailed view was slow on this device, so this is the lighter one.',
   plain: 'On this device the streets stay plain.',
   white: 'All white hides your rules’ colours.',
 };
