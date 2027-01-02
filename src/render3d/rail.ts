@@ -1553,7 +1553,11 @@ export function* railParts(
   if (rail && bridge && passages) {
     const sharedRoadDecks = new Set(
       city
-        .rail!.tracks.filter((t) => rail!.grades[t.idx] === 'bridge' && passages.sharedRoadDeck(t))
+        .rail!.tracks.filter(
+          (t) =>
+            heights.tracksOnRoads?.has(t.idx) ||
+            (rail!.grades[t.idx] === 'bridge' && passages.sharedRoadDeck(t)),
+        )
         .map((t) => t.idx),
     );
     rail = raiseRailProfiles(

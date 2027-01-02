@@ -11,6 +11,8 @@ export interface Way {
   layer?: number;
   /** Of a street with its pavements, or of a track: half its width, metres. */
   halfM?: number;
+  /** A track: it lies on a street's deck where it runs beside one. */
+  track?: boolean;
 }
 /** A deck's line with its heights. */
 export interface Deck<W> {
@@ -23,10 +25,13 @@ const HIGH_M = 4;
 /** And so deep a valley under its line is crossed without water, metres, as in the full piece
  * (render3d/heights.ts `gorgeDepthM`). */
 const VALLEY_M = 2;
-/** A path's bridge no further from a street's or a track's on its layer than this is one deck with it,
- * metres, and is looked at so often. */
+/** A path's bridge no further from a street's or a track's on its layer than this is one deck with it, and
+ * a track's with a street's, metres, and is looked at so often. */
 const ABREAST_M = 4;
 const ABREAST_STEP_M = 8;
+/** A path's bridge that lies under a street's from end to end hangs so far below it, metres: a deck's
+ * thickness and the room for someone on a bicycle. */
+const HUNG_M = 3.3;
 
 /** What the decks are made on. */
 export interface Site {
@@ -178,38 +183,89 @@ export function decksOf<W extends Way>(
       way,
       line: keys.map((key) => ({ ...places.get(key)!, h: heights.get(key)! })),
     }));
-  const wide = decks.flatMap(({ way, line }) => {
+  const wideOf = ({ way, line }: Deck<W>, layer = way.layer ?? 1): Wide[] => {
     if (way.halfM === undefined) return [];
     const along = [0];
     for (let i = 1; i < line.length; i++)
       along.push(along[i - 1]! + distance(line[i - 1]!, line[i]!));
-    return [{ layer: way.layer ?? 1, halfM: way.halfM, line, along }];
-  });
-  return decks.map((deck) => (deck.way.halfM === undefined ? abreast(deck, wide) : deck));
+    return [{ layer, halfM: way.halfM, line, along }];
+  };
+  const streets = decks.flatMap((deck) => (deck.way.track ? [] : wideOf(deck)));
+  const wide = [...streets];
+  const tracks = new Map(
+    decks.flatMap((deck): [Deck<W>, Deck<W>][] => {
+      if (!deck.way.track) return [];
+      const layer = layerBeside(deck, streets);
+      const on = abreast(deck, streets, layer);
+      wide.push(...wideOf(on, layer));
+      return [[deck, on]];
+    }),
+  );
+  return decks.map((deck) =>
+    deck.way.halfM === undefined
+      ? (hung(deck, streets) ?? abreast(deck, wide))
+      : (tracks.get(deck) ?? deck),
+  );
+}
+
+/** A deck's line, and how far along it its places are. */
+interface Wide {
+  layer: number;
+  halfM: number;
+  line: Deck<unknown>['line'];
+  along: number[];
+}
+/** How far beyond a deck's edge a place lies, and the deck's height there. */
+function nearOn({ halfM, line, along }: Wide, p: Vec2) {
+  const near = nearestOnPolyline(line, p);
+  const i = Math.max(
+    1,
+    along.findIndex((s) => s >= near.along),
+  );
+  const [a, b] = [line[i - 1]!, line[i]!];
+  const t = (near.along - along[i - 1]!) / (along[i]! - along[i - 1]! || 1);
+  return { awayM: near.away - halfM, h: a.h + (b.h - a.h) * Math.min(1, t) };
+}
+
+/** The layer of a track's deck: that of a street's which it runs beside from end to end, nowhere over or under
+ * it. A layer says only which of two is the higher where one covers the other. */
+function layerBeside<W extends Way>({ way, line }: Deck<W>, streets: readonly Wide[]) {
+  const beside = streets.find((street) =>
+    line.every((p) => {
+      const { awayM, h } = nearOn(street, p);
+      return awayM > 0 && awayM <= ABREAST_M && Math.abs(h - p.h) < HIGH_M;
+    }),
+  );
+  return beside?.layer ?? way.layer ?? 1;
+}
+
+/** A path's deck under a street's that ends where it does. */
+function hung<W extends Way>(deck: Deck<W>, streets: readonly Wide[]): Deck<W> | undefined {
+  for (const over of streets) {
+    if (over.layer <= (deck.way.layer ?? 1)) continue;
+    const at = deck.line.map((p) => ({ p, ...nearOn(over, p) }));
+    if (at.every(({ p, awayM, h }) => awayM < 0 && Math.abs(h - p.h) < HIGH_M))
+      return { ...deck, line: at.map(({ p, h }) => ({ ...p, h: Math.min(p.h, h - HUNG_M) })) };
+  }
+  return undefined;
 }
 
 /** A path's deck with the height of the street's or the track's nearest to it, which ends on another bank
- * than it. */
+ * than it, and a track's with that of the street's. */
 function abreast<W extends Way>(
   deck: Deck<W>,
-  wide: readonly { layer: number; halfM: number; line: Deck<W>['line']; along: number[] }[],
+  wide: readonly Wide[],
+  layer = deck.way.layer ?? 1,
 ): Deck<W> {
   let any = false;
   const at = (p: Deck<W>['line'][number]) => {
     let h: number | undefined,
       edge = ABREAST_M;
-    for (const { layer, halfM, line, along } of wide) {
-      if (layer !== (deck.way.layer ?? 1)) continue;
-      const near = nearestOnPolyline(line, p);
-      if (near.away - halfM > edge) continue;
-      edge = near.away - halfM;
-      const i = Math.max(
-        1,
-        along.findIndex((s) => s >= near.along),
-      );
-      const [a, b] = [line[i - 1]!, line[i]!];
-      const t = (near.along - along[i - 1]!) / (along[i]! - along[i - 1]! || 1);
-      h = a.h + (b.h - a.h) * Math.min(1, t);
+    for (const other of wide) {
+      if (other.layer !== layer) continue;
+      const near = nearOn(other, p);
+      if (near.awayM > edge) continue;
+      [edge, h] = [near.awayM, near.h];
     }
     if (h === undefined) return p;
     any = true;

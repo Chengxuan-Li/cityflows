@@ -257,6 +257,7 @@ export function plainTile(
         ...{ nodes, bridge, line, kind, wide, pavement, rail },
         layer: Number(tag.layer) || 1,
         ...((pavement !== undefined || rail) && { halfM: wide / 2 + (pavement ?? 0) }),
+        track: rail,
       },
     ];
   });

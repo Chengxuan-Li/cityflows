@@ -339,6 +339,24 @@ describe('a bridge over the water of the plain town', () => {
     );
     for (const { x, h } of walk!.line) expect(h).toBeCloseTo(12 + x / 30);
   });
+  it('has a track beside a street on the street’s deck, and a path under it below', () => {
+    // At 10 the street, at 20 the track beside it, at 30 one over it, at 40 the path.
+    const offs = [0, 0, 7, 1, 1];
+    const at = (node: number) => ({ x: places[node % 10]!.x, y: offs[Math.floor(node / 10)]! });
+    const ground = ({ x, y }: { x: number; y: number }) =>
+      site.ground({ x }) - (y === 7 && x > 0 ? 3 : 0);
+    const over = (first: number, layer: number, halfM?: number, track = false) => ({
+      ...{ ...way(true, first, first + 3), layer, track },
+      ...(halfM !== undefined && { halfM }),
+    });
+    const street = over(10, 2, 4);
+    const lie = (other: ReturnType<typeof over>) =>
+      decksOf([street, other], { ...site, at, ground }, 500)[1]!.line;
+    for (const layer of [1, 2])
+      for (const { x, h } of lie(over(20, layer, 2, true))) expect(h).toBeCloseTo(12 + x / 30);
+    expect(lie(over(30, 3, 2, true)).map(({ h }) => h)).toEqual([10, 14]);
+    for (const { x, h } of lie(over(40, 1))) expect(h).toBeCloseTo(12 + x / 30 - 3.3);
+  });
   it('goes straight over a valley without water', () => {
     const dry = {
       ...{ ...site, isWater: () => false },

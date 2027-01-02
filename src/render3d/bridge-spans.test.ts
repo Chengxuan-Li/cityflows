@@ -38,8 +38,14 @@ function gorgeTerrain(depthM: number): NonNullable<City['terrain']> {
 }
 
 /** A street on layer 1 from x = -60 to 60 along y = 0 (raised at x = 0), at grade beyond; a footway
- * beside it on its north side and, if asked, a footbridge of its own at y = 150. */
-function gorgeCity(depthM: number | undefined, footbridge = false, byLayer?: boolean) {
+ * beside it on its north side and, if asked, a footbridge of its own at y = 150. The trams instead of the
+ * track run so far south of the street's edge on a bridge of their layer, from x = -60 to 60 too. */
+function gorgeCity(
+  depthM: number | undefined,
+  footbridge = false,
+  byLayer?: boolean,
+  trams?: { southM: number; layer: number; endM?: number }[],
+) {
   const { city, node, road, street } = buildCity('Gorge bridge', 557);
   const west = node(-60, 0),
     middle = node(0, 0, 1),
@@ -105,23 +111,29 @@ function gorgeCity(depthM: number | undefined, footbridge = false, byLayer?: boo
       layer: 0,
       line: [walk.nodes['wn:across0']!.pos, walk.nodes['wn:across1']!.pos],
     });
-    const nodes = [-200, -100, 100, 200].map((x, i) => ({
-      ...{ id: `rn:${i}`, pos: { x, y: 80 }, layer: 0, kind: 'plain' as const },
-      provenance: { source: 'osm' as const },
-    }));
+    const lines = trams
+      ? trams.map(({ southM, layer, endM = 60 }) => ({ y: -edge - southM, layer, endM }))
+      : [{ y: 80, layer: 2, endM: 100 }];
+    const nodes = lines.flatMap(({ y, endM }, k) =>
+      [-200, -endM, endM, 200].map((x, i) => ({
+        ...{ id: `rn:${4 * k + i}`, pos: { x, y }, layer: 0, kind: 'plain' as const },
+        provenance: { source: 'osm' as const },
+      })),
+    );
+    const tracks = lines.flatMap(({ layer }, k) =>
+      [0, 1, 2].map((i) => {
+        const [from, to] = [nodes[4 * k + i]!, nodes[4 * k + i + 1]!];
+        return {
+          ...{ id: `rt:${3 * k + i}`, from: from.id, to: to.id, line: [from.pos, to.pos] },
+          kind: trams ? ('tram' as const) : ('light_rail' as const),
+          ...(i === 1 ? { bridge: true, layer } : { layer: 0 }),
+          provenance: { source: 'osm' as const },
+        };
+      }),
+    );
     city.rail = {
       nodes: Object.fromEntries(nodes.map((n) => [n.id, n])),
-      tracks: Object.fromEntries(
-        [0, 1, 2].map((i) => [
-          `rt:${i}`,
-          {
-            ...{ id: `rt:${i}`, from: `rn:${i}`, to: `rn:${i + 1}`, kind: 'light_rail' as const },
-            line: [nodes[i]!.pos, nodes[i + 1]!.pos],
-            ...(i === 1 ? { bridge: true, layer: 2 } : { layer: 0 }),
-            provenance: { source: 'osm' as const },
-          },
-        ]),
-      ),
+      tracks: Object.fromEntries(tracks.map((t) => [t.id, t])),
       platforms: {},
     };
   }
@@ -147,9 +159,11 @@ function gorgeCity(depthM: number | undefined, footbridge = false, byLayer?: boo
     return walkHeight(net, heights, l)({ x, y }) - 0.14;
   };
   const rails = net.rail && buildRail(net, source, heights).heights!;
-  const track = (x: number) => {
-    const t = net.rail!.tracks.find(({ line: [a, b] }) => a!.x <= x && x <= b!.x)!;
-    return railElevation(heights, rails!, t, x - t.line[0]!.x, { x, y: 80 });
+  const track = (x: number, k = 0) => {
+    const t = net.rail!.tracks.find(
+      ({ id, line: [a, b] }) => Math.floor(+id.slice(3) / 3) === k && a!.x <= x && x <= b!.x,
+    )!;
+    return railElevation(heights, rails!, t, x - t.line[0]!.x, { x, y: t.line[0]!.y });
   };
   return {
     ...{ deck, beside: footway(edge + 1.5), alone: footway(150), over: footway(0), track },
@@ -222,4 +236,24 @@ it('has a walk beside a track on one deck with it where the source asks for it',
   expect(piers).toEqual([]);
   expect(posts!.length).toBeGreaterThan(0);
   expect(Math.min(...posts!)).toBeGreaterThan(83);
+});
+
+it('has trams beside a street on one deck with it where the source asks for it', () => {
+  const trams = [
+    { southM: 2, layer: 1 },
+    { southM: 5.5, layer: 2 },
+  ];
+  // Over a gorge, and where the street rises over flat ground, as over a canal.
+  for (const depthM of [20, 0]) {
+    const { deck, track } = gorgeCity(depthM, false, true, trams);
+    for (let x = -55; x <= 55; x += 5)
+      for (const k of [0, 1]) expect(Math.abs(track(x, k) - deck(x))).toBeLessThan(0.15);
+    // And they run down from it on their own ground.
+    for (const k of [0, 1]) expect(Math.abs(track(-190, k) - (100 - 9.5))).toBeLessThan(0.2);
+  }
+});
+
+it('keeps a tram over a street on its own deck', () => {
+  const { deck, track } = gorgeCity(0, false, true, [{ southM: -6, layer: 2, endM: 150 }]);
+  expect(track(0) - deck(0)).toBeGreaterThan(1);
 });
